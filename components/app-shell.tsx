@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 
 const navigation = [
-  { href: "/", label: "Overview", mark: "⌂" },
+  { href: "/ai-cost-center", label: "Overview", mark: "⌂" },
   { href: "/usage", label: "Usage", mark: "↗" },
   { href: "/costs", label: "Costs", mark: "$" },
   { href: "/providers", label: "Providers & Rates", mark: "◫" },
@@ -16,10 +16,11 @@ const navigation = [
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  if (pathname === "/") return <>{children}</>;
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <Link href="/" className="brand" aria-label="AI Cost Lab overview">
+        <Link href="/ai-cost-center" className="brand" aria-label="AI Cost Lab overview">
           <span className="brand-mark">AI</span>
           <span><strong>Cost Lab</strong><small>Spend, explained.</small></span>
         </Link>
@@ -36,6 +37,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
       <div className="content-shell">
         <header className="topbar">
+          <Link href="/" className="os-home-link">← PMM OS</Link>
           <div className="mobile-brand"><span className="brand-mark">AI</span><strong>Cost Lab</strong></div>
           <div className="topbar-status"><span className="status-dot" />All core systems operational</div>
           <div className="topbar-actions"><button className="icon-button" aria-label="Search">⌕</button><button className="avatar" aria-label="Admin account">DM</button></div>

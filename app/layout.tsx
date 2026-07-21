@@ -11,18 +11,18 @@ export async function generateMetadata(): Promise<Metadata> {
   const image = `${origin}/og.png`;
   return {
     metadataBase: new URL(origin),
-    title: { default: "AI Cost Lab", template: "%s · AI Cost Lab" },
-    description: "Track AI usage, understand every cost, and spot issues before they grow.",
+    title: { default: "PMM OS", template: "%s · PMM OS" },
+    description: "Focused intelligence and decision tools for modern product marketing teams.",
     openGraph: {
       type: "website",
-      title: "AI Cost Lab",
-      description: "AI spend, with every number explained.",
-      images: [{ url: image, width: 1744, height: 918, alt: "AI Cost Lab cost dashboard preview" }],
+      title: "PMM OS — Product Marketing Operating System",
+      description: "Competitor intelligence, AI cost control, and the next generation of PMM workflows.",
+      images: [{ url: image, width: 1732, height: 908, alt: "PMM OS" }],
     },
     twitter: {
       card: "summary_large_image",
-      title: "AI Cost Lab",
-      description: "AI spend, with every number explained.",
+      title: "PMM OS — Product Marketing Operating System",
+      description: "Competitor intelligence, AI cost control, and the next generation of PMM workflows.",
       images: [image],
     },
   };
