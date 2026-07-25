@@ -1,48 +1,29 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
 import { headers } from "next/headers";
+import { AppShell } from "../components/app-shell";
 import "./globals.css";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
 
 export async function generateMetadata(): Promise<Metadata> {
   const requestHeaders = await headers();
-  const host =
-    requestHeaders.get("x-forwarded-host") ??
-    requestHeaders.get("host") ??
-    "localhost";
-  const protocol =
-    requestHeaders.get("x-forwarded-proto") ??
-    (host.startsWith("localhost") ? "http" : "https");
-  const socialImage = `${protocol}://${host}/og.png`;
-
+  const host = requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host") ?? "localhost:3000";
+  const protocol = requestHeaders.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
+  const origin = `${protocol}://${host}`;
+  const image = `${origin}/og.png`;
   return {
-    title: "AI Cost Lab · PMM OS",
-    description:
-      "Traceable AI economics, rate intelligence, usage events, and operational health for every PMM OS module.",
-    icons: {
-      icon: "/og.png",
-      shortcut: "/og.png",
-    },
+    metadataBase: new URL(origin),
+    title: { default: "PMM OS", template: "%s · PMM OS" },
+    description: "Focused intelligence and decision tools for modern product marketing teams.",
     openGraph: {
-      title: "AI Cost Lab · PMM OS",
-      description: "Traceable AI economics across every product experience.",
       type: "website",
-      images: [{ url: socialImage, width: 1536, height: 1024, alt: "PMM OS AI Cost Lab" }],
+      title: "PMM OS — Product Marketing Operating System",
+      description: "Competitor intelligence, AI cost control, and the next generation of PMM workflows.",
+      images: [{ url: image, width: 1732, height: 908, alt: "PMM OS" }],
     },
     twitter: {
       card: "summary_large_image",
-      title: "AI Cost Lab · PMM OS",
-      description: "Traceable AI economics across every product experience.",
-      images: [socialImage],
+      title: "PMM OS — Product Marketing Operating System",
+      description: "Competitor intelligence, AI cost control, and the next generation of PMM workflows.",
+      images: [image],
     },
   };
 }
@@ -54,11 +35,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-      >
-        {children}
-      </body>
+      <body><AppShell>{children}</AppShell></body>
     </html>
   );
 }

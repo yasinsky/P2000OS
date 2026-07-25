@@ -1,7 +1,13 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import { BarChart, BreakdownBars, Donut } from "../components/charts";
-import { Badge, FreshnessItem, MetricCard, Money, PageHeader, Section } from "../components/ui";
-import { budget, dailySpend, issues, spendThisMonth, usageEvents } from "../lib/seed-data";
+import { BarChart, BreakdownBars, Donut } from "../../components/charts";
+import { Badge, FreshnessItem, MetricCard, PageHeader, Section } from "../../components/ui";
+import { budget, dailySpend, issues, spendThisMonth, usageEvents } from "../../lib/seed-data";
+
+export const metadata: Metadata = {
+  title: "AI Cost Lab",
+  description: "Track AI usage, understand every cost, and spot issues before they grow.",
+};
 
 const monthEvents = usageEvents.filter((event) => new Date(event.timestamp) >= new Date("2026-07-01T00:00:00Z"));
 const successful = monthEvents.filter((event) => event.status === "success");
@@ -14,7 +20,7 @@ function aggregateBy(key: "providerName" | "workflow" | "model") {
   return [...totals.entries()].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value).slice(0, 4);
 }
 
-export default function Home() {
+export default function AiCostLabPage() {
   const budgetPercent = Math.round((spendThisMonth / budget.amount) * 100);
   const lastSuccess = usageEvents.find((event) => event.status === "success");
   const lastFailure = usageEvents.find((event) => event.status === "failed");

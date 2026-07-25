@@ -2,6 +2,8 @@
 
 # dependencies
 /node_modules
+/.pnpm-store/
+/.runtime/
 /.pnp
 .pnp.*
 .yarn/*
@@ -42,13 +44,5 @@ next-env.d.ts
 /.wrangler/
 /outputs/
 /work/
-
-# nested module build state
-/modules/*/node_modules/
-/modules/*/dist/
-/modules/*/.next/
-/modules/*/.vinext/
-/modules/*/.wrangler/
-/modules/*/.local-runtime/
-/modules/*/.npm-cache/
-/modules/*/.env.local
+/sources/
+/AGENTS.md
