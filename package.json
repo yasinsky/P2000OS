@@ -12,7 +12,8 @@
     "test": "tsx --test tests/*.test.ts",
     "test:integration": "tsx --test tests/ingestion.integration.test.ts",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "ai-routing:explain": "tsx scripts/explain-ai-routing.ts"
   },
   "dependencies": {
     "drizzle-orm": "0.45.2",

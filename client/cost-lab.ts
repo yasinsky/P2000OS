@@ -10,6 +10,9 @@ export type TrackUsageInput = {
   status: "success" | "failed" | "partial";
   latencyMs?: number;
   traceId?: string;
+  requestId?: string;
+  retryCount?: number;
+  metadata?: Record<string, string | number | boolean | null>;
 };
 
 export function createCostLabClient(options: { endpoint: string; apiKey: string; timeoutMs?: number; retries?: number }) {
@@ -27,9 +30,11 @@ export function createCostLabClient(options: { endpoint: string; apiKey: string;
         environment: process.env.NODE_ENV === "production" ? "production" : "development",
         usage: input.usage,
         latency_ms: input.latencyMs ?? 0,
-        retry_count: 0,
+        retry_count: input.retryCount ?? 0,
         status: input.status,
+        request_id: input.requestId,
         trace_id: input.traceId,
+        metadata: input.metadata ?? {},
       };
 
       const retries = options.retries ?? 1;

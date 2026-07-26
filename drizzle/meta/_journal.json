@@ -15,6 +15,13 @@
       "when": 1784476300000,
       "tag": "0001_seed_reference_data",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1785067200000,
+      "tag": "0002_ai_reasoning_router",
+      "breakpoints": true
     }
   ]
 }

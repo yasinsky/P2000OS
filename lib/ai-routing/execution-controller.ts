@@ -1,0 +1,472 @@
+import type { ModelInvocationResult } from "../ai-providers/adapter";
+import type { ProviderAdapterRegistry } from "../ai-providers/registry";
+import type { AiRoutingTelemetry } from "../ai-telemetry/cost-lab-adapter";
+import type {
+  AiTaskResult,
+  AttemptType,
+  CandidateScore,
+  ExecutionPlan,
+  ModelProfile,
+  NormalizedAiTaskRequest,
+  TaskAttemptSummary,
+  FailureCode,
+} from "./contracts";
+import type { ModelRegistry } from "./model-registry";
+import {
+  type CustomValidator,
+  validateOutput,
+} from "./output-validator";
+import type { RoutingRepository } from "./repository";
+import type { RoutingPolicy } from "./routing-policy";
+import type { ProviderHealthMonitor } from "./provider-health";
+import type { ModelConcurrencyManager } from "./concurrency-manager";
+
+export interface ExecutionControllerDependencies {
+  models: ModelRegistry;
+  adapters: ProviderAdapterRegistry;
+  repository: RoutingRepository;
+  telemetry: AiRoutingTelemetry;
+  policy: RoutingPolicy;
+  customValidators?: Map<string, CustomValidator>;
+  providerHealthMonitor?: ProviderHealthMonitor;
+  concurrency?: ModelConcurrencyManager;
+}
+
+type NextAttempt = {
+  providerId: string;
+  modelId: string;
+  type: AttemptType;
+  retryReason?: string;
+  repairSource?: unknown;
+};
+
+function actualEstimatedCost(result: ModelInvocationResult, model: ModelProfile) {
+  const inputTokens = result.inputTokens ?? 0;
+  const cachedTokens = Math.min(inputTokens, result.cachedInputTokens ?? 0);
+  const uncachedTokens = Math.max(0, inputTokens - cachedTokens);
+  const outputTokens = result.outputTokens ?? 0;
+  const profile = model.costProfile;
+  if (
+    profile.inputUsdPerMillionTokens == null &&
+    profile.cachedInputUsdPerMillionTokens == null &&
+    profile.outputUsdPerMillionTokens == null &&
+    profile.fixedRequestCostUsd == null
+  ) {
+    return undefined;
+  }
+  return (
+    (profile.fixedRequestCostUsd ?? 0) +
+    (uncachedTokens / 1_000_000) * (profile.inputUsdPerMillionTokens ?? 0) +
+    (cachedTokens / 1_000_000) *
+      (profile.cachedInputUsdPerMillionTokens ?? profile.inputUsdPerMillionTokens ?? 0) +
+    (outputTokens / 1_000_000) * (profile.outputUsdPerMillionTokens ?? 0)
+  );
+}
+
+function syntheticProviderError(
+  providerId: string,
+  modelId: string,
+  startedAt: number,
+  error: unknown,
+): ModelInvocationResult {
+  return {
+    providerId,
+    modelId,
+    rawOutput: undefined,
+    latencyMs: Date.now() - startedAt,
+    status: "provider_error",
+    errorCode: "PROVIDER_INVOCATION_THROWN",
+    errorMessage: error instanceof Error ? error.message : "Unknown provider error",
+  };
+}
+
+function failureCode(failureType?: string) {
+  switch (failureType) {
+    case "timeout":
+      return "PROVIDER_TIMEOUT";
+    case "invalid_json":
+      return "OUTPUT_PARSE_FAILED";
+    case "schema_validation":
+      return "OUTPUT_SCHEMA_FAILED";
+    case "incomplete_output":
+    case "quality_validation":
+      return "OUTPUT_QUALITY_FAILED";
+    default:
+      return "PROVIDER_UNAVAILABLE";
+  }
+}
+
+function publicFailureReason(failureType?: string) {
+  switch (failureType) {
+    case "timeout":
+      return "The provider timed out and the retry policy was exhausted.";
+    case "invalid_json":
+      return "The output could not be parsed as the requested format.";
+    case "schema_validation":
+      return "The output did not satisfy the required schema.";
+    case "incomplete_output":
+      return "The provider returned an incomplete output.";
+    case "quality_validation":
+      return "The output failed deterministic quality validation.";
+    default:
+      return "No provider attempt produced an acceptable result.";
+  }
+}
+
+function buildResult(input: {
+  task: NormalizedAiTaskRequest;
+  plan: ExecutionPlan;
+  policyVersion: string;
+  attempts: TaskAttemptSummary[];
+  status: AiTaskResult["status"];
+  validation: AiTaskResult["validation"];
+  feedbackToken: string;
+  output?: unknown;
+  warnings?: string[];
+  unresolvedReason?: string;
+  failureCode?: FailureCode;
+  selectedProviderId?: string;
+  selectedModelId?: string;
+  estimatedCostUsd: number;
+  providerReportedCostUsd: number;
+  latencyMs: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+}): AiTaskResult {
+  return {
+    taskId: input.task.taskId,
+    moduleId: input.task.moduleId,
+    status: input.status,
+    output: input.output,
+    warnings: input.warnings?.length ? input.warnings : undefined,
+    selectedProviderId: input.selectedProviderId,
+    selectedModelId: input.selectedModelId,
+    attempts: input.attempts,
+    validation: input.validation,
+    routing: {
+      policyVersion: input.policyVersion,
+      reasonCode: input.plan.routingReasonCode,
+      explanation: input.plan.routingExplanation,
+    },
+    usage: {
+      inputTokens: input.inputTokens,
+      cachedInputTokens: input.cachedInputTokens,
+      outputTokens: input.outputTokens,
+      estimatedCostUsd: input.estimatedCostUsd,
+      providerReportedCostUsd: input.providerReportedCostUsd || undefined,
+      latencyMs: input.latencyMs,
+    },
+    unresolvedReason: input.unresolvedReason,
+    failureCode: input.failureCode,
+    feedbackToken: input.feedbackToken,
+  };
+}
+
+export class ExecutionController {
+  constructor(private readonly dependencies: ExecutionControllerDependencies) {}
+
+  async execute(
+    task: NormalizedAiTaskRequest,
+    plan: ExecutionPlan,
+    candidates: CandidateScore[],
+    feedbackToken: string,
+  ): Promise<AiTaskResult> {
+    const attempts: TaskAttemptSummary[] = [];
+    const attemptsByModel = new Map<string, number>();
+    const distinctModels = new Set<string>();
+    const fallbackQueue = [...plan.fallbackCandidates];
+    let next: NextAttempt = { ...plan.selectedCandidate, type: "primary" };
+    let cumulativeEstimatedCost = 0;
+    let cumulativeReportedCost = 0;
+    let cumulativeLatencyMs = 0;
+    let inputTokens = 0;
+    let cachedInputTokens = 0;
+    let outputTokens = 0;
+    let latestChecks: AiTaskResult["validation"]["checks"] = [];
+    let latestFailureType: string | undefined;
+    let repairUsed = false;
+    let lastOutput: unknown;
+    let limitReason: string | undefined;
+    let limitFailureCode: FailureCode | undefined;
+
+    while (attempts.length < plan.retryPolicy.maxTotalAttempts) {
+      const model = this.dependencies.models.get(next.providerId, next.modelId);
+      const adapter = this.dependencies.adapters.get(next.providerId);
+      if (!model || !adapter) {
+        latestFailureType = "provider_error";
+        break;
+      }
+      const modelKey = `${next.providerId}/${next.modelId}`;
+      const modelAttemptCount = attemptsByModel.get(modelKey) ?? 0;
+      if (modelAttemptCount >= plan.retryPolicy.maxAttemptsPerModel) {
+        latestFailureType = "provider_error";
+        break;
+      }
+      if (
+        !distinctModels.has(modelKey) &&
+        distinctModels.size >= plan.retryPolicy.maxDistinctModels
+      ) {
+        limitReason = "The distinct-model limit was reached.";
+        break;
+      }
+      const candidate = candidates.find(
+        (item) => item.providerId === next.providerId && item.modelId === next.modelId,
+      );
+      const predictedCost = candidate?.estimatedCostUsd ?? 0;
+      const costLimit = plan.retryPolicy.maxCumulativeCostUsd ?? task.maxCostUsd;
+      if (cumulativeEstimatedCost + predictedCost > costLimit) {
+        limitReason = "The cumulative cost limit prevented another attempt.";
+        limitFailureCode = "CUMULATIVE_COST_LIMIT_REACHED";
+        break;
+      }
+      const latencyLimit = plan.retryPolicy.maxCumulativeLatencyMs ?? task.maxLatencyMs;
+      const predictedLatency = candidate?.estimatedLatencyMs ?? 0;
+      if (cumulativeLatencyMs + predictedLatency > latencyLimit) {
+        limitReason = "The cumulative latency limit prevented another attempt.";
+        limitFailureCode = "CUMULATIVE_LATENCY_LIMIT_REACHED";
+        break;
+      }
+
+      distinctModels.add(modelKey);
+      attemptsByModel.set(modelKey, modelAttemptCount + 1);
+      const attemptNumber = attempts.length + 1;
+      const startedAt = Date.now();
+      const startedAtIso = new Date(startedAt).toISOString();
+      let invocation: ModelInvocationResult;
+      const acquired = this.dependencies.concurrency?.tryAcquire(model) ?? true;
+      if (!acquired) {
+        invocation = {
+          providerId: next.providerId,
+          modelId: next.modelId,
+          rawOutput: undefined,
+          latencyMs: 0,
+          status: "provider_error",
+          errorCode: "CONCURRENCY_LIMIT_REACHED",
+          errorMessage: "The model concurrency limit is currently reached",
+        };
+      } else try {
+        invocation = await adapter.invoke({
+          model,
+          systemInstructions:
+            "Follow the task contract. Return only the requested output. Do not reveal private chain-of-thought.",
+          taskInstructions:
+            next.type === "repair"
+              ? "Repair the supplied output so it is valid for the requested JSON schema. Preserve valid content; do not redo the original analysis."
+              : task.instructions,
+          input:
+            next.type === "repair"
+              ? { invalidOutput: next.repairSource }
+              : task.input,
+          outputSchema: task.outputSchema ?? task.validation.schema,
+          outputFormat: task.outputFormat,
+          maxOutputTokens: task.expectedOutputTokens,
+          timeoutMs: Math.min(
+            model.operationalProfile.timeoutMs,
+            Math.max(1, latencyLimit - cumulativeLatencyMs),
+          ),
+          idempotencyKey: `${task.taskId}:${attemptNumber}:${next.type}`,
+        });
+      } catch (error) {
+        invocation = syntheticProviderError(next.providerId, next.modelId, startedAt, error);
+      } finally {
+        if (acquired) this.dependencies.concurrency?.release(model);
+      }
+      this.dependencies.providerHealthMonitor?.record(invocation);
+      const validation = validateOutput(
+        invocation,
+        task,
+        this.dependencies.customValidators,
+      );
+      latestChecks = validation.checks;
+      latestFailureType = validation.failureType;
+      lastOutput = validation.output ?? invocation.rawOutput;
+      const estimatedCost =
+        actualEstimatedCost(invocation, model) ?? candidate?.estimatedCostUsd ?? 0;
+      cumulativeEstimatedCost += estimatedCost;
+      cumulativeReportedCost += invocation.providerReportedCostUsd ?? 0;
+      cumulativeLatencyMs += invocation.latencyMs;
+      inputTokens += invocation.inputTokens ?? 0;
+      cachedInputTokens += invocation.cachedInputTokens ?? 0;
+      outputTokens += invocation.outputTokens ?? 0;
+
+      const summary: TaskAttemptSummary = {
+        attemptNumber,
+        attemptType: next.type,
+        providerId: next.providerId,
+        modelId: next.modelId,
+        status: invocation.status,
+        validationPassed: validation.passed,
+        estimatedCostUsd: estimatedCost,
+        providerReportedCostUsd: invocation.providerReportedCostUsd,
+        inputTokens: invocation.inputTokens,
+        cachedInputTokens: invocation.cachedInputTokens,
+        outputTokens: invocation.outputTokens,
+        latencyMs: invocation.latencyMs,
+        failureCategory: validation.passed ? undefined : failureCode(validation.failureType),
+        retryReason: next.retryReason,
+      };
+      attempts.push(summary);
+      await this.dependencies.repository.recordAttempt({
+        taskId: task.taskId,
+        summary,
+        candidateScore: candidate,
+        routingReason: plan.routingReasonCode,
+        validationChecks: validation.checks,
+        startedAt: startedAtIso,
+        completedAt: new Date().toISOString(),
+      });
+      const telemetryResult = await this.dependencies.telemetry.reportAttempt({
+        task,
+        attempt: summary,
+        invocation,
+        policyVersion: this.dependencies.policy.version,
+        routingReasonCode: plan.routingReasonCode,
+        retryReason: next.retryReason,
+        fallbackReason:
+          next.type === "fallback" || next.type === "quality_escalation"
+            ? next.retryReason
+            : undefined,
+      });
+      if (!telemetryResult.ok) {
+        console.warn(
+          JSON.stringify({
+            component: "ai_reasoning_router",
+            taskId: task.taskId,
+            attemptNumber,
+            errorCode: "TELEMETRY_WRITE_FAILED",
+          }),
+        );
+      }
+
+      if (validation.passed) {
+        const warnings = validation.checks
+          .filter((check) => check.severity === "warning")
+          .flatMap((check) => (check.message ? [check.message] : []));
+        if (cumulativeEstimatedCost > costLimit) {
+          warnings.push("The provider-reported usage exceeded the planned cumulative cost.");
+        }
+        if (cumulativeLatencyMs > latencyLimit) {
+          warnings.push("The completed attempt exceeded the planned cumulative latency.");
+        }
+        const result = buildResult({
+          task,
+          plan,
+          policyVersion: this.dependencies.policy.version,
+          attempts,
+          status: warnings.length ? "completed_with_warnings" : "completed",
+          validation: { passed: true, checks: validation.checks },
+          feedbackToken,
+          output: validation.output,
+          warnings,
+          selectedProviderId: next.providerId,
+          selectedModelId: next.modelId,
+          estimatedCostUsd: cumulativeEstimatedCost,
+          providerReportedCostUsd: cumulativeReportedCost,
+          latencyMs: cumulativeLatencyMs,
+          inputTokens,
+          cachedInputTokens,
+          outputTokens,
+        });
+        return result;
+      }
+
+      if (cumulativeEstimatedCost >= costLimit || cumulativeLatencyMs >= latencyLimit) break;
+      if (
+        !validation.failureType ||
+        !plan.retryPolicy.retryableFailureTypes.includes(validation.failureType)
+      ) {
+        break;
+      }
+
+      const isTransient =
+        validation.failureType === "timeout" ||
+        validation.failureType === "provider_error";
+      const canRetrySame =
+        isTransient &&
+        plan.retryPolicy.allowSameModelRetry &&
+        (attemptsByModel.get(modelKey) ?? 0) < plan.retryPolicy.maxAttemptsPerModel;
+      if (canRetrySame) {
+        next = {
+          providerId: next.providerId,
+          modelId: next.modelId,
+          type: "same_model_retry",
+          retryReason: validation.failureType,
+        };
+        continue;
+      }
+
+      const isRepairable =
+        validation.failureType === "invalid_json" ||
+        validation.failureType === "schema_validation";
+      if (
+        isRepairable &&
+        plan.retryPolicy.allowRepairAttempt &&
+        !repairUsed &&
+        attempts.length < plan.retryPolicy.maxTotalAttempts
+      ) {
+        const repairCandidate = fallbackQueue.shift();
+        if (repairCandidate) {
+          repairUsed = true;
+          next = {
+            ...repairCandidate,
+            type: "repair",
+            retryReason: validation.failureType,
+            repairSource: lastOutput,
+          };
+          continue;
+        }
+      }
+
+      if (plan.retryPolicy.allowFallbackModel) {
+        const fallback = fallbackQueue.shift();
+        if (fallback) {
+          const fallbackModel = this.dependencies.models.get(
+            fallback.providerId,
+            fallback.modelId,
+          );
+          const qualityEscalation =
+            plan.retryPolicy.allowQualityEscalation &&
+            !!fallbackModel &&
+            fallbackModel.baselineScores.reasoning >
+              model.baselineScores.reasoning + 0.05;
+          next = {
+            ...fallback,
+            type: qualityEscalation ? "quality_escalation" : "fallback",
+            retryReason: validation.failureType,
+          };
+          continue;
+        }
+      }
+      break;
+    }
+
+    const unresolvedReason =
+      limitReason ??
+      (attempts.length >= plan.retryPolicy.maxTotalAttempts
+        ? "The maximum total attempt count was reached."
+        : publicFailureReason(latestFailureType));
+    const result = buildResult({
+      task,
+      plan,
+      policyVersion: this.dependencies.policy.version,
+      attempts,
+      status: "unresolved",
+      validation: { passed: false, checks: latestChecks },
+      feedbackToken,
+      unresolvedReason,
+      failureCode:
+        limitFailureCode ??
+        (attempts.length >= plan.retryPolicy.maxTotalAttempts
+          ? "RETRY_LIMIT_REACHED"
+          : (failureCode(latestFailureType) as FailureCode)),
+      estimatedCostUsd: cumulativeEstimatedCost,
+      providerReportedCostUsd: cumulativeReportedCost,
+      latencyMs: cumulativeLatencyMs,
+      inputTokens,
+      cachedInputTokens,
+      outputTokens,
+    });
+    return result;
+  }
+}

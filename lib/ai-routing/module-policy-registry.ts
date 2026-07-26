@@ -1,0 +1,37 @@
+import type { ModuleAiPolicy } from "./contracts";
+
+export const defaultModulePolicies: ModuleAiPolicy[] = [
+  {
+    moduleId: "competitor-intelligence",
+    defaultQualityTier: "standard",
+    defaultMaxCostUsd: 0.25,
+    policyTags: ["evidence-grounded", "structured-output"],
+    scoreWeightOverrides: {
+      expectedQuality: 0.24,
+      structuredOutputReliability: 0.15,
+      capabilityFit: 0.2,
+    },
+  },
+  {
+    moduleId: "ai-cost-lab",
+    defaultQualityTier: "economy",
+    defaultMaxCostUsd: 0.05,
+    policyTags: ["deterministic-classification", "structured-output"],
+    scoreWeightOverrides: {
+      structuredOutputReliability: 0.2,
+      costEfficiency: 0.22,
+    },
+  },
+];
+
+export class ModulePolicyRegistry {
+  private readonly policies: Map<string, ModuleAiPolicy>;
+
+  constructor(policies: ModuleAiPolicy[] = defaultModulePolicies) {
+    this.policies = new Map(policies.map((policy) => [policy.moduleId, policy]));
+  }
+
+  get(moduleId: string) {
+    return this.policies.get(moduleId);
+  }
+}

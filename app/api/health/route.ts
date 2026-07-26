@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { NextResponse } from "next/server";
+import { getAiRouterHealth } from "@/lib/ai-routing/service";
 
 export const dynamic = "force-dynamic";
 
@@ -16,9 +17,11 @@ export async function GET() {
     database = "degraded";
   }
 
+  const aiReasoningRouter = await getAiRouterHealth();
   const components = {
     database: { status: database },
     ingestion_api: { status: database === "operational" ? "operational" : "degraded", latest_success: latestSuccessfulIngestion, latest_failure: latestFailedIngestion },
+    ai_reasoning_router: aiReasoningRouter,
     exchange_rates: { status: "operational", last_update: "2026-07-16T08:00:00Z" },
     background_jobs: { status: "operational", note: "No scheduled jobs required for MVP" },
     provider_imports: { status: "degraded", note: "Manual rates are active; automated imports are not enabled" },

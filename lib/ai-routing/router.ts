@@ -1,0 +1,223 @@
+import type { ProviderAdapterRegistry } from "../ai-providers/registry";
+import type { AiRoutingTelemetry } from "../ai-telemetry/cost-lab-adapter";
+import {
+  evaluateCandidates,
+  type CandidateSelectionDependencies,
+} from "./candidate-selector";
+import type {
+  AiTaskFeedback,
+  AiTaskRequest,
+  AiTaskResult,
+  RoutingDecisionRecord,
+} from "./contracts";
+import { ExecutionController } from "./execution-controller";
+import {
+  createExecutionPlan,
+  NoEligibleModelError,
+} from "./execution-planner";
+import type { ModelRegistry } from "./model-registry";
+import type { ModulePolicyRegistry } from "./module-policy-registry";
+import type { CustomValidator } from "./output-validator";
+import type { ProviderHealthMonitor } from "./provider-health";
+import type { ModelConcurrencyManager } from "./concurrency-manager";
+import {
+  hashFeedbackToken,
+  type RoutingRepository,
+} from "./repository";
+import type { RoutingPolicy } from "./routing-policy";
+import {
+  normalizeTaskRequest,
+  TaskRequestValidationError,
+} from "./task-normalizer";
+
+export interface AiReasoningRouter {
+  execute<TInput, TOutput>(request: AiTaskRequest<TInput>): Promise<AiTaskResult<TOutput>>;
+  submitFeedback(feedback: AiTaskFeedback): Promise<void>;
+  explainRouting(taskId: string): Promise<RoutingDecisionRecord | null>;
+}
+
+export interface AiReasoningRouterDependencies {
+  policy: RoutingPolicy;
+  models: ModelRegistry;
+  modulePolicies: ModulePolicyRegistry;
+  adapters: ProviderAdapterRegistry;
+  repository: RoutingRepository;
+  telemetry: AiRoutingTelemetry;
+  providerHealth?: CandidateSelectionDependencies["providerHealth"];
+  customValidators?: Map<string, CustomValidator>;
+  providerHealthMonitor?: ProviderHealthMonitor;
+  concurrency?: ModelConcurrencyManager;
+  now?: () => Date;
+}
+
+function invalidTaskResult<TOutput>(
+  request: AiTaskRequest,
+  error: TaskRequestValidationError,
+  policyVersion: string,
+): AiTaskResult<TOutput> {
+  return {
+    taskId: typeof request.taskId === "string" ? request.taskId : "invalid-task",
+    moduleId: typeof request.moduleId === "string" ? request.moduleId : "unknown-module",
+    status: "rejected",
+    attempts: [],
+    validation: {
+      passed: false,
+      checks: [
+        {
+          check: "task_request",
+          passed: false,
+          message: error.message,
+          severity: "error",
+        },
+      ],
+    },
+    routing: {
+      policyVersion,
+      reasonCode: error.code,
+      explanation: "The task was rejected before routing because its request contract was invalid.",
+    },
+    usage: { latencyMs: 0 },
+    unresolvedReason: "The task request did not pass validation.",
+    failureCode: "TASK_VALIDATION_FAILED",
+  };
+}
+
+function validateFeedback(feedback: AiTaskFeedback) {
+  if (!feedback.taskId || !feedback.moduleId || !feedback.feedbackToken) {
+    throw new Error("Feedback requires taskId, moduleId, and feedbackToken");
+  }
+  for (const score of Object.values(feedback.scores ?? {})) {
+    if (!Number.isFinite(score) || score < 1 || score > 5) {
+      throw new Error("Feedback scores must be between 1 and 5");
+    }
+  }
+  if ((feedback.comments?.length ?? 0) > 1_000) {
+    throw new Error("Feedback comments must not exceed 1000 characters");
+  }
+  if (JSON.stringify(feedback.metadata ?? {}).length > 4_000) {
+    throw new Error("Feedback metadata must not exceed 4000 serialized characters");
+  }
+}
+
+export class SharedAiReasoningRouter implements AiReasoningRouter {
+  private readonly controller: ExecutionController;
+
+  constructor(private readonly dependencies: AiReasoningRouterDependencies) {
+    this.controller = new ExecutionController(dependencies);
+  }
+
+  async execute<TInput, TOutput>(
+    request: AiTaskRequest<TInput>,
+  ): Promise<AiTaskResult<TOutput>> {
+    const modulePolicy = this.dependencies.modulePolicies.get(request.moduleId);
+    let normalized: ReturnType<typeof normalizeTaskRequest<TInput>>;
+    try {
+      normalized = normalizeTaskRequest(
+        request,
+        this.dependencies.policy,
+        modulePolicy,
+      );
+    } catch (error) {
+      if (error instanceof TaskRequestValidationError) {
+        return invalidTaskResult<TOutput>(
+          request,
+          error,
+          this.dependencies.policy.version,
+        );
+      }
+      throw error;
+    }
+
+    const now = this.dependencies.now?.() ?? new Date();
+    const candidates = await evaluateCandidates(
+      normalized.task,
+      this.dependencies.models.listEffective(now),
+      {
+        policy: this.dependencies.policy,
+        modulePolicy,
+        adapters: this.dependencies.adapters,
+        performance: this.dependencies.repository,
+        providerHealth: this.dependencies.providerHealth,
+        concurrency: this.dependencies.concurrency,
+        now,
+      },
+    );
+    let plan;
+    try {
+      plan = createExecutionPlan(normalized.task, candidates, normalized.retryPolicy);
+    } catch (error) {
+      if (!(error instanceof NoEligibleModelError)) throw error;
+      const token = crypto.randomUUID();
+      await this.dependencies.repository.startRun({
+        task: normalized.task,
+        policyVersion: this.dependencies.policy.version,
+        candidates,
+        feedbackTokenHash: await hashFeedbackToken(token),
+      });
+      const result: AiTaskResult = {
+        taskId: normalized.task.taskId,
+        moduleId: normalized.task.moduleId,
+        status: "unresolved",
+        attempts: [],
+        validation: { passed: false, checks: [] },
+        routing: {
+          policyVersion: this.dependencies.policy.version,
+          reasonCode: "NO_ELIGIBLE_MODEL",
+          explanation:
+            "No registered candidate satisfied every hard capability, data, budget, health, and adapter constraint.",
+        },
+        usage: { latencyMs: 0 },
+        unresolvedReason: "No eligible model was available.",
+        failureCode: "NO_ELIGIBLE_MODEL",
+        feedbackToken: token,
+      };
+      await this.dependencies.repository.completeRun(normalized.task.taskId, result);
+      return result as AiTaskResult<TOutput>;
+    }
+
+    const feedbackToken = crypto.randomUUID();
+    await this.dependencies.repository.startRun({
+      task: normalized.task,
+      policyVersion: this.dependencies.policy.version,
+      candidates,
+      plan,
+      feedbackTokenHash: await hashFeedbackToken(feedbackToken),
+    });
+    console.info(
+      JSON.stringify({
+        component: "ai_reasoning_router",
+        taskId: normalized.task.taskId,
+        moduleId: normalized.task.moduleId,
+        taskKind: normalized.task.taskKind,
+        policyVersion: this.dependencies.policy.version,
+        selectedProviderId: plan.selectedCandidate.providerId,
+        selectedModelId: plan.selectedCandidate.modelId,
+        routingReasonCode: plan.routingReasonCode,
+      }),
+    );
+    const result = await this.controller.execute(
+      normalized.task,
+      plan,
+      candidates,
+      feedbackToken,
+    );
+    await this.dependencies.repository.completeRun(normalized.task.taskId, result);
+    return result as AiTaskResult<TOutput>;
+  }
+
+  async submitFeedback(feedback: AiTaskFeedback) {
+    validateFeedback(feedback);
+    const feedbackTokenHash = await hashFeedbackToken(feedback.feedbackToken);
+    const valid = await this.dependencies.repository.verifyFeedbackToken(
+      feedback.taskId,
+      feedback.moduleId,
+      feedbackTokenHash,
+    );
+    if (!valid) throw new Error("Feedback token is invalid for this task and module");
+    await this.dependencies.repository.saveFeedback(feedback);
+  }
+
+  explainRouting(taskId: string) {
+    return this.dependencies.repository.explainRouting(taskId);
+  }
+}

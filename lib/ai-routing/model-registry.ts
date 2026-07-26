@@ -1,0 +1,183 @@
+import type { ModelProfile, TaskKind } from "./contracts";
+
+const generativeTaskKinds: TaskKind[] = [
+  "classification",
+  "extraction",
+  "summarization",
+  "comparison",
+  "ranking",
+  "reasoning",
+  "generation",
+  "translation",
+  "verification",
+  "research_synthesis",
+  "other",
+];
+
+type ProfileSeed = {
+  providerId: string;
+  modelId: string;
+  displayName: string;
+  kind: "fast" | "balanced" | "reasoning" | "structured" | "embedding";
+  enabled?: boolean;
+};
+
+export function createModelProfile(seed: ProfileSeed): ModelProfile {
+  const isEmbedding = seed.kind === "embedding";
+  const isFast = seed.kind === "fast";
+  const isReasoning = seed.kind === "reasoning";
+  const isStructured = seed.kind === "structured";
+  return {
+    providerId: seed.providerId,
+    modelId: seed.modelId,
+    displayName: seed.displayName,
+    enabled: seed.enabled ?? true,
+    effectiveFrom: "2026-01-01T00:00:00.000Z",
+    capabilities: {
+      text: !isEmbedding,
+      vision: isReasoning,
+      embeddings: isEmbedding,
+      reranking: false,
+      tools: isReasoning,
+      supportedTools: isReasoning ? ["web_search"] : [],
+      jsonMode: !isEmbedding,
+      jsonSchema: isStructured || isReasoning,
+      citations: isReasoning,
+      longContext: !isFast && !isEmbedding,
+    },
+    supportedTaskKinds: isEmbedding ? ["embedding"] : generativeTaskKinds,
+    contextWindowTokens: isFast ? 32_000 : isEmbedding ? 8_192 : 128_000,
+    maxOutputTokens: isFast ? 4_096 : isEmbedding ? 0 : 16_384,
+    dataPolicy: {
+      allowedSensitivityLevels: ["public", "internal", "confidential"],
+      zeroRetentionEligible: false,
+    },
+    operationalProfile: {
+      expectedLatencyMs: isFast ? 700 : isReasoning ? 4_000 : 1_800,
+      timeoutMs: isReasoning ? 60_000 : 30_000,
+    },
+    costProfile: {
+      inputUsdPerMillionTokens: isFast ? 0.1 : isReasoning ? 3 : 0.5,
+      cachedInputUsdPerMillionTokens: isFast ? 0.02 : isReasoning ? 0.6 : 0.1,
+      outputUsdPerMillionTokens: isFast ? 0.4 : isReasoning ? 12 : 2,
+    },
+    baselineScores: {
+      reasoning: isReasoning ? 0.96 : isFast ? 0.55 : 0.78,
+      extraction: isStructured ? 0.94 : isFast ? 0.82 : 0.88,
+      summarization: isReasoning ? 0.92 : isFast ? 0.72 : 0.88,
+      structuredOutput: isStructured ? 0.98 : isReasoning ? 0.92 : 0.82,
+      instructionFollowing: isReasoning ? 0.94 : isFast ? 0.72 : 0.86,
+      speed: isFast ? 0.98 : isReasoning ? 0.45 : 0.78,
+      reliability: isStructured ? 0.94 : isReasoning ? 0.93 : 0.86,
+    },
+    tags: ["sample-profile", seed.kind],
+  };
+}
+
+export function createSampleModelProfiles(enabled = false): ModelProfile[] {
+  return [
+    createModelProfile({
+      providerId: "sample",
+      modelId: "sample-fast",
+      displayName: "Sample Fast Text",
+      kind: "fast",
+      enabled,
+    }),
+    createModelProfile({
+      providerId: "sample",
+      modelId: "sample-balanced",
+      displayName: "Sample Balanced General",
+      kind: "balanced",
+      enabled,
+    }),
+    createModelProfile({
+      providerId: "sample",
+      modelId: "sample-reasoning",
+      displayName: "Sample Strong Reasoning",
+      kind: "reasoning",
+      enabled,
+    }),
+    createModelProfile({
+      providerId: "sample",
+      modelId: "sample-structured",
+      displayName: "Sample Structured Output",
+      kind: "structured",
+      enabled,
+    }),
+    createModelProfile({
+      providerId: "sample",
+      modelId: "sample-embedding",
+      displayName: "Sample Embedding",
+      kind: "embedding",
+      enabled,
+    }),
+  ];
+}
+
+type EnvironmentLike = Record<string, string | undefined>;
+
+export function createConfiguredModelProfiles(
+  environment: EnvironmentLike = process.env,
+): ModelProfile[] {
+  const definitions: Array<{
+    prefix: string;
+    kind: ProfileSeed["kind"];
+    displayName: string;
+  }> = [
+    { prefix: "FAST", kind: "fast", displayName: "Fast Text" },
+    { prefix: "BALANCED", kind: "balanced", displayName: "Balanced General" },
+    { prefix: "REASONING", kind: "reasoning", displayName: "Strong Reasoning" },
+    { prefix: "STRUCTURED", kind: "structured", displayName: "Structured Output" },
+    { prefix: "EMBEDDING", kind: "embedding", displayName: "Embedding" },
+  ];
+
+  return definitions.flatMap(({ prefix, kind, displayName }) => {
+    const providerId = environment[`AI_ROUTER_${prefix}_PROVIDER`];
+    const modelId = environment[`AI_ROUTER_${prefix}_MODEL`];
+    if (!providerId || !modelId) return [];
+    const profile = createModelProfile({ providerId, modelId, displayName, kind });
+    const optionalNumber = (suffix: string) => {
+      const raw = environment[`AI_ROUTER_${prefix}_${suffix}`];
+      if (raw == null || raw.trim() === "") return undefined;
+      const value = Number(raw);
+      return Number.isFinite(value) && value >= 0 ? value : undefined;
+    };
+    profile.costProfile = {
+      inputUsdPerMillionTokens: optionalNumber("INPUT_USD_PER_MILLION"),
+      cachedInputUsdPerMillionTokens: optionalNumber("CACHED_INPUT_USD_PER_MILLION"),
+      outputUsdPerMillionTokens: optionalNumber("OUTPUT_USD_PER_MILLION"),
+      fixedRequestCostUsd: optionalNumber("FIXED_REQUEST_COST_USD"),
+    };
+    profile.operationalProfile.expectedLatencyMs =
+      optionalNumber("EXPECTED_LATENCY_MS") ?? profile.operationalProfile.expectedLatencyMs;
+    profile.contextWindowTokens =
+      optionalNumber("CONTEXT_WINDOW_TOKENS") ?? profile.contextWindowTokens;
+    profile.maxOutputTokens =
+      optionalNumber("MAX_OUTPUT_TOKENS") ?? profile.maxOutputTokens;
+    return [profile];
+  });
+}
+
+export interface ModelRegistry {
+  listEffective(at: Date): ModelProfile[];
+  get(providerId: string, modelId: string): ModelProfile | undefined;
+}
+
+export class StaticModelRegistry implements ModelRegistry {
+  constructor(private readonly profiles: ModelProfile[]) {}
+
+  listEffective(at: Date): ModelProfile[] {
+    const timestamp = at.getTime();
+    return this.profiles.filter((profile) => {
+      const from = Date.parse(profile.effectiveFrom);
+      const to = profile.effectiveTo ? Date.parse(profile.effectiveTo) : Number.POSITIVE_INFINITY;
+      return Number.isFinite(from) && from <= timestamp && timestamp < to;
+    });
+  }
+
+  get(providerId: string, modelId: string) {
+    return this.profiles.find(
+      (profile) => profile.providerId === providerId && profile.modelId === modelId,
+    );
+  }
+}

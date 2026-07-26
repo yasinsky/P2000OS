@@ -15,6 +15,7 @@ The product is designed to answer six practical questions: how much was spent, w
 - API-key authenticated `POST /api/v1/usage-events` endpoint.
 - Fixed-point cost calculation, rate selection, exchange conversion and unresolved-cost handling.
 - Server-side PMM OS client helper in `client/cost-lab.ts`.
+- Shared, policy-versioned AI Reasoning Router with deterministic model selection, bounded retries, task feedback, and Cost Lab attempt telemetry.
 - D1 relational schema, migration, seed data, unit tests and an ingestion integration test.
 
 ## Local setup
@@ -24,9 +25,10 @@ Requirements: Node.js 22.13 or later and a package manager compatible with the i
 1. Copy `.env.example` to `.env.local` and replace `INGESTION_API_KEY` with a long random value.
 2. Install dependencies.
 3. Apply the migration in `drizzle/0000_glossy_juggernaut.sql` to the local D1 database.
-4. Apply `db/seed.sql` to create the PMM OS project, providers, models, current rates, exchange rate, budget and subscriptions.
-5. Start the development server.
-6. Optionally run `scripts/seed.ts` to send the 30-day usage-event dataset through the real ingestion API.
+4. Apply `drizzle/0002_ai_reasoning_router.sql` when using the shared AI router.
+5. Apply `db/seed.sql` to create the PMM OS project, providers, models, current rates, exchange rate, budget and subscriptions.
+6. Start the development server.
+7. Optionally run `scripts/seed.ts` to send the 30-day usage-event dataset through the real ingestion API.
 
 The starter is configured for the Sites runtime and declares the logical D1 binding `DB` in `.openai/hosting.json`. When using Wrangler directly, run the migration and seed with its local D1 execute command against the configured database.
 
@@ -36,8 +38,13 @@ The starter is configured for the Sites runtime and declares the logical D1 bind
 | --- | --- | --- |
 | `INGESTION_API_KEY` | Yes | Server-only shared key for `POST /api/v1/usage-events` |
 | `COST_LAB_URL` | Seed helper only | Base URL used by `scripts/seed.ts`; defaults to `http://localhost:3000` |
+| `AI_ROUTER_API_KEY` | Router API only | Server-only key for `/api/v1/ai/tasks`; falls back to `INGESTION_API_KEY` |
+| `COST_LAB_INGESTION_KEY` | Router telemetry only | Cost Lab key used for per-attempt reporting |
+| `AI_ROUTER_*` model variables | Router execution only | Environment-driven model IDs, cost inputs, and operational expectations |
 
 Never place the ingestion key in browser code. Provider credentials, if added later, must also remain server-only.
+
+See [AI Reasoning Router](docs/ai-reasoning-router.md) for module integration, policy behavior, provider extension points, feedback, diagnostics, and privacy boundaries.
 
 ## Database and seed process
 

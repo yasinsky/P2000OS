@@ -1,0 +1,263 @@
+import type {
+  NormalizedAiTaskRequest,
+  TaskValidationConfig,
+  ValidationCheckResult,
+} from "./contracts";
+import type { ModelInvocationResult } from "../ai-providers/adapter";
+
+export type CustomValidator = (output: unknown) => {
+  passed: boolean;
+  message?: string;
+  warning?: boolean;
+};
+
+export interface OutputValidationResult {
+  passed: boolean;
+  output?: unknown;
+  checks: ValidationCheckResult[];
+  failureType?:
+    | "provider_error"
+    | "timeout"
+    | "invalid_json"
+    | "schema_validation"
+    | "incomplete_output"
+    | "quality_validation";
+}
+
+function valueLength(value: unknown) {
+  if (typeof value === "string") return value.length;
+  try {
+    return JSON.stringify(value).length;
+  } catch {
+    return 0;
+  }
+}
+
+function matchesType(value: unknown, expected: string) {
+  if (expected === "array") return Array.isArray(value);
+  if (expected === "null") return value === null;
+  if (expected === "integer") return Number.isInteger(value);
+  if (expected === "object") return typeof value === "object" && value !== null && !Array.isArray(value);
+  return typeof value === expected;
+}
+
+function validateJsonSchema(
+  value: unknown,
+  schema: unknown,
+  path = "$",
+): string[] {
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) return [];
+  const definition = schema as {
+    type?: string;
+    required?: string[];
+    properties?: Record<string, unknown>;
+    items?: unknown;
+    enum?: unknown[];
+    minLength?: number;
+    maxLength?: number;
+  };
+  const errors: string[] = [];
+  if (definition.type && !matchesType(value, definition.type)) {
+    return [`${path} must be ${definition.type}`];
+  }
+  if (definition.enum && !definition.enum.some((allowed) => Object.is(allowed, value))) {
+    errors.push(`${path} is not an allowed value`);
+  }
+  if (typeof value === "string") {
+    if (definition.minLength != null && value.length < definition.minLength) {
+      errors.push(`${path} is shorter than ${definition.minLength}`);
+    }
+    if (definition.maxLength != null && value.length > definition.maxLength) {
+      errors.push(`${path} is longer than ${definition.maxLength}`);
+    }
+  }
+  if (Array.isArray(value) && definition.items) {
+    value.forEach((item, index) => {
+      errors.push(...validateJsonSchema(item, definition.items, `${path}[${index}]`));
+    });
+  }
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const object = value as Record<string, unknown>;
+    for (const required of definition.required ?? []) {
+      if (!(required in object)) errors.push(`${path}.${required} is required`);
+    }
+    for (const [key, propertySchema] of Object.entries(definition.properties ?? {})) {
+      if (key in object) {
+        errors.push(...validateJsonSchema(object[key], propertySchema, `${path}.${key}`));
+      }
+    }
+  }
+  return errors;
+}
+
+function parseOutput(
+  result: ModelInvocationResult,
+  outputFormat: NormalizedAiTaskRequest["outputFormat"],
+) {
+  if (result.parsedOutput !== undefined) return { output: result.parsedOutput };
+  if (outputFormat === "text") return { output: result.rawOutput };
+  if (typeof result.rawOutput !== "string") return { output: result.rawOutput };
+  try {
+    return { output: JSON.parse(result.rawOutput) };
+  } catch {
+    return { error: "Output was not valid JSON" };
+  }
+}
+
+export function shouldUseSemanticValidation(
+  task: NormalizedAiTaskRequest,
+  cumulativeCostUsd: number,
+) {
+  const config = task.validation.semanticValidation;
+  if (!config?.enabled) return false;
+  if (task.qualityTier !== "high" && task.qualityTier !== "critical") return false;
+  const allowance = config.maxAdditionalCostUsd ?? 0;
+  return allowance > 0 && cumulativeCostUsd + allowance <= task.maxCostUsd;
+}
+
+export function validateOutput(
+  result: ModelInvocationResult,
+  task: NormalizedAiTaskRequest,
+  customValidators: Map<string, CustomValidator> = new Map(),
+): OutputValidationResult {
+  const checks: ValidationCheckResult[] = [];
+  if (result.status !== "success") {
+    checks.push({
+      check: "provider_status",
+      passed: false,
+      message: "The provider did not return a successful response",
+      severity: "error",
+    });
+    return {
+      passed: false,
+      checks,
+      failureType: result.status === "timeout" ? "timeout" : "provider_error",
+    };
+  }
+  checks.push({ check: "provider_status", passed: true });
+
+  const parsed = parseOutput(result, task.outputFormat);
+  if ("error" in parsed) {
+    checks.push({
+      check: "parse",
+      passed: false,
+      message: parsed.error,
+      severity: "error",
+    });
+    return { passed: false, checks, failureType: "invalid_json" };
+  }
+  checks.push({ check: "parse", passed: true });
+  const output = parsed.output;
+  const validation: TaskValidationConfig = task.validation;
+
+  if (validation.requireNonEmpty ?? true) {
+    const nonEmpty =
+      output != null &&
+      !(typeof output === "string" && output.trim() === "") &&
+      !(Array.isArray(output) && output.length === 0);
+    checks.push({
+      check: "non_empty",
+      passed: nonEmpty,
+      message: nonEmpty ? undefined : "Output was empty",
+      severity: nonEmpty ? undefined : "error",
+    });
+    if (!nonEmpty) return { passed: false, output, checks, failureType: "incomplete_output" };
+  }
+
+  if (validation.schema) {
+    const errors = validateJsonSchema(output, validation.schema);
+    checks.push({
+      check: "schema",
+      passed: errors.length === 0,
+      message: errors.length ? errors.slice(0, 10).join("; ") : undefined,
+      severity: errors.length ? "error" : undefined,
+    });
+    if (errors.length) return { passed: false, output, checks, failureType: "schema_validation" };
+  }
+
+  if (validation.requiredFields?.length) {
+    const object =
+      typeof output === "object" && output !== null && !Array.isArray(output)
+        ? (output as Record<string, unknown>)
+        : {};
+    const missing = validation.requiredFields.filter((field) => !(field in object));
+    checks.push({
+      check: "required_fields",
+      passed: missing.length === 0,
+      message: missing.length ? `Missing required fields: ${missing.join(", ")}` : undefined,
+      severity: missing.length ? "error" : undefined,
+    });
+    if (missing.length) {
+      return { passed: false, output, checks, failureType: "schema_validation" };
+    }
+  }
+
+  const length = valueLength(output);
+  if (validation.minimumLength != null) {
+    const passed = length >= validation.minimumLength;
+    checks.push({
+      check: "minimum_length",
+      passed,
+      message: passed ? undefined : `Output length ${length} is below ${validation.minimumLength}`,
+      severity: passed ? undefined : "error",
+    });
+    if (!passed) return { passed: false, output, checks, failureType: "incomplete_output" };
+  }
+  if (validation.maximumLength != null) {
+    const passed = length <= validation.maximumLength;
+    checks.push({
+      check: "maximum_length",
+      passed,
+      message: passed ? undefined : `Output length ${length} exceeds ${validation.maximumLength}`,
+      severity: passed ? undefined : "error",
+    });
+    if (!passed) return { passed: false, output, checks, failureType: "quality_validation" };
+  }
+
+  if (validation.allowedValues?.length) {
+    const passed =
+      typeof output === "string" && validation.allowedValues.includes(output);
+    checks.push({
+      check: "allowed_values",
+      passed,
+      message: passed ? undefined : "Output is not one of the allowed values",
+      severity: passed ? undefined : "error",
+    });
+    if (!passed) return { passed: false, output, checks, failureType: "quality_validation" };
+  }
+
+  if (validation.citationRequirement === "required") {
+    const serialized = typeof output === "string" ? output : JSON.stringify(output);
+    const passed = /https?:\/\/|(?:^|\s)\[[0-9]+\]/.test(serialized);
+    checks.push({
+      check: "citations",
+      passed,
+      message: passed ? undefined : "Required citation markers were not found",
+      severity: passed ? undefined : "error",
+    });
+    if (!passed) return { passed: false, output, checks, failureType: "quality_validation" };
+  }
+
+  if (validation.customValidatorId) {
+    const validator = customValidators.get(validation.customValidatorId);
+    if (!validator) {
+      checks.push({
+        check: "custom_validator",
+        passed: false,
+        message: `Custom validator is not registered: ${validation.customValidatorId}`,
+        severity: "error",
+      });
+      return { passed: false, output, checks, failureType: "quality_validation" };
+    }
+    const custom = validator(output);
+    checks.push({
+      check: `custom:${validation.customValidatorId}`,
+      passed: custom.passed,
+      message: custom.message,
+      severity: custom.passed ? (custom.warning ? "warning" : undefined) : "error",
+    });
+    if (!custom.passed) return { passed: false, output, checks, failureType: "quality_validation" };
+  }
+
+  return { passed: true, output, checks };
+}

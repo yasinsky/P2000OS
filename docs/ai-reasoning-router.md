@@ -1,0 +1,152 @@
+# AI Reasoning Router
+
+The AI Reasoning Router is shared, server-side PMM OS infrastructure for choosing and invoking AI models. Modules submit explicit tasks; the router normalizes the request, enforces hard policy, deterministically scores eligible models, fixes a bounded execution plan, validates output, records evidence, reports usage to AI Cost Lab, and accepts task-level feedback.
+
+It deliberately is not an autonomous agent framework. It does not invent workflow steps, ask an LLM to choose a model, run model debates, optimize prompts, import rates, store prompts or full outputs, or add a dashboard.
+
+## Request contract
+
+Import `AiTaskRequest`, `AiTaskResult`, and the shared service from `lib/ai-routing`. Required fields are `taskId`, `moduleId`, `taskKind`, `input`, and non-empty `instructions`. Common defaults are:
+
+- project: `pmm-os`
+- quality: `standard`, unless a module policy defines another default
+- latency: `normal`
+- sensitivity: `internal`
+- format: `structured` when a schema is supplied, otherwise `text`
+- input token estimate: serialized input length divided by four
+- output estimate, cost ceiling, latency ceiling, and retry policy: the selected quality-tier policy
+
+An invalid request is rejected before provider invocation. Task and workflow cost ceilings are both enforced. A module may make policy stricter but cannot broaden global privacy, cost, or retry limits.
+
+```ts
+const result = await aiRouter.execute({
+  taskId: crypto.randomUUID(),
+  moduleId: "competitor-intelligence",
+  taskKind: "extraction",
+  input: sourceDocument,
+  instructions: "Extract material competitor product and positioning changes.",
+  outputFormat: "structured",
+  outputSchema: competitorSignalSchema,
+  qualityTier: "standard",
+  latencyPreference: "normal",
+  dataSensitivity: "public",
+  requiresJsonSchema: true,
+  maxCostUsd: 0.05,
+});
+```
+
+Each explicit workflow step should be a separate request. `workflowContext` can carry the workflow ID, step metadata, cumulative spend, and a workflow ceiling. The router never creates additional steps.
+
+## Registry and provider adapters
+
+`ModelProfile` is effective-dated and provider-agnostic. Profiles own routing capabilities, data policy, operational expectations, cost estimates, and baseline quality scores. `StaticModelRegistry` is the first implementation of the `ModelRegistry` interface; a database-backed implementation can replace it later.
+
+`createConfiguredModelProfiles` reads model IDs from server-only variables. Supported profile prefixes are `FAST`, `BALANCED`, `REASONING`, `STRUCTURED`, and `EMBEDDING`. For example:
+
+```text
+AI_ROUTER_FAST_PROVIDER=<adapter provider ID>
+AI_ROUTER_FAST_MODEL=<provider model ID>
+AI_ROUTER_FAST_INPUT_USD_PER_MILLION=<audited rate>
+AI_ROUTER_FAST_CACHED_INPUT_USD_PER_MILLION=<audited rate>
+AI_ROUTER_FAST_OUTPUT_USD_PER_MILLION=<audited rate>
+AI_ROUTER_FAST_EXPECTED_LATENCY_MS=<measured expectation>
+```
+
+Cost rates are required for a budgeted task. A configured model without rates is excluded with `COST_ESTIMATE_UNAVAILABLE`. The sample profiles have placeholder economics and are disabled in production. `AI_ROUTER_ENABLE_MOCK_PROVIDER=true` is for local development only.
+
+Provider-specific SDK behavior belongs in a class implementing `ModelProviderAdapter`. To add a provider:
+
+1. Implement `providerId`, `invoke`, and optionally `healthCheck`.
+2. Translate the normalized invocation request to the provider SDK without logging credentials, input, or output.
+3. Return normalized status, token usage, cost, latency, and provider request ID.
+4. Register the adapter in `ProviderAdapterRegistry`.
+5. Add effective model profiles whose `providerId` exactly matches the adapter.
+6. Add deterministic adapter and routing tests.
+
+No production adapter is included because this repository had no existing provider SDK or credentials. `DeterministicMockProvider` exercises the complete path without paid calls.
+
+## Policy, filtering, and scoring
+
+Every run stores policy version `1.0.0`. Historical records retain that version when policy changes later.
+
+Hard rules run before scoring and cannot be overridden. They cover disabled or ineffective models, global/module/task exclusions, missing adapters, task/capability mismatch, tools, vision, JSON Schema, citations, context and output limits, sensitivity policy, missing or excessive cost estimates, workflow budget, latency, and unavailable providers.
+
+Eligible candidates receive normalized component scores for capability, expected quality, historical success, structured output, cost, latency, operational reliability, preferences, and optional exploration. The weighted calculation is deterministic; ties resolve by estimated cost and stable provider/model ID. Exploration is off by default and disabled for critical, private, or tight-latency tasks.
+
+Quality tiers cap behavior:
+
+- `economy`: one attempt, cost and speed weighted strongly, no automatic escalation
+- `standard`: up to two attempts and one planned fallback
+- `high`: up to two attempts with stronger quality/reliability weighting
+- `critical`: up to three attempts and two distinct models, with no exploration or unbounded loop
+
+## Execution, validation, and failure semantics
+
+The plan fixes the primary model and fallback order before the first invocation. It enforces total attempts, per-model attempts, distinct models, cumulative cost, and cumulative latency. Same-model retries are limited to transient provider failures. A malformed but substantively useful structured output can use one targeted repair call; otherwise the controller uses the next planned fallback.
+
+Validation order is provider status, parsing, non-empty content, a practical JSON Schema subset, required fields, deterministic length/value/citation rules, and registered custom validators. Semantic validation has an explicit quality-and-budget gate, but no model-based semantic validator is registered in this first version. Unsupported or exhausted tasks return `unresolved` with stable public failure semantics; raw provider errors stay in structured developer diagnostics.
+
+## Persistence and feedback
+
+Migration `drizzle/0002_ai_reasoning_router.sql` adds:
+
+- `ai_task_runs`: normalized constraints, candidates, plan, policy version, selection, totals, and final status
+- `ai_task_attempts`: attempt type, score, reason, usage, cost, latency, provider status, validation, and failure category
+- `ai_task_feedback`: bounded comments, outcome, scores, reason codes, and safe metadata
+
+Model performance is derived from those tables rather than duplicated. Evidence is grouped conservatively by model, module, task kind, output format, and quality tier. Success observations are shrunk toward the registry reliability prior with strength 20. Adjustments are capped at +0.15 and -0.20 and decay with age; one or two reviews cannot dominate a baseline. Feedback changes ranking only, never hard eligibility.
+
+```ts
+await aiRouter.submitFeedback({
+  taskId: result.taskId,
+  feedbackToken: result.feedbackToken!,
+  moduleId: "competitor-intelligence",
+  outcome: "accepted_with_edits",
+  scores: {
+    correctness: 4,
+    completeness: 3,
+    usefulness: 4,
+    formatCompliance: 5,
+  },
+  reasonCodes: ["missed_key_signal"],
+});
+```
+
+The feedback token is stored only as a SHA-256 digest. Comments are capped at 1,000 characters and are only stored when the module explicitly supplies them.
+
+## AI Cost Lab and privacy
+
+Every provider attempt emits one best-effort event through the existing Cost Lab client. Metadata includes task/module/workflow IDs, task kind, quality tier, attempt number and type, policy version, reason code, validation outcome, and retry/fallback reason. Usage, cost inputs, provider/model, latency, and request ID are reported.
+
+Prompts, task input, chain-of-thought, raw provider errors, and complete outputs are never placed in Cost Lab metadata. A telemetry failure produces `TELEMETRY_WRITE_FAILED` diagnostics and never changes the module’s task result.
+
+Routing explanations contain task characteristics, hard exclusions, component scores, selected model, fallback order, actual attempts, validation outcomes, totals, and feedback. They contain no prompt, input, output, or hidden reasoning.
+
+## APIs and diagnostics
+
+The primary integration is the `AiReasoningRouter` service. Internal routes are available where an HTTP boundary is needed:
+
+```text
+POST /api/v1/ai/tasks
+POST /api/v1/ai/tasks/:taskId/feedback
+GET  /api/v1/ai/tasks/:taskId/routing
+```
+
+They require `AI_ROUTER_API_KEY`, falling back to `INGESTION_API_KEY`. Provider credentials never reach browser code. The existing `/api/health` response includes policy version, configured models, adapter health checks, and rolling health evidence.
+
+Inspect a decision with:
+
+```text
+npm run ai-routing:explain -- <task-id>
+```
+
+Set `PMM_OS_URL` for a non-local server and `AI_ROUTER_API_KEY` or `INGESTION_API_KEY` for authentication.
+
+## Known limitations
+
+- No production provider adapter is included; PMM OS must register one already approved for its environment.
+- The JSON Schema validator intentionally implements the common object/array/type/required/enum/length subset, not the entire specification.
+- Semantic model validation is gated but not executed until a separately budgeted validator service is registered.
+- Provider health is a lightweight per-Worker rolling window. Historical performance remains in D1, but the transient health window is not a global circuit breaker.
+- The typed registry is file/environment driven; database-backed model management is only an extension point.
+- D1 performance aggregation is intentionally simple and bounded to recent matching rows.
