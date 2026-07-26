@@ -1,4 +1,4 @@
-CREATE TABLE `ai_task_runs` (
+CREATE TABLE IF NOT EXISTS `ai_task_runs` (
   `task_id` text PRIMARY KEY NOT NULL,
   `project_id` text NOT NULL,
   `module_id` text NOT NULL,
@@ -22,13 +22,13 @@ CREATE TABLE `ai_task_runs` (
   `completed_at` text
 );
 --> statement-breakpoint
-CREATE INDEX `ai_task_runs_module_kind_idx` ON `ai_task_runs` (`module_id`,`task_kind`);
+CREATE INDEX IF NOT EXISTS `ai_task_runs_module_kind_idx` ON `ai_task_runs` (`module_id`,`task_kind`);
 --> statement-breakpoint
-CREATE INDEX `ai_task_runs_model_idx` ON `ai_task_runs` (`selected_provider_id`,`selected_model_id`);
+CREATE INDEX IF NOT EXISTS `ai_task_runs_model_idx` ON `ai_task_runs` (`selected_provider_id`,`selected_model_id`);
 --> statement-breakpoint
-CREATE INDEX `ai_task_runs_created_idx` ON `ai_task_runs` (`created_at`);
+CREATE INDEX IF NOT EXISTS `ai_task_runs_created_idx` ON `ai_task_runs` (`created_at`);
 --> statement-breakpoint
-CREATE TABLE `ai_task_attempts` (
+CREATE TABLE IF NOT EXISTS `ai_task_attempts` (
   `id` text PRIMARY KEY NOT NULL,
   `task_id` text NOT NULL,
   `attempt_number` integer NOT NULL,
@@ -53,11 +53,11 @@ CREATE TABLE `ai_task_attempts` (
   FOREIGN KEY (`task_id`) REFERENCES `ai_task_runs`(`task_id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `ai_task_attempts_task_number_idx` ON `ai_task_attempts` (`task_id`,`attempt_number`);
+CREATE UNIQUE INDEX IF NOT EXISTS `ai_task_attempts_task_number_idx` ON `ai_task_attempts` (`task_id`,`attempt_number`);
 --> statement-breakpoint
-CREATE INDEX `ai_task_attempts_performance_idx` ON `ai_task_attempts` (`provider_id`,`model_id`);
+CREATE INDEX IF NOT EXISTS `ai_task_attempts_performance_idx` ON `ai_task_attempts` (`provider_id`,`model_id`);
 --> statement-breakpoint
-CREATE TABLE `ai_task_feedback` (
+CREATE TABLE IF NOT EXISTS `ai_task_feedback` (
   `id` text PRIMARY KEY NOT NULL,
   `task_id` text NOT NULL,
   `module_id` text NOT NULL,
@@ -72,6 +72,6 @@ CREATE TABLE `ai_task_feedback` (
   FOREIGN KEY (`task_id`) REFERENCES `ai_task_runs`(`task_id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `ai_task_feedback_task_idx` ON `ai_task_feedback` (`task_id`);
+CREATE UNIQUE INDEX IF NOT EXISTS `ai_task_feedback_task_idx` ON `ai_task_feedback` (`task_id`);
 --> statement-breakpoint
-CREATE INDEX `ai_task_feedback_module_outcome_idx` ON `ai_task_feedback` (`module_id`,`outcome`);
+CREATE INDEX IF NOT EXISTS `ai_task_feedback_module_outcome_idx` ON `ai_task_feedback` (`module_id`,`outcome`);

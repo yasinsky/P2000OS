@@ -24,14 +24,11 @@ Requirements: Node.js 22.13 or later and a package manager compatible with the i
 
 1. Copy `.env.example` to `.env.local` and replace `INGESTION_API_KEY` with a long random value.
 2. Install dependencies.
-3. Apply the migration in `drizzle/0000_glossy_juggernaut.sql` to the local D1 database.
-4. Apply `drizzle/0002_ai_reasoning_router.sql` when using the shared AI router.
-5. Apply `db/seed.sql` to create the PMM OS project, providers, models, and audited provider rates.
-6. Add real exchange-rate, budget, and subscription records for the connected PMM OS workspace; the project does not install sample financial configuration.
-7. Start the development server.
-8. Use `scripts/seed.ts` only in a disposable local database when explicitly testing the ingestion path. Its generated events are demonstration data and are removed by the production cleanup migration.
+3. Start the development server. The `dev` command idempotently initializes the local D1 schema, AI router tables, and Cost Lab reference data before Vite starts.
+4. Add real exchange-rate, budget, and subscription records for the connected PMM OS workspace; the project does not install sample financial configuration.
+5. Use `scripts/seed.ts` only in a disposable local database when explicitly testing the ingestion path. Its generated events are demonstration data and are removed by the production cleanup migration.
 
-The starter is configured for the Sites runtime and declares the logical D1 binding `DB` in `.openai/hosting.json`. When using Wrangler directly, run the migration and seed with its local D1 execute command against the configured database.
+The starter is configured for the Sites runtime and declares the logical D1 binding `DB` in `.openai/hosting.json`. Run `npm run db:local:setup` to initialize or repair the local D1 database without starting the development server. Deployed environments continue to receive the packaged migrations through Sites.
 
 ## Environment variables
 

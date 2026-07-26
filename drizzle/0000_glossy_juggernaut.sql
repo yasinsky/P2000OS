@@ -1,4 +1,4 @@
-CREATE TABLE `budgets` (
+CREATE TABLE IF NOT EXISTS `budgets` (
 	`id` text PRIMARY KEY NOT NULL,
 	`project_id` text NOT NULL,
 	`period_type` text NOT NULL,
@@ -10,7 +10,7 @@ CREATE TABLE `budgets` (
 	FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
-CREATE TABLE `exchange_rates` (
+CREATE TABLE IF NOT EXISTS `exchange_rates` (
 	`id` text PRIMARY KEY NOT NULL,
 	`base_currency` text NOT NULL,
 	`quote_currency` text NOT NULL,
@@ -21,7 +21,7 @@ CREATE TABLE `exchange_rates` (
 	`imported_at` text NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE `issues` (
+CREATE TABLE IF NOT EXISTS `issues` (
 	`id` text PRIMARY KEY NOT NULL,
 	`severity` text NOT NULL,
 	`type` text NOT NULL,
@@ -41,7 +41,7 @@ CREATE TABLE `issues` (
 	FOREIGN KEY (`usage_event_id`) REFERENCES `usage_events`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
-CREATE TABLE `models` (
+CREATE TABLE IF NOT EXISTS `models` (
 	`id` text PRIMARY KEY NOT NULL,
 	`provider_id` text NOT NULL,
 	`provider_model_id` text NOT NULL,
@@ -53,8 +53,8 @@ CREATE TABLE `models` (
 	FOREIGN KEY (`provider_id`) REFERENCES `providers`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `models_provider_model_idx` ON `models` (`provider_id`,`provider_model_id`);--> statement-breakpoint
-CREATE TABLE `projects` (
+CREATE UNIQUE INDEX IF NOT EXISTS `models_provider_model_idx` ON `models` (`provider_id`,`provider_model_id`);--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS `projects` (
 	`id` text PRIMARY KEY NOT NULL,
 	`name` text NOT NULL,
 	`slug` text NOT NULL,
@@ -63,8 +63,8 @@ CREATE TABLE `projects` (
 	`updated_at` text DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `projects_slug_unique` ON `projects` (`slug`);--> statement-breakpoint
-CREATE TABLE `providers` (
+CREATE UNIQUE INDEX IF NOT EXISTS `projects_slug_unique` ON `projects` (`slug`);--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS `providers` (
 	`id` text PRIMARY KEY NOT NULL,
 	`name` text NOT NULL,
 	`slug` text NOT NULL,
@@ -76,8 +76,8 @@ CREATE TABLE `providers` (
 	`updated_at` text DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `providers_slug_unique` ON `providers` (`slug`);--> statement-breakpoint
-CREATE TABLE `rate_versions` (
+CREATE UNIQUE INDEX IF NOT EXISTS `providers_slug_unique` ON `providers` (`slug`);--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS `rate_versions` (
 	`id` text PRIMARY KEY NOT NULL,
 	`provider_id` text NOT NULL,
 	`model_id` text,
@@ -102,8 +102,8 @@ CREATE TABLE `rate_versions` (
 	FOREIGN KEY (`model_id`) REFERENCES `models`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
-CREATE INDEX `rates_lookup_idx` ON `rate_versions` (`provider_id`,`model_id`,`effective_from`);--> statement-breakpoint
-CREATE TABLE `subscriptions` (
+CREATE INDEX IF NOT EXISTS `rates_lookup_idx` ON `rate_versions` (`provider_id`,`model_id`,`effective_from`);--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS `subscriptions` (
 	`id` text PRIMARY KEY NOT NULL,
 	`provider_id` text,
 	`name` text NOT NULL,
@@ -123,7 +123,7 @@ CREATE TABLE `subscriptions` (
 	FOREIGN KEY (`provider_id`) REFERENCES `providers`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
-CREATE TABLE `usage_events` (
+CREATE TABLE IF NOT EXISTS `usage_events` (
 	`id` text PRIMARY KEY NOT NULL,
 	`external_event_id` text NOT NULL,
 	`timestamp` text NOT NULL,
@@ -169,6 +169,6 @@ CREATE TABLE `usage_events` (
 	FOREIGN KEY (`rate_version_id`) REFERENCES `rate_versions`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `usage_events_external_event_id_unique` ON `usage_events` (`external_event_id`);--> statement-breakpoint
-CREATE INDEX `usage_timestamp_idx` ON `usage_events` (`timestamp`);--> statement-breakpoint
-CREATE INDEX `usage_workflow_idx` ON `usage_events` (`workflow`);
+CREATE UNIQUE INDEX IF NOT EXISTS `usage_events_external_event_id_unique` ON `usage_events` (`external_event_id`);--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS `usage_timestamp_idx` ON `usage_events` (`timestamp`);--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS `usage_workflow_idx` ON `usage_events` (`workflow`);
