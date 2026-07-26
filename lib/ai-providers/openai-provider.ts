@@ -146,13 +146,15 @@ export class OpenAiProviderAdapter implements ModelProviderAdapter {
           providerRequestId: requestId,
         });
       }
+      const totalInputTokens = payload.usage?.input_tokens;
+      const cachedInputTokens = payload.usage?.input_tokens_details?.cached_tokens ?? 0;
       return {
         providerId: this.providerId,
         modelId: payload.model ?? request.model.modelId,
         rawOutput,
         parsedOutput: parseStructuredOutput(rawOutput, request.outputFormat),
-        inputTokens: payload.usage?.input_tokens,
-        cachedInputTokens: payload.usage?.input_tokens_details?.cached_tokens,
+        inputTokens: totalInputTokens == null ? undefined : Math.max(0, totalInputTokens - cachedInputTokens),
+        cachedInputTokens,
         outputTokens: payload.usage?.output_tokens,
         latencyMs: Date.now() - startedAt,
         finishReason: payload.status ?? "completed",

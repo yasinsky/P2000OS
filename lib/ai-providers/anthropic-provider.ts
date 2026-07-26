@@ -132,7 +132,7 @@ export class AnthropicProviderAdapter implements ModelProviderAdapter {
         modelId: payload.model ?? request.model.modelId,
         rawOutput,
         parsedOutput: parseStructuredOutput(rawOutput, request.outputFormat),
-        inputTokens: uncachedInput + cacheCreation + cacheRead,
+        inputTokens: uncachedInput + cacheCreation,
         cachedInputTokens: cacheRead,
         outputTokens: payload.usage?.output_tokens,
         latencyMs: Date.now() - startedAt,

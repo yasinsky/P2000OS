@@ -4,6 +4,7 @@ export function BarChart({ data, highlightLast = false }: { data: { label: strin
 }
 
 export function BreakdownBars({ data, currency = true }: { data: { label: string; value: number; color?: string }[]; currency?: boolean }) {
+  if (!data.length) return <div className="empty-state"><strong>No connected data</strong><p>Values will appear after qualifying records are received.</p></div>;
   const max = Math.max(...data.map((item) => item.value), 1);
   return <div className="breakdown-bars">{data.map((item) => <div className="breakdown-row" key={item.label}><div className="breakdown-label"><span>{item.label}</span><strong>{currency ? `$${item.value.toFixed(2)}` : `${item.value}%`}</strong></div><div className="track"><span style={{ width: `${Math.max(3, (item.value / max) * 100)}%`, background: item.color }} /></div></div>)}</div>;
 }

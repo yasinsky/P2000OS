@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { AppShell } from "../components/app-shell";
+import { getShellStatus } from "../lib/cost-lab-data";
+import { relativeTime } from "../lib/cost-lab-metrics";
 import "./globals.css";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -28,14 +30,20 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const shellStatus = await getShellStatus();
   return (
     <html lang="en">
-      <body><AppShell>{children}</AppShell></body>
+      <body><AppShell status={{
+        connected: shellStatus.connected,
+        projectName: shellStatus.projectName,
+        environment: shellStatus.environment,
+        freshness: relativeTime(shellStatus.receivedAt),
+      }}>{children}</AppShell></body>
     </html>
   );
 }

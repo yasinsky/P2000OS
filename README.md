@@ -26,9 +26,10 @@ Requirements: Node.js 22.13 or later and a package manager compatible with the i
 2. Install dependencies.
 3. Apply the migration in `drizzle/0000_glossy_juggernaut.sql` to the local D1 database.
 4. Apply `drizzle/0002_ai_reasoning_router.sql` when using the shared AI router.
-5. Apply `db/seed.sql` to create the PMM OS project, providers, models, current rates, exchange rate, budget and subscriptions.
-6. Start the development server.
-7. Optionally run `scripts/seed.ts` to send the 30-day usage-event dataset through the real ingestion API.
+5. Apply `db/seed.sql` to create the PMM OS project, providers, models, and audited provider rates.
+6. Add real exchange-rate, budget, and subscription records for the connected PMM OS workspace; the project does not install sample financial configuration.
+7. Start the development server.
+8. Use `scripts/seed.ts` only in a disposable local database when explicitly testing the ingestion path. Its generated events are demonstration data and are removed by the production cleanup migration.
 
 The starter is configured for the Sites runtime and declares the logical D1 binding `DB` in `.openai/hosting.json`. When using Wrangler directly, run the migration and seed with its local D1 execute command against the configured database.
 
@@ -66,7 +67,7 @@ The migration creates:
 - `budgets`
 - `issues`
 
-`db/seed.sql` creates reference data. `scripts/seed.ts` then calls the ingestion endpoint with 30 days of successful, failed, duplicate, missing-currency and unknown-model examples. Seeding through ingestion deliberately exercises validation, rate lookup, calculation, storage and issue creation.
+`db/seed.sql` creates project/provider/model reference data and audited rate rows. It intentionally does not create a sample budget, exchange rate, subscription, or usage total. `scripts/seed.ts` is limited to disposable local testing and calls the ingestion endpoint with generated examples.
 
 ## How calculations work
 
@@ -90,7 +91,7 @@ The centralized service returns component subtotals, total USD, total SEK, the e
 
 Rates have `effective_from` and optional `effective_to` dates. Ingestion selects the newest version effective on or before the event timestamp. Historical usage keeps its `rate_version_id`; editing a price should create a new rate version instead of overwriting history.
 
-Each rate also records source URL or note, source type, last verification date and status. The seeded rates are product demonstration data and must be verified against the provider before production use.
+Each rate also records source URL or note, source type, last verification date and status. Active seeded model rates are verified against their official provider pricing pages. Plan-dependent Firecrawl pricing remains a draft until an audited effective unit cost is entered.
 
 ## PMM OS integration
 

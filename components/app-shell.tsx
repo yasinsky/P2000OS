@@ -14,7 +14,7 @@ const navigation = [
   { href: "/settings", label: "Settings", mark: "⚙" },
 ];
 
-export function AppShell({ children }: { children: ReactNode }) {
+export function AppShell({ children, status }: { children: ReactNode; status: { connected: boolean; projectName: string; environment: string | null; freshness: string } }) {
   const pathname = usePathname();
   if (pathname === "/") return <>{children}</>;
   return (
@@ -31,16 +31,15 @@ export function AppShell({ children }: { children: ReactNode }) {
           })}
         </nav>
         <div className="sidebar-foot">
-          <div className="project-chip"><span className="status-dot" />PMM OS · Development</div>
-          <p>Data received 3 min ago</p>
+          <div className="project-chip"><span className={status.connected ? "status-dot" : "status-dot status-dot-warning"} />{status.projectName}{status.environment ? ` · ${status.environment}` : ""}</div>
+          <p>{status.freshness === "No data" ? "No usage received" : `Data received ${status.freshness}`}</p>
         </div>
       </aside>
       <div className="content-shell">
         <header className="topbar">
           <Link href="/" className="os-home-link">← PMM OS</Link>
           <div className="mobile-brand"><span className="brand-mark">AI</span><strong>Cost Lab</strong></div>
-          <div className="topbar-status"><span className="status-dot" />All core systems operational</div>
-          <div className="topbar-actions"><button className="icon-button" aria-label="Search">⌕</button><button className="avatar" aria-label="Admin account">DM</button></div>
+          <div className="topbar-status"><span className={status.connected ? "status-dot" : "status-dot status-dot-warning"} />{status.connected ? "Cost data connected" : "Cost data unavailable"}</div>
         </header>
         <main className="main-content">{children}</main>
       </div>

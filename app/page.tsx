@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 const plannedModules = [
   {
     number: "03 / 05",
@@ -20,10 +22,10 @@ export default function Home() {
   return (
     <main className="os-shell">
       <header className="os-masthead">
-        <a className="os-brand" href="/" aria-label="PMM OS home">
+        <Link className="os-brand" href="/" aria-label="PMM OS home">
           <span className="os-brand-mark" aria-hidden="true" />
           <span>PMM OS</span>
-        </a>
+        </Link>
         <p className="os-workspace-status">
           <span aria-hidden="true" />
           Workspace online

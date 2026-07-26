@@ -7,25 +7,43 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const checkedAt = new Date().toISOString();
   let database: "operational" | "degraded" = "operational";
+  let databaseLatencyMs: number | null = null;
   let latestSuccessfulIngestion: string | null = null;
   let latestFailedIngestion: string | null = null;
+  let exchangeRate: Record<string, unknown> | null = null;
+  let rateInventory: Record<string, unknown> = { active: 0, manual: 0, stale: 0 };
   try {
+    const startedAt = Date.now();
     await env.DB.prepare("SELECT 1 AS ok").first();
-    latestSuccessfulIngestion = (await env.DB.prepare("SELECT MAX(received_at) AS value FROM usage_events WHERE status = 'success'").first<{ value: string | null }>())?.value ?? null;
-    latestFailedIngestion = (await env.DB.prepare("SELECT MAX(received_at) AS value FROM usage_events WHERE status = 'failed'").first<{ value: string | null }>())?.value ?? null;
+    databaseLatencyMs = Date.now() - startedAt;
+    const [success, failure, exchange, rates] = await Promise.all([
+      env.DB.prepare("SELECT MAX(received_at) AS value FROM usage_events WHERE status = 'success'").first<{ value: string | null }>(),
+      env.DB.prepare("SELECT MAX(received_at) AS value FROM usage_events WHERE status = 'failed'").first<{ value: string | null }>(),
+      env.DB.prepare("SELECT rate_millionths, effective_date, source, imported_at FROM exchange_rates WHERE base_currency = 'USD' AND quote_currency = 'SEK' ORDER BY effective_date DESC LIMIT 1").first<{ rate_millionths: number; effective_date: string; source: string; imported_at: string }>(),
+      env.DB.prepare("SELECT COUNT(*) AS active, SUM(CASE WHEN source_type = 'manual' THEN 1 ELSE 0 END) AS manual, SUM(CASE WHEN julianday('now') - julianday(last_verified_at) > 7 THEN 1 ELSE 0 END) AS stale FROM rate_versions WHERE status = 'active'").first<{ active: number; manual: number; stale: number }>(),
+    ]);
+    latestSuccessfulIngestion = success?.value ?? null;
+    latestFailedIngestion = failure?.value ?? null;
+    exchangeRate = exchange ? {
+      rate: exchange.rate_millionths / 1_000_000,
+      effective_date: exchange.effective_date,
+      source: exchange.source,
+      imported_at: exchange.imported_at,
+    } : null;
+    rateInventory = rates ?? rateInventory;
   } catch {
     database = "degraded";
   }
 
   const aiReasoningRouter = await getAiRouterHealth();
   const components = {
-    database: { status: database },
+    database: { status: database, latency_ms: databaseLatencyMs },
     ingestion_api: { status: database === "operational" ? "operational" : "degraded", latest_success: latestSuccessfulIngestion, latest_failure: latestFailedIngestion },
     ai_reasoning_router: aiReasoningRouter,
-    exchange_rates: { status: "operational", last_update: "2026-07-16T08:00:00Z" },
-    background_jobs: { status: "operational", note: "No scheduled jobs required for MVP" },
-    provider_imports: { status: "degraded", note: "Manual rates are active; automated imports are not enabled" },
+    exchange_rates: { status: exchangeRate ? "operational" : "not_configured", latest: exchangeRate },
+    provider_rates: { status: Number(rateInventory.active) ? "operational" : "not_configured", ...rateInventory },
+    background_jobs: { status: "not_configured", note: "No scheduled import or reconciliation job is implemented" },
   };
-  const overall = Object.values(components).some((component) => component.status === "degraded") ? "degraded" : "operational";
+  const overall = database === "degraded" ? "degraded" : "operational";
   return NextResponse.json({ status: overall, checked_at: checkedAt, components });
 }

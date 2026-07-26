@@ -77,7 +77,7 @@ test("OpenAI adapter invokes Responses API and normalizes structured output", as
   assert.equal(JSON.stringify(body).includes("openai-test-key"), false);
   assert.equal(result.status, "success");
   assert.deepEqual(result.parsedOutput, { launched: true });
-  assert.equal(result.inputTokens, 120);
+  assert.equal(result.inputTokens, 100);
   assert.equal(result.cachedInputTokens, 20);
   assert.equal(result.outputTokens, 14);
   assert.equal(result.providerRequestId, "req_123");
@@ -128,7 +128,7 @@ test("Anthropic adapter invokes Messages API and normalizes cache usage", async 
   assert.equal(JSON.stringify(body).includes("anthropic-test-key"), false);
   assert.equal(result.status, "success");
   assert.deepEqual(result.parsedOutput, { launched: true });
-  assert.equal(result.inputTokens, 120);
+  assert.equal(result.inputTokens, 90);
   assert.equal(result.cachedInputTokens, 30);
   assert.equal(result.outputTokens, 12);
   assert.equal(result.providerRequestId, "req_456");

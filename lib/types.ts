@@ -19,12 +19,16 @@ export type UsageEvent = {
   outputTokens: number;
   reasoningTokens: number;
   toolCalls: number;
-  latencyMs: number;
+  pageCount: number;
+  searchCount: number;
+  browserMinutes: number;
+  latencyMs: number | null;
   retryCount: number;
   status: EventStatus;
-  requestId: string;
-  traceId: string;
-  promptVersion: string;
+  receivedAt: string;
+  requestId: string | null;
+  traceId: string | null;
+  promptVersion: string | null;
   estimatedCostUsd: number | null;
   estimatedCostSek: number | null;
   confirmedCostUsd: number | null;
@@ -76,4 +80,34 @@ export type Issue = {
   status: "open" | "acknowledged" | "resolved" | "ignored";
   suggestedAction: string;
   technicalDetails: string;
+};
+
+export type Subscription = {
+  id: string;
+  name: string;
+  provider: string | null;
+  purpose: string;
+  category: string;
+  monthlyCost: number;
+  currency: string;
+  billingFrequency: string;
+  renewalDate: string | null;
+  status: string;
+  environment: string;
+  classification: string;
+};
+
+export type Budget = {
+  amount: number;
+  currency: string;
+  thresholds: number[];
+  activeFrom: string;
+  activeTo: string | null;
+};
+
+export type ExchangeRate = {
+  rate: number;
+  effectiveDate: string;
+  source: string;
+  importedAt: string;
 };
