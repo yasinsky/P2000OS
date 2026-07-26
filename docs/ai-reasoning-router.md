@@ -54,7 +54,21 @@ AI_ROUTER_FAST_EXPECTED_LATENCY_MS=<measured expectation>
 
 Cost rates are required for a budgeted task. A configured model without rates is excluded with `COST_ESTIMATE_UNAVAILABLE`. The sample profiles have placeholder economics and are disabled in production. `AI_ROUTER_ENABLE_MOCK_PROVIDER=true` is for local development only.
 
-Provider-specific SDK behavior belongs in a class implementing `ModelProviderAdapter`. To add a provider:
+Production adapters are included for OpenAI's Responses API and Anthropic's
+Messages API. Setting `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` registers the
+corresponding adapter and a reasoning-capable default model profile. Defaults
+are `gpt-5-mini` and `claude-sonnet-4-5`; override them with `OPENAI_MODEL` and
+`ANTHROPIC_MODEL`. A custom model also needs audited cost overrides so budget
+eligibility remains deterministic.
+
+Both adapters keep credentials server-only, apply request deadlines, normalize
+usage and provider request IDs, use native JSON Schema output when a task
+supplies a schema, and return errors through the router's bounded retry/fallback
+path. OpenAI requests use `store: false`. Provider health checks use model
+metadata endpoints and do not generate billable model output.
+
+Provider-specific API behavior belongs in a class implementing
+`ModelProviderAdapter`. To add another provider:
 
 1. Implement `providerId`, `invoke`, and optionally `healthCheck`.
 2. Translate the normalized invocation request to the provider SDK without logging credentials, input, or output.
@@ -63,7 +77,8 @@ Provider-specific SDK behavior belongs in a class implementing `ModelProviderAda
 5. Add effective model profiles whose `providerId` exactly matches the adapter.
 6. Add deterministic adapter and routing tests.
 
-No production adapter is included because this repository had no existing provider SDK or credentials. `DeterministicMockProvider` exercises the complete path without paid calls.
+`DeterministicMockProvider` continues to exercise the complete path without paid
+calls when `AI_ROUTER_ENABLE_MOCK_PROVIDER=true`.
 
 ## Policy, filtering, and scoring
 
@@ -144,7 +159,9 @@ Set `PMM_OS_URL` for a non-local server and `AI_ROUTER_API_KEY` or `INGESTION_AP
 
 ## Known limitations
 
-- No production provider adapter is included; PMM OS must register one already approved for its environment.
+- The included OpenAI and Anthropic adapters currently accept text/JSON task
+  input. Their model profiles do not advertise vision, citations, or tool use
+  until those normalized request contracts are implemented.
 - The JSON Schema validator intentionally implements the common object/array/type/required/enum/length subset, not the entire specification.
 - Semantic model validation is gated but not executed until a separately budgeted validator service is registered.
 - Provider health is a lightweight per-Worker rolling window. Historical performance remains in D1, but the transient health window is not a global circuit breaker.

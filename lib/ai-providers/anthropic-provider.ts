@@ -1,0 +1,193 @@
+import type {
+  ModelInvocationRequest,
+  ModelInvocationResult,
+  ModelProviderAdapter,
+  ProviderHealthResult,
+} from "./adapter";
+import {
+  buildTaskPrompt,
+  failedInvocation,
+  isAbortError,
+  parseStructuredOutput,
+  providerErrorCode,
+  providerErrorMessage,
+  readJsonSafely,
+  type ProviderFetch,
+} from "./provider-utils";
+
+type AnthropicResponse = {
+  id?: string;
+  model?: string;
+  type?: string;
+  content?: Array<{ type?: string; text?: string }>;
+  stop_reason?: string;
+  usage?: {
+    input_tokens?: number;
+    cache_creation_input_tokens?: number;
+    cache_read_input_tokens?: number;
+    output_tokens?: number;
+  };
+  error?: { type?: string; message?: string };
+};
+
+export interface AnthropicProviderOptions {
+  apiKey: string;
+  baseUrl?: string;
+  apiVersion?: string;
+  healthCheckModel?: string;
+  fetch?: ProviderFetch;
+}
+
+export class AnthropicProviderAdapter implements ModelProviderAdapter {
+  readonly providerId = "anthropic";
+  private readonly baseUrl: string;
+  private readonly fetcher: ProviderFetch;
+
+  constructor(private readonly options: AnthropicProviderOptions) {
+    if (!options.apiKey.trim()) throw new Error("Anthropic API key is required");
+    this.baseUrl = (options.baseUrl ?? "https://api.anthropic.com/v1").replace(/\/+$/, "");
+    this.fetcher = options.fetch ?? fetch;
+  }
+
+  private headers() {
+    return {
+      "x-api-key": this.options.apiKey,
+      "anthropic-version": this.options.apiVersion ?? "2023-06-01",
+      "Content-Type": "application/json",
+    };
+  }
+
+  async invoke(request: ModelInvocationRequest): Promise<ModelInvocationResult> {
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), request.timeoutMs);
+    const body: Record<string, unknown> = {
+      model: request.model.modelId,
+      max_tokens: Math.max(1, Math.floor(request.maxOutputTokens ?? 4_096)),
+      system: request.systemInstructions,
+      messages: [{ role: "user", content: buildTaskPrompt(request) }],
+    };
+    if (request.temperature != null) body.temperature = request.temperature;
+    if (request.outputSchema && typeof request.outputSchema === "object") {
+      body.output_config = {
+        format: { type: "json_schema", schema: request.outputSchema },
+      };
+    }
+    try {
+      const response = await this.fetcher(`${this.baseUrl}/messages`, {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      const payload = (await readJsonSafely(response)) as AnthropicResponse | undefined;
+      const requestId = response.headers.get("request-id") ?? payload?.id;
+      if (!response.ok) {
+        return failedInvocation({
+          providerId: this.providerId,
+          modelId: request.model.modelId,
+          startedAt,
+          errorCode: providerErrorCode(response.status),
+          errorMessage: providerErrorMessage(payload, response.status),
+          providerRequestId: requestId,
+        });
+      }
+      if (!payload) {
+        return failedInvocation({
+          providerId: this.providerId,
+          modelId: request.model.modelId,
+          startedAt,
+          status: "invalid_response",
+          errorCode: "PROVIDER_RESPONSE_INVALID",
+          errorMessage: "Anthropic returned a non-JSON response",
+          providerRequestId: requestId,
+        });
+      }
+      if (payload.stop_reason === "refusal" || payload.stop_reason === "max_tokens") {
+        return failedInvocation({
+          providerId: this.providerId,
+          modelId: payload.model ?? request.model.modelId,
+          startedAt,
+          status: "invalid_response",
+          errorCode:
+            payload.stop_reason === "refusal"
+              ? "PROVIDER_REFUSAL"
+              : "PROVIDER_RESPONSE_INCOMPLETE",
+          errorMessage:
+            payload.stop_reason === "refusal"
+              ? "Anthropic refused the request"
+              : "Anthropic reached the output-token limit",
+          providerRequestId: requestId,
+        });
+      }
+      const rawOutput = (payload.content ?? [])
+        .filter((block) => block.type === "text" && typeof block.text === "string")
+        .map((block) => block.text)
+        .join("");
+      const uncachedInput = payload.usage?.input_tokens ?? 0;
+      const cacheCreation = payload.usage?.cache_creation_input_tokens ?? 0;
+      const cacheRead = payload.usage?.cache_read_input_tokens ?? 0;
+      return {
+        providerId: this.providerId,
+        modelId: payload.model ?? request.model.modelId,
+        rawOutput,
+        parsedOutput: parseStructuredOutput(rawOutput, request.outputFormat),
+        inputTokens: uncachedInput + cacheCreation + cacheRead,
+        cachedInputTokens: cacheRead,
+        outputTokens: payload.usage?.output_tokens,
+        latencyMs: Date.now() - startedAt,
+        finishReason: payload.stop_reason,
+        providerRequestId: requestId,
+        status: "success",
+      };
+    } catch (error) {
+      const timedOut = isAbortError(error, controller.signal);
+      return failedInvocation({
+        providerId: this.providerId,
+        modelId: request.model.modelId,
+        startedAt,
+        status: timedOut ? "timeout" : "provider_error",
+        errorCode: timedOut ? "PROVIDER_TIMEOUT" : "PROVIDER_NETWORK_ERROR",
+        errorMessage: timedOut
+          ? `Anthropic request exceeded ${request.timeoutMs}ms`
+          : error instanceof Error
+            ? error.message
+            : "Anthropic request failed",
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async healthCheck(): Promise<ProviderHealthResult> {
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5_000);
+    try {
+      const model = encodeURIComponent(
+        this.options.healthCheckModel ?? "claude-sonnet-4-5",
+      );
+      const response = await this.fetcher(`${this.baseUrl}/models/${model}`, {
+        headers: this.headers(),
+        signal: controller.signal,
+      });
+      return {
+        status: response.ok
+          ? "healthy"
+          : response.status === 429 || response.status >= 500
+            ? "degraded"
+            : "unavailable",
+        latencyMs: Date.now() - startedAt,
+        checkedAt: new Date().toISOString(),
+      };
+    } catch {
+      return {
+        status: "unavailable",
+        latencyMs: Date.now() - startedAt,
+        checkedAt: new Date().toISOString(),
+      };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+}

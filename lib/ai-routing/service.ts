@@ -1,5 +1,7 @@
 import { env } from "cloudflare:workers";
+import { AnthropicProviderAdapter } from "../ai-providers/anthropic-provider";
 import { DeterministicMockProvider } from "../ai-providers/mock-provider";
+import { OpenAiProviderAdapter } from "../ai-providers/openai-provider";
 import { ProviderAdapterRegistry } from "../ai-providers/registry";
 import {
   createCostLabRoutingTelemetry,
@@ -9,7 +11,9 @@ import {
 import { D1RoutingRepository } from "./d1-repository";
 import {
   createConfiguredModelProfiles,
+  createProviderModelProfiles,
   createSampleModelProfiles,
+  deduplicateModelProfiles,
   StaticModelRegistry,
   type ModelRegistry,
 } from "./model-registry";
@@ -57,13 +61,35 @@ let serverComponents:
 export function getServerAiRouter() {
   if (serverRouter) return serverRouter;
   const mockEnabled = process.env.AI_ROUTER_ENABLE_MOCK_PROVIDER === "true";
-  const profiles = [
+  const profiles = deduplicateModelProfiles([
+    ...createProviderModelProfiles(),
     ...createConfiguredModelProfiles(),
     ...(mockEnabled ? createSampleModelProfiles(true) : []),
-  ];
+  ]);
   const adapters = new ProviderAdapterRegistry();
   const healthMonitor = new ProviderHealthMonitor();
   const concurrency = new ModelConcurrencyManager();
+  if (process.env.OPENAI_API_KEY) {
+    adapters.register(
+      new OpenAiProviderAdapter({
+        apiKey: process.env.OPENAI_API_KEY,
+        baseUrl: process.env.OPENAI_BASE_URL,
+        organization: process.env.OPENAI_ORGANIZATION,
+        project: process.env.OPENAI_PROJECT,
+        healthCheckModel: process.env.OPENAI_MODEL,
+      }),
+    );
+  }
+  if (process.env.ANTHROPIC_API_KEY) {
+    adapters.register(
+      new AnthropicProviderAdapter({
+        apiKey: process.env.ANTHROPIC_API_KEY,
+        baseUrl: process.env.ANTHROPIC_BASE_URL,
+        apiVersion: process.env.ANTHROPIC_API_VERSION,
+        healthCheckModel: process.env.ANTHROPIC_MODEL,
+      }),
+    );
+  }
   if (mockEnabled) adapters.register(new DeterministicMockProvider("sample"));
   const costLabEndpoint = process.env.COST_LAB_URL;
   const costLabKey =

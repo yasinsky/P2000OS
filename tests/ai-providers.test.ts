@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { AnthropicProviderAdapter } from "../lib/ai-providers/anthropic-provider";
+import type { ModelInvocationRequest } from "../lib/ai-providers/adapter";
+import { OpenAiProviderAdapter } from "../lib/ai-providers/openai-provider";
+import {
+  createModelProfile,
+  createProviderModelProfiles,
+} from "../lib/ai-routing/model-registry";
+
+function invocation(providerId: string): ModelInvocationRequest {
+  return {
+    model: createModelProfile({
+      providerId,
+      modelId: providerId === "openai" ? "gpt-test" : "claude-test",
+      displayName: "Test",
+      kind: "reasoning",
+    }),
+    systemInstructions: "Return the requested result.",
+    taskInstructions: "Extract the launch.",
+    input: { announcement: "A product launched." },
+    outputSchema: {
+      type: "object",
+      properties: { launched: { type: "boolean" } },
+      required: ["launched"],
+      additionalProperties: false,
+    },
+    outputFormat: "structured",
+    maxOutputTokens: 300,
+    timeoutMs: 1_000,
+    idempotencyKey: "task-1:1:primary",
+  };
+}
+
+test("OpenAI adapter invokes Responses API and normalizes structured output", async () => {
+  let capturedUrl = "";
+  let capturedInit: RequestInit | undefined;
+  const adapter = new OpenAiProviderAdapter({
+    apiKey: "openai-test-key",
+    baseUrl: "https://openai.test/v1/",
+    fetch: async (input, init) => {
+      capturedUrl = String(input);
+      capturedInit = init;
+      return new Response(
+        JSON.stringify({
+          id: "resp_123",
+          model: "gpt-test",
+          status: "completed",
+          output: [
+            {
+              type: "message",
+              content: [{ type: "output_text", text: '{"launched":true}' }],
+            },
+          ],
+          usage: {
+            input_tokens: 120,
+            output_tokens: 14,
+            input_tokens_details: { cached_tokens: 20 },
+          },
+        }),
+        { status: 200, headers: { "x-request-id": "req_123" } },
+      );
+    },
+  });
+
+  const result = await adapter.invoke(invocation("openai"));
+  const body = JSON.parse(String(capturedInit?.body)) as Record<string, unknown>;
+  const headers = capturedInit?.headers as Record<string, string>;
+  assert.equal(capturedUrl, "https://openai.test/v1/responses");
+  assert.equal(headers.Authorization, "Bearer openai-test-key");
+  assert.equal(headers["Idempotency-Key"], "task-1:1:primary");
+  assert.equal(body.store, false);
+  assert.equal(
+    ((body.text as { format: { type: string } }).format.type),
+    "json_schema",
+  );
+  assert.equal(JSON.stringify(body).includes("openai-test-key"), false);
+  assert.equal(result.status, "success");
+  assert.deepEqual(result.parsedOutput, { launched: true });
+  assert.equal(result.inputTokens, 120);
+  assert.equal(result.cachedInputTokens, 20);
+  assert.equal(result.outputTokens, 14);
+  assert.equal(result.providerRequestId, "req_123");
+});
+
+test("Anthropic adapter invokes Messages API and normalizes cache usage", async () => {
+  let capturedUrl = "";
+  let capturedInit: RequestInit | undefined;
+  const adapter = new AnthropicProviderAdapter({
+    apiKey: "anthropic-test-key",
+    baseUrl: "https://anthropic.test/v1/",
+    fetch: async (input, init) => {
+      capturedUrl = String(input);
+      capturedInit = init;
+      return new Response(
+        JSON.stringify({
+          id: "msg_123",
+          model: "claude-test",
+          type: "message",
+          content: [{ type: "text", text: '{"launched":true}' }],
+          stop_reason: "end_turn",
+          usage: {
+            input_tokens: 80,
+            cache_creation_input_tokens: 10,
+            cache_read_input_tokens: 30,
+            output_tokens: 12,
+          },
+        }),
+        { status: 200, headers: { "request-id": "req_456" } },
+      );
+    },
+  });
+
+  const result = await adapter.invoke(invocation("anthropic"));
+  const body = JSON.parse(String(capturedInit?.body)) as Record<string, unknown>;
+  const headers = capturedInit?.headers as Record<string, string>;
+  assert.equal(capturedUrl, "https://anthropic.test/v1/messages");
+  assert.equal(headers["x-api-key"], "anthropic-test-key");
+  assert.equal(headers["anthropic-version"], "2023-06-01");
+  assert.equal(
+    (
+      body.output_config as {
+        format: { type: string };
+      }
+    ).format.type,
+    "json_schema",
+  );
+  assert.equal(JSON.stringify(body).includes("anthropic-test-key"), false);
+  assert.equal(result.status, "success");
+  assert.deepEqual(result.parsedOutput, { launched: true });
+  assert.equal(result.inputTokens, 120);
+  assert.equal(result.cachedInputTokens, 30);
+  assert.equal(result.outputTokens, 12);
+  assert.equal(result.providerRequestId, "req_456");
+});
+
+test("provider adapters normalize authentication failures without throwing", async () => {
+  const adapter = new OpenAiProviderAdapter({
+    apiKey: "bad-test-key",
+    fetch: async () =>
+      new Response(
+        JSON.stringify({ error: { message: "Invalid API key" } }),
+        { status: 401 },
+      ),
+  });
+  const result = await adapter.invoke(invocation("openai"));
+  assert.equal(result.status, "provider_error");
+  assert.equal(result.errorCode, "PROVIDER_AUTH_ERROR");
+  assert.equal(result.errorMessage, "Invalid API key");
+});
+
+test("configured provider credentials add both providers to reasoning", () => {
+  const profiles = createProviderModelProfiles({
+    OPENAI_API_KEY: "openai-test-key",
+    ANTHROPIC_API_KEY: "anthropic-test-key",
+  });
+  assert.deepEqual(
+    profiles.map((profile) => profile.providerId).sort(),
+    ["anthropic", "openai"],
+  );
+  for (const profile of profiles) {
+    assert.equal(profile.supportedTaskKinds.includes("reasoning"), true);
+    assert.equal(profile.capabilities.jsonSchema, true);
+    assert.equal(profile.tags?.includes("production-provider"), true);
+  }
+});

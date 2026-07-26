@@ -11,4 +11,6 @@ export * from "./router";
 export * from "./routing-policy";
 export * from "./task-normalizer";
 export * from "../ai-providers/adapter";
+export * from "../ai-providers/anthropic-provider";
+export * from "../ai-providers/openai-provider";
 export * from "../ai-providers/registry";

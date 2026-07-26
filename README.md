@@ -40,9 +40,13 @@ The starter is configured for the Sites runtime and declares the logical D1 bind
 | `COST_LAB_URL` | Seed helper only | Base URL used by `scripts/seed.ts`; defaults to `http://localhost:3000` |
 | `AI_ROUTER_API_KEY` | Router API only | Server-only key for `/api/v1/ai/tasks`; falls back to `INGESTION_API_KEY` |
 | `COST_LAB_INGESTION_KEY` | Router telemetry only | Cost Lab key used for per-attempt reporting |
+| `OPENAI_API_KEY` | OpenAI execution | Server-only credential; registers OpenAI and its default reasoning profile |
+| `ANTHROPIC_API_KEY` | Anthropic execution | Server-only credential; registers Anthropic and its default reasoning profile |
+| `OPENAI_MODEL`, `ANTHROPIC_MODEL` | Optional | Override the default `gpt-5-mini` and `claude-sonnet-4-5` model IDs |
 | `AI_ROUTER_*` model variables | Router execution only | Environment-driven model IDs, cost inputs, and operational expectations |
 
-Never place the ingestion key in browser code. Provider credentials, if added later, must also remain server-only.
+Never place ingestion or provider keys in browser code. Local credentials belong
+in ignored `.env.local`; hosted credentials belong in the Sites runtime settings.
 
 See [AI Reasoning Router](docs/ai-reasoning-router.md) for module integration, policy behavior, provider extension points, feedback, diagnostics, and privacy boundaries.
 

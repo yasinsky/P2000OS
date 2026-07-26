@@ -116,6 +116,136 @@ export function createSampleModelProfiles(enabled = false): ModelProfile[] {
 
 type EnvironmentLike = Record<string, string | undefined>;
 
+function configuredNumber(
+  environment: EnvironmentLike,
+  name: string,
+  fallback?: number,
+) {
+  const raw = environment[name];
+  if (raw == null || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+function providerProfile(input: {
+  environment: EnvironmentLike;
+  providerId: "openai" | "anthropic";
+  modelVariable: string;
+  defaultModel: string;
+  displayName: string;
+  defaultContextWindowTokens: number;
+  defaultMaxOutputTokens: number;
+  defaultInputRate: number;
+  defaultCachedInputRate: number;
+  defaultOutputRate: number;
+  defaultLatencyMs: number;
+}) {
+  const modelId = input.environment[input.modelVariable] ?? input.defaultModel;
+  const prefix = input.providerId.toUpperCase();
+  const profile = createModelProfile({
+    providerId: input.providerId,
+    modelId,
+    displayName: input.displayName,
+    kind: "reasoning",
+  });
+  profile.capabilities = {
+    ...profile.capabilities,
+    vision: false,
+    tools: false,
+    supportedTools: [],
+    citations: false,
+    longContext: true,
+  };
+  profile.contextWindowTokens = configuredNumber(
+    input.environment,
+    `${prefix}_CONTEXT_WINDOW_TOKENS`,
+    input.defaultContextWindowTokens,
+  );
+  profile.maxOutputTokens = configuredNumber(
+    input.environment,
+    `${prefix}_MAX_OUTPUT_TOKENS`,
+    input.defaultMaxOutputTokens,
+  );
+  profile.operationalProfile.expectedLatencyMs = configuredNumber(
+    input.environment,
+    `${prefix}_EXPECTED_LATENCY_MS`,
+    input.defaultLatencyMs,
+  );
+  profile.operationalProfile.timeoutMs = configuredNumber(
+    input.environment,
+    `${prefix}_TIMEOUT_MS`,
+    60_000,
+  )!;
+  profile.costProfile = {
+    inputUsdPerMillionTokens: configuredNumber(
+      input.environment,
+      `${prefix}_INPUT_USD_PER_MILLION`,
+      modelId === input.defaultModel ? input.defaultInputRate : undefined,
+    ),
+    cachedInputUsdPerMillionTokens: configuredNumber(
+      input.environment,
+      `${prefix}_CACHED_INPUT_USD_PER_MILLION`,
+      modelId === input.defaultModel ? input.defaultCachedInputRate : undefined,
+    ),
+    outputUsdPerMillionTokens: configuredNumber(
+      input.environment,
+      `${prefix}_OUTPUT_USD_PER_MILLION`,
+      modelId === input.defaultModel ? input.defaultOutputRate : undefined,
+    ),
+  };
+  profile.tags = ["production-provider", input.providerId, "reasoning"];
+  return profile;
+}
+
+export function createProviderModelProfiles(
+  environment: EnvironmentLike = process.env,
+): ModelProfile[] {
+  const profiles: ModelProfile[] = [];
+  if (environment.OPENAI_API_KEY) {
+    profiles.push(
+      providerProfile({
+        environment,
+        providerId: "openai",
+        modelVariable: "OPENAI_MODEL",
+        defaultModel: "gpt-5-mini",
+        displayName: "OpenAI GPT-5 mini",
+        defaultContextWindowTokens: 400_000,
+        defaultMaxOutputTokens: 128_000,
+        defaultInputRate: 0.25,
+        defaultCachedInputRate: 0.025,
+        defaultOutputRate: 2,
+        defaultLatencyMs: 2_500,
+      }),
+    );
+  }
+  if (environment.ANTHROPIC_API_KEY) {
+    profiles.push(
+      providerProfile({
+        environment,
+        providerId: "anthropic",
+        modelVariable: "ANTHROPIC_MODEL",
+        defaultModel: "claude-sonnet-4-5",
+        displayName: "Anthropic Claude Sonnet 4.5",
+        defaultContextWindowTokens: 200_000,
+        defaultMaxOutputTokens: 64_000,
+        defaultInputRate: 3,
+        defaultCachedInputRate: 0.3,
+        defaultOutputRate: 15,
+        defaultLatencyMs: 4_000,
+      }),
+    );
+  }
+  return profiles;
+}
+
+export function deduplicateModelProfiles(profiles: ModelProfile[]) {
+  const unique = new Map<string, ModelProfile>();
+  for (const profile of profiles) {
+    unique.set(`${profile.providerId}/${profile.modelId}`, profile);
+  }
+  return [...unique.values()];
+}
+
 export function createConfiguredModelProfiles(
   environment: EnvironmentLike = process.env,
 ): ModelProfile[] {

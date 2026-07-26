@@ -1,0 +1,210 @@
+import type {
+  ModelInvocationRequest,
+  ModelInvocationResult,
+  ModelProviderAdapter,
+  ProviderHealthResult,
+} from "./adapter";
+import {
+  buildTaskPrompt,
+  failedInvocation,
+  isAbortError,
+  parseStructuredOutput,
+  providerErrorCode,
+  providerErrorMessage,
+  readJsonSafely,
+  type ProviderFetch,
+} from "./provider-utils";
+
+type OpenAiResponse = {
+  id?: string;
+  model?: string;
+  status?: string;
+  output_text?: string;
+  output?: Array<{
+    type?: string;
+    content?: Array<{ type?: string; text?: string; refusal?: string }>;
+  }>;
+  usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    input_tokens_details?: { cached_tokens?: number };
+  };
+  incomplete_details?: { reason?: string };
+  error?: { code?: string; message?: string };
+};
+
+export interface OpenAiProviderOptions {
+  apiKey: string;
+  baseUrl?: string;
+  organization?: string;
+  project?: string;
+  healthCheckModel?: string;
+  fetch?: ProviderFetch;
+}
+
+function textFromResponse(payload: OpenAiResponse) {
+  if (typeof payload.output_text === "string") return payload.output_text;
+  return (payload.output ?? [])
+    .flatMap((item) => item.content ?? [])
+    .filter((item) => item.type === "output_text" && typeof item.text === "string")
+    .map((item) => item.text)
+    .join("");
+}
+
+export class OpenAiProviderAdapter implements ModelProviderAdapter {
+  readonly providerId = "openai";
+  private readonly baseUrl: string;
+  private readonly fetcher: ProviderFetch;
+
+  constructor(private readonly options: OpenAiProviderOptions) {
+    if (!options.apiKey.trim()) throw new Error("OpenAI API key is required");
+    this.baseUrl = (options.baseUrl ?? "https://api.openai.com/v1").replace(/\/+$/, "");
+    this.fetcher = options.fetch ?? fetch;
+  }
+
+  private headers(idempotencyKey?: string) {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${this.options.apiKey}`,
+      "Content-Type": "application/json",
+    };
+    if (this.options.organization) {
+      headers["OpenAI-Organization"] = this.options.organization;
+    }
+    if (this.options.project) headers["OpenAI-Project"] = this.options.project;
+    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+    return headers;
+  }
+
+  async invoke(request: ModelInvocationRequest): Promise<ModelInvocationResult> {
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), request.timeoutMs);
+    const textFormat =
+      request.outputSchema && typeof request.outputSchema === "object"
+        ? {
+            format: {
+              type: "json_schema",
+              name: "pmm_os_task_output",
+              strict: true,
+              schema: request.outputSchema,
+            },
+          }
+        : request.outputFormat === "text"
+          ? undefined
+          : { format: { type: "json_object" } };
+    const body: Record<string, unknown> = {
+      model: request.model.modelId,
+      instructions: request.systemInstructions,
+      input: [{ role: "user", content: buildTaskPrompt(request) }],
+      max_output_tokens: request.maxOutputTokens,
+      store: false,
+      text: textFormat,
+    };
+    if (request.temperature != null) body.temperature = request.temperature;
+    try {
+      const response = await this.fetcher(`${this.baseUrl}/responses`, {
+        method: "POST",
+        headers: this.headers(request.idempotencyKey),
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      const payload = (await readJsonSafely(response)) as OpenAiResponse | undefined;
+      const requestId = response.headers.get("x-request-id") ?? payload?.id;
+      if (!response.ok) {
+        return failedInvocation({
+          providerId: this.providerId,
+          modelId: request.model.modelId,
+          startedAt,
+          errorCode: providerErrorCode(response.status),
+          errorMessage: providerErrorMessage(payload, response.status),
+          providerRequestId: requestId,
+        });
+      }
+      if (!payload) {
+        return failedInvocation({
+          providerId: this.providerId,
+          modelId: request.model.modelId,
+          startedAt,
+          status: "invalid_response",
+          errorCode: "PROVIDER_RESPONSE_INVALID",
+          errorMessage: "OpenAI returned a non-JSON response",
+          providerRequestId: requestId,
+        });
+      }
+      const rawOutput = textFromResponse(payload);
+      if (payload.status && payload.status !== "completed") {
+        return failedInvocation({
+          providerId: this.providerId,
+          modelId: payload.model ?? request.model.modelId,
+          startedAt,
+          status: "invalid_response",
+          errorCode: payload.error?.code ?? "PROVIDER_RESPONSE_INCOMPLETE",
+          errorMessage:
+            payload.error?.message ??
+            payload.incomplete_details?.reason ??
+            `OpenAI response status was ${payload.status}`,
+          providerRequestId: requestId,
+        });
+      }
+      return {
+        providerId: this.providerId,
+        modelId: payload.model ?? request.model.modelId,
+        rawOutput,
+        parsedOutput: parseStructuredOutput(rawOutput, request.outputFormat),
+        inputTokens: payload.usage?.input_tokens,
+        cachedInputTokens: payload.usage?.input_tokens_details?.cached_tokens,
+        outputTokens: payload.usage?.output_tokens,
+        latencyMs: Date.now() - startedAt,
+        finishReason: payload.status ?? "completed",
+        providerRequestId: requestId,
+        status: "success",
+      };
+    } catch (error) {
+      const timedOut = isAbortError(error, controller.signal);
+      return failedInvocation({
+        providerId: this.providerId,
+        modelId: request.model.modelId,
+        startedAt,
+        status: timedOut ? "timeout" : "provider_error",
+        errorCode: timedOut ? "PROVIDER_TIMEOUT" : "PROVIDER_NETWORK_ERROR",
+        errorMessage: timedOut
+          ? `OpenAI request exceeded ${request.timeoutMs}ms`
+          : error instanceof Error
+            ? error.message
+            : "OpenAI request failed",
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async healthCheck(): Promise<ProviderHealthResult> {
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5_000);
+    try {
+      const model = encodeURIComponent(this.options.healthCheckModel ?? "gpt-5-mini");
+      const response = await this.fetcher(`${this.baseUrl}/models/${model}`, {
+        headers: this.headers(),
+        signal: controller.signal,
+      });
+      return {
+        status: response.ok
+          ? "healthy"
+          : response.status === 429 || response.status >= 500
+            ? "degraded"
+            : "unavailable",
+        latencyMs: Date.now() - startedAt,
+        checkedAt: new Date().toISOString(),
+      };
+    } catch {
+      return {
+        status: "unavailable",
+        latencyMs: Date.now() - startedAt,
+        checkedAt: new Date().toISOString(),
+      };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+}
