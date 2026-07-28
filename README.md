@@ -1,4 +1,33 @@
-# AI Cost Lab
+# PMM OS
+
+PMM OS is a modular product marketing operating system. The current workspace includes two available modules:
+
+- **Competitive Intelligence** — capture immutable public competitor evidence, detect changes, generate evidence-backed insights, and produce versioned competitive briefs.
+- **AI Cost Lab** — track the usage, cost, rates, reliability, and routing of AI-powered product experiences.
+
+The modules share the application shell, Cloudflare D1, and the server-side AI Reasoning Router while keeping their workflows and data boundaries explicit.
+
+## Competitive Intelligence
+
+Competitive Intelligence is available at `/competitive-intelligence`. It provides:
+
+- a portfolio of up to 10 active companies;
+- configured public HTML/text sources and manual plain-text evidence submission;
+- SSRF-aware URL validation, redirect revalidation, robots-policy checks, timeouts, response limits, and explicit unsupported/authenticated states;
+- append-only evidence versions protected by database triggers;
+- retrieval history, exact-hash duplicate links, deterministic extraction, normalization, classification, and processing history;
+- a controlled PMM taxonomy with user correction states;
+- structured AI analysis through the existing reasoning router, with deterministic validation of every evidence ID and excerpt;
+- transparent, versioned insight ranking across importance, relevance, confidence, evidence quality, novelty, recency, and bounded feedback;
+- company profiles, evidence search, insight details, annotations, feedback, and versioned Markdown briefs.
+
+Monitoring is **on-demand** in the current deployment. The module exposes an API-key-authenticated `POST /api/v1/competitive-intelligence/scans/due` endpoint for a future scheduler, but it does not claim continuous monitoring until a scheduled trigger is configured.
+
+Supported v1 evidence is bounded public HTTP(S) HTML/plain text plus user-submitted plain text. PDFs, presentations, images, audio/video, authenticated sources, social APIs, and large binary uploads are recorded as unsupported or review states. The current Sites project has no R2 binding, so large immutable originals remain a future D1-metadata/R2-bytes extension.
+
+See [Competitive Intelligence architecture](docs/competitive-intelligence.md) for the schema, pipeline, ranking, security boundary, operations, and limitations.
+
+## AI Cost Lab
 
 AI Cost Lab is an internal dashboard for tracking the usage and cost of AI-powered applications. Its first project is PMM OS, but ingestion is based on a small normalized event contract and has no PMM OS business logic.
 
@@ -35,6 +64,7 @@ The starter is configured for the Sites runtime and declares the logical D1 bind
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `INGESTION_API_KEY` | Yes | Server-only shared key for `POST /api/v1/usage-events` |
+| `COMPETITIVE_INTELLIGENCE_API_KEY` | CI scheduler API | Server-only key for `POST /api/v1/competitive-intelligence/scans/due`; falls back to `INGESTION_API_KEY` |
 | `COST_LAB_URL` | Seed helper only | Base URL used by `scripts/seed.ts`; defaults to `http://localhost:3000` |
 | `AI_ROUTER_API_KEY` | Router API only | Server-only key for `/api/v1/ai/tasks`; falls back to `INGESTION_API_KEY` |
 | `COST_LAB_INGESTION_KEY` | Router telemetry only | Cost Lab key used for per-attempt reporting |

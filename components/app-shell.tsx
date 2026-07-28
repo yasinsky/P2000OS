@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 
-const navigation = [
+const costNavigation = [
   { href: "/ai-cost-center", label: "Overview", mark: "⌂" },
   { href: "/usage", label: "Usage", mark: "↗" },
   { href: "/costs", label: "Costs", mark: "$" },
@@ -14,32 +14,59 @@ const navigation = [
   { href: "/settings", label: "Settings", mark: "⚙" },
 ];
 
-export function AppShell({ children, status }: { children: ReactNode; status: { connected: boolean; projectName: string; environment: string | null; freshness: string } }) {
+const competitiveNavigation = [
+  { href: "/competitive-intelligence", label: "Overview", mark: "⌂", exact: true },
+  { href: "/competitive-intelligence/companies", label: "Companies", mark: "◎" },
+  { href: "/competitive-intelligence/evidence", label: "Evidence", mark: "▤" },
+  { href: "/competitive-intelligence/insights", label: "Insights", mark: "↗" },
+  { href: "/competitive-intelligence/briefs", label: "Briefs", mark: "◇" },
+  { href: "/competitive-intelligence/sources", label: "Sources", mark: "⌁" },
+];
+
+export function AppShell({
+  children,
+  status,
+  competitiveStatus,
+}: {
+  children: ReactNode;
+  status: { connected: boolean; projectName: string; environment: string | null; freshness: string };
+  competitiveStatus: { connected: boolean; companies: number; freshness: string; unresolved: number };
+}) {
   const pathname = usePathname();
   if (pathname === "/") return <>{children}</>;
+  const competitive = pathname.startsWith("/competitive-intelligence");
+  const navigation = competitive ? competitiveNavigation : costNavigation;
+  const moduleStatus = competitive
+    ? {
+        connected: competitiveStatus.connected,
+        projectName: `${competitiveStatus.companies} / 10 companies`,
+        environment: null,
+        freshness: competitiveStatus.freshness,
+      }
+    : status;
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <Link href="/ai-cost-center" className="brand" aria-label="AI Cost Lab overview">
-          <span className="brand-mark">AI</span>
-          <span><strong>Cost Lab</strong><small>Spend, explained.</small></span>
+        <Link href={competitive ? "/competitive-intelligence" : "/ai-cost-center"} className="brand" aria-label={competitive ? "Competitive Intelligence overview" : "AI Cost Lab overview"}>
+          <span className="brand-mark">{competitive ? "CI" : "AI"}</span>
+          <span><strong>{competitive ? "Competitive Intel" : "Cost Lab"}</strong><small>{competitive ? "Signals, explained." : "Spend, explained."}</small></span>
         </Link>
         <nav className="primary-nav" aria-label="Primary navigation">
           {navigation.map((item) => {
-            const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+            const active = "exact" in item && item.exact ? pathname === item.href : pathname.startsWith(item.href);
             return <Link key={item.href} href={item.href} className={active ? "nav-link active" : "nav-link"}><span aria-hidden="true">{item.mark}</span>{item.label}</Link>;
           })}
         </nav>
         <div className="sidebar-foot">
-          <div className="project-chip"><span className={status.connected ? "status-dot" : "status-dot status-dot-warning"} />{status.projectName}{status.environment ? ` · ${status.environment}` : ""}</div>
-          <p>{status.freshness === "No data" ? "No usage received" : `Data received ${status.freshness}`}</p>
+          <div className="project-chip"><span className={moduleStatus.connected ? "status-dot" : "status-dot status-dot-warning"} />{moduleStatus.projectName}{moduleStatus.environment ? ` · ${moduleStatus.environment}` : ""}</div>
+          <p>{competitive ? (competitiveStatus.unresolved ? `${competitiveStatus.unresolved} analyses need attention` : `Latest check ${moduleStatus.freshness}`) : (moduleStatus.freshness === "No data" ? "No usage received" : `Data received ${moduleStatus.freshness}`)}</p>
         </div>
       </aside>
       <div className="content-shell">
         <header className="topbar">
           <Link href="/" className="os-home-link">← PMM OS</Link>
-          <div className="mobile-brand"><span className="brand-mark">AI</span><strong>Cost Lab</strong></div>
-          <div className="topbar-status"><span className={status.connected ? "status-dot" : "status-dot status-dot-warning"} />{status.connected ? "Cost data connected" : "Cost data unavailable"}</div>
+          <div className="mobile-brand"><span className="brand-mark">{competitive ? "CI" : "AI"}</span><strong>{competitive ? "Competitive Intel" : "Cost Lab"}</strong></div>
+          <div className="topbar-status"><span className={moduleStatus.connected ? "status-dot" : "status-dot status-dot-warning"} />{competitive ? (moduleStatus.connected ? "Evidence repository connected" : "Evidence repository unavailable") : (moduleStatus.connected ? "Cost data connected" : "Cost data unavailable")}</div>
         </header>
         <main className="main-content">{children}</main>
       </div>

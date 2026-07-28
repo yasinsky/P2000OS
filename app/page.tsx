@@ -46,17 +46,48 @@ export default function Home() {
       <section className="os-module-section" aria-labelledby="os-modules-title">
         <div className="os-section-bar">
           <h2 id="os-modules-title">Modules</h2>
-          <p>01 available / 01 in development / 03 planned</p>
+          <p>02 available / 03 planned</p>
         </div>
 
         <div className="os-primary-grid">
-          <a
+          <Link
+            className="os-module-card os-module-card--available"
+            href="/competitive-intelligence"
+            aria-label="Open Competitor Intelligence"
+          >
+            <div className="os-module-topline">
+              <span className="os-module-id">01 / 05</span>
+              <span className="os-status os-status--available">Available</span>
+            </div>
+
+            <div className="os-module-copy">
+              <p className="os-module-kicker">Signals into action</p>
+              <h3>Competitor Intelligence</h3>
+              <p>
+                Monitor competitors, identify meaningful changes, and turn
+                public evidence into actionable product marketing briefs.
+              </p>
+            </div>
+
+            <div className="os-capabilities" aria-label="Competitor Intelligence capabilities">
+              <span>Evidence library</span>
+              <span>Ranked insights</span>
+              <span>Competitive briefs</span>
+            </div>
+
+            <div className="os-module-footer">
+              <span className="os-open-module">Open module</span>
+              <span className="os-arrow-button" aria-hidden="true">↗</span>
+            </div>
+          </Link>
+
+          <Link
             className="os-module-card os-module-card--available"
             href="/ai-cost-center"
             aria-label="Open AI Cost Lab"
           >
             <div className="os-module-topline">
-              <span className="os-module-id">01 / 05</span>
+              <span className="os-module-id">02 / 05</span>
               <span className="os-status os-status--available">Available</span>
             </div>
 
@@ -69,7 +100,10 @@ export default function Home() {
               </p>
             </div>
 
-            <div className="os-capabilities" aria-label="AI Cost Lab capabilities">
+            <div
+              className="os-capabilities"
+              aria-label="AI Cost Lab capabilities"
+            >
               <span>Usage ledger</span>
               <span>Model router</span>
               <span>Cost dashboard</span>
@@ -79,37 +113,7 @@ export default function Home() {
               <span className="os-open-module">Open module</span>
               <span className="os-arrow-button" aria-hidden="true">↗</span>
             </div>
-          </a>
-
-          <article className="os-module-card os-module-card--developing">
-            <div className="os-module-topline">
-              <span className="os-module-id">02 / 05</span>
-              <span className="os-status os-status--developing">In development</span>
-            </div>
-
-            <div className="os-module-copy">
-              <p className="os-module-kicker">Signals into action</p>
-              <h3>Competitor Intelligence</h3>
-              <p>
-                Monitor competitors, identify meaningful changes, and turn
-                market signals into actionable product marketing briefs.
-              </p>
-            </div>
-
-            <div
-              className="os-capabilities os-capabilities--muted"
-              aria-label="Competitor Intelligence capabilities"
-            >
-              <span>Monitor</span>
-              <span>Interpret</span>
-              <span>Deliver briefs</span>
-            </div>
-
-            <p className="os-development-note">
-              Monitoring, change detection, implications, and briefs—being
-              assembled as one workflow.
-            </p>
-          </article>
+          </Link>
         </div>
       </section>
 

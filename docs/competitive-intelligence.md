@@ -1,0 +1,182 @@
+# Competitive Intelligence
+
+Competitive Intelligence is the evidence-first market-monitoring module in PMM OS. It turns bounded public competitor material into versioned, searchable evidence and explainable product marketing intelligence without mixing raw sources, deterministic processing, AI output, or human corrections.
+
+## Product boundary
+
+The module owns:
+
+- company portfolios and monitored public sources;
+- immutable evidence, retrieval history, exact duplicate links, and source versions;
+- deterministic extraction, cleaning, normalization, hashing, enrichment, controlled classification, and ranking;
+- versioned AI analyses and evidence-backed insights;
+- feedback, annotations, corrections, timelines, and competitive briefs.
+
+It does not own CRM, sales pipelines, roadmap planning, campaign execution, general document collaboration, internet-wide search, legal/compliance advice, automatic business decisions, or the separate full Battlecards product.
+
+## Routes
+
+User routes:
+
+- `/competitive-intelligence`
+- `/competitive-intelligence/companies`
+- `/competitive-intelligence/companies/:companyId`
+- `/competitive-intelligence/evidence`
+- `/competitive-intelligence/evidence/:evidenceId`
+- `/competitive-intelligence/insights`
+- `/competitive-intelligence/insights/:insightId`
+- `/competitive-intelligence/briefs`
+- `/competitive-intelligence/briefs/:briefId`
+- `/competitive-intelligence/sources`
+
+Mutation and integration routes live under `/api/v1/competitive-intelligence`. The scheduler-compatible due-scan route requires `COMPETITIVE_INTELLIGENCE_API_KEY`, falling back to `INGESTION_API_KEY`. Browser-triggered mutations inherit the private Sites access boundary; provider and ingestion credentials never reach browser code.
+
+## Data model
+
+Migration `drizzle/0004_competitive_intelligence.sql` adds:
+
+- `ci_companies` — company identity, notes, monitored URLs, and active/archive state;
+- `ci_sources` — configured source URL, cadence metadata, conditional-request state, and latest result;
+- `ci_source_checks` — append-only retrieval/check history, HTTP metadata, status, and safe error codes;
+- `ci_evidence` — immutable original and normalized text, hashes, version, duplicate, and supersession relationships;
+- `ci_taxonomy_terms` and `ci_evidence_classifications` — controlled taxonomy plus user correction state; correction events are retained in `ci_feedback`;
+- `ci_processing_runs` — pipeline version, deterministic/AI stage outcomes, and retry history;
+- `ci_analyses` — router task/provenance, strict structured output, version, confidence, and unresolved state;
+- `ci_insights` and `ci_insight_evidence` — ranked output plus exact evidence excerpts and claims;
+- `ci_briefs` and `ci_brief_evidence` — versioned Markdown brief composition and its evidence set;
+- `ci_feedback` and `ci_annotations` — human outcome/context without evidence mutation.
+
+Database triggers reject `UPDATE` and `DELETE` against `ci_evidence`. A changed source inserts a new evidence version linked to the previous row. An unchanged response or normalized hash creates a source-check record without duplicating evidence. Matching content from another source is kept in retrieval history and linked through `duplicate_of_id`.
+
+## Processing pipeline
+
+```text
+Configured company
+→ source check
+→ bounded collection
+→ immutable evidence
+→ deterministic extraction
+→ cleaning and normalization
+→ SHA-256 exact deduplication
+→ controlled classification
+→ structured AI analysis
+→ deterministic ranking
+→ repository and presentation
+→ user feedback
+```
+
+The module owns this explicit workflow. It does not use an autonomous-agent loop.
+
+Deterministic stages run before AI. The current enrichment detects dates and source metadata when supplied, configured company context, media type, URLs, and controlled PMM categories. Classification uses seeded taxonomy IDs; AI output can only reference allowed taxonomy slugs.
+
+Every processing run stores pipeline version `1.0.0`. Failed or unresolved analysis can be rerun without recollecting or changing evidence.
+
+## Source acquisition and security
+
+Supported public source types are `text/html`, `application/xhtml+xml`, and `text/plain`. Plain text can also be submitted with company, title, source URL, author, language, and publication date.
+
+The collector:
+
+- accepts public HTTP(S) only;
+- rejects URL credentials, localhost, local/internal names, private/reserved IPv4, metadata destinations, and literal IPv6 in v1;
+- manually validates up to three redirect targets;
+- checks applicable robots rules;
+- uses a 12-second request deadline;
+- reads at most 1,000,000 bytes of source material and 64,000 bytes of robots policy;
+- applies a content-type allowlist and conditional `ETag`/`Last-Modified` requests;
+- stores fetched markup as inert text and never renders or executes it;
+- logs safe codes and metadata, never evidence bodies or secrets.
+
+Hostname validation cannot completely remove DNS-rebinding risk in every Worker network environment. The module documents that residual risk and keeps acquisition behind one service boundary so a stricter outbound proxy/resolver policy can replace it.
+
+Oversized content is rejected rather than truncated because a truncated body is not an immutable original. PDFs, office documents, media, authenticated sources, social APIs, and large binaries receive explicit unsupported/review states. A future R2 adapter should store bytes while D1 retains their searchable metadata and relationships.
+
+## AI analysis and provenance
+
+The module invokes `getServerAiRouter()` with:
+
+- module ID `competitor-intelligence`;
+- public data sensitivity;
+- structured JSON output;
+- explicit workflow, cost, latency, retry, instruction, schema, and analysis versions.
+
+The router remains responsible for provider eligibility, deterministic selection, bounded fallback, validation, persistence, health, and Cost Lab telemetry.
+
+Provider-native citation capability is not required. Instead, the module output schema requires `evidenceId`, `excerpt`, and `claim` fields. After router validation, a deterministic module validator rejects:
+
+- unknown evidence IDs;
+- excerpts not present in the exact normalized evidence supplied to the task;
+- facts or insights without evidence;
+- categories outside the controlled taxonomy.
+
+The UI presents concise rationale, evidence, score factors, provider/model, router policy, task ID, and generation version. It never asks for, stores, or displays chain-of-thought. Cost Lab continues to receive privacy-bounded attempt telemetry rather than prompts, evidence bodies, full outputs, or raw provider errors.
+
+When no eligible model is configured, deterministic evidence processing still succeeds and the module stores an actionable `unresolved` analysis. It never inserts sample output to make the experience look populated.
+
+## Ranking
+
+Ranking policy `1.0.0` normalizes each dimension to 0–100:
+
+| Dimension | Weight |
+| --- | ---: |
+| Strategic importance | 25% |
+| PMM relevance | 20% |
+| Confidence | 15% |
+| Evidence quality | 15% |
+| Novelty | 10% |
+| Recency | 10% |
+| Bounded user feedback | 5% |
+
+Recency is calculated from the publication date, falling back to retrieval time, against an injected clock. Values are clamped and rounded. Ties resolve by score, generation timestamp, then stable ID. Candidates below the initial 35-point threshold are not stored as active insights.
+
+Feedback changes only its bounded component and is also submitted to the AI Reasoning Router when a task feedback token exists. It never bypasses eligibility or changes source evidence.
+
+## Competitive briefs
+
+Briefs are versioned Markdown artifacts composed from the company, active ranked insights, and exact evidence set. They contain:
+
+- company snapshot;
+- what changed;
+- why it matters;
+- risks, opportunities, and recommended follow-up;
+- original source links, dates, and evidence IDs;
+- insight/evidence provenance and brief-composition version.
+
+The current brief renderer is deterministic, so a brief remains available even when AI is unresolved. It accurately labels missing analysis. Users can view, copy, or download Markdown. Full Battlecards remain a separate planned PMM OS module.
+
+## Monitoring and operations
+
+Monitoring is on-demand until a scheduler is configured:
+
+- individual source checks run from company and source pages;
+- the private UI can scan up to 10 due sources;
+- `POST /api/v1/competitive-intelligence/scans/due` is the bounded, API-key-authenticated scheduler hook;
+- each source uses a compare-and-set `scanning` state to prevent overlapping checks;
+- exact hashes and source versions make repeated calls idempotent at the evidence layer.
+
+`GET /api/health` reports Competitive Intelligence database status, configured source count, last successful check, unresolved processing, and current on-demand monitoring mode.
+
+## Local setup
+
+`npm run db:local:setup` applies the Competitive Intelligence migration and seeds only the controlled taxonomy. It does not create companies, sources, evidence, insights, briefs, or activity totals.
+
+The full validation sequence is:
+
+```text
+npm run db:local:setup
+npm test
+npm run lint
+npm run build
+```
+
+Unit tests use injected fetch responses, clocks, and IDs; they do not make live network or paid-provider calls.
+
+## Current limitations
+
+- No scheduled trigger is configured by this repository.
+- D1 stores bounded text evidence; R2 is not configured for large originals.
+- No PDF, presentation, image, audio/video, authenticated-source, social API, or business-database adapter exists yet.
+- Robots parsing implements the relevant allow/disallow subset rather than every non-standard extension.
+- Exact normalized hashing is implemented; semantic near-duplicate detection remains an extension.
+- Application-owned roles are not implemented; the deployed site relies on private Sites access.
+- AI analysis requires an eligible configured server-side provider/model profile.

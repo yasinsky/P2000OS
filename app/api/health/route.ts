@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { NextResponse } from "next/server";
 import { getAiRouterHealth } from "@/lib/ai-routing/service";
+import { getCiRepository } from "@/lib/competitive-intelligence/repository";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,12 @@ export async function GET() {
   let latestFailedIngestion: string | null = null;
   let exchangeRate: Record<string, unknown> | null = null;
   let rateInventory: Record<string, unknown> = { active: 0, manual: 0, stale: 0 };
+  let competitiveIntelligence: Record<string, unknown> = {
+    status: "degraded",
+    configured_sources: 0,
+    last_successful_check: null,
+    unresolved_processing: 0,
+  };
   try {
     const startedAt = Date.now();
     await env.DB.prepare("SELECT 1 AS ok").first();
@@ -31,6 +38,15 @@ export async function GET() {
       imported_at: exchange.imported_at,
     } : null;
     rateInventory = rates ?? rateInventory;
+    const competitive = await getCiRepository().getHealth();
+    competitiveIntelligence = {
+      status: "operational",
+      configured_sources: competitive.configuredSources,
+      last_successful_check: competitive.lastSuccessfulCheck,
+      unresolved_processing: competitive.unresolvedProcessing,
+      monitoring: "on_demand",
+      scheduler_endpoint: "/api/v1/competitive-intelligence/scans/due",
+    };
   } catch {
     database = "degraded";
   }
@@ -42,7 +58,8 @@ export async function GET() {
     ai_reasoning_router: aiReasoningRouter,
     exchange_rates: { status: exchangeRate ? "operational" : "not_configured", latest: exchangeRate },
     provider_rates: { status: Number(rateInventory.active) ? "operational" : "not_configured", ...rateInventory },
-    background_jobs: { status: "not_configured", note: "No scheduled import or reconciliation job is implemented" },
+    competitive_intelligence: competitiveIntelligence,
+    background_jobs: { status: "not_configured", note: "Competitive Intelligence exposes a protected due-scan endpoint; no scheduled trigger is configured in this deployment." },
   };
   const overall = database === "degraded" ? "degraded" : "operational";
   return NextResponse.json({ status: overall, checked_at: checkedAt, components });

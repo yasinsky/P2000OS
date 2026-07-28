@@ -8,6 +8,7 @@ const database = "site-creator-d1";
 const files = [
   resolve(root, "drizzle/0000_glossy_juggernaut.sql"),
   resolve(root, "drizzle/0002_ai_reasoning_router.sql"),
+  resolve(root, "drizzle/0004_competitive_intelligence.sql"),
   resolve(root, "db/seed.sql"),
 ];
 

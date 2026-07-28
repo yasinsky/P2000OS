@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { AppShell } from "../components/app-shell";
 import { getShellStatus } from "../lib/cost-lab-data";
 import { relativeTime } from "../lib/cost-lab-metrics";
+import { getCiRepository } from "../lib/competitive-intelligence/repository";
 import "./globals.css";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -10,7 +11,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const host = requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host") ?? "localhost:3000";
   const protocol = requestHeaders.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
   const origin = `${protocol}://${host}`;
-  const image = `${origin}/og.png`;
+  const image = `${origin}/og-pmm-os.png`;
   return {
     metadataBase: new URL(origin),
     title: { default: "PMM OS", template: "%s · PMM OS" },
@@ -19,7 +20,7 @@ export async function generateMetadata(): Promise<Metadata> {
       type: "website",
       title: "PMM OS — Product Marketing Operating System",
       description: "Competitor intelligence, AI cost control, and the next generation of PMM workflows.",
-      images: [{ url: image, width: 1732, height: 908, alt: "PMM OS" }],
+      images: [{ url: image, width: 1731, height: 909, alt: "PMM OS — Product Marketing Operating System" }],
     },
     twitter: {
       card: "summary_large_image",
@@ -35,7 +36,10 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const shellStatus = await getShellStatus();
+  const [shellStatus, competitiveStatus] = await Promise.all([
+    getShellStatus(),
+    getCiRepository().getShellStatus(),
+  ]);
   return (
     <html lang="en">
       <body><AppShell status={{
@@ -43,6 +47,11 @@ export default async function RootLayout({
         projectName: shellStatus.projectName,
         environment: shellStatus.environment,
         freshness: relativeTime(shellStatus.receivedAt),
+      }} competitiveStatus={{
+        connected: competitiveStatus.connected,
+        companies: competitiveStatus.companies,
+        freshness: relativeTime(competitiveStatus.lastCheck),
+        unresolved: competitiveStatus.unresolved,
       }}>{children}</AppShell></body>
     </html>
   );

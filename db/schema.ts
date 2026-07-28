@@ -227,3 +227,233 @@ export const aiTaskFeedback = sqliteTable("ai_task_feedback", {
   uniqueIndex("ai_task_feedback_task_idx").on(table.taskId),
   index("ai_task_feedback_module_outcome_idx").on(table.moduleId, table.outcome),
 ]);
+
+export const ciCompanies = sqliteTable("ci_companies", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull(),
+  legalEntitiesJson: text("legal_entities_json").notNull().default("[]"),
+  websiteUrl: text("website_url"),
+  productUrlsJson: text("product_urls_json").notNull().default("[]"),
+  socialUrlsJson: text("social_urls_json").notNull().default("[]"),
+  notes: text("notes"),
+  status: text("status").notNull().default("active"),
+  ...timestamps,
+}, (table) => [
+  uniqueIndex("ci_companies_slug_idx").on(table.slug),
+  index("ci_companies_status_idx").on(table.status, table.name),
+]);
+
+export const ciSources = sqliteTable("ci_sources", {
+  id: text("id").primaryKey(),
+  companyId: text("company_id").notNull().references(() => ciCompanies.id),
+  sourceType: text("source_type").notNull().default("website"),
+  label: text("label").notNull(),
+  url: text("url").notNull(),
+  canonicalUrl: text("canonical_url").notNull(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  cadenceHours: integer("cadence_hours").notNull().default(168),
+  etag: text("etag"),
+  lastModified: text("last_modified"),
+  lastCheckedAt: text("last_checked_at"),
+  nextDueAt: text("next_due_at"),
+  latestStatus: text("latest_status").notNull().default("not_checked"),
+  ...timestamps,
+}, (table) => [
+  uniqueIndex("ci_sources_company_url_idx").on(table.companyId, table.canonicalUrl),
+  index("ci_sources_due_idx").on(table.enabled, table.nextDueAt),
+]);
+
+export const ciEvidence = sqliteTable("ci_evidence", {
+  id: text("id").primaryKey(),
+  companyId: text("company_id").notNull().references(() => ciCompanies.id),
+  sourceId: text("source_id").references(() => ciSources.id),
+  versionNumber: integer("version_number").notNull().default(1),
+  previousEvidenceId: text("previous_evidence_id"),
+  duplicateOfId: text("duplicate_of_id"),
+  originalUrl: text("original_url"),
+  canonicalUrl: text("canonical_url"),
+  title: text("title").notNull(),
+  author: text("author"),
+  language: text("language"),
+  mediaType: text("media_type").notNull().default("text/plain"),
+  publishedAt: text("published_at"),
+  retrievedAt: text("retrieved_at").notNull(),
+  originalContent: text("original_content").notNull(),
+  normalizedContent: text("normalized_content").notNull(),
+  originalHash: text("original_hash").notNull(),
+  normalizedHash: text("normalized_hash").notNull(),
+  metadataJson: text("metadata_json").notNull().default("{}"),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("ci_evidence_source_version_idx").on(table.sourceId, table.versionNumber),
+  index("ci_evidence_company_retrieved_idx").on(table.companyId, table.retrievedAt),
+  index("ci_evidence_hash_idx").on(table.normalizedHash),
+]);
+
+export const ciSourceChecks = sqliteTable("ci_source_checks", {
+  id: text("id").primaryKey(),
+  sourceId: text("source_id").notNull().references(() => ciSources.id),
+  status: text("status").notNull(),
+  httpStatus: integer("http_status"),
+  requestedUrl: text("requested_url").notNull(),
+  finalUrl: text("final_url"),
+  contentType: text("content_type"),
+  etag: text("etag"),
+  lastModified: text("last_modified"),
+  originalHash: text("original_hash"),
+  normalizedHash: text("normalized_hash"),
+  evidenceId: text("evidence_id").references(() => ciEvidence.id),
+  errorCode: text("error_code"),
+  errorMessage: text("error_message"),
+  checkedAt: text("checked_at").notNull(),
+  durationMs: integer("duration_ms").notNull(),
+}, (table) => [
+  index("ci_source_checks_source_checked_idx").on(table.sourceId, table.checkedAt),
+]);
+
+export const ciTaxonomyTerms = sqliteTable("ci_taxonomy_terms", {
+  id: text("id").primaryKey(),
+  slug: text("slug").notNull().unique(),
+  label: text("label").notNull(),
+  active: integer("active", { mode: "boolean" }).notNull().default(true),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+});
+
+export const ciEvidenceClassifications = sqliteTable("ci_evidence_classifications", {
+  id: text("id").primaryKey(),
+  evidenceId: text("evidence_id").notNull().references(() => ciEvidence.id),
+  termId: text("term_id").notNull().references(() => ciTaxonomyTerms.id),
+  classificationSource: text("classification_source").notNull(),
+  confidence: real("confidence").notNull(),
+  corrected: integer("corrected", { mode: "boolean" }).notNull().default(false),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("ci_evidence_classification_idx").on(
+    table.evidenceId,
+    table.termId,
+    table.classificationSource,
+  ),
+]);
+
+export const ciProcessingRuns = sqliteTable("ci_processing_runs", {
+  id: text("id").primaryKey(),
+  evidenceId: text("evidence_id").notNull().references(() => ciEvidence.id),
+  pipelineVersion: text("pipeline_version").notNull(),
+  status: text("status").notNull(),
+  stagesJson: text("stages_json").notNull().default("{}"),
+  errorCode: text("error_code"),
+  aiTaskId: text("ai_task_id"),
+  startedAt: text("started_at").notNull(),
+  completedAt: text("completed_at"),
+}, (table) => [
+  index("ci_processing_runs_evidence_idx").on(table.evidenceId, table.startedAt),
+]);
+
+export const ciAnalyses = sqliteTable("ci_analyses", {
+  id: text("id").primaryKey(),
+  companyId: text("company_id").notNull().references(() => ciCompanies.id),
+  evidenceId: text("evidence_id").notNull().references(() => ciEvidence.id),
+  taskId: text("task_id"),
+  feedbackToken: text("feedback_token"),
+  version: integer("version").notNull().default(1),
+  status: text("status").notNull(),
+  outputJson: text("output_json").notNull().default("{}"),
+  confidence: real("confidence").notNull().default(0),
+  instructionVersion: text("instruction_version").notNull(),
+  schemaVersion: text("schema_version").notNull(),
+  analysisVersion: text("analysis_version").notNull(),
+  policyVersion: text("policy_version"),
+  providerId: text("provider_id"),
+  modelId: text("model_id"),
+  unresolvedReason: text("unresolved_reason"),
+  supersedesId: text("supersedes_id"),
+  generatedAt: text("generated_at").notNull(),
+}, (table) => [
+  index("ci_analyses_evidence_version_idx").on(table.evidenceId, table.version),
+]);
+
+export const ciInsights = sqliteTable("ci_insights", {
+  id: text("id").primaryKey(),
+  companyId: text("company_id").notNull().references(() => ciCompanies.id),
+  analysisId: text("analysis_id").notNull().references(() => ciAnalyses.id),
+  title: text("title").notNull(),
+  summary: text("summary").notNull(),
+  factsJson: text("facts_json").notNull().default("[]"),
+  observationsJson: text("observations_json").notNull().default("[]"),
+  assumptionsJson: text("assumptions_json").notNull().default("[]"),
+  implicationsJson: text("implications_json").notNull().default("[]"),
+  risksJson: text("risks_json").notNull().default("[]"),
+  opportunitiesJson: text("opportunities_json").notNull().default("[]"),
+  recommendedActionsJson: text("recommended_actions_json").notNull().default("[]"),
+  strategicImportance: integer("strategic_importance").notNull(),
+  relevance: integer("relevance").notNull(),
+  confidence: integer("confidence").notNull(),
+  novelty: integer("novelty").notNull(),
+  recency: integer("recency").notNull(),
+  evidenceQuality: integer("evidence_quality").notNull(),
+  feedbackScore: integer("feedback_score").notNull().default(50),
+  finalScore: integer("final_score").notNull(),
+  rankingPolicyVersion: text("ranking_policy_version").notNull(),
+  categoriesJson: text("categories_json").notNull().default("[]"),
+  rationale: text("rationale").notNull(),
+  status: text("status").notNull().default("active"),
+  version: integer("version").notNull().default(1),
+  supersedesId: text("supersedes_id"),
+  generatedAt: text("generated_at").notNull(),
+}, (table) => [
+  index("ci_insights_company_score_idx").on(table.companyId, table.status, table.finalScore),
+]);
+
+export const ciInsightEvidence = sqliteTable("ci_insight_evidence", {
+  insightId: text("insight_id").notNull().references(() => ciInsights.id),
+  evidenceId: text("evidence_id").notNull().references(() => ciEvidence.id),
+  excerpt: text("excerpt").notNull(),
+  claim: text("claim").notNull(),
+});
+
+export const ciBriefs = sqliteTable("ci_briefs", {
+  id: text("id").primaryKey(),
+  companyId: text("company_id").notNull().references(() => ciCompanies.id),
+  title: text("title").notNull(),
+  contentMarkdown: text("content_markdown").notNull(),
+  version: integer("version").notNull().default(1),
+  status: text("status").notNull().default("active"),
+  taskId: text("task_id"),
+  feedbackToken: text("feedback_token"),
+  analysisVersion: text("analysis_version").notNull(),
+  instructionVersion: text("instruction_version").notNull(),
+  schemaVersion: text("schema_version").notNull(),
+  supersedesId: text("supersedes_id"),
+  generatedAt: text("generated_at").notNull(),
+}, (table) => [
+  index("ci_briefs_company_version_idx").on(table.companyId, table.version),
+]);
+
+export const ciBriefEvidence = sqliteTable("ci_brief_evidence", {
+  briefId: text("brief_id").notNull().references(() => ciBriefs.id),
+  evidenceId: text("evidence_id").notNull().references(() => ciEvidence.id),
+});
+
+export const ciFeedback = sqliteTable("ci_feedback", {
+  id: text("id").primaryKey(),
+  entityType: text("entity_type").notNull(),
+  entityId: text("entity_id").notNull(),
+  taskId: text("task_id"),
+  outcome: text("outcome").notNull(),
+  helpful: integer("helpful", { mode: "boolean" }),
+  comment: text("comment"),
+  createdAt: text("created_at").notNull(),
+}, (table) => [
+  index("ci_feedback_entity_idx").on(table.entityType, table.entityId, table.createdAt),
+]);
+
+export const ciAnnotations = sqliteTable("ci_annotations", {
+  id: text("id").primaryKey(),
+  entityType: text("entity_type").notNull(),
+  entityId: text("entity_id").notNull(),
+  body: text("body").notNull(),
+  createdAt: text("created_at").notNull(),
+}, (table) => [
+  index("ci_annotations_entity_idx").on(table.entityType, table.entityId, table.createdAt),
+]);
