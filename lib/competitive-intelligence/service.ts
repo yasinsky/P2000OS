@@ -11,6 +11,7 @@ import {
 } from "./repository";
 import { processEvidence } from "./analysis";
 import {
+  analyzeCompanyProfileEvidence,
   resolveCompanyProfileReview,
   runCompanyProfileScan,
 } from "./profile-scan";
@@ -19,8 +20,12 @@ import type { AiReasoningRouter } from "../ai-routing/router";
 import { getServerAiRouter } from "../ai-routing/service";
 import {
   CI_PIPELINE_VERSION,
+  CI_PROFILE_SCAN_INSTRUCTION_VERSION,
+  CI_PROFILE_SCAN_SCHEMA_VERSION,
+  CI_PROFILE_SCAN_VERSION,
   CI_TAXONOMY,
   type CiCompany,
+  type CiCompanyProfileScan,
   type CiOperation,
   type CiProfileScanTrigger,
   type CiSource,
@@ -341,6 +346,7 @@ export class CompetitiveIntelligenceService {
           operationState === "unresolved" ||
           operationState === "partially_succeeded" ||
           operationState === "failed",
+        attemptCount: "attemptCount" in result ? result.attemptCount : 0,
         completedAt: operationState === "awaiting_review" ? null : completedAt,
         heartbeatAt: completedAt,
       });
@@ -426,6 +432,247 @@ export class CompetitiveIntelligenceService {
         error,
         "PROFILE_SCAN_FAILED",
         "The company scan stopped before producing a safe result.",
+      );
+      throw error;
+    }
+  }
+
+  async retryCompanyProfileAnalysis(
+    companyId: string,
+    sourceScanId: string,
+  ) {
+    const [company, sourceScan] = await Promise.all([
+      this.repository.getCompany(companyId),
+      this.repository.getCompanyProfileScan(companyId, sourceScanId),
+    ]);
+    if (!company) {
+      throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
+    }
+    if (company.status !== "active") {
+      throw new CiValidationError(
+        "Restore the company before retrying profile analysis.",
+        "ARCHIVED_COMPANY_READ_ONLY",
+        409,
+      );
+    }
+    if (!sourceScan) {
+      throw new CiValidationError(
+        "Company profile scan not found.",
+        "COMPANY_PROFILE_SCAN_NOT_FOUND",
+        404,
+      );
+    }
+    if (sourceScan.status !== "unresolved" && sourceScan.status !== "failed") {
+      throw new CiValidationError(
+        "Only unresolved or failed profile scans can be retried.",
+        "PROFILE_SCAN_NOT_RETRYABLE",
+        409,
+      );
+    }
+    const sourceAssociations = sourceScan.evidence.filter(
+      (item): item is typeof item & { evidenceId: string } => Boolean(item.evidenceId),
+    );
+    if (!sourceAssociations.length) {
+      throw new CiValidationError(
+        "This scan has no preserved evidence to retry.",
+        "PROFILE_SCAN_EVIDENCE_REQUIRED",
+        409,
+      );
+    }
+    const evidenceDetails = await Promise.all(
+      sourceAssociations.map((item) => this.repository.getEvidence(item.evidenceId)),
+    );
+    const evidenceDocuments = evidenceDetails.flatMap((evidence, index) => {
+      if (!evidence || evidence.companyId !== companyId) return [];
+      const metadata = evidence.metadata;
+      const citations = Array.isArray(metadata.citations)
+        ? metadata.citations.flatMap((citation) =>
+            citation && typeof citation === "object" &&
+              typeof (citation as { url?: unknown }).url === "string"
+              ? [(citation as { url: string }).url]
+              : []
+          )
+        : [];
+      const canonicalUrl =
+        citations[0] ??
+        evidence.canonicalUrl ??
+        evidence.originalUrl ??
+        sourceAssociations[index].canonicalUrl;
+      return [{
+        id: evidence.id,
+        canonicalUrl,
+        sourceUrls: citations.length ? citations : undefined,
+        evidenceTier:
+          metadata.evidence_tier === "secondary"
+            ? "secondary" as const
+            : "primary" as const,
+        title: evidence.title,
+        normalizedContent: evidence.normalizedContent,
+      }];
+    });
+    if (!evidenceDocuments.length) {
+      throw new CiValidationError(
+        "The preserved evidence records could not be loaded.",
+        "PROFILE_SCAN_EVIDENCE_UNAVAILABLE",
+        409,
+      );
+    }
+
+    const retryOf = await this.repository.getLatestOperationForScan(sourceScanId);
+    const operation = await this.beginOperation({
+      operationType: "company_profile_analysis_retry",
+      companyId,
+      retryOfId: retryOf?.id ?? null,
+      stage: "queued",
+      message: "Profile analysis retry is queued from preserved evidence.",
+      resultRoute: `/competitive-intelligence/companies/${companyId}`,
+    });
+    const startedAt = this.now().toISOString();
+    const retryScanId = this.id();
+    const retryScan: CiCompanyProfileScan = {
+      id: retryScanId,
+      companyId,
+      trigger: "manual",
+      status: "analyzing",
+      companyUpdatedAt: company.updatedAt,
+      taskId: null,
+      feedbackToken: null,
+      providerId: null,
+      modelId: null,
+      policyVersion: null,
+      instructionVersion: CI_PROFILE_SCAN_INSTRUCTION_VERSION,
+      schemaVersion: CI_PROFILE_SCAN_SCHEMA_VERSION,
+      scanVersion: CI_PROFILE_SCAN_VERSION,
+      safeErrorCode: null,
+      unresolvedReason: null,
+      reviewOutcome: null,
+      startedAt,
+      completedAt: null,
+      evidence: [],
+      suggestions: [],
+    };
+    try {
+      await this.repository.createCompanyProfileScanRun(retryScan);
+      for (const [index, association] of sourceAssociations.entries()) {
+        if (!evidenceDetails[index]) continue;
+        await this.repository.addCompanyProfileScanEvidence({
+          scanId: retryScanId,
+          evidenceId: association.evidenceId,
+          canonicalUrl: association.canonicalUrl,
+          collectionStatus: "reused",
+          errorCode: null,
+        });
+      }
+      const result = await analyzeCompanyProfileEvidence({
+        company,
+        scanId: retryScanId,
+        evidenceDocuments,
+        repository: this.repository,
+        router: this.router,
+        now: this.now,
+        id: this.id,
+        onProgress: async (progress) => {
+          await this.repository.updateOperation(operation.id, {
+            state: "running",
+            stage: progress.stage,
+            completedUnits: progress.completedUnits,
+            totalUnits: progress.totalUnits ?? null,
+            message: progress.message,
+            scanId: retryScanId,
+            startedAt,
+            heartbeatAt: this.now().toISOString(),
+          });
+        },
+      });
+      const scan = await this.repository.getCompanyProfileScan(companyId, retryScanId);
+      const completedAt = this.now().toISOString();
+      const operationState =
+        result.status === "pending_review"
+          ? "awaiting_review"
+          : result.status === "completed"
+            ? "succeeded"
+            : "unresolved";
+      await this.repository.updateOperation(operation.id, {
+        scanId: retryScanId,
+        state: operationState,
+        stage: result.status,
+        completedUnits: operationState === "unresolved" ? 4 : 6,
+        totalUnits: 6,
+        message:
+          operationState === "awaiting_review"
+            ? "Profile suggestions from preserved evidence await review."
+            : operationState === "succeeded"
+              ? "Profile analysis retry completed from preserved evidence."
+              : "Preserved evidence remains safe, but the analysis retry is unresolved.",
+        safeErrorCode: scan?.safeErrorCode ?? null,
+        retryable: operationState === "unresolved",
+        attemptCount: result.attemptCount,
+        completedAt: operationState === "awaiting_review" ? null : completedAt,
+        heartbeatAt: completedAt,
+      });
+      if (operationState === "awaiting_review" || operationState === "succeeded") {
+        await this.resolveRecoveredIssues(
+          operation.id,
+          { issueTypes: ["scan", "profile_extraction"], companyId },
+          "retry_from_evidence",
+          "A linked analysis-only retry reached review or completed successfully.",
+        );
+      } else if (scan) {
+        const safeErrorCode = scan.safeErrorCode ?? "PROFILE_EXTRACTION_UNRESOLVED";
+        await this.repository.recordOperationalIssue({
+          id: this.id(),
+          eventId: this.id(),
+          fingerprint: `profile_extraction|${companyId}|${safeErrorCode}|analysis`,
+          issueType: "profile_extraction",
+          companyId,
+          scanId: retryScanId,
+          evidenceId: sourceAssociations[0]?.evidenceId ?? null,
+          stage: "profile_analysis",
+          safeErrorCode,
+          preservedWork: `${evidenceDocuments.length} immutable evidence record(s) remain available.`,
+          failedWork: "The profile extraction retry did not produce an acceptable result.",
+          retryability: "Safe to retry again without recollecting evidence.",
+          primaryAction: "Retry analysis",
+          primaryActionRoute: `/competitive-intelligence/issues?category=analysis&code=${encodeURIComponent(safeErrorCode)}`,
+          alternativeActions: [{
+            label: "Inspect company history",
+            route: `/competitive-intelligence/companies/${companyId}`,
+          }],
+          operationId: operation.id,
+          safeDetails: {
+            scan_id: retryScanId,
+            source_scan_id: sourceScanId,
+            attempt_count: result.attemptCount,
+          },
+          pipelineVersion: CI_PIPELINE_VERSION,
+          policyVersion: scan.policyVersion,
+          occurredAt: completedAt,
+        });
+      }
+      return {
+        ...result,
+        code: scan?.safeErrorCode ?? undefined,
+        error:
+          result.status === "unresolved"
+            ? scan?.unresolvedReason ?? "The profile analysis retry did not complete."
+            : undefined,
+        operationId: operation.id,
+        sourceScanId,
+        reusedEvidenceCount: evidenceDocuments.length,
+      };
+    } catch (error) {
+      await this.repository.updateCompanyProfileScanRun(retryScanId, {
+        status: "failed",
+        safeErrorCode: "PROFILE_ANALYSIS_RETRY_FAILED",
+        unresolvedReason:
+          "The analysis-only retry stopped before producing a safe result.",
+        completedAt: this.now().toISOString(),
+      }).catch(() => undefined);
+      await this.failOperation(
+        operation.id,
+        error,
+        "PROFILE_ANALYSIS_RETRY_FAILED",
+        "The analysis-only retry stopped before producing a safe result.",
       );
       throw error;
     }

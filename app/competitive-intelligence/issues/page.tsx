@@ -3,6 +3,7 @@ import Link from "next/link";
 import {
   ArchivedSnapshotForm,
   IssueResolutionAction,
+  ProfileScanRetryAction,
 } from "../../../components/competitive-intelligence-recovery-actions";
 import { Badge, PageHeader, Section } from "../../../components/ui";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
@@ -128,7 +129,11 @@ export default async function CompetitiveIntelligenceIssuesPage({
                   <div><dt>Retry safety</dt><dd>{issue.retryability}</dd></div>
                 </dl>
                 <div className="ci-issue-actions">
-                  <Link className="button primary" href={issue.primaryActionRoute}>{issue.primaryAction}</Link>
+                  {issue.issueType === "profile_extraction" &&
+                  issue.companyId &&
+                  issue.scanId
+                    ? <ProfileScanRetryAction issue={issue} />
+                    : <Link className="button primary" href={issue.primaryActionRoute}>{issue.primaryAction}</Link>}
                   {issue.evidenceId && issue.safeErrorCode === "RETRY_LIMIT_REACHED" ? (
                     <form action={`/api/v1/competitive-intelligence/evidence/${issue.evidenceId}/process`} method="post">
                       <button className="button secondary">Retry analysis</button>

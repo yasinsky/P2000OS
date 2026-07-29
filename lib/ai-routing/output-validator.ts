@@ -102,6 +102,10 @@ function validateJsonSchema(
     enum?: unknown[];
     minLength?: number;
     maxLength?: number;
+    minItems?: number;
+    maxItems?: number;
+    minimum?: number;
+    maximum?: number;
   };
   const errors: string[] = [];
   if (definition.type && !matchesType(value, definition.type)) {
@@ -118,10 +122,26 @@ function validateJsonSchema(
       errors.push(`${path} is longer than ${definition.maxLength}`);
     }
   }
-  if (Array.isArray(value) && definition.items) {
-    value.forEach((item, index) => {
-      errors.push(...validateJsonSchema(item, definition.items, `${path}[${index}]`));
-    });
+  if (typeof value === "number") {
+    if (definition.minimum != null && value < definition.minimum) {
+      errors.push(`${path} is less than ${definition.minimum}`);
+    }
+    if (definition.maximum != null && value > definition.maximum) {
+      errors.push(`${path} is greater than ${definition.maximum}`);
+    }
+  }
+  if (Array.isArray(value)) {
+    if (definition.minItems != null && value.length < definition.minItems) {
+      errors.push(`${path} has fewer than ${definition.minItems} items`);
+    }
+    if (definition.maxItems != null && value.length > definition.maxItems) {
+      errors.push(`${path} has more than ${definition.maxItems} items`);
+    }
+    if (definition.items) {
+      value.forEach((item, index) => {
+        errors.push(...validateJsonSchema(item, definition.items, `${path}[${index}]`));
+      });
+    }
   }
   if (typeof value === "object" && value !== null && !Array.isArray(value)) {
     const object = value as Record<string, unknown>;

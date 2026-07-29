@@ -812,7 +812,7 @@ export const ciCompanyProfileScanOutputSchema = {
   properties: {
     suggestions: {
       type: "array",
-      maxItems: 18,
+      maxItems: 6,
       items: {
         type: "object",
         required: [
@@ -884,7 +884,7 @@ export function validateCompanyProfileScanOutput(
 ): CiCompanyFieldSuggestion[] | null {
   if (!value || typeof value !== "object") return null;
   const rawSuggestions = (value as Record<string, unknown>).suggestions;
-  if (!Array.isArray(rawSuggestions) || rawSuggestions.length > 18) return null;
+  if (!Array.isArray(rawSuggestions) || rawSuggestions.length > 6) return null;
   const evidenceById = new Map(evidence.map((item) => [item.id, item]));
   const suggestions: CiCompanyFieldSuggestion[] = [];
   for (const raw of rawSuggestions) {
@@ -1078,6 +1078,204 @@ async function persistProfileEvidence(
   return { evidenceId, status: latest ? "versioned" : "captured" };
 }
 
+type ProfileScanProgress = {
+  stage: string;
+  completedUnits: number;
+  totalUnits?: number;
+  message: string;
+  scanId?: string;
+};
+
+export async function analyzeCompanyProfileEvidence(input: {
+  company: CiCompany;
+  scanId: string;
+  evidenceDocuments: ProfileScanEvidenceDocument[];
+  detectedSocialUrls?: string[];
+  repository: CompanyProfileScanRepository;
+  router?: AiReasoningRouter;
+  now?: () => Date;
+  id?: () => string;
+  onProgress?: (progress: ProfileScanProgress) => Promise<void>;
+}) {
+  const now = input.now ?? (() => new Date());
+  const id = input.id ?? (() => crypto.randomUUID());
+  await input.repository.updateCompanyProfileScanRun(input.scanId, {
+    status: "analyzing",
+  });
+  await input.onProgress?.({
+    stage: "profile_signal_analysis",
+    completedUnits: 4,
+    totalUnits: 6,
+    message: "Analyzing selected evidence for profile and PMM signals.",
+    scanId: input.scanId,
+  });
+
+  const taskId = id();
+  const workflowId = `ci-company-profile-${input.scanId}`;
+  let result;
+  try {
+    const router: AiReasoningRouter =
+      input.router ??
+      (await import("../ai-routing/service")
+        .then((module) => module.getServerAiRouter()))!;
+    result = await router.execute<
+      Record<string, unknown>,
+      { suggestions: unknown[] }
+    >({
+      taskId,
+      projectId: "pmm-os",
+      moduleId: CI_MODULE_ID,
+      workflowId,
+      workflowContext: {
+        workflowId,
+        stepName: "company-profile-extraction",
+        stepNumber: 1,
+        totalExpectedSteps: 1,
+        workflowCostLimitUsd: 0.2,
+      },
+      taskKind: "extraction",
+      input: {
+        currentProfile: companyProfile(input.company),
+        detectedSocialUrls: input.detectedSocialUrls ?? [],
+        evidence: buildCompanyProfileScanInput(input.evidenceDocuments).map((item) => ({
+          evidenceId: item.id,
+          sourceUrl: item.canonicalUrl,
+          permittedSourceUrls: item.sourceUrls ?? [item.canonicalUrl],
+          evidenceTier: item.evidenceTier ?? "primary",
+          title: item.title,
+          text: item.normalizedContent,
+        })),
+      },
+      instructions: [
+        "Suggest only evidence-backed additions or corrections to the supplied company profile.",
+        "Allowed fieldName values are name, websiteUrl, legalEntities, productUrls, socialUrls, and notes (Context).",
+        "Return at most one suggestion per field and at most six suggestions total.",
+        "Use add only for array fields. Use fill or replace for scalar fields.",
+        "Do not repeat values already present in the current profile.",
+        "Every suggestion must cite one or more supplied evidence records and copy an exact excerpt.",
+        "For primary evidence, use its sourceUrl. For a secondary search-grounded report, use one of its permittedSourceUrls that directly supports the cited report passage.",
+        "Treat search-grounded reports as secondary evidence, express uncertainty, and never assign them more than 70 confidence.",
+        "Social URLs may be suggested when detected in collected pages, but social networks were not crawled.",
+        "Return an empty suggestions array when the evidence does not support a change.",
+        "Provide concise rationale only, never chain-of-thought.",
+      ].join(" "),
+      outputFormat: "structured",
+      outputSchema: ciCompanyProfileScanOutputSchema,
+      qualityTier: "high",
+      expectedOutputTokens: 1_800,
+      latencyPreference: "background",
+      dataSensitivity: "public",
+      requiresJsonSchema: true,
+      maxCostUsd: 0.2,
+      maxLatencyMs: 60_000,
+      retryPolicyOverride: {
+        maxTotalAttempts: 2,
+        maxAttemptsPerModel: 1,
+        maxDistinctModels: 2,
+        allowSameModelRetry: false,
+        allowFallbackModel: true,
+        allowQualityEscalation: false,
+        allowRepairAttempt: false,
+        preferFallbackOnTimeout: true,
+        maxCumulativeLatencyMs: 60_000,
+        maxAttemptLatencyMs: 30_000,
+        minFallbackReserveMs: 30_000,
+      },
+      validation: {
+        schema: ciCompanyProfileScanOutputSchema,
+        requiredFields: ["suggestions"],
+        requireNonEmpty: true,
+      },
+      metadata: {
+        company_id: input.company.id,
+        scan_id: input.scanId,
+        instruction_version: CI_PROFILE_SCAN_INSTRUCTION_VERSION,
+        schema_version: CI_PROFILE_SCAN_SCHEMA_VERSION,
+        scan_version: CI_PROFILE_SCAN_VERSION,
+      },
+    });
+  } catch {
+    await input.repository.updateCompanyProfileScanRun(input.scanId, {
+      status: "unresolved",
+      taskId,
+      safeErrorCode: "PROFILE_ROUTING_FAILED",
+      unresolvedReason: "The AI Reasoning Router could not complete the extraction task.",
+      completedAt: now().toISOString(),
+    });
+    return {
+      scanId: input.scanId,
+      status: "unresolved" as const,
+      attemptCount: 0,
+    };
+  }
+
+  const parsed =
+    result.status === "completed" || result.status === "completed_with_warnings"
+      ? validateCompanyProfileScanOutput(
+          result.output,
+          companyProfile(input.company),
+          input.evidenceDocuments,
+          input.scanId,
+          input.company.id,
+          id,
+          now().toISOString(),
+        )
+      : null;
+  if (!parsed) {
+    await input.repository.updateCompanyProfileScanRun(input.scanId, {
+      status: "unresolved",
+      taskId: result.taskId,
+      feedbackToken: result.feedbackToken ?? null,
+      providerId: result.selectedProviderId ?? null,
+      modelId: result.selectedModelId ?? null,
+      policyVersion: result.routing.policyVersion,
+      safeErrorCode:
+        result.failureCode ??
+        (result.status === "completed" ||
+        result.status === "completed_with_warnings"
+          ? "OUTPUT_PROFILE_VALIDATION_FAILED"
+          : "PROFILE_EXTRACTION_UNRESOLVED"),
+      unresolvedReason:
+        result.status === "completed" ||
+        result.status === "completed_with_warnings"
+          ? "The extraction output did not pass deterministic evidence and profile validation."
+          : result.unresolvedReason ?? "No eligible AI model could complete the extraction.",
+      completedAt: now().toISOString(),
+    });
+    return {
+      scanId: input.scanId,
+      status: "unresolved" as const,
+      attemptCount: result.attempts.length,
+    };
+  }
+  await input.repository.insertCompanyFieldSuggestions(parsed);
+  const status = parsed.length ? "pending_review" : "completed";
+  await input.repository.updateCompanyProfileScanRun(input.scanId, {
+    status,
+    taskId: result.taskId,
+    feedbackToken: result.feedbackToken ?? null,
+    providerId: result.selectedProviderId ?? null,
+    modelId: result.selectedModelId ?? null,
+    policyVersion: result.routing.policyVersion,
+    completedAt: parsed.length ? null : now().toISOString(),
+  });
+  await input.onProgress?.({
+    stage: parsed.length ? "review" : "completed",
+    completedUnits: 6,
+    totalUnits: 6,
+    message: parsed.length
+      ? `${parsed.length} evidence-backed profile suggestion${parsed.length === 1 ? "" : "s"} await review.`
+      : "Discovery and analysis completed with no supported profile changes.",
+    scanId: input.scanId,
+  });
+  return {
+    scanId: input.scanId,
+    status,
+    suggestionCount: parsed.length,
+    attemptCount: result.attempts.length,
+  };
+}
+
 export async function runCompanyProfileScan(
   companyId: string,
   trigger: CiProfileScanTrigger,
@@ -1088,13 +1286,7 @@ export async function runCompanyProfileScan(
     searchDiscoverer?: CompanySearchDiscoverer;
     now?: () => Date;
     id?: () => string;
-    onProgress?: (progress: {
-      stage: string;
-      completedUnits: number;
-      totalUnits?: number;
-      message: string;
-      scanId?: string;
-    }) => Promise<void>;
+    onProgress?: (progress: ProfileScanProgress) => Promise<void>;
   } = {},
 ) {
   const repository: CompanyProfileScanRepository =
@@ -1371,154 +1563,19 @@ export async function runCompanyProfileScan(
     });
     return { scanId, status: "failed" as const, idempotent: false };
   }
-  await repository.updateCompanyProfileScanRun(scanId, { status: "analyzing" });
-  await dependencies.onProgress?.({
-    stage: "profile_signal_analysis",
-    completedUnits: 4,
-    totalUnits: 6,
-    message: "Analyzing selected evidence for profile and PMM signals.",
+  const analysis = await analyzeCompanyProfileEvidence({
+    company,
     scanId,
-  });
-
-  const taskId = id();
-  const workflowId = `ci-company-profile-${scanId}`;
-  let result;
-  try {
-    const router: AiReasoningRouter =
-      dependencies.router ??
-      (await import("../ai-routing/service")
-        .then((module) => module.getServerAiRouter()))!;
-    result = await router.execute<
-      Record<string, unknown>,
-      { suggestions: unknown[] }
-    >({
-      taskId,
-      projectId: "pmm-os",
-      moduleId: CI_MODULE_ID,
-      workflowId,
-      workflowContext: {
-        workflowId,
-        stepName: "company-profile-extraction",
-        stepNumber: 1,
-        totalExpectedSteps: 1,
-        workflowCostLimitUsd: 0.2,
-      },
-      taskKind: "extraction",
-      input: {
-        currentProfile: companyProfile(company),
-        detectedSocialUrls: collection.detectedSocialUrls,
-        evidence: buildCompanyProfileScanInput(evidenceDocuments).map((item) => ({
-          evidenceId: item.id,
-          sourceUrl: item.canonicalUrl,
-          permittedSourceUrls: item.sourceUrls ?? [item.canonicalUrl],
-          evidenceTier: item.evidenceTier ?? "primary",
-          title: item.title,
-          text: item.normalizedContent,
-        })),
-      },
-      instructions: [
-        "Suggest only evidence-backed additions or corrections to the supplied company profile.",
-        "Allowed fieldName values are name, websiteUrl, legalEntities, productUrls, socialUrls, and notes (Context).",
-        "Use add only for array fields. Use fill or replace for scalar fields.",
-        "Do not repeat values already present in the current profile.",
-        "Every suggestion must cite one or more supplied evidence records and copy an exact excerpt.",
-        "For primary evidence, use its sourceUrl. For a secondary search-grounded report, use one of its permittedSourceUrls that directly supports the cited report passage.",
-        "Treat search-grounded reports as secondary evidence, express uncertainty, and never assign them more than 70 confidence.",
-        "Social URLs may be suggested when detected in collected pages, but social networks were not crawled.",
-        "Return an empty suggestions array when the evidence does not support a change.",
-        "Provide concise rationale only, never chain-of-thought.",
-      ].join(" "),
-      outputFormat: "structured",
-      outputSchema: ciCompanyProfileScanOutputSchema,
-      qualityTier: "standard",
-      latencyPreference: "background",
-      dataSensitivity: "public",
-      requiresJsonSchema: true,
-      maxCostUsd: 0.2,
-      maxLatencyMs: 30_000,
-      validation: {
-        schema: ciCompanyProfileScanOutputSchema,
-        requiredFields: ["suggestions"],
-        requireNonEmpty: true,
-      },
-      metadata: {
-        company_id: company.id,
-        scan_id: scanId,
-        instruction_version: CI_PROFILE_SCAN_INSTRUCTION_VERSION,
-        schema_version: CI_PROFILE_SCAN_SCHEMA_VERSION,
-        scan_version: CI_PROFILE_SCAN_VERSION,
-      },
-    });
-  } catch {
-    await repository.updateCompanyProfileScanRun(scanId, {
-      status: "unresolved",
-      taskId,
-      safeErrorCode: "PROFILE_ROUTING_FAILED",
-      unresolvedReason: "The AI Reasoning Router could not complete the extraction task.",
-      completedAt: now().toISOString(),
-    });
-    return { scanId, status: "unresolved" as const, idempotent: false };
-  }
-
-  const parsed =
-    result.status === "completed" || result.status === "completed_with_warnings"
-      ? validateCompanyProfileScanOutput(
-          result.output,
-          companyProfile(company),
-          evidenceDocuments,
-          scanId,
-          company.id,
-          id,
-          now().toISOString(),
-        )
-      : null;
-  if (!parsed) {
-    await repository.updateCompanyProfileScanRun(scanId, {
-      status: "unresolved",
-      taskId: result.taskId,
-      feedbackToken: result.feedbackToken ?? null,
-      providerId: result.selectedProviderId ?? null,
-      modelId: result.selectedModelId ?? null,
-      policyVersion: result.routing.policyVersion,
-      safeErrorCode:
-        result.failureCode ??
-        (result.status === "completed" ||
-        result.status === "completed_with_warnings"
-          ? "OUTPUT_PROFILE_VALIDATION_FAILED"
-          : "PROFILE_EXTRACTION_UNRESOLVED"),
-      unresolvedReason:
-        result.status === "completed" ||
-        result.status === "completed_with_warnings"
-          ? "The extraction output did not pass deterministic evidence and profile validation."
-          : result.unresolvedReason ?? "No eligible AI model could complete the extraction.",
-      completedAt: now().toISOString(),
-    });
-    return { scanId, status: "unresolved" as const, idempotent: false };
-  }
-  await repository.insertCompanyFieldSuggestions(parsed);
-  const status = parsed.length ? "pending_review" : "completed";
-  await repository.updateCompanyProfileScanRun(scanId, {
-    status,
-    taskId: result.taskId,
-    feedbackToken: result.feedbackToken ?? null,
-    providerId: result.selectedProviderId ?? null,
-    modelId: result.selectedModelId ?? null,
-    policyVersion: result.routing.policyVersion,
-    completedAt: parsed.length ? null : now().toISOString(),
-  });
-  await dependencies.onProgress?.({
-    stage: parsed.length ? "review" : "completed",
-    completedUnits: 6,
-    totalUnits: 6,
-    message: parsed.length
-      ? `${parsed.length} evidence-backed profile suggestion${parsed.length === 1 ? "" : "s"} await review.`
-      : "Discovery and analysis completed with no supported profile changes.",
-    scanId,
+    evidenceDocuments,
+    detectedSocialUrls: collection.detectedSocialUrls,
+    repository,
+    router: dependencies.router,
+    now,
+    id,
+    onProgress: dependencies.onProgress,
   });
   return {
-    scanId,
-    status,
-    suggestionCount: parsed.length,
+    ...analysis,
     partialFailureCount: collection.failures.length,
     idempotent: false,
   };

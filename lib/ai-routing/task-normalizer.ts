@@ -73,6 +73,8 @@ function stricterRetryPolicy(base: RetryPolicy, override?: Partial<RetryPolicy>)
     allowQualityEscalation:
       base.allowQualityEscalation && (override.allowQualityEscalation ?? true),
     allowRepairAttempt: base.allowRepairAttempt && (override.allowRepairAttempt ?? true),
+    preferFallbackOnTimeout:
+      override.preferFallbackOnTimeout ?? base.preferFallbackOnTimeout,
     retryableFailureTypes: retryable,
     maxCumulativeCostUsd: optionalMin(
       base.maxCumulativeCostUsd,
@@ -81,6 +83,14 @@ function stricterRetryPolicy(base: RetryPolicy, override?: Partial<RetryPolicy>)
     maxCumulativeLatencyMs: optionalMin(
       base.maxCumulativeLatencyMs,
       override.maxCumulativeLatencyMs,
+    ),
+    maxAttemptLatencyMs: optionalMin(
+      base.maxAttemptLatencyMs,
+      override.maxAttemptLatencyMs,
+    ),
+    minFallbackReserveMs: optionalMin(
+      base.minFallbackReserveMs,
+      override.minFallbackReserveMs,
     ),
   };
 }
@@ -114,10 +124,16 @@ function applyModuleRetryAllowance(
       base.allowQualityEscalation || override.allowQualityEscalation === true,
     allowRepairAttempt:
       base.allowRepairAttempt || override.allowRepairAttempt === true,
+    preferFallbackOnTimeout:
+      override.preferFallbackOnTimeout ?? base.preferFallbackOnTimeout,
     maxCumulativeCostUsd:
       override.maxCumulativeCostUsd ?? base.maxCumulativeCostUsd,
     maxCumulativeLatencyMs:
       override.maxCumulativeLatencyMs ?? base.maxCumulativeLatencyMs,
+    maxAttemptLatencyMs:
+      override.maxAttemptLatencyMs ?? base.maxAttemptLatencyMs,
+    minFallbackReserveMs:
+      override.minFallbackReserveMs ?? base.minFallbackReserveMs,
   };
 }
 

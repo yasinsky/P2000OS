@@ -47,9 +47,12 @@ export interface RetryPolicy {
   allowFallbackModel: boolean;
   allowQualityEscalation: boolean;
   allowRepairAttempt: boolean;
+  preferFallbackOnTimeout?: boolean;
   retryableFailureTypes: FailureType[];
   maxCumulativeCostUsd?: number;
   maxCumulativeLatencyMs?: number;
+  maxAttemptLatencyMs?: number;
+  minFallbackReserveMs?: number;
 }
 
 export interface TaskValidationConfig {
@@ -420,6 +423,7 @@ export type FailureCode =
   | "PROVIDER_RATE_LIMIT"
   | "PROVIDER_UNAVAILABLE"
   | "PROVIDER_AUTH_ERROR"
+  | "PROVIDER_REQUEST_REJECTED"
   | "OUTPUT_PARSE_FAILED"
   | "OUTPUT_SCHEMA_FAILED"
   | "OUTPUT_QUALITY_FAILED"

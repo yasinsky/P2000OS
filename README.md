@@ -26,6 +26,7 @@ Competitive Intelligence is available at `/competitive-intelligence`. It provide
 - deterministic source discovery manifests, controlled source classes, canonical URL aliases, and idempotent scan/evidence linkage;
 - manual, user-selected public archive snapshot recovery with original/snapshot provenance and stale-content labeling;
 - passive annotations plus a separate explicit evidence-to-profile proposal and atomic human-review workflow.
+- retry-aware company-profile extraction with a reserved provider fallback and an analysis-only recovery action that reuses immutable scan evidence.
 
 Monitoring is **on-demand** and execution is **request-owned** in the current deployment. Durable operation records survive navigation and reconcile stale heartbeats, but there is no configured queue/workflow that makes tasks request-independent. The module exposes an API-key-authenticated `POST /api/v1/competitive-intelligence/scans/due` endpoint for a future scheduler, but it does not claim continuous monitoring until a scheduled trigger is configured.
 

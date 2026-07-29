@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AnthropicProviderAdapter } from "../lib/ai-providers/anthropic-provider";
+import {
+  AnthropicProviderAdapter,
+  prepareAnthropicOutputSchema,
+} from "../lib/ai-providers/anthropic-provider";
 import type { ModelInvocationRequest } from "../lib/ai-providers/adapter";
 import { OpenAiProviderAdapter } from "../lib/ai-providers/openai-provider";
 import {
@@ -111,7 +114,30 @@ test("Anthropic adapter invokes Messages API and normalizes cache usage", async 
     },
   });
 
-  const result = await adapter.invoke(invocation("anthropic"));
+  const request = invocation("anthropic");
+  request.outputSchema = {
+    type: "object",
+    properties: {
+      suggestions: {
+        type: "array",
+        minItems: 1,
+        maxItems: 18,
+        items: {
+          type: "object",
+          properties: {
+            confidence: { type: "number", minimum: 0, maximum: 100 },
+            rationale: { type: "string", minLength: 1, maxLength: 500 },
+          },
+          required: ["confidence", "rationale"],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ["suggestions"],
+    additionalProperties: false,
+  };
+  const originalSchema = JSON.stringify(request.outputSchema);
+  const result = await adapter.invoke(request);
   const body = JSON.parse(String(capturedInit?.body)) as Record<string, unknown>;
   const headers = capturedInit?.headers as Record<string, string>;
   assert.equal(capturedUrl, "https://anthropic.test/v1/messages");
@@ -125,6 +151,18 @@ test("Anthropic adapter invokes Messages API and normalizes cache usage", async 
     ).format.type,
     "json_schema",
   );
+  const sentSchema = (
+    body.output_config as {
+      format: { schema: unknown };
+    }
+  ).format.schema;
+  const serializedSchema = JSON.stringify(sentSchema);
+  assert.doesNotMatch(
+    serializedSchema,
+    /"(?:minItems|maxItems|minLength|maxLength|minimum|maximum)":/,
+  );
+  assert.match(serializedSchema, /Application-enforced constraints/);
+  assert.equal(JSON.stringify(request.outputSchema), originalSchema);
   assert.equal(JSON.stringify(body).includes("anthropic-test-key"), false);
   assert.equal(result.status, "success");
   assert.deepEqual(result.parsedOutput, { launched: true });
@@ -132,6 +170,28 @@ test("Anthropic adapter invokes Messages API and normalizes cache usage", async 
   assert.equal(result.cachedInputTokens, 30);
   assert.equal(result.outputTokens, 12);
   assert.equal(result.providerRequestId, "req_456");
+});
+
+test("Anthropic schema preparation recursively preserves supported structure", () => {
+  const schema = {
+    type: "object",
+    properties: {
+      values: {
+        type: "array",
+        maxItems: 3,
+        items: { type: "string", enum: ["one", "two"] },
+      },
+    },
+    required: ["values"],
+    additionalProperties: false,
+  };
+  const prepared = prepareAnthropicOutputSchema(schema);
+  assert.deepEqual(
+    (prepared as typeof schema).properties.values.items.enum,
+    ["one", "two"],
+  );
+  assert.equal(JSON.stringify(prepared).includes('"maxItems"'), false);
+  assert.equal(JSON.stringify(schema).includes('"maxItems"'), true);
 });
 
 test("provider adapters normalize authentication failures without throwing", async () => {

@@ -110,6 +110,8 @@ function failureCode(failureType?: string) {
       return "PROVIDER_RATE_LIMIT";
     case "authentication_failure":
       return "PROVIDER_AUTH_ERROR";
+    case "request_rejected":
+      return "PROVIDER_REQUEST_REJECTED";
     case "invalid_json":
       return "OUTPUT_PARSE_FAILED";
     case "schema_validation":
@@ -273,6 +275,29 @@ export class ExecutionController {
       const attemptNumber = attempts.length + 1;
       const startedAt = Date.now();
       const startedAtIso = new Date(startedAt).toISOString();
+      const remainingLatencyMs = Math.max(1, latencyLimit - cumulativeLatencyMs);
+      const reserveFallback =
+        next.type === "primary" &&
+        plan.retryPolicy.allowFallbackModel &&
+        fallbackQueue.length > 0;
+      const fallbackReserveMs = reserveFallback
+        ? Math.min(
+            Math.max(
+              1,
+              plan.retryPolicy.minFallbackReserveMs ??
+                candidates.find((item) =>
+                  item.providerId === fallbackQueue[0]?.providerId &&
+                  item.modelId === fallbackQueue[0]?.modelId
+                )?.estimatedLatencyMs ??
+                1,
+            ),
+            Math.max(1, remainingLatencyMs - 1),
+          )
+        : 0;
+      const availableAttemptLatencyMs = Math.max(
+        1,
+        remainingLatencyMs - fallbackReserveMs,
+      );
       let invocation: ModelInvocationResult;
       const acquired = this.dependencies.concurrency?.tryAcquire(model) ?? true;
       if (!acquired) {
@@ -303,7 +328,8 @@ export class ExecutionController {
           maxOutputTokens: task.expectedOutputTokens,
           timeoutMs: Math.min(
             model.operationalProfile.timeoutMs,
-            Math.max(1, latencyLimit - cumulativeLatencyMs),
+            plan.retryPolicy.maxAttemptLatencyMs ?? Number.POSITIVE_INFINITY,
+            availableAttemptLatencyMs,
           ),
           idempotencyKey: `${task.taskId}:${attemptNumber}:${next.type}`,
         });
@@ -416,7 +442,19 @@ export class ExecutionController {
         return result;
       }
 
-      if (cumulativeEstimatedCost >= costLimit || cumulativeLatencyMs >= latencyLimit) break;
+      if (cumulativeEstimatedCost >= costLimit) {
+        limitReason = "The cumulative cost limit prevented another attempt.";
+        limitFailureCode = "CUMULATIVE_COST_LIMIT_REACHED";
+        break;
+      }
+      if (cumulativeLatencyMs >= latencyLimit) {
+        limitReason =
+          fallbackQueue.length && attempts.length < maxTotalAttempts
+            ? "The primary attempt consumed the cumulative latency budget before the planned fallback could start."
+            : "The cumulative latency limit prevented another attempt.";
+        limitFailureCode = "CUMULATIVE_LATENCY_LIMIT_REACHED";
+        break;
+      }
       if (
         !validation.failureType ||
         !plan.retryPolicy.retryableFailureTypes.includes(validation.failureType)
@@ -432,6 +470,21 @@ export class ExecutionController {
         isTransient &&
         plan.retryPolicy.allowSameModelRetry &&
         (attemptsByModel.get(modelKey) ?? 0) < plan.retryPolicy.maxAttemptsPerModel;
+      if (
+        validation.failureType === "timeout" &&
+        plan.retryPolicy.preferFallbackOnTimeout &&
+        plan.retryPolicy.allowFallbackModel
+      ) {
+        const fallback = fallbackQueue.shift();
+        if (fallback) {
+          next = {
+            ...fallback,
+            type: "fallback",
+            retryReason: validation.failureType,
+          };
+          continue;
+        }
+      }
       if (canRetrySame) {
         next = {
           providerId: next.providerId,
@@ -514,6 +567,8 @@ export class ExecutionController {
         (attempts.length >= maxTotalAttempts
           ? "RETRY_LIMIT_REACHED"
           : (failureCode(latestFailureType) as FailureCode)),
+      selectedProviderId: attempts.at(-1)?.providerId,
+      selectedModelId: attempts.at(-1)?.modelId,
       estimatedCostUsd: cumulativeEstimatedCost,
       providerReportedCostUsd: cumulativeReportedCost,
       latencyMs: cumulativeLatencyMs,

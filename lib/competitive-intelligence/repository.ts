@@ -1889,6 +1889,15 @@ export class D1CompetitiveIntelligenceRepository {
     return row ? mapOperation(row) : null;
   }
 
+  async getLatestOperationForScan(scanId: string) {
+    const row = await this.db.prepare(`
+      ${operationSelect}
+      WHERE o.scan_id = ?
+      ORDER BY o.created_at DESC LIMIT 1
+    `).bind(scanId).first<Row>();
+    return row ? mapOperation(row) : null;
+  }
+
   async listOperations(options: {
     active?: boolean;
     companyId?: string;
@@ -2053,6 +2062,14 @@ export class D1CompetitiveIntelligenceRepository {
         ON CONFLICT(fingerprint) DO UPDATE SET
           status = 'open',
           occurrence_count = ci_operational_issues.occurrence_count + 1,
+          company_id = COALESCE(excluded.company_id, ci_operational_issues.company_id),
+          source_id = COALESCE(excluded.source_id, ci_operational_issues.source_id),
+          evidence_id = COALESCE(excluded.evidence_id, ci_operational_issues.evidence_id),
+          scan_id = COALESCE(excluded.scan_id, ci_operational_issues.scan_id),
+          analysis_id = COALESCE(excluded.analysis_id, ci_operational_issues.analysis_id),
+          proposal_id = COALESCE(excluded.proposal_id, ci_operational_issues.proposal_id),
+          stage = excluded.stage,
+          safe_error_code = excluded.safe_error_code,
           last_seen_at = excluded.last_seen_at,
           last_operation_id = excluded.last_operation_id,
           preserved_work = excluded.preserved_work,

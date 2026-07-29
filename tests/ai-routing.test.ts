@@ -313,6 +313,55 @@ test("a transient timeout retries the same model within limits", async () => {
   );
 });
 
+test("a background timeout preserves fallback time and switches model", async () => {
+  const { router, adapter } = makeRouter({
+    responses: [
+      { status: "timeout", rawOutput: undefined, latencyMs: 30_000 },
+      { status: "success", rawOutput: { ok: true }, latencyMs: 10 },
+    ],
+  });
+  const result = await router.execute(
+    task({
+      taskId: "timeout-reserved-fallback",
+      qualityTier: "high",
+      maxLatencyMs: 60_000,
+      retryPolicyOverride: {
+        maxTotalAttempts: 2,
+        maxAttemptsPerModel: 1,
+        maxDistinctModels: 2,
+        allowSameModelRetry: false,
+        preferFallbackOnTimeout: true,
+        maxCumulativeLatencyMs: 60_000,
+        maxAttemptLatencyMs: 30_000,
+        minFallbackReserveMs: 30_000,
+      },
+    }),
+  );
+  assert.equal(result.status, "completed");
+  assert.deepEqual(
+    result.attempts.map((attempt) => attempt.attemptType),
+    ["primary", "fallback"],
+  );
+  assert.notEqual(result.attempts[0].modelId, result.attempts[1].modelId);
+  assert.equal(adapter.invocations[0].timeoutMs, 30_000);
+  assert.equal(adapter.invocations[1].timeoutMs, 30_000);
+});
+
+test("an unresolved task retains the last attempted provider and model", async () => {
+  const { router } = makeRouter({
+    responses: [{ status: "timeout", rawOutput: undefined, latencyMs: 10 }],
+  });
+  const result = await router.execute(
+    task({
+      taskId: "unresolved-provider-diagnostics",
+      retryPolicyOverride: { maxTotalAttempts: 1 },
+    }),
+  );
+  assert.equal(result.status, "unresolved");
+  assert.equal(result.selectedProviderId, result.attempts[0].providerId);
+  assert.equal(result.selectedModelId, result.attempts[0].modelId);
+});
+
 test("a deterministic provider response failure moves to fallback and preserves safe diagnostics", async () => {
   const { router } = makeRouter({
     responses: [
@@ -399,6 +448,25 @@ test("schema failure falls back when repair is disabled", async () => {
   assert.notEqual(result.attempts[0].modelId, result.attempts[1].modelId);
 });
 
+test("deterministic provider rejection is not mislabeled as provider unavailable", async () => {
+  const { router } = makeRouter({
+    responses: [{
+      status: "provider_error",
+      errorCode: "PROVIDER_REQUEST_REJECTED",
+      errorMessage: "The output schema is unsupported",
+    }],
+  });
+  const result = await router.execute(
+    task({
+      taskId: "provider-request-rejected",
+      retryPolicyOverride: { retryableFailureTypes: [] },
+    }),
+  );
+  assert.equal(result.status, "unresolved");
+  assert.equal(result.failureCode, "PROVIDER_REQUEST_REJECTED");
+  assert.match(result.unresolvedReason ?? "", /deterministically rejected/i);
+});
+
 test("repair uses a targeted call instead of repeating the original task", async () => {
   const { router, adapter } = makeRouter({
     responses: [
@@ -477,6 +545,43 @@ test("deterministic validation accepts structured output and rejects malformed o
   assert.equal(validateOutput(invocation({ ok: true }), normalizedTask).passed, true);
   assert.equal(validateOutput(invocation('{"ok":'), normalizedTask).failureType, "invalid_json");
   assert.equal(validateOutput(invocation({ wrong: true }), normalizedTask).failureType, "schema_validation");
+});
+
+test("local schema validation retains constraints removed for provider compatibility", () => {
+  const constrainedTask = normalized({
+    outputSchema: {
+      type: "object",
+      required: ["scores"],
+      properties: {
+        scores: {
+          type: "array",
+          minItems: 1,
+          maxItems: 2,
+          items: { type: "number", minimum: 0, maximum: 100 },
+        },
+      },
+    },
+  });
+  const invocation = (scores: number[]) => ({
+    providerId: "mock",
+    modelId: "structured",
+    rawOutput: { scores },
+    latencyMs: 1,
+    status: "success" as const,
+  });
+  assert.equal(validateOutput(invocation([50]), constrainedTask).passed, true);
+  assert.equal(
+    validateOutput(invocation([]), constrainedTask).failureType,
+    "schema_validation",
+  );
+  assert.equal(
+    validateOutput(invocation([50, 75, 90]), constrainedTask).failureType,
+    "schema_validation",
+  );
+  assert.equal(
+    validateOutput(invocation([101]), constrainedTask).failureType,
+    "schema_validation",
+  );
 });
 
 test("warning validators are returned without rejecting an otherwise valid output", () => {

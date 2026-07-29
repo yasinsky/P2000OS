@@ -68,6 +68,61 @@ export function IssueResolutionAction({
   );
 }
 
+export function ProfileScanRetryAction({
+  issue,
+}: {
+  issue: CiOperationalIssue;
+}) {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState("");
+  if (!issue.companyId || !issue.scanId) return null;
+  return (
+    <div className="ci-inline-action">
+      <button
+        type="button"
+        className="button primary"
+        disabled={pending}
+        onClick={async () => {
+          setPending(true);
+          setMessage("");
+          try {
+            const result = await post(
+              `/api/v1/competitive-intelligence/companies/${issue.companyId}/profile-scans/${issue.scanId}/retry`,
+              {},
+            );
+            if (result.status === "unresolved" || result.status === "failed") {
+              throw new Error(
+                typeof result.error === "string"
+                  ? result.error
+                  : "The analysis retry remains unresolved. Attempt diagnostics were preserved.",
+              );
+            }
+            setMessage(
+              result.status === "pending_review"
+                ? "Analysis completed. Profile suggestions are ready for review."
+                : "Analysis completed from preserved evidence.",
+            );
+            router.push(`/competitive-intelligence/companies/${issue.companyId}`);
+            router.refresh();
+          } catch (error) {
+            setMessage(
+              error instanceof Error
+                ? error.message
+                : "The analysis retry could not be completed.",
+            );
+          } finally {
+            setPending(false);
+          }
+        }}
+      >
+        {pending ? "Retrying analysis…" : "Retry analysis"}
+      </button>
+      {message ? <span role="status">{message}</span> : null}
+    </div>
+  );
+}
+
 export function ArchivedSnapshotForm({ issue }: { issue: CiOperationalIssue }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);

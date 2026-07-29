@@ -37,6 +37,7 @@ Company-profile enrichment uses:
 - `PATCH /api/v1/competitive-intelligence/companies/:companyId` for validated profile or archive-state changes;
 - `POST /api/v1/competitive-intelligence/companies/:companyId/profile-scans` for one synchronous initial, manual, or bulk scan;
 - `GET /api/v1/competitive-intelligence/companies/:companyId/profile-scans` for collection, analysis, suggestion, and review history;
+- `POST /api/v1/competitive-intelligence/companies/:companyId/profile-scans/:scanId/retry` for an analysis-only retry from that scan's preserved evidence;
 - `POST /api/v1/competitive-intelligence/companies/:companyId/profile-scans/:scanId/review` for atomic accept, edit, reject, and apply decisions.
 - `POST /api/v1/competitive-intelligence/evidence/:evidenceId/profile-proposals` for explicit evidence-to-profile proposals;
 - `POST /api/v1/competitive-intelligence/companies/:companyId/profile-proposals/:proposalId/review` for atomic proposal review;
@@ -66,7 +67,7 @@ Migration `drizzle/0005_company_profile_enrichment.sql` adds:
 - `ci_company_field_suggestions` — field-level proposed values, operations, confidence, rationale, exact evidence references, and durable review decisions;
 - `ci_company_profile_revisions` — append-only before/after profiles for manual and scan-applied changes.
 
-A partial unique index prevents concurrent active profile scans for one company. A separate initial-scan index makes redirect-triggered initial collection idempotent. Failed or unresolved work can be retried with a manual refresh while earlier runs remain available.
+A partial unique index prevents concurrent active profile scans for one company. A separate initial-scan index makes redirect-triggered initial collection idempotent. Failed or unresolved extraction can be retried from its immutable evidence without fetching public pages again. The replacement operation links to the failed operation through `retry_of_id`, while both scan histories remain available.
 
 Migration `drizzle/0006_competitive_intelligence_reliability.sql` adds safe AI-attempt diagnostics, archived-source preservation fields, the `ci_operations` ledger, current/occurrence/resolution issue tables, discovery manifests and URL aliases, archive-retrieval provenance, evidence workflow state, versioned evidence proposal runs, and field-level evidence provenance. It generalizes profile suggestions and revisions so a suggestion belongs to either a scan or an evidence proposal without creating a fake scan.
 
@@ -242,6 +243,8 @@ Monitoring is on-demand until a scheduler is configured:
 - exact hashes and source versions make repeated calls idempotent at the evidence layer.
 
 `GET /api/health` reports Competitive Intelligence database status, configured source count, last successful check, unresolved processing, active operation count, current issue counts, operation/issue endpoints, `execution_model: request_owned`, and current on-demand monitoring mode. Background jobs remain `not_configured`.
+
+Company-profile extraction uses a 60-second cumulative background budget split into at most two 30-second model attempts. A timeout moves directly to the planned distinct fallback, with time reserved before the primary starts. The extraction schema allows at most one suggestion for each of the six supported profile fields. Provider/model and actual attempt count are retained for unresolved work.
 
 ## Local setup
 

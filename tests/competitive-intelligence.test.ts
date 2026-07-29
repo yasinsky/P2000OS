@@ -27,6 +27,7 @@ import {
   slugifyCompany,
 } from "../lib/competitive-intelligence/validation";
 import {
+  analyzeCompanyProfileEvidence,
   buildCompanyProfileScanInput,
   collectCompanyProfileDocuments,
   discoverCompanyProfileLinks,
@@ -412,6 +413,96 @@ test("profile scan AI input enforces per-document and total character limits", (
     bounded.reduce((sum, item) => sum + item.normalizedContent.length, 0) <=
       120_000,
   );
+});
+
+test("profile extraction reserves a distinct fallback and persists attempt diagnostics", async () => {
+  const company = companyFixture();
+  const scans: CiCompanyProfileScan[] = [{
+    id: "scan-retry-budget",
+    companyId: company.id,
+    trigger: "manual",
+    status: "analyzing",
+    companyUpdatedAt: company.updatedAt,
+    taskId: null,
+    feedbackToken: null,
+    providerId: null,
+    modelId: null,
+    policyVersion: null,
+    instructionVersion: "1",
+    schemaVersion: "1",
+    scanVersion: "1",
+    safeErrorCode: null,
+    unresolvedReason: null,
+    reviewOutcome: null,
+    startedAt: company.updatedAt,
+    completedAt: null,
+    evidence: [],
+    suggestions: [],
+  }];
+  const repository = {
+    async updateCompanyProfileScanRun(scanId: string, update: Record<string, unknown>) {
+      Object.assign(scans.find((scan) => scan.id === scanId)!, update);
+    },
+    async insertCompanyFieldSuggestions() {},
+  } as unknown as CompanyProfileScanRepository;
+  let captured: Record<string, unknown> | undefined;
+  const router = {
+    async execute(request: Record<string, unknown>) {
+      captured = request;
+      return {
+        taskId: String(request.taskId),
+        moduleId: String(request.moduleId),
+        status: "unresolved",
+        selectedProviderId: "anthropic",
+        selectedModelId: "claude-sonnet-4-5",
+        attempts: [
+          { providerId: "openai", modelId: "gpt-5-mini" },
+          { providerId: "anthropic", modelId: "claude-sonnet-4-5" },
+        ],
+        validation: { passed: false, checks: [] },
+        routing: {
+          policyVersion: "test-policy",
+          reasonCode: "TEST",
+          explanation: "Test",
+        },
+        usage: { latencyMs: 30_010 },
+        failureCode: "PROVIDER_TIMEOUT",
+        unresolvedReason: "Both bounded attempts timed out.",
+        feedbackToken: "feedback",
+      };
+    },
+  } as unknown as AiReasoningRouter;
+  await analyzeCompanyProfileEvidence({
+    company,
+    scanId: "scan-retry-budget",
+    evidenceDocuments: [{
+      id: "evidence-1",
+      canonicalUrl: "https://example.com/about",
+      title: "About",
+      normalizedContent: "Acme Holdings AB builds the Acme Platform.",
+    }],
+    repository,
+    router,
+    now: () => new Date("2026-07-29T00:00:00.000Z"),
+    id: () => "task-1",
+  });
+  assert.equal(captured?.qualityTier, "high");
+  assert.equal(captured?.maxLatencyMs, 60_000);
+  assert.deepEqual(captured?.retryPolicyOverride, {
+    maxTotalAttempts: 2,
+    maxAttemptsPerModel: 1,
+    maxDistinctModels: 2,
+    allowSameModelRetry: false,
+    allowFallbackModel: true,
+    allowQualityEscalation: false,
+    allowRepairAttempt: false,
+    preferFallbackOnTimeout: true,
+    maxCumulativeLatencyMs: 60_000,
+    maxAttemptLatencyMs: 30_000,
+    minFallbackReserveMs: 30_000,
+  });
+  assert.equal(scans[0].providerId, "anthropic");
+  assert.equal(scans[0].modelId, "claude-sonnet-4-5");
 });
 
 function companyFixture(): CiCompany {

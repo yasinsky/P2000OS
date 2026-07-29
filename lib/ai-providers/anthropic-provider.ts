@@ -38,6 +38,43 @@ export interface AnthropicProviderOptions {
   fetch?: ProviderFetch;
 }
 
+const unsupportedStructuredOutputConstraints = new Map<string, string>([
+  ["minItems", "minimum array items"],
+  ["maxItems", "maximum array items"],
+  ["minLength", "minimum string length"],
+  ["maxLength", "maximum string length"],
+  ["minimum", "minimum value"],
+  ["maximum", "maximum value"],
+]);
+
+export function prepareAnthropicOutputSchema(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(prepareAnthropicOutputSchema);
+  }
+  if (!value || typeof value !== "object") return value;
+
+  const input = value as Record<string, unknown>;
+  const output: Record<string, unknown> = {};
+  const enforcedAfterGeneration: string[] = [];
+  for (const [key, item] of Object.entries(input)) {
+    const label = unsupportedStructuredOutputConstraints.get(key);
+    if (label) {
+      enforcedAfterGeneration.push(`${label}: ${String(item)}`);
+      continue;
+    }
+    output[key] = prepareAnthropicOutputSchema(item);
+  }
+  if (enforcedAfterGeneration.length) {
+    const existing =
+      typeof output.description === "string" && output.description.trim()
+        ? `${output.description.trim()} `
+        : "";
+    output.description =
+      `${existing}Application-enforced constraints: ${enforcedAfterGeneration.join("; ")}.`;
+  }
+  return output;
+}
+
 export class AnthropicProviderAdapter implements ModelProviderAdapter {
   readonly providerId = "anthropic";
   private readonly baseUrl: string;
@@ -70,7 +107,10 @@ export class AnthropicProviderAdapter implements ModelProviderAdapter {
     if (request.temperature != null) body.temperature = request.temperature;
     if (request.outputSchema && typeof request.outputSchema === "object") {
       body.output_config = {
-        format: { type: "json_schema", schema: request.outputSchema },
+        format: {
+          type: "json_schema",
+          schema: prepareAnthropicOutputSchema(request.outputSchema),
+        },
       };
     }
     try {
