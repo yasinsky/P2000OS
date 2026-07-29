@@ -487,7 +487,7 @@ test("profile extraction reserves a distinct fallback and persists attempt diagn
     id: () => "task-1",
   });
   assert.equal(captured?.qualityTier, "high");
-  assert.equal(captured?.maxLatencyMs, 60_000);
+  assert.equal(captured?.maxLatencyMs, 240_000);
   assert.deepEqual(captured?.retryPolicyOverride, {
     maxTotalAttempts: 2,
     maxAttemptsPerModel: 1,
@@ -497,9 +497,9 @@ test("profile extraction reserves a distinct fallback and persists attempt diagn
     allowQualityEscalation: false,
     allowRepairAttempt: false,
     preferFallbackOnTimeout: true,
-    maxCumulativeLatencyMs: 60_000,
-    maxAttemptLatencyMs: 30_000,
-    minFallbackReserveMs: 30_000,
+    maxCumulativeLatencyMs: 240_000,
+    maxAttemptLatencyMs: 120_000,
+    minFallbackReserveMs: 120_000,
   });
   assert.equal(scans[0].providerId, "anthropic");
   assert.equal(scans[0].modelId, "claude-sonnet-4-5");

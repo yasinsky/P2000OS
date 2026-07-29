@@ -314,9 +314,17 @@ test("a transient timeout retries the same model within limits", async () => {
 });
 
 test("a background timeout preserves fallback time and switches model", async () => {
+  const modelProfiles = profiles().map((profile) => ({
+    ...profile,
+    operationalProfile: {
+      ...profile.operationalProfile,
+      timeoutMs: 120_000,
+    },
+  }));
   const { router, adapter } = makeRouter({
+    modelProfiles,
     responses: [
-      { status: "timeout", rawOutput: undefined, latencyMs: 30_000 },
+      { status: "timeout", rawOutput: undefined, latencyMs: 120_000 },
       { status: "success", rawOutput: { ok: true }, latencyMs: 10 },
     ],
   });
@@ -324,16 +332,16 @@ test("a background timeout preserves fallback time and switches model", async ()
     task({
       taskId: "timeout-reserved-fallback",
       qualityTier: "high",
-      maxLatencyMs: 60_000,
+      maxLatencyMs: 240_000,
       retryPolicyOverride: {
         maxTotalAttempts: 2,
         maxAttemptsPerModel: 1,
         maxDistinctModels: 2,
         allowSameModelRetry: false,
         preferFallbackOnTimeout: true,
-        maxCumulativeLatencyMs: 60_000,
-        maxAttemptLatencyMs: 30_000,
-        minFallbackReserveMs: 30_000,
+        maxCumulativeLatencyMs: 240_000,
+        maxAttemptLatencyMs: 120_000,
+        minFallbackReserveMs: 120_000,
       },
     }),
   );
@@ -343,8 +351,8 @@ test("a background timeout preserves fallback time and switches model", async ()
     ["primary", "fallback"],
   );
   assert.notEqual(result.attempts[0].modelId, result.attempts[1].modelId);
-  assert.equal(adapter.invocations[0].timeoutMs, 30_000);
-  assert.equal(adapter.invocations[1].timeoutMs, 30_000);
+  assert.equal(adapter.invocations[0].timeoutMs, 120_000);
+  assert.equal(adapter.invocations[1].timeoutMs, 120_000);
 });
 
 test("an unresolved task retains the last attempted provider and model", async () => {

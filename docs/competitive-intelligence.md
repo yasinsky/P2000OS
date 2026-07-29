@@ -244,7 +244,7 @@ Monitoring is on-demand until a scheduler is configured:
 
 `GET /api/health` reports Competitive Intelligence database status, configured source count, last successful check, unresolved processing, active operation count, current issue counts, operation/issue endpoints, `execution_model: request_owned`, and current on-demand monitoring mode. Background jobs remain `not_configured`.
 
-Company-profile extraction uses a 60-second cumulative background budget split into at most two 30-second model attempts. A timeout moves directly to the planned distinct fallback, with time reserved before the primary starts. The extraction schema allows at most one suggestion for each of the six supported profile fields. Provider/model and actual attempt count are retained for unresolved work.
+Company-profile extraction uses a 240-second cumulative background budget split into at most two 120-second model attempts. A timeout moves directly to the planned distinct fallback, with time reserved before the primary starts. The extraction schema allows at most one suggestion for each of the six supported profile fields. Provider/model and actual attempt count are retained for unresolved work.
 
 ## Local setup
 

@@ -74,10 +74,10 @@ function retryPolicy(
 }
 
 export const routingPolicyV1: RoutingPolicy = {
-  version: "2.0.0",
+  version: "2.1.0",
   hardMaxTotalAttempts: 3,
   absoluteMaxCostUsd: 2,
-  absoluteMaxLatencyMs: 120_000,
+  absoluteMaxLatencyMs: 240_000,
   globallyExcludedProviders: [],
   globallyExcludedModels: [],
   defaultScoreWeights: {
@@ -117,7 +117,7 @@ export const routingPolicyV1: RoutingPolicy = {
     },
     high: {
       maxCostUsd: 1,
-      maxLatencyMs: 60_000,
+      maxLatencyMs: 240_000,
       expectedOutputTokens: 1_500,
       retryPolicy: retryPolicy(2),
       weightOverrides: {
@@ -129,7 +129,7 @@ export const routingPolicyV1: RoutingPolicy = {
     },
     critical: {
       maxCostUsd: 2,
-      maxLatencyMs: 120_000,
+      maxLatencyMs: 240_000,
       expectedOutputTokens: 2_000,
       retryPolicy: retryPolicy(3, {
         maxAttemptsPerModel: 2,

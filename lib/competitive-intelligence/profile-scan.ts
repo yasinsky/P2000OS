@@ -1167,7 +1167,7 @@ export async function analyzeCompanyProfileEvidence(input: {
       dataSensitivity: "public",
       requiresJsonSchema: true,
       maxCostUsd: 0.2,
-      maxLatencyMs: 60_000,
+      maxLatencyMs: 240_000,
       retryPolicyOverride: {
         maxTotalAttempts: 2,
         maxAttemptsPerModel: 1,
@@ -1177,9 +1177,9 @@ export async function analyzeCompanyProfileEvidence(input: {
         allowQualityEscalation: false,
         allowRepairAttempt: false,
         preferFallbackOnTimeout: true,
-        maxCumulativeLatencyMs: 60_000,
-        maxAttemptLatencyMs: 30_000,
-        minFallbackReserveMs: 30_000,
+        maxCumulativeLatencyMs: 240_000,
+        maxAttemptLatencyMs: 120_000,
+        minFallbackReserveMs: 120_000,
       },
       validation: {
         schema: ciCompanyProfileScanOutputSchema,

@@ -82,7 +82,7 @@ calls when `AI_ROUTER_ENABLE_MOCK_PROVIDER=true`.
 
 ## Policy, filtering, and scoring
 
-New runs store policy version `2.0.0`. Historical records retain their original version when policy changes later.
+New runs store policy version `2.1.0`. Historical records retain their original version when policy changes later.
 
 Hard rules run before scoring and cannot be overridden. They cover disabled or ineffective models, global/module/task exclusions, missing adapters, task/capability mismatch, tools, vision, JSON Schema, citations, context and output limits, sensitivity policy, missing or excessive cost estimates, workflow budget, latency, and unavailable providers.
 

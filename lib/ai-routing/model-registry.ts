@@ -174,7 +174,7 @@ function providerProfile(input: {
   profile.operationalProfile.timeoutMs = configuredNumber(
     input.environment,
     `${prefix}_TIMEOUT_MS`,
-    60_000,
+    120_000,
   )!;
   profile.costProfile = {
     inputUsdPerMillionTokens: configuredNumber(
