@@ -3,6 +3,9 @@ export const CI_PIPELINE_VERSION = "1.0.0";
 export const CI_ANALYSIS_VERSION = "1.0.0";
 export const CI_ANALYSIS_SCHEMA_VERSION = "1.0.0";
 export const CI_ANALYSIS_INSTRUCTION_VERSION = "1.0.0";
+export const CI_PROFILE_SCAN_VERSION = "1.0.0";
+export const CI_PROFILE_SCAN_SCHEMA_VERSION = "1.0.0";
+export const CI_PROFILE_SCAN_INSTRUCTION_VERSION = "1.0.0";
 
 export const CI_TAXONOMY = [
   ["product", "Product"],
@@ -38,6 +41,88 @@ export interface CiCompany {
   status: "active" | "archived";
   createdAt: string;
   updatedAt: string;
+}
+
+export type CiCompanyProfile = Pick<
+  CiCompany,
+  "name" | "websiteUrl" | "legalEntities" | "productUrls" | "socialUrls" | "notes"
+>;
+
+export type CiCompanyProfileField = keyof CiCompanyProfile;
+export type CiProfileScanTrigger = "initial" | "manual" | "bulk";
+export type CiProfileScanStatus =
+  | "collecting"
+  | "analyzing"
+  | "pending_review"
+  | "completed"
+  | "unresolved"
+  | "failed";
+export type CiSuggestionStatus =
+  | "pending"
+  | "accepted"
+  | "edited"
+  | "rejected"
+  | "applied";
+
+export interface CiCompanySuggestionEvidence {
+  evidenceId: string;
+  excerpt: string;
+  claim: string;
+  sourceUrl: string;
+}
+
+export interface CiCompanyFieldSuggestion {
+  id: string;
+  scanId: string;
+  companyId: string;
+  fieldName: CiCompanyProfileField;
+  operation: "fill" | "add" | "replace";
+  suggestedValue: string | string[];
+  confidence: number;
+  rationale: string;
+  evidenceReferences: CiCompanySuggestionEvidence[];
+  status: CiSuggestionStatus;
+  reviewedAt: string | null;
+  appliedAt: string | null;
+  createdAt: string;
+}
+
+export interface CiCompanyProfileScan {
+  id: string;
+  companyId: string;
+  trigger: CiProfileScanTrigger;
+  status: CiProfileScanStatus;
+  companyUpdatedAt: string;
+  taskId: string | null;
+  feedbackToken: string | null;
+  providerId: string | null;
+  modelId: string | null;
+  policyVersion: string | null;
+  instructionVersion: string;
+  schemaVersion: string;
+  scanVersion: string;
+  safeErrorCode: string | null;
+  unresolvedReason: string | null;
+  reviewOutcome: string | null;
+  startedAt: string;
+  completedAt: string | null;
+  evidence: Array<{
+    evidenceId: string | null;
+    canonicalUrl: string;
+    collectionStatus: string;
+    errorCode: string | null;
+  }>;
+  suggestions: CiCompanyFieldSuggestion[];
+}
+
+export interface CiCompanyProfileRevision {
+  id: string;
+  companyId: string;
+  source: "manual" | "scan";
+  scanId: string | null;
+  beforeProfile: CiCompanyProfile;
+  afterProfile: CiCompanyProfile;
+  createdAt: string;
 }
 
 export interface CiSource {

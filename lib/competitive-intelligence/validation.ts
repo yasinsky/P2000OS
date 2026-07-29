@@ -1,3 +1,8 @@
+import type {
+  CiCompany,
+  CiCompanyProfile,
+  CiCompanyProfileField,
+} from "./types";
 import { CiValidationError } from "./types";
 
 const unsafeHostnames = new Set([
@@ -124,3 +129,159 @@ export function stringList(value: unknown, maxItems = 20) {
   )];
 }
 
+const profileFields = [
+  "name",
+  "websiteUrl",
+  "legalEntities",
+  "productUrls",
+  "socialUrls",
+  "notes",
+] as const satisfies readonly CiCompanyProfileField[];
+
+export function companyProfile(company: CiCompany): CiCompanyProfile {
+  return {
+    name: company.name,
+    websiteUrl: company.websiteUrl,
+    legalEntities: [...company.legalEntities],
+    productUrls: [...company.productUrls],
+    socialUrls: [...company.socialUrls],
+    notes: company.notes,
+  };
+}
+
+export function normalizeCompanyProfile(
+  input: Record<string, unknown>,
+  current?: CiCompanyProfile,
+): CiCompanyProfile {
+  const source = (field: CiCompanyProfileField) =>
+    Object.hasOwn(input, field) ? input[field] : current?.[field];
+  const name = boundedText(source("name"), "Company name", {
+    required: true,
+    max: 160,
+  });
+  const website = boundedText(source("websiteUrl"), "Website", { max: 2_000 });
+  return {
+    name,
+    websiteUrl: website ? normalizePublicUrl(website) : null,
+    legalEntities: stringList(source("legalEntities"), 20),
+    productUrls: stringList(source("productUrls"), 20).map(normalizePublicUrl),
+    socialUrls: stringList(source("socialUrls"), 20).map(normalizePublicUrl),
+    notes: boundedText(source("notes"), "Context", { max: 4_000 }) || null,
+  };
+}
+
+export function hasCompanyProfileInput(input: Record<string, unknown>) {
+  return profileFields.some((field) => Object.hasOwn(input, field));
+}
+
+export function nextUpdatedAt(now: Date, expectedUpdatedAt: string) {
+  const current = new Date(expectedUpdatedAt).getTime();
+  const proposed = now.getTime();
+  return new Date(
+    Number.isFinite(current) && proposed <= current ? current + 1 : proposed,
+  ).toISOString();
+}
+
+export function prepareCompanyProfileUpdate(
+  company: CiCompany,
+  input: Record<string, unknown>,
+  now: Date,
+) {
+  const expectedUpdatedAt = boundedText(
+    input.expectedUpdatedAt,
+    "Expected company version",
+    { required: true, max: 50 },
+  );
+  if (company.updatedAt !== expectedUpdatedAt) {
+    throw new CiValidationError(
+      "The company profile changed since this form was loaded. Refresh and try again.",
+      "COMPANY_UPDATE_CONFLICT",
+      409,
+    );
+  }
+  const before = companyProfile(company);
+  return {
+    expectedUpdatedAt,
+    before,
+    after: normalizeCompanyProfile(input, before),
+    updatedAt: nextUpdatedAt(now, expectedUpdatedAt),
+  };
+}
+
+export function normalizeSuggestionValue(
+  fieldName: CiCompanyProfileField,
+  value: unknown,
+): string | string[] {
+  if (fieldName === "legalEntities") {
+    const values = stringList(value, 20);
+    if (!values.length) {
+      throw new CiValidationError("A legal-entity suggestion cannot be empty.");
+    }
+    return values;
+  }
+  if (fieldName === "productUrls" || fieldName === "socialUrls") {
+    const values = stringList(value, 20).map(normalizePublicUrl);
+    if (!values.length) {
+      throw new CiValidationError("A URL suggestion cannot be empty.");
+    }
+    return values;
+  }
+  if (fieldName === "name") {
+    return boundedText(value, "Suggested company name", {
+      required: true,
+      max: 160,
+    });
+  }
+  if (fieldName === "websiteUrl") {
+    return normalizePublicUrl(
+      boundedText(value, "Suggested website", { required: true, max: 2_000 }),
+    );
+  }
+  return boundedText(value, "Suggested Context", {
+    required: true,
+    max: 4_000,
+  });
+}
+
+export function mergeCompanyProfileSuggestion(
+  profile: CiCompanyProfile,
+  fieldName: CiCompanyProfileField,
+  operation: "fill" | "add" | "replace",
+  rawValue: unknown,
+): CiCompanyProfile {
+  const value = normalizeSuggestionValue(fieldName, rawValue);
+  const next: CiCompanyProfile = {
+    ...profile,
+    legalEntities: [...profile.legalEntities],
+    productUrls: [...profile.productUrls],
+    socialUrls: [...profile.socialUrls],
+  };
+  if (
+    fieldName === "legalEntities" ||
+    fieldName === "productUrls" ||
+    fieldName === "socialUrls"
+  ) {
+    const incoming = value as string[];
+    next[fieldName] = operation === "replace"
+      ? incoming
+      : [...new Set([...profile[fieldName], ...incoming])];
+    return next;
+  }
+  if (operation === "add") {
+    throw new CiValidationError(
+      "Scalar company fields cannot use the add operation.",
+      "INVALID_SUGGESTION_OPERATION",
+    );
+  }
+  if (operation === "fill" && profile[fieldName]) {
+    return next;
+  }
+  if (fieldName === "websiteUrl") {
+    next.websiteUrl = value as string;
+  } else if (fieldName === "notes") {
+    next.notes = value as string;
+  } else {
+    next.name = value as string;
+  }
+  return next;
+}

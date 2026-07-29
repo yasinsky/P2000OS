@@ -31,6 +31,13 @@ User routes:
 
 Mutation and integration routes live under `/api/v1/competitive-intelligence`. The scheduler-compatible due-scan route requires `COMPETITIVE_INTELLIGENCE_API_KEY`, falling back to `INGESTION_API_KEY`. Browser-triggered mutations inherit the private Sites access boundary; provider and ingestion credentials never reach browser code.
 
+Company-profile enrichment uses:
+
+- `PATCH /api/v1/competitive-intelligence/companies/:companyId` for validated profile or archive-state changes;
+- `POST /api/v1/competitive-intelligence/companies/:companyId/profile-scans` for one synchronous initial, manual, or bulk scan;
+- `GET /api/v1/competitive-intelligence/companies/:companyId/profile-scans` for collection, analysis, suggestion, and review history;
+- `POST /api/v1/competitive-intelligence/companies/:companyId/profile-scans/:scanId/review` for atomic accept, edit, reject, and apply decisions.
+
 ## Data model
 
 Migration `drizzle/0004_competitive_intelligence.sql` adds:
@@ -45,6 +52,15 @@ Migration `drizzle/0004_competitive_intelligence.sql` adds:
 - `ci_insights` and `ci_insight_evidence` — ranked output plus exact evidence excerpts and claims;
 - `ci_briefs` and `ci_brief_evidence` — versioned Markdown brief composition and its evidence set;
 - `ci_feedback` and `ci_annotations` — human outcome/context without evidence mutation.
+
+Migration `drizzle/0005_company_profile_enrichment.sql` adds:
+
+- `ci_company_profile_scan_runs` — trigger, scan-start company version, lifecycle state, router provenance, version metadata, safe failure state, and aggregate review outcome;
+- `ci_company_profile_scan_evidence` — every successful, reused, versioned, or failed collection result for a scan;
+- `ci_company_field_suggestions` — field-level proposed values, operations, confidence, rationale, exact evidence references, and durable review decisions;
+- `ci_company_profile_revisions` — append-only before/after profiles for manual and scan-applied changes.
+
+A partial unique index prevents concurrent active profile scans for one company. A separate initial-scan index makes redirect-triggered initial collection idempotent. Failed or unresolved work can be retried with a manual refresh while earlier runs remain available.
 
 Database triggers reject `UPDATE` and `DELETE` against `ci_evidence`. A changed source inserts a new evidence version linked to the previous row. An unchanged response or normalized hash creates a source-check record without duplicating evidence. Matching content from another source is kept in retrieval history and linked through `duplicate_of_id`.
 
@@ -70,6 +86,28 @@ The module owns this explicit workflow. It does not use an autonomous-agent loop
 Deterministic stages run before AI. The current enrichment detects dates and source metadata when supplied, configured company context, media type, URLs, and controlled PMM categories. Classification uses seeded taxonomy IDs; AI output can only reference allowed taxonomy slugs.
 
 Every processing run stores pipeline version `1.0.0`. Failed or unresolved analysis can be rerun without recollecting or changing evidence.
+
+## Company-profile enrichment
+
+Adding a company always persists its manual profile before any AI work. Users can choose **Add & scan** or **Add without scan**. The first option redirects to the saved company and starts one idempotent initial scan. Every creation field remains editable under Company profile, where updates reuse creation normalization and require `expectedUpdatedAt`; stale writes return HTTP 409 and never replace newer manual information.
+
+The profile collector is bounded and deterministic:
+
+- it requires the configured public HTTP(S) website and starts with the homepage;
+- it extracts and ranks same-domain links containing `about`, `company`, `products`, `solutions`, `platform`, or `contact`;
+- it fetches no more than five ranked pages in addition to the homepage, with concurrency limited to two;
+- it rejects cross-domain candidate redirects and reuses the source collector’s SSRF, robots, redirect, timeout, byte, and content-type controls;
+- it detects configured social-network links but does not crawl them;
+- it records individual collection failures while keeping successful material;
+- it limits the structured extraction input to six documents, 40,000 normalized characters per document, and 120,000 characters in total.
+
+Successful pages enter `ci_evidence` with `acquisition: company_profile_scan`. An unchanged canonical URL reuses the immutable evidence row. Changed content creates a new version through `previousEvidenceId`; exact content found elsewhere keeps its `duplicateOfId` relationship. These pages do not automatically run the normal insight-analysis pipeline.
+
+After collection, one structured extraction task is sent to the AI Reasoning Router under module ID `competitor-intelligence`. The model receives the current stored profile and can propose only `name`, `websiteUrl`, `legalEntities`, `productUrls`, `socialUrls`, or `notes` (shown as **Context**). Deterministic validation rejects unknown fields or evidence, invented excerpts, out-of-scan source URLs, invalid URLs, invalid operations, out-of-range confidence, and values outside creation bounds. Invalid or unavailable routing is stored as unresolved rather than generating fallback suggestions.
+
+Pending suggestions show current and proposed values side by side with confidence, rationale, evidence, and source links. Users must accept, edit, or reject each item before applying. Array additions normalize and deduplicate; scalar replacement is explicit. Application checks the company against the scan-start `updatedAt`, applies the complete decision set atomically, writes a profile revision, preserves edited/rejected outcomes, and submits one aggregate router feedback result when a feedback token exists.
+
+The Companies page derives active, unscanned, website-configured candidates from stored records and invokes their existing per-company endpoint sequentially with visible progress. Archived companies are excluded.
 
 ## Source acquisition and security
 

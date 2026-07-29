@@ -943,6 +943,31 @@ body:has(.os-shell) {
 .ci-fact-list strong { font-size: 10px; }
 .ci-fact-list p { margin: 5px 0 0; color: var(--muted); font-family: Georgia, "Times New Roman", serif; font-size: 10px; line-height: 1.45; }
 .ci-inline-danger { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.ci-scan-summary { display: grid; gap: 10px; }
+.ci-scan-summary > div { display: flex; align-items: center; gap: 9px; }
+.ci-scan-summary > div strong { font-size: 10px; }
+.ci-scan-summary p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.ci-scan-summary code { width: fit-content; padding: 4px 6px; border-radius: 5px; background: #f4f6f5; color: var(--faint); font-size: 8px; }
+.ci-review-list { display: grid; gap: 11px; }
+.ci-review-card { display: grid; gap: 12px; padding: 15px; border: 1px solid var(--border); border-radius: 10px; background: #fbfcfb; }
+.ci-review-heading { display: grid; grid-template-columns: minmax(190px, .45fr) 1fr; gap: 16px; align-items: start; }
+.ci-review-heading > div span, .ci-review-heading > div strong { display: block; }
+.ci-review-heading > div span { color: var(--faint); font-size: 8px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.ci-review-heading > div strong { margin-top: 5px; font-size: 11px; }
+.ci-review-heading p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.ci-review-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: white; }
+.ci-review-comparison > div { min-width: 0; padding: 10px; }
+.ci-review-comparison > div + div { border-left: 1px solid var(--border); background: #f5faf8; }
+.ci-review-comparison span { display: block; margin-bottom: 7px; color: var(--faint); font-size: 8px; font-weight: 800; text-transform: uppercase; }
+.ci-review-comparison pre { min-height: 42px; margin: 0; overflow: auto; color: #35443f; font-family: inherit; font-size: 10px; line-height: 1.5; white-space: pre-wrap; }
+.ci-review-comparison textarea { width: 100%; min-height: 64px; padding: 8px; border: 1px solid var(--border-strong); border-radius: 6px; color: var(--ink); background: white; font: inherit; font-size: 10px; line-height: 1.5; resize: vertical; }
+.ci-review-evidence { display: grid; gap: 7px; }
+.ci-review-evidence > div { padding: 9px 10px; border-left: 3px solid #a9cdc1; background: #f0f7f4; }
+.ci-review-evidence blockquote, .ci-review-evidence p { margin: 0; font-size: 9px; line-height: 1.5; }
+.ci-review-evidence blockquote { color: #354b44; font-family: Georgia, "Times New Roman", serif; }
+.ci-review-evidence p { margin-top: 5px; color: var(--muted); }
+.ci-review-evidence span { display: block; margin-top: 5px; color: var(--faint); font-size: 8px; }
+.ci-review-evidence a { color: var(--accent); font-weight: 750; }
 
 .ci-brief-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .ci-brief-grid > a { display: flex; min-height: 178px; flex-direction: column; padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: white; transition: transform .15s, border-color .15s; }
@@ -985,6 +1010,8 @@ body:has(.os-shell) {
   .ci-insight-heading, .ci-brief-heading { display: grid; align-items: start; }
   .ci-hero-score { width: 100px; height: 100px; }
   .ci-command-strip { align-items: flex-start; flex-direction: column; }
+  .ci-review-heading, .ci-review-comparison { grid-template-columns: 1fr; }
+  .ci-review-comparison > div + div { border-top: 1px solid var(--border); border-left: 0; }
   .ci-source-list > div { grid-template-columns: 1fr auto; }
   .ci-source-list .ci-inline-action { grid-column: 1 / -1; }
 }

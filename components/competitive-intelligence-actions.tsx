@@ -4,10 +4,15 @@ import { useRouter } from "next/navigation";
 import {
   type FormEvent,
   type ReactNode,
+  useEffect,
+  useRef,
   useState,
   useTransition,
 } from "react";
-import type { CiCompany } from "../lib/competitive-intelligence/types";
+import type {
+  CiCompany,
+  CiCompanyProfileScan,
+} from "../lib/competitive-intelligence/types";
 import { CI_TAXONOMY } from "../lib/competitive-intelligence/types";
 
 type ActionResult = {
@@ -65,15 +70,18 @@ export function CreateCompanyForm() {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const submitter = (event.nativeEvent as SubmitEvent)
+      .submitter as HTMLButtonElement | null;
+    const scan = submitter?.value === "scan";
     void act(
       "/api/v1/competitive-intelligence/companies",
-      Object.fromEntries(form.entries()),
+      { ...Object.fromEntries(form.entries()), scan },
       {
         success: "Company added.",
         redirect: (result) => {
           const company = result.company as { id?: string } | undefined;
           return company?.id
-            ? `/competitive-intelligence/companies/${company.id}`
+            ? `/competitive-intelligence/companies/${company.id}${scan ? "?scan=initial" : ""}`
             : null;
         },
       },
@@ -104,16 +112,308 @@ export function CreateCompanyForm() {
         <textarea name="socialUrls" rows={2} placeholder="One public URL per line" />
       </label>
       <label>
-        <span>Context notes</span>
+        <span>Context</span>
         <textarea name="notes" rows={3} maxLength={4000} placeholder="What matters about this competitor?" />
       </label>
       <div className="ci-form-footer">
-        <button className="button primary" disabled={pending}>
-          {pending ? "Adding…" : "Add company"}
+        <button className="button primary" value="scan" disabled={pending}>
+          {pending ? "Adding…" : "Add & scan"}
+        </button>
+        <button className="button secondary" value="without-scan" disabled={pending}>
+          Add without scan
         </button>
         <StatusMessage message={message} tone={tone} />
       </div>
     </form>
+  );
+}
+
+export function CompanyProfileForm({ company }: { company: CiCompany }) {
+  const { act, pending, message, tone } = useApiAction();
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    void act(
+      `/api/v1/competitive-intelligence/companies/${company.id}`,
+      {
+        ...Object.fromEntries(form.entries()),
+        expectedUpdatedAt: company.updatedAt,
+      },
+      {
+        method: "PATCH",
+        success: "Company profile updated. Existing scan suggestions were not applied.",
+      },
+    );
+  }
+  return (
+    <form className="ci-form" onSubmit={submit}>
+      <div className="ci-field-grid">
+        <label>
+          <span>Official company name</span>
+          <input name="name" required maxLength={160} defaultValue={company.name} />
+        </label>
+        <label>
+          <span>Website</span>
+          <input name="websiteUrl" type="url" defaultValue={company.websiteUrl ?? ""} />
+        </label>
+      </div>
+      <label>
+        <span>Known legal entities</span>
+        <textarea name="legalEntities" rows={2} defaultValue={company.legalEntities.join("\n")} />
+      </label>
+      <label>
+        <span>Product URLs</span>
+        <textarea name="productUrls" rows={3} defaultValue={company.productUrls.join("\n")} />
+      </label>
+      <label>
+        <span>Social account URLs</span>
+        <textarea name="socialUrls" rows={3} defaultValue={company.socialUrls.join("\n")} />
+      </label>
+      <label>
+        <span>Context</span>
+        <textarea name="notes" rows={4} maxLength={4000} defaultValue={company.notes ?? ""} />
+      </label>
+      <div className="ci-form-footer">
+        <button className="button primary" disabled={pending}>
+          {pending ? "Saving…" : "Save profile"}
+        </button>
+        <StatusMessage message={message} tone={tone} />
+      </div>
+    </form>
+  );
+}
+
+export function CompanyProfileScanAction({
+  companyId,
+  hasScans,
+  autoStartInitial = false,
+  disabled = false,
+}: {
+  companyId: string;
+  hasScans: boolean;
+  autoStartInitial?: boolean;
+  disabled?: boolean;
+}) {
+  const { act, pending, message, tone } = useApiAction();
+  const autoStarted = useRef(false);
+  const trigger = hasScans ? "manual" : "initial";
+  useEffect(() => {
+    if (!autoStartInitial || autoStarted.current) return;
+    autoStarted.current = true;
+    void act(
+      `/api/v1/competitive-intelligence/companies/${companyId}/profile-scans`,
+      { trigger: "initial" },
+      {
+        success: "Initial company scan completed. Review any supported suggestions below.",
+      },
+    );
+  });
+  return (
+    <div className="ci-inline-action">
+      <button
+        type="button"
+        className="button secondary"
+        disabled={pending || disabled}
+        onClick={() => void act(
+          `/api/v1/competitive-intelligence/companies/${companyId}/profile-scans`,
+          { trigger },
+          {
+            success: hasScans
+              ? "Company scan refreshed."
+              : "Initial company scan completed.",
+          },
+        )}
+      >
+        {pending
+          ? "Collecting & analyzing…"
+          : hasScans
+            ? "Refresh company scan"
+            : "Run initial scan"}
+      </button>
+      <StatusMessage message={message} tone={tone} />
+    </div>
+  );
+}
+
+export function ScanUnscannedCompanies({
+  companies,
+  scannedCompanyIds,
+}: {
+  companies: CiCompany[];
+  scannedCompanyIds: string[];
+}) {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
+  const [tone, setTone] = useState<"success" | "error">("success");
+  const scanned = new Set(scannedCompanyIds);
+  const eligible = companies.filter(
+    (company) =>
+      company.status === "active" &&
+      Boolean(company.websiteUrl) &&
+      !scanned.has(company.id),
+  );
+  async function run() {
+    setPending(true);
+    setTone("success");
+    let failed = 0;
+    for (let index = 0; index < eligible.length; index += 1) {
+      const company = eligible[index];
+      setProgress(`Scanning ${index + 1}/${eligible.length}: ${company.name}`);
+      try {
+        const response = await fetch(
+          `/api/v1/competitive-intelligence/companies/${company.id}/profile-scans`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ trigger: "bulk" }),
+          },
+        );
+        if (!response.ok) failed += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    setPending(false);
+    setTone(failed ? "error" : "success");
+    setProgress(
+      failed
+        ? `Finished ${eligible.length} sequential scans; ${failed} need attention.`
+        : `Finished ${eligible.length} sequential company scan${eligible.length === 1 ? "" : "s"}.`,
+    );
+    router.refresh();
+  }
+  return (
+    <div className="ci-command-strip">
+      <div>
+        <strong>Scan unscanned companies</strong>
+        <span>
+          {eligible.length
+            ? `${eligible.length} active company profile${eligible.length === 1 ? "" : "s"} eligible`
+            : "No active, unscanned company with a configured website"}
+        </span>
+      </div>
+      <button
+        type="button"
+        className="button primary"
+        disabled={pending || eligible.length === 0}
+        onClick={run}
+      >
+        {pending ? "Scanning sequentially…" : "Scan unscanned companies"}
+      </button>
+      <StatusMessage message={progress} tone={tone} />
+    </div>
+  );
+}
+
+function displayProfileValue(value: unknown) {
+  return Array.isArray(value) ? value.join("\n") : String(value ?? "");
+}
+
+export function CompanyProfileReview({
+  company,
+  scan,
+}: {
+  company: CiCompany;
+  scan: CiCompanyProfileScan;
+}) {
+  const { act, pending, message, tone } = useApiAction();
+  const suggestions = scan.suggestions.filter((item) => item.status === "pending");
+  const [decisions, setDecisions] = useState<Record<string, "accept" | "edit" | "reject">>({});
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  if (!suggestions.length) return null;
+  const current = company as unknown as Record<string, unknown>;
+  const complete = suggestions.every((item) => decisions[item.id]);
+  function submit() {
+    void act(
+      `/api/v1/competitive-intelligence/companies/${company.id}/profile-scans/${scan.id}/review`,
+      {
+        decisions: suggestions.map((item) => ({
+          suggestionId: item.id,
+          decision: decisions[item.id],
+          editedValue:
+            decisions[item.id] === "edit"
+              ? edits[item.id] ?? displayProfileValue(item.suggestedValue)
+              : undefined,
+        })),
+      },
+      { success: "Selected profile changes applied and review history preserved." },
+    );
+  }
+  return (
+    <div className="ci-review-list">
+      {suggestions.map((suggestion) => (
+        <article key={suggestion.id} className="ci-review-card">
+          <div className="ci-review-heading">
+            <div>
+              <span>{suggestion.operation} · {suggestion.fieldName === "notes" ? "Context" : suggestion.fieldName}</span>
+              <strong>{suggestion.confidence}% confidence</strong>
+            </div>
+            <p>{suggestion.rationale}</p>
+          </div>
+          <div className="ci-review-comparison">
+            <div>
+              <span>Current</span>
+              <pre>{displayProfileValue(current[suggestion.fieldName]) || "Not set"}</pre>
+            </div>
+            <div>
+              <span>Proposed</span>
+              {decisions[suggestion.id] === "edit" ? (
+                <textarea
+                  value={edits[suggestion.id] ?? displayProfileValue(suggestion.suggestedValue)}
+                  onChange={(event) => setEdits((state) => ({
+                    ...state,
+                    [suggestion.id]: event.target.value,
+                  }))}
+                />
+              ) : (
+                <pre>{displayProfileValue(suggestion.suggestedValue)}</pre>
+              )}
+            </div>
+          </div>
+          <div className="ci-review-evidence">
+            {suggestion.evidenceReferences.map((reference, index) => (
+              <div key={`${reference.evidenceId}-${index}`}>
+                <blockquote>“{reference.excerpt}”</blockquote>
+                <p>{reference.claim}</p>
+                <span>
+                  <a href={`/competitive-intelligence/evidence/${reference.evidenceId}`}>Evidence</a>
+                  {" · "}
+                  <a href={reference.sourceUrl} target="_blank" rel="noreferrer">Source ↗</a>
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="ci-feedback-choice">
+            {(["accept", "edit", "reject"] as const).map((decision) => (
+              <button
+                type="button"
+                key={decision}
+                className={decisions[suggestion.id] === decision ? "active" : ""}
+                onClick={() => setDecisions((state) => ({
+                  ...state,
+                  [suggestion.id]: decision,
+                }))}
+              >
+                {decision[0].toUpperCase() + decision.slice(1)}
+              </button>
+            ))}
+          </div>
+        </article>
+      ))}
+      <div className="ci-form-footer">
+        <button
+          type="button"
+          className="button primary"
+          disabled={pending || !complete}
+          onClick={submit}
+        >
+          {pending ? "Applying…" : "Apply selected changes"}
+        </button>
+        {!complete ? <span className="ci-form-help">Review every suggestion first.</span> : null}
+        <StatusMessage message={message} tone={tone} />
+      </div>
+    </div>
   );
 }
 

@@ -10,20 +10,29 @@ import {
   type EvidenceInsert,
 } from "./repository";
 import { processEvidence } from "./analysis";
+import {
+  resolveCompanyProfileReview,
+  runCompanyProfileScan,
+} from "./profile-scan";
 import type { AiReasoningRouter } from "../ai-routing/router";
 import { getServerAiRouter } from "../ai-routing/service";
 import {
   CI_PIPELINE_VERSION,
   CI_TAXONOMY,
   type CiCompany,
+  type CiProfileScanTrigger,
   type CiSource,
   CiValidationError,
 } from "./types";
 import {
   boundedText,
+  companyProfile,
+  hasCompanyProfileInput,
+  nextUpdatedAt,
+  normalizeCompanyProfile,
   normalizePublicUrl,
+  prepareCompanyProfileUpdate,
   slugifyCompany,
-  stringList,
 } from "./validation";
 
 export class CompetitiveIntelligenceService {
@@ -48,21 +57,12 @@ export class CompetitiveIntelligenceService {
   }
 
   async createCompany(input: Record<string, unknown>) {
-    const name = boundedText(input.name, "Company name", {
-      required: true,
-      max: 160,
-    });
-    const website = boundedText(input.websiteUrl, "Website", { max: 2_000 });
+    const profile = normalizeCompanyProfile(input);
     const now = this.now().toISOString();
     const company: CiCompany = {
       id: this.id(),
-      name,
-      slug: slugifyCompany(name),
-      legalEntities: stringList(input.legalEntities),
-      websiteUrl: website ? normalizePublicUrl(website) : null,
-      productUrls: stringList(input.productUrls).map(normalizePublicUrl),
-      socialUrls: stringList(input.socialUrls).map(normalizePublicUrl),
-      notes: boundedText(input.notes, "Notes", { max: 4_000 }) || null,
+      ...profile,
+      slug: slugifyCompany(profile.name),
       status: "active",
       createdAt: now,
       updatedAt: now,
@@ -71,11 +71,159 @@ export class CompetitiveIntelligenceService {
   }
 
   async archiveCompany(companyId: string, archive = true) {
+    if (!await this.repository.getCompany(companyId)) {
+      throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
+    }
     await this.repository.updateCompanyStatus(
       companyId,
       archive ? "archived" : "active",
       this.now().toISOString(),
     );
+  }
+
+  async updateCompany(companyId: string, input: Record<string, unknown>) {
+    const profileEdit = hasCompanyProfileInput(input);
+    const hasStatus = Object.hasOwn(input, "status");
+    if (profileEdit && hasStatus) {
+      throw new CiValidationError(
+        "Update the company profile and archive state separately.",
+        "MIXED_COMPANY_UPDATE",
+      );
+    }
+    if (!profileEdit) {
+      if (input.status !== "active" && input.status !== "archived") {
+        throw new CiValidationError(
+          "Company status must be active or archived.",
+          "INVALID_COMPANY_STATUS",
+        );
+      }
+      await this.archiveCompany(companyId, input.status === "archived");
+      return { updated: true };
+    }
+    const company = await this.repository.getCompany(companyId);
+    if (!company) {
+      throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
+    }
+    const {
+      expectedUpdatedAt,
+      before,
+      after,
+      updatedAt,
+    } = prepareCompanyProfileUpdate(company, input, this.now());
+    await this.repository.updateCompanyProfile({
+      companyId,
+      expectedUpdatedAt,
+      updatedAt,
+      slug: slugifyCompany(after.name),
+      before,
+      after,
+      revisionId: this.id(),
+      source: "manual",
+      scanId: null,
+    });
+    return { updated: true, company: { ...company, ...after, updatedAt } };
+  }
+
+  async scanCompanyProfile(
+    companyId: string,
+    trigger: CiProfileScanTrigger,
+  ) {
+    if (trigger !== "initial" && trigger !== "manual" && trigger !== "bulk") {
+      throw new CiValidationError(
+        "Profile scan trigger must be initial, manual, or bulk.",
+        "INVALID_PROFILE_SCAN_TRIGGER",
+      );
+    }
+    return runCompanyProfileScan(companyId, trigger, {
+      repository: this.repository,
+      fetcher: this.fetcher,
+      router: this.router,
+      now: this.now,
+      id: this.id,
+    });
+  }
+
+  async reviewCompanyProfileScan(
+    companyId: string,
+    scanId: string,
+    input: Record<string, unknown>,
+  ) {
+    const [company, scan] = await Promise.all([
+      this.repository.getCompany(companyId),
+      this.repository.getCompanyProfileScan(companyId, scanId),
+    ]);
+    if (!company) {
+      throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
+    }
+    if (!scan) {
+      throw new CiValidationError(
+        "Company profile scan not found.",
+        "COMPANY_PROFILE_SCAN_NOT_FOUND",
+        404,
+      );
+    }
+    if (scan.status !== "pending_review") {
+      throw new CiValidationError(
+        "This profile scan is not awaiting review.",
+        "COMPANY_PROFILE_SCAN_NOT_REVIEWABLE",
+        409,
+      );
+    }
+    if (company.updatedAt !== scan.companyUpdatedAt) {
+      throw new CiValidationError(
+        "The company changed after this scan. Review the suggestions against the latest profile.",
+        "COMPANY_SCAN_REVIEW_CONFLICT",
+        409,
+      );
+    }
+    const {
+      after,
+      decisions,
+      accepted,
+      edited,
+      reviewOutcome,
+    } = resolveCompanyProfileReview(
+      companyProfile(company),
+      scan.suggestions,
+      input.decisions,
+    );
+    const updatedAt = nextUpdatedAt(this.now(), scan.companyUpdatedAt);
+    await this.repository.applyCompanyProfileReview({
+      companyId,
+      scanId,
+      expectedUpdatedAt: scan.companyUpdatedAt,
+      updatedAt,
+      revisionId: this.id(),
+      before: companyProfile(company),
+      after,
+      slug: slugifyCompany(after.name),
+      reviewOutcome,
+      decisions,
+    });
+    let routerFeedback = "not_available";
+    if (scan.taskId && scan.feedbackToken) {
+      try {
+        await (this.router ?? getServerAiRouter()).submitFeedback({
+          taskId: scan.taskId,
+          feedbackToken: scan.feedbackToken,
+          moduleId: "competitor-intelligence",
+          outcome: reviewOutcome,
+          scores: { correctness: accepted ? 4 : 1, usefulness: accepted ? 4 : 1 },
+          reasonCodes: accepted ? [] : ["not_actionable"],
+          editedOutputProvided: edited,
+          metadata: {
+            company_id: companyId,
+            scan_id: scanId,
+            accepted_count: accepted,
+            rejected_count: decisions.length - accepted,
+          },
+        });
+        routerFeedback = "submitted";
+      } catch {
+        routerFeedback = "failed";
+      }
+    }
+    return { updated: true, reviewOutcome, routerFeedback };
   }
 
   async createSource(companyId: string, input: Record<string, unknown>) {

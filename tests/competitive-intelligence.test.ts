@@ -20,8 +20,27 @@ import {
 import type { CiEvidenceDetail } from "../lib/competitive-intelligence/types";
 import {
   normalizePublicUrl,
+  companyProfile,
+  mergeCompanyProfileSuggestion,
+  nextUpdatedAt,
+  prepareCompanyProfileUpdate,
   slugifyCompany,
 } from "../lib/competitive-intelligence/validation";
+import {
+  buildCompanyProfileScanInput,
+  collectCompanyProfileDocuments,
+  discoverCompanyProfileLinks,
+  resolveCompanyProfileReview,
+  runCompanyProfileScan,
+  validateCompanyProfileScanOutput,
+  type CompanyProfileScanRepository,
+} from "../lib/competitive-intelligence/profile-scan";
+import type {
+  CiCompany,
+  CiCompanyFieldSuggestion,
+  CiCompanyProfileScan,
+} from "../lib/competitive-intelligence/types";
+import type { AiReasoningRouter } from "../lib/ai-routing/router";
 
 test("public URL validation normalizes safe URLs and blocks local destinations", () => {
   assert.equal(
@@ -129,6 +148,464 @@ test("source acquisition rejects unsupported content types without reading bodie
     (error: unknown) =>
       error instanceof SourceAcquisitionError &&
       error.code === "UNSUPPORTED_CONTENT_TYPE",
+  );
+});
+
+test("source acquisition enforces robots, private redirects, and timeouts", async () => {
+  await assert.rejects(
+    acquirePublicDocument("https://example.com/private/report", {
+      fetcher: async (input) =>
+        String(input).endsWith("/robots.txt")
+          ? new Response("User-agent: *\nDisallow: /private", { status: 200 })
+          : new Response("not reached"),
+    }),
+    (error: unknown) =>
+      error instanceof SourceAcquisitionError && error.code === "ROBOTS_BLOCKED",
+  );
+
+  const redirectResponses = [
+    new Response("", { status: 404 }),
+    new Response(null, {
+      status: 302,
+      headers: { location: "http://127.0.0.1/admin" },
+    }),
+  ];
+  await assert.rejects(
+    acquirePublicDocument("https://example.com/start", {
+      fetcher: async () => redirectResponses.shift()!,
+    }),
+    (error: unknown) =>
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "PRIVATE_DESTINATION_BLOCKED",
+  );
+
+  let timeoutCalls = 0;
+  await assert.rejects(
+    acquirePublicDocument("https://example.com/slow", {
+      fetcher: async () => {
+        timeoutCalls += 1;
+        if (timeoutCalls === 1) return new Response("", { status: 404 });
+        throw new DOMException("Timed out", "TimeoutError");
+      },
+    }),
+    (error: unknown) =>
+      error instanceof SourceAcquisitionError && error.code === "SOURCE_TIMEOUT",
+  );
+});
+
+test("profile page discovery is deterministic, same-domain, social-aware, and bounded", () => {
+  const html = `
+    <a href="/contact">Contact</a>
+    <a href="/products/b">B</a>
+    <a href="/about">About</a>
+    <a href="/products/a">A</a>
+    <a href="/solutions">Solutions</a>
+    <a href="/platform">Platform</a>
+    <a href="/company">Company</a>
+    <a href="https://other.example/about">External</a>
+    <a href="http://127.0.0.1/about">Private</a>
+    <a href="https://linkedin.com/company/acme">LinkedIn</a>
+  `;
+  const discovered = discoverCompanyProfileLinks(html, "https://example.com/");
+  assert.equal(discovered.pageUrls.length, 5);
+  assert.ok(discovered.pageUrls.every((url) => new URL(url).hostname === "example.com"));
+  assert.deepEqual(discovered.socialUrls, ["https://linkedin.com/company/acme"]);
+  assert.deepEqual(
+    discovered,
+    discoverCompanyProfileLinks(html, "https://example.com/"),
+  );
+});
+
+test("profile collection keeps partial successes and never exceeds six documents", async () => {
+  const links = Array.from(
+    { length: 8 },
+    (_, index) => `<a href="/products/${index}">Product ${index}</a>`,
+  ).join("");
+  const result = await collectCompanyProfileDocuments("https://example.com", {
+    fetcher: async (input) => {
+      const url = String(input);
+      if (url.endsWith("/robots.txt")) {
+        return new Response("User-agent: *\nAllow: /", { status: 200 });
+      }
+      if (url.endsWith("/products/2")) {
+        return new Response("pdf", {
+          status: 200,
+          headers: { "content-type": "application/pdf" },
+        });
+      }
+      if (url === "https://example.com/") {
+        return new Response(`<html><title>Home</title><main>Acme</main>${links}</html>`, {
+          headers: { "content-type": "text/html" },
+        });
+      }
+      return new Response(`<html><title>Product</title><main>${url}</main></html>`, {
+        headers: { "content-type": "text/html" },
+      });
+    },
+  });
+  assert.ok(result.documents.length <= 6);
+  assert.ok(result.documents.length >= 1);
+  assert.equal(result.failures.length, 1);
+  assert.equal(result.failures[0].errorCode, "UNSUPPORTED_CONTENT_TYPE");
+});
+
+test("profile scan AI input enforces per-document and total character limits", () => {
+  const documents = Array.from({ length: 10 }, (_, index) => ({
+    id: `evidence-${index}`,
+    canonicalUrl: `https://example.com/${index}`,
+    title: `Page ${index}`,
+    normalizedContent: "x".repeat(50_000),
+  }));
+  const bounded = buildCompanyProfileScanInput(documents);
+  assert.ok(bounded.length <= 6);
+  assert.ok(bounded.every((item) => item.normalizedContent.length <= 40_000));
+  assert.ok(
+    bounded.reduce((sum, item) => sum + item.normalizedContent.length, 0) <=
+      120_000,
+  );
+});
+
+function companyFixture(): CiCompany {
+  return {
+    id: "company-1",
+    name: "Acme",
+    slug: "acme",
+    legalEntities: ["Acme AB"],
+    websiteUrl: "https://example.com/",
+    productUrls: ["https://example.com/product"],
+    socialUrls: [],
+    notes: "Manual context",
+    status: "active",
+    createdAt: "2026-07-28T00:00:00.000Z",
+    updatedAt: "2026-07-28T00:00:00.000Z",
+  };
+}
+
+test("structured profile output rejects unknown evidence, invented excerpts, and source mismatches", () => {
+  const company = companyFixture();
+  const evidence = [{
+    id: "evidence-1",
+    canonicalUrl: "https://example.com/about",
+    title: "About Acme",
+    normalizedContent: "Acme Holdings AB builds the Acme Platform.",
+  }];
+  const base = {
+    suggestions: [{
+      fieldName: "legalEntities",
+      suggestedValue: ["Acme Holdings AB"],
+      operation: "add",
+      confidence: 91,
+      rationale: "The legal entity is named on the company page.",
+      evidenceReferences: [{
+        evidenceId: "evidence-1",
+        excerpt: "Acme Holdings AB",
+        claim: "The page identifies Acme Holdings AB.",
+        sourceUrl: "HTTPS://EXAMPLE.COM:443/about#identity",
+      }],
+    }],
+  };
+  const valid = validateCompanyProfileScanOutput(
+    base,
+    companyProfile(company),
+    evidence,
+    "scan-1",
+    company.id,
+    () => "suggestion-1",
+    "2026-07-29T00:00:00.000Z",
+  );
+  assert.equal(valid?.[0].evidenceReferences[0].sourceUrl, "https://example.com/about");
+  assert.equal(
+    validateCompanyProfileScanOutput(
+      {
+        suggestions: [{
+          ...base.suggestions[0],
+          evidenceReferences: [{
+            ...base.suggestions[0].evidenceReferences[0],
+            evidenceId: "unknown",
+          }],
+        }],
+      },
+      companyProfile(company),
+      evidence,
+      "scan-1",
+      company.id,
+      () => "suggestion-1",
+      "2026-07-29T00:00:00.000Z",
+    ),
+    null,
+  );
+  assert.equal(
+    validateCompanyProfileScanOutput(
+      {
+        suggestions: [{
+          ...base.suggestions[0],
+          evidenceReferences: [{
+            ...base.suggestions[0].evidenceReferences[0],
+            excerpt: "invented legal entity",
+          }],
+        }],
+      },
+      companyProfile(company),
+      evidence,
+      "scan-1",
+      company.id,
+      () => "suggestion-1",
+      "2026-07-29T00:00:00.000Z",
+    ),
+    null,
+  );
+});
+
+test("profile merge preserves manual scalar values and deduplicates array additions", () => {
+  const profile = companyProfile(companyFixture());
+  const filled = mergeCompanyProfileSuggestion(
+    profile,
+    "notes",
+    "fill",
+    "AI context",
+  );
+  assert.equal(filled.notes, "Manual context");
+  const merged = mergeCompanyProfileSuggestion(
+    profile,
+    "legalEntities",
+    "add",
+    ["Acme AB", "Acme Holdings AB"],
+  );
+  assert.deepEqual(merged.legalEntities, ["Acme AB", "Acme Holdings AB"]);
+  assert.equal(profile.legalEntities.length, 1);
+});
+
+test("profile scans reuse unchanged evidence and version changed canonical content", async () => {
+  const company = companyFixture();
+  const scans: CiCompanyProfileScan[] = [];
+  const associations: Array<Record<string, unknown>> = [];
+  const inserted: Array<import("../lib/competitive-intelligence/repository").EvidenceInsert> = [];
+  const latest = new Map<string, {
+    id: string;
+    versionNumber: number;
+    normalizedHash: string;
+  }>();
+  let homepageBody =
+    "<html><title>Acme</title><nav><a href=\"/about\">About</a></nav><main>Acme profile</main></html>";
+  const repository: CompanyProfileScanRepository = {
+    async getCompany() { return company; },
+    async getInitialCompanyProfileScan() { return null; },
+    async createCompanyProfileScanRun(scan) { scans.push(scan); },
+    async updateCompanyProfileScanRun(scanId, update) {
+      Object.assign(scans.find((scan) => scan.id === scanId)!, update);
+    },
+    async addCompanyProfileScanEvidence(input) { associations.push(input); },
+    async latestEvidenceForCanonicalUrl(_companyId, url) {
+      return latest.get(url) ?? null;
+    },
+    async findEvidenceByHash(hash) {
+      return inserted.find((item) => item.normalizedHash === hash)?.id ?? null;
+    },
+    async insertEvidence(input) {
+      inserted.push(input);
+      latest.set(input.canonicalUrl!, {
+        id: input.id,
+        versionNumber: input.versionNumber,
+        normalizedHash: input.normalizedHash,
+      });
+    },
+    async insertCompanyFieldSuggestions() {},
+  };
+  const router = {
+    async execute(request: { taskId: string; moduleId: string }) {
+      return {
+        taskId: request.taskId,
+        moduleId: request.moduleId,
+        status: "completed",
+        output: { suggestions: [] },
+        selectedProviderId: "mock",
+        selectedModelId: "mock-model",
+        attempts: [],
+        validation: { passed: true, checks: [] },
+        routing: { policyVersion: "test", reasonCode: "MOCK", explanation: "Mock" },
+        usage: { latencyMs: 1 },
+        feedbackToken: "token",
+      };
+    },
+    async submitFeedback() {},
+    async explainRouting() { return null; },
+  } as unknown as AiReasoningRouter;
+  let sequence = 0;
+  const dependencies = {
+    repository,
+    router,
+    now: () => new Date("2026-07-29T00:00:00.000Z"),
+    id: () => `id-${++sequence}`,
+    fetcher: async (input: RequestInfo | URL) =>
+      String(input).endsWith("/robots.txt")
+        ? new Response("User-agent: *\nAllow: /")
+        : new Response(
+            String(input).endsWith("/about")
+              ? "<html><title>Acme</title><main>Acme profile</main></html>"
+              : homepageBody,
+            {
+            headers: { "content-type": "text/html" },
+            },
+          ),
+  };
+  await runCompanyProfileScan(company.id, "manual", dependencies);
+  await runCompanyProfileScan(company.id, "manual", dependencies);
+  assert.equal(inserted.length, 2);
+  assert.equal(inserted[1].duplicateOfId, inserted[0].id);
+  assert.equal(associations.at(-1)?.collectionStatus, "reused");
+  homepageBody =
+    "<html><title>Acme</title><nav><a href=\"/about\">About</a></nav><main>Changed Acme profile</main></html>";
+  await runCompanyProfileScan(company.id, "manual", dependencies);
+  assert.equal(inserted.length, 3);
+  assert.equal(inserted[2].versionNumber, 2);
+  assert.equal(inserted[2].previousEvidenceId, inserted[0].id);
+});
+
+test("initial profile scans are idempotent and do not start duplicate collection", async () => {
+  const company = companyFixture();
+  const existing: CiCompanyProfileScan = {
+    id: "scan-existing",
+    companyId: company.id,
+    trigger: "initial",
+    status: "unresolved",
+    companyUpdatedAt: company.updatedAt,
+    taskId: null,
+    feedbackToken: null,
+    providerId: null,
+    modelId: null,
+    policyVersion: null,
+    instructionVersion: "1",
+    schemaVersion: "1",
+    scanVersion: "1",
+    safeErrorCode: "NO_ELIGIBLE_MODEL",
+    unresolvedReason: "No model configured.",
+    reviewOutcome: null,
+    startedAt: company.updatedAt,
+    completedAt: company.updatedAt,
+    evidence: [],
+    suggestions: [],
+  };
+  let created = false;
+  const repository = {
+    async getCompany() { return company; },
+    async getInitialCompanyProfileScan() { return existing; },
+    async createCompanyProfileScanRun() { created = true; },
+  } as unknown as CompanyProfileScanRepository;
+  const result = await runCompanyProfileScan(company.id, "initial", {
+    repository,
+    fetcher: async () => {
+      throw new Error("Fetch must not run for an idempotent initial scan.");
+    },
+  });
+  assert.equal(result.idempotent, true);
+  assert.equal(created, false);
+});
+
+test("manual profile edits require optimistic concurrency and record normalized values", async () => {
+  const company = companyFixture();
+  assert.throws(
+    () => prepareCompanyProfileUpdate(company, {
+      name: "Acme",
+      expectedUpdatedAt: "2026-07-27T00:00:00.000Z",
+    }, new Date("2026-07-28T00:00:00.000Z")),
+    (error: unknown) =>
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "COMPANY_UPDATE_CONFLICT",
+  );
+  const savedUpdate = prepareCompanyProfileUpdate(company, {
+    name: "Acme Group",
+    websiteUrl: "HTTPS://EXAMPLE.COM:443",
+    legalEntities: "Acme AB\nAcme AB\nAcme Group AB",
+    productUrls: company.productUrls,
+    socialUrls: [],
+    notes: "Updated manually",
+    expectedUpdatedAt: company.updatedAt,
+  }, new Date("2026-07-28T00:00:00.000Z"));
+  assert.equal(savedUpdate.after.websiteUrl, "https://example.com/");
+  assert.deepEqual(
+    savedUpdate.after.legalEntities,
+    ["Acme AB", "Acme Group AB"],
+  );
+  assert.equal(
+    savedUpdate.updatedAt,
+    nextUpdatedAt(new Date(company.updatedAt), company.updatedAt),
+  );
+});
+
+test("scan review applies accepted and edited values, rejects others, and preserves decisions", () => {
+  const company = companyFixture();
+  const suggestions: CiCompanyFieldSuggestion[] = [
+    {
+      id: "suggestion-legal",
+      scanId: "scan-1",
+      companyId: company.id,
+      fieldName: "legalEntities",
+      operation: "add",
+      suggestedValue: ["Acme AB", "Acme Holdings AB"],
+      confidence: 95,
+      rationale: "Supported",
+      evidenceReferences: [],
+      status: "pending",
+      reviewedAt: null,
+      appliedAt: null,
+      createdAt: company.updatedAt,
+    },
+    {
+      id: "suggestion-notes",
+      scanId: "scan-1",
+      companyId: company.id,
+      fieldName: "notes",
+      operation: "replace",
+      suggestedValue: "AI Context",
+      confidence: 80,
+      rationale: "Supported",
+      evidenceReferences: [],
+      status: "pending",
+      reviewedAt: null,
+      appliedAt: null,
+      createdAt: company.updatedAt,
+    },
+    {
+      id: "suggestion-website",
+      scanId: "scan-1",
+      companyId: company.id,
+      fieldName: "websiteUrl",
+      operation: "replace",
+      suggestedValue: "https://new.example.com/",
+      confidence: 70,
+      rationale: "Supported",
+      evidenceReferences: [],
+      status: "pending",
+      reviewedAt: null,
+      appliedAt: null,
+      createdAt: company.updatedAt,
+    },
+  ];
+  const result = resolveCompanyProfileReview(
+    companyProfile(company),
+    suggestions,
+    [
+      { suggestionId: "suggestion-legal", decision: "accept" },
+      {
+        suggestionId: "suggestion-notes",
+        decision: "edit",
+        editedValue: "User-edited scan Context",
+      },
+      { suggestionId: "suggestion-website", decision: "reject" },
+    ],
+  );
+  assert.equal(result.reviewOutcome, "accepted_with_edits");
+  assert.deepEqual(
+    result.after.legalEntities,
+    ["Acme AB", "Acme Holdings AB"],
+  );
+  assert.equal(result.after.notes, "User-edited scan Context");
+  assert.equal(result.after.websiteUrl, company.websiteUrl);
+  assert.deepEqual(
+    result.decisions.map((item) => item.status),
+    ["applied", "edited", "rejected"],
   );
 });
 

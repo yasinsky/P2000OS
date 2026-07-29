@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CreateCompanyForm } from "../../../components/competitive-intelligence-actions";
+import {
+  CreateCompanyForm,
+  ScanUnscannedCompanies,
+} from "../../../components/competitive-intelligence-actions";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { Badge, PageHeader, Section } from "../../../components/ui";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
@@ -14,12 +17,22 @@ export default async function CompaniesPage() {
     repository.listCompanies({ includeArchived: true }),
     repository.listSources(),
   ]);
+  const companyScans = await Promise.all(
+    companies.map((company) => repository.listCompanyProfileScans(company.id)),
+  );
+  const scannedCompanyIds = companies
+    .filter((_, index) => companyScans[index].length > 0)
+    .map((company) => company.id);
   return (
     <div className="page-stack ci-page">
       <PageHeader
         eyebrow="Competitive Intelligence · Portfolio"
         title="Companies under watch"
         description="Configure up to 10 active competitors. Archiving stops monitoring without deleting their evidence or history."
+      />
+      <ScanUnscannedCompanies
+        companies={companies}
+        scannedCompanyIds={scannedCompanyIds}
       />
       <div className="ci-two-column">
         <Section title={`Portfolio · ${companies.filter((company) => company.status === "active").length}/10 active`}>
@@ -31,7 +44,14 @@ export default async function CompaniesPage() {
                   <span className="ci-company-mark">{company.name.slice(0, 2).toUpperCase()}</span>
                   <div>
                     <strong>{company.name}</strong>
-                    <p>{companySources.length} source{companySources.length === 1 ? "" : "s"} · updated {formatCiDate(company.updatedAt)}</p>
+                    <p>
+                      {companySources.length} source{companySources.length === 1 ? "" : "s"}
+                      {" · "}
+                      {companyScans[companies.indexOf(company)].length
+                        ? `${companyScans[companies.indexOf(company)].length} profile scan${companyScans[companies.indexOf(company)].length === 1 ? "" : "s"}`
+                        : "not scanned"}
+                      {" · "}updated {formatCiDate(company.updatedAt)}
+                    </p>
                   </div>
                   <Badge tone={company.status === "active" ? "positive" : "neutral"}>{company.status}</Badge>
                   <span aria-hidden="true">→</span>
@@ -47,4 +67,3 @@ export default async function CompaniesPage() {
     </div>
   );
 }
-

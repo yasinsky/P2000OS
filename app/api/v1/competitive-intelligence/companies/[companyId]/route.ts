@@ -11,13 +11,12 @@ export async function PATCH(
   try {
     const { companyId } = await context.params;
     const body = await readRequestObject(request);
-    await getCompetitiveIntelligenceService().archiveCompany(
+    const result = await getCompetitiveIntelligenceService().updateCompany(
       companyId,
-      body.status !== "active",
+      body,
     );
-    return NextResponse.json({ updated: true });
+    return NextResponse.json(result);
   } catch (error) {
     return ciErrorResponse(error);
   }
 }
-

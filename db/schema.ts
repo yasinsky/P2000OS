@@ -457,3 +457,81 @@ export const ciAnnotations = sqliteTable("ci_annotations", {
 }, (table) => [
   index("ci_annotations_entity_idx").on(table.entityType, table.entityId, table.createdAt),
 ]);
+
+export const ciCompanyProfileScanRuns = sqliteTable("ci_company_profile_scan_runs", {
+  id: text("id").primaryKey(),
+  companyId: text("company_id").notNull().references(() => ciCompanies.id),
+  trigger: text("trigger").notNull(),
+  status: text("status").notNull(),
+  companyUpdatedAt: text("company_updated_at").notNull(),
+  taskId: text("task_id"),
+  feedbackToken: text("feedback_token"),
+  providerId: text("provider_id"),
+  modelId: text("model_id"),
+  policyVersion: text("policy_version"),
+  instructionVersion: text("instruction_version").notNull(),
+  schemaVersion: text("schema_version").notNull(),
+  scanVersion: text("scan_version").notNull(),
+  safeErrorCode: text("safe_error_code"),
+  unresolvedReason: text("unresolved_reason"),
+  reviewOutcome: text("review_outcome"),
+  startedAt: text("started_at").notNull(),
+  completedAt: text("completed_at"),
+}, (table) => [
+  index("ci_company_profile_scans_company_started_idx").on(
+    table.companyId,
+    table.startedAt,
+  ),
+  index("ci_company_profile_scans_status_idx").on(table.status, table.startedAt),
+]);
+
+export const ciCompanyProfileScanEvidence = sqliteTable("ci_company_profile_scan_evidence", {
+  scanId: text("scan_id").notNull().references(() => ciCompanyProfileScanRuns.id),
+  evidenceId: text("evidence_id").references(() => ciEvidence.id),
+  canonicalUrl: text("canonical_url").notNull(),
+  collectionStatus: text("collection_status").notNull(),
+  errorCode: text("error_code"),
+}, (table) => [
+  uniqueIndex("ci_company_profile_scan_evidence_url_idx").on(
+    table.scanId,
+    table.canonicalUrl,
+  ),
+  index("ci_company_profile_scan_evidence_evidence_idx").on(table.evidenceId),
+]);
+
+export const ciCompanyFieldSuggestions = sqliteTable("ci_company_field_suggestions", {
+  id: text("id").primaryKey(),
+  scanId: text("scan_id").notNull().references(() => ciCompanyProfileScanRuns.id),
+  companyId: text("company_id").notNull().references(() => ciCompanies.id),
+  fieldName: text("field_name").notNull(),
+  operation: text("operation").notNull(),
+  suggestedValueJson: text("suggested_value_json").notNull(),
+  confidence: integer("confidence").notNull(),
+  rationale: text("rationale").notNull(),
+  evidenceReferencesJson: text("evidence_references_json").notNull(),
+  status: text("status").notNull().default("pending"),
+  reviewedAt: text("reviewed_at"),
+  appliedAt: text("applied_at"),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("ci_company_field_suggestions_scan_idx").on(table.scanId, table.status),
+  index("ci_company_field_suggestions_pending_idx").on(
+    table.companyId,
+    table.status,
+  ),
+]);
+
+export const ciCompanyProfileRevisions = sqliteTable("ci_company_profile_revisions", {
+  id: text("id").primaryKey(),
+  companyId: text("company_id").notNull().references(() => ciCompanies.id),
+  source: text("source").notNull(),
+  scanId: text("scan_id").references(() => ciCompanyProfileScanRuns.id),
+  beforeProfileJson: text("before_profile_json").notNull(),
+  afterProfileJson: text("after_profile_json").notNull(),
+  createdAt: text("created_at").notNull(),
+}, (table) => [
+  index("ci_company_profile_revisions_company_idx").on(
+    table.companyId,
+    table.createdAt,
+  ),
+]);

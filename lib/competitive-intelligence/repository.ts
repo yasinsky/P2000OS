@@ -3,6 +3,10 @@ import type {
   CiAnalysisOutput,
   CiBrief,
   CiCompany,
+  CiCompanyFieldSuggestion,
+  CiCompanyProfile,
+  CiCompanyProfileRevision,
+  CiCompanyProfileScan,
   CiEvidenceDetail,
   CiEvidenceSummary,
   CiInsight,
@@ -44,6 +48,65 @@ function mapCompany(row: Row): CiCompany {
     createdAt: String(row.createdAt),
     updatedAt: String(row.updatedAt),
   };
+}
+
+function mapCompanySuggestion(row: Row): CiCompanyFieldSuggestion {
+  return {
+    id: String(row.id),
+    scanId: String(row.scanId),
+    companyId: String(row.companyId),
+    fieldName: String(row.fieldName) as CiCompanyFieldSuggestion["fieldName"],
+    operation: String(row.operation) as CiCompanyFieldSuggestion["operation"],
+    suggestedValue: json<string | string[]>(row.suggestedValueJson, ""),
+    confidence: number(row.confidence),
+    rationale: String(row.rationale),
+    evidenceReferences: json(row.evidenceReferencesJson, []),
+    status: String(row.status) as CiCompanyFieldSuggestion["status"],
+    reviewedAt: text(row.reviewedAt),
+    appliedAt: text(row.appliedAt),
+    createdAt: String(row.createdAt),
+  };
+}
+
+function mapCompanyProfileScan(row: Row): CiCompanyProfileScan {
+  return {
+    id: String(row.id),
+    companyId: String(row.companyId),
+    trigger: String(row.trigger) as CiCompanyProfileScan["trigger"],
+    status: String(row.status) as CiCompanyProfileScan["status"],
+    companyUpdatedAt: String(row.companyUpdatedAt),
+    taskId: text(row.taskId),
+    feedbackToken: text(row.feedbackToken),
+    providerId: text(row.providerId),
+    modelId: text(row.modelId),
+    policyVersion: text(row.policyVersion),
+    instructionVersion: String(row.instructionVersion),
+    schemaVersion: String(row.schemaVersion),
+    scanVersion: String(row.scanVersion),
+    safeErrorCode: text(row.safeErrorCode),
+    unresolvedReason: text(row.unresolvedReason),
+    reviewOutcome: text(row.reviewOutcome),
+    startedAt: String(row.startedAt),
+    completedAt: text(row.completedAt),
+    evidence: [],
+    suggestions: [],
+  };
+}
+
+const companyProfileScanSelect = `
+  SELECT id, company_id AS companyId, trigger, status,
+    company_updated_at AS companyUpdatedAt, task_id AS taskId,
+    feedback_token AS feedbackToken, provider_id AS providerId,
+    model_id AS modelId, policy_version AS policyVersion,
+    instruction_version AS instructionVersion, schema_version AS schemaVersion,
+    scan_version AS scanVersion, safe_error_code AS safeErrorCode,
+    unresolved_reason AS unresolvedReason, review_outcome AS reviewOutcome,
+    started_at AS startedAt, completed_at AS completedAt
+  FROM ci_company_profile_scan_runs
+`;
+
+function profileJson(profile: CiCompanyProfile) {
+  return JSON.stringify(profile);
 }
 
 function mapSource(row: Row): CiSource {
@@ -360,6 +423,372 @@ export class D1CompetitiveIntelligenceRepository {
     ).bind(status, now, id).run();
   }
 
+  async updateCompanyProfile(input: {
+    companyId: string;
+    expectedUpdatedAt: string;
+    updatedAt: string;
+    slug: string;
+    before: CiCompanyProfile;
+    after: CiCompanyProfile;
+    revisionId: string;
+    source: "manual" | "scan";
+    scanId: string | null;
+  }) {
+    try {
+      await this.db.batch([
+        this.db.prepare(`
+          INSERT INTO ci_company_profile_revisions (
+            id, company_id, source, scan_id, before_profile_json,
+            after_profile_json, created_at
+          ) VALUES (
+            ?, (SELECT id FROM ci_companies WHERE id = ? AND updated_at = ?),
+            ?, ?, ?, ?, ?
+          )
+        `).bind(
+          input.revisionId,
+          input.companyId,
+          input.expectedUpdatedAt,
+          input.source,
+          input.scanId,
+          profileJson(input.before),
+          profileJson(input.after),
+          input.updatedAt,
+        ),
+        this.db.prepare(`
+          UPDATE ci_companies SET name = ?, slug = ?, legal_entities_json = ?,
+            website_url = ?, product_urls_json = ?, social_urls_json = ?,
+            notes = ?, updated_at = ?
+          WHERE id = ? AND updated_at = ?
+        `).bind(
+          input.after.name,
+          input.slug,
+          JSON.stringify(input.after.legalEntities),
+          input.after.websiteUrl,
+          JSON.stringify(input.after.productUrls),
+          JSON.stringify(input.after.socialUrls),
+          input.after.notes,
+          input.updatedAt,
+          input.companyId,
+          input.expectedUpdatedAt,
+        ),
+      ]);
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE/i.test(error.message)) {
+        throw new CiValidationError(
+          "A company with this name already exists.",
+          "COMPANY_ALREADY_EXISTS",
+          409,
+        );
+      }
+      if (error instanceof Error && /NOT NULL|constraint/i.test(error.message)) {
+        throw new CiValidationError(
+          "The company profile changed before this update could be saved.",
+          "COMPANY_UPDATE_CONFLICT",
+          409,
+        );
+      }
+      throw error;
+    }
+  }
+
+  async createCompanyProfileScanRun(scan: CiCompanyProfileScan) {
+    try {
+      await this.db.prepare(`
+        INSERT INTO ci_company_profile_scan_runs (
+          id, company_id, trigger, status, company_updated_at, task_id,
+          feedback_token, provider_id, model_id, policy_version,
+          instruction_version, schema_version, scan_version, safe_error_code,
+          unresolved_reason, review_outcome, started_at, completed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        scan.id,
+        scan.companyId,
+        scan.trigger,
+        scan.status,
+        scan.companyUpdatedAt,
+        scan.taskId,
+        scan.feedbackToken,
+        scan.providerId,
+        scan.modelId,
+        scan.policyVersion,
+        scan.instructionVersion,
+        scan.schemaVersion,
+        scan.scanVersion,
+        scan.safeErrorCode,
+        scan.unresolvedReason,
+        scan.reviewOutcome,
+        scan.startedAt,
+        scan.completedAt,
+      ).run();
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE/i.test(error.message)) {
+        throw new CiValidationError(
+          "This company already has an active or equivalent initial profile scan.",
+          "COMPANY_PROFILE_SCAN_CONFLICT",
+          409,
+        );
+      }
+      throw error;
+    }
+  }
+
+  async updateCompanyProfileScanRun(
+    scanId: string,
+    update: {
+      status: CiCompanyProfileScan["status"];
+      taskId?: string | null;
+      feedbackToken?: string | null;
+      providerId?: string | null;
+      modelId?: string | null;
+      policyVersion?: string | null;
+      safeErrorCode?: string | null;
+      unresolvedReason?: string | null;
+      completedAt?: string | null;
+    },
+  ) {
+    const columns: string[] = ["status = ?"];
+    const values: unknown[] = [update.status];
+    const optional = [
+      ["taskId", "task_id"],
+      ["feedbackToken", "feedback_token"],
+      ["providerId", "provider_id"],
+      ["modelId", "model_id"],
+      ["policyVersion", "policy_version"],
+      ["safeErrorCode", "safe_error_code"],
+      ["unresolvedReason", "unresolved_reason"],
+      ["completedAt", "completed_at"],
+    ] as const;
+    for (const [key, column] of optional) {
+      if (Object.hasOwn(update, key)) {
+        columns.push(`${column} = ?`);
+        values.push(update[key]);
+      }
+    }
+    values.push(scanId);
+    await this.db.prepare(`
+      UPDATE ci_company_profile_scan_runs SET ${columns.join(", ")} WHERE id = ?
+    `).bind(...values).run();
+  }
+
+  private async hydrateCompanyProfileScan(row: Row) {
+    const scan = mapCompanyProfileScan(row);
+    const [evidence, suggestions] = await Promise.all([
+      this.db.prepare(`
+        SELECT evidence_id AS evidenceId, canonical_url AS canonicalUrl,
+          collection_status AS collectionStatus, error_code AS errorCode
+        FROM ci_company_profile_scan_evidence
+        WHERE scan_id = ? ORDER BY canonical_url
+      `).bind(scan.id).all<Row>(),
+      this.db.prepare(`
+        SELECT id, scan_id AS scanId, company_id AS companyId,
+          field_name AS fieldName, operation,
+          suggested_value_json AS suggestedValueJson, confidence, rationale,
+          evidence_references_json AS evidenceReferencesJson, status,
+          reviewed_at AS reviewedAt, applied_at AS appliedAt,
+          created_at AS createdAt
+        FROM ci_company_field_suggestions
+        WHERE scan_id = ? ORDER BY created_at, id
+      `).bind(scan.id).all<Row>(),
+    ]);
+    scan.evidence = evidence.results.map((item) => ({
+      evidenceId: text(item.evidenceId),
+      canonicalUrl: String(item.canonicalUrl),
+      collectionStatus: String(item.collectionStatus),
+      errorCode: text(item.errorCode),
+    }));
+    scan.suggestions = suggestions.results.map(mapCompanySuggestion);
+    return scan;
+  }
+
+  async getCompanyProfileScan(companyId: string, scanId: string) {
+    const row = await this.db.prepare(`
+      ${companyProfileScanSelect}
+      WHERE company_id = ? AND id = ? LIMIT 1
+    `).bind(companyId, scanId).first<Row>();
+    return row ? this.hydrateCompanyProfileScan(row) : null;
+  }
+
+  async getInitialCompanyProfileScan(companyId: string) {
+    const row = await this.db.prepare(`
+      ${companyProfileScanSelect}
+      WHERE company_id = ? AND trigger = 'initial'
+      ORDER BY started_at DESC LIMIT 1
+    `).bind(companyId).first<Row>();
+    return row ? this.hydrateCompanyProfileScan(row) : null;
+  }
+
+  async listCompanyProfileScans(companyId: string) {
+    const result = await this.db.prepare(`
+      ${companyProfileScanSelect}
+      WHERE company_id = ? ORDER BY started_at DESC
+    `).bind(companyId).all<Row>();
+    return Promise.all(result.results.map((row) => this.hydrateCompanyProfileScan(row)));
+  }
+
+  async addCompanyProfileScanEvidence(input: {
+    scanId: string;
+    evidenceId: string | null;
+    canonicalUrl: string;
+    collectionStatus: string;
+    errorCode: string | null;
+  }) {
+    await this.db.prepare(`
+      INSERT INTO ci_company_profile_scan_evidence (
+        scan_id, evidence_id, canonical_url, collection_status, error_code
+      ) VALUES (?, ?, ?, ?, ?)
+    `).bind(
+      input.scanId,
+      input.evidenceId,
+      input.canonicalUrl,
+      input.collectionStatus,
+      input.errorCode,
+    ).run();
+  }
+
+  async insertCompanyFieldSuggestions(suggestions: CiCompanyFieldSuggestion[]) {
+    if (!suggestions.length) return;
+    await this.db.batch(suggestions.map((suggestion) => this.db.prepare(`
+      INSERT INTO ci_company_field_suggestions (
+        id, scan_id, company_id, field_name, operation, suggested_value_json,
+        confidence, rationale, evidence_references_json, status, reviewed_at,
+        applied_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      suggestion.id,
+      suggestion.scanId,
+      suggestion.companyId,
+      suggestion.fieldName,
+      suggestion.operation,
+      JSON.stringify(suggestion.suggestedValue),
+      suggestion.confidence,
+      suggestion.rationale,
+      JSON.stringify(suggestion.evidenceReferences),
+      suggestion.status,
+      suggestion.reviewedAt,
+      suggestion.appliedAt,
+      suggestion.createdAt,
+    )));
+  }
+
+  async listCompanyProfileRevisions(companyId: string) {
+    const result = await this.db.prepare(`
+      SELECT id, company_id AS companyId, source, scan_id AS scanId,
+        before_profile_json AS beforeProfileJson,
+        after_profile_json AS afterProfileJson, created_at AS createdAt
+      FROM ci_company_profile_revisions
+      WHERE company_id = ? ORDER BY created_at DESC
+    `).bind(companyId).all<Row>();
+    return result.results.map((row): CiCompanyProfileRevision => ({
+      id: String(row.id),
+      companyId: String(row.companyId),
+      source: String(row.source) as CiCompanyProfileRevision["source"],
+      scanId: text(row.scanId),
+      beforeProfile: json(row.beforeProfileJson, {} as CiCompanyProfile),
+      afterProfile: json(row.afterProfileJson, {} as CiCompanyProfile),
+      createdAt: String(row.createdAt),
+    }));
+  }
+
+  async applyCompanyProfileReview(input: {
+    companyId: string;
+    scanId: string;
+    expectedUpdatedAt: string;
+    updatedAt: string;
+    revisionId: string;
+    before: CiCompanyProfile;
+    after: CiCompanyProfile;
+    slug: string;
+    reviewOutcome: string;
+    decisions: Array<{
+      suggestionId: string;
+      status: "applied" | "edited" | "rejected";
+      suggestedValue: string | string[];
+      applied: boolean;
+    }>;
+  }) {
+    const statements: D1PreparedStatement[] = [
+      this.db.prepare(`
+        INSERT INTO ci_company_profile_revisions (
+          id, company_id, source, scan_id, before_profile_json,
+          after_profile_json, created_at
+        ) VALUES (
+          ?, (SELECT id FROM ci_companies WHERE id = ? AND updated_at = ?),
+          'scan', ?, ?, ?, ?
+        )
+      `).bind(
+        input.revisionId,
+        input.companyId,
+        input.expectedUpdatedAt,
+        input.scanId,
+        profileJson(input.before),
+        profileJson(input.after),
+        input.updatedAt,
+      ),
+      this.db.prepare(`
+        UPDATE ci_companies SET name = ?, slug = ?, legal_entities_json = ?,
+          website_url = ?, product_urls_json = ?, social_urls_json = ?,
+          notes = ?, updated_at = ?
+        WHERE id = ? AND updated_at = ?
+      `).bind(
+        input.after.name,
+        input.slug,
+        JSON.stringify(input.after.legalEntities),
+        input.after.websiteUrl,
+        JSON.stringify(input.after.productUrls),
+        JSON.stringify(input.after.socialUrls),
+        input.after.notes,
+        input.updatedAt,
+        input.companyId,
+        input.expectedUpdatedAt,
+      ),
+    ];
+    for (const decision of input.decisions) {
+      statements.push(this.db.prepare(`
+        UPDATE ci_company_field_suggestions
+        SET status = ?, suggested_value_json = ?, reviewed_at = ?,
+          applied_at = ?
+        WHERE id = ? AND scan_id = ? AND company_id = ? AND status = 'pending'
+      `).bind(
+        decision.status,
+        JSON.stringify(decision.suggestedValue),
+        input.updatedAt,
+        decision.applied ? input.updatedAt : null,
+        decision.suggestionId,
+        input.scanId,
+        input.companyId,
+      ));
+    }
+    statements.push(this.db.prepare(`
+      UPDATE ci_company_profile_scan_runs
+      SET status = 'completed', review_outcome = ?, completed_at = ?
+      WHERE id = ? AND company_id = ? AND status = 'pending_review'
+    `).bind(
+      input.reviewOutcome,
+      input.updatedAt,
+      input.scanId,
+      input.companyId,
+    ));
+    try {
+      await this.db.batch(statements);
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE/i.test(error.message)) {
+        throw new CiValidationError(
+          "A company with this name already exists.",
+          "COMPANY_ALREADY_EXISTS",
+          409,
+        );
+      }
+      if (error instanceof Error && /NOT NULL|constraint/i.test(error.message)) {
+        throw new CiValidationError(
+          "The company changed after this scan. Review the suggestions against the latest profile.",
+          "COMPANY_SCAN_REVIEW_CONFLICT",
+          409,
+        );
+      }
+      throw error;
+    }
+  }
+
   async listSources(companyId?: string) {
     const query = `
       SELECT s.id, s.company_id AS companyId, c.name AS companyName,
@@ -461,6 +890,21 @@ export class D1CompetitiveIntelligenceRepository {
       FROM ci_evidence WHERE source_id = ?
       ORDER BY version_number DESC LIMIT 1
     `).bind(sourceId).first<Row>();
+    return row
+      ? {
+          id: String(row.id),
+          versionNumber: number(row.versionNumber),
+          normalizedHash: String(row.normalizedHash),
+        }
+      : null;
+  }
+
+  async latestEvidenceForCanonicalUrl(companyId: string, canonicalUrl: string) {
+    const row = await this.db.prepare(`
+      SELECT id, version_number AS versionNumber, normalized_hash AS normalizedHash
+      FROM ci_evidence WHERE company_id = ? AND canonical_url = ?
+      ORDER BY version_number DESC, retrieved_at DESC LIMIT 1
+    `).bind(companyId, canonicalUrl).first<Row>();
     return row
       ? {
           id: String(row.id),
