@@ -26,20 +26,33 @@ export default async function CompetitiveIntelligencePage() {
           </>
         }
       />
-      {dashboard.sourceIssues || dashboard.unresolvedAnalyses ? (
+      {dashboard.sourceIssues || dashboard.scanIssues || dashboard.unresolvedAnalyses ? (
         <div className="alert-banner warning">
           <span className="alert-icon">!</span>
           <div>
-            <strong>{dashboard.sourceIssues} source issues · {dashboard.unresolvedAnalyses} unresolved analyses</strong>
+            <strong className="ci-alert-counts">
+              <Link href="/competitive-intelligence/issues?category=source">{dashboard.sourceIssues} source/access</Link>
+              <Link href="/competitive-intelligence/issues?category=scan">{dashboard.scanIssues} scan/persistence</Link>
+              <Link href="/competitive-intelligence/issues?category=analysis">{dashboard.unresolvedAnalyses} unresolved AI</Link>
+            </strong>
             <p>Evidence remains available even when capture or AI analysis needs attention.</p>
           </div>
-          <Link className="alert-action" href="/competitive-intelligence/sources">Review →</Link>
+          <Link
+            className="alert-action"
+            href={dashboard.sourceIssues
+              ? "/competitive-intelligence/issues?category=source"
+              : dashboard.scanIssues
+                ? "/competitive-intelligence/issues?category=scan"
+              : "/competitive-intelligence/issues?category=analysis"}
+          >
+            Open highest-priority queue →
+          </Link>
         </div>
       ) : null}
       <div className="metrics-grid">
         <MetricCard label="Active companies" value={`${dashboard.activeCompanies} / 10`} delta={<span>{dashboard.activeSources} monitored sources</span>} explanation="Active companies in the MVP portfolio and their enabled public sources." />
         <MetricCard label="Evidence library" value={String(dashboard.evidenceCount)} delta={<span>{dashboard.recentEvidenceCount} captured in the last 7 days</span>} explanation="Immutable evidence versions. Unchanged checks do not create duplicate evidence." />
-        <MetricCard label="Active insights" value={String(dashboard.activeInsights)} delta={<span>{dashboard.unresolvedAnalyses} analysis tasks unresolved</span>} explanation="Evidence-backed insights that passed structured validation and deterministic ranking." />
+        <MetricCard label="Active insights" value={String(dashboard.activeInsights)} delta={<Link href="/competitive-intelligence/issues?category=analysis">{dashboard.unresolvedAnalyses} analysis tasks unresolved</Link>} explanation="Evidence-backed insights that passed structured validation and deterministic ranking." />
         <MetricCard label="Source freshness" value={dashboard.latestCheck ? formatCiDate(dashboard.latestCheck.checkedAt) : "Not checked"} delta={<Badge tone={dashboard.latestCheck?.status === "captured" || dashboard.latestCheck?.status === "unchanged" ? "positive" : "neutral"}>{dashboard.latestCheck?.status ?? "No checks"}</Badge>} explanation="Most recent source-check result. Monitoring is on-demand until a scheduler invokes the internal due-scan endpoint." />
       </div>
       <div className="ci-overview-grid">

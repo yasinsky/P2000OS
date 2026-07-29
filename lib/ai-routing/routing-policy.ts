@@ -6,6 +6,7 @@ import type {
 
 export interface RoutingPolicy {
   version: string;
+  hardMaxTotalAttempts: number;
   absoluteMaxCostUsd: number;
   absoluteMaxLatencyMs: number;
   globallyExcludedProviders: string[];
@@ -44,11 +45,15 @@ export interface RoutingPolicy {
 const retryableFailureTypes: RetryPolicy["retryableFailureTypes"] = [
   "timeout",
   "rate_limit",
-  "provider_error",
+  "temporary_provider_failure",
+  "authentication_failure",
+  "request_rejected",
+  "refusal",
+  "invalid_provider_response",
   "invalid_json",
   "schema_validation",
   "incomplete_output",
-  "quality_validation",
+  "module_validation",
 ];
 
 function retryPolicy(
@@ -69,7 +74,8 @@ function retryPolicy(
 }
 
 export const routingPolicyV1: RoutingPolicy = {
-  version: "1.0.0",
+  version: "2.0.0",
+  hardMaxTotalAttempts: 3,
   absoluteMaxCostUsd: 2,
   absoluteMaxLatencyMs: 120_000,
   globallyExcludedProviders: [],

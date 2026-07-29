@@ -76,8 +76,10 @@ export class D1RoutingRepository implements RoutingRepository {
           candidate_score_json, routing_reason, started_at, completed_at, input_tokens,
           cached_input_tokens, output_tokens, estimated_cost_usd_micros,
           reported_cost_usd_micros, latency_ms, provider_result_status,
-          validation_passed, validation_json, failure_category, retry_reason
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          validation_passed, validation_json, failure_category, retry_reason,
+          provider_error_code, safe_error_message, provider_request_id,
+          response_category, validation_category
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         crypto.randomUUID(),
@@ -101,6 +103,11 @@ export class D1RoutingRepository implements RoutingRepository {
         JSON.stringify(input.validationChecks),
         attempt.failureCategory ?? null,
         attempt.retryReason ?? null,
+        attempt.providerErrorCode ?? null,
+        attempt.safeErrorMessage ?? null,
+        attempt.providerRequestId ?? null,
+        attempt.responseCategory ?? null,
+        attempt.validationCategory ?? null,
       )
       .run();
   }
@@ -193,7 +200,12 @@ export class D1RoutingRepository implements RoutingRepository {
           reported_cost_usd_micros AS providerReportedCostUsdMicros,
           input_tokens AS inputTokens, cached_input_tokens AS cachedInputTokens,
           output_tokens AS outputTokens, latency_ms AS latencyMs,
-          failure_category AS failureCategory, retry_reason AS retryReason
+          failure_category AS failureCategory, retry_reason AS retryReason,
+          provider_error_code AS providerErrorCode,
+          safe_error_message AS safeErrorMessage,
+          provider_request_id AS providerRequestId,
+          response_category AS responseCategory,
+          validation_category AS validationCategory
         FROM ai_task_attempts WHERE task_id = ? ORDER BY attempt_number`,
       )
       .bind(taskId)
@@ -217,6 +229,11 @@ export class D1RoutingRepository implements RoutingRepository {
       latencyMs: Number(row.latencyMs),
       failureCategory: row.failureCategory ? String(row.failureCategory) : undefined,
       retryReason: row.retryReason ? String(row.retryReason) : undefined,
+      providerErrorCode: row.providerErrorCode ? String(row.providerErrorCode) : undefined,
+      safeErrorMessage: row.safeErrorMessage ? String(row.safeErrorMessage) : undefined,
+      providerRequestId: row.providerRequestId ? String(row.providerRequestId) : undefined,
+      responseCategory: row.responseCategory ? String(row.responseCategory) : undefined,
+      validationCategory: row.validationCategory ? String(row.validationCategory) : undefined,
     }));
     const feedback = feedbackRow
       ? {

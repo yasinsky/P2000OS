@@ -1,11 +1,118 @@
 export const CI_MODULE_ID = "competitor-intelligence";
-export const CI_PIPELINE_VERSION = "1.0.0";
-export const CI_ANALYSIS_VERSION = "1.0.0";
+export const CI_PIPELINE_VERSION = "2.0.0";
+export const CI_ANALYSIS_VERSION = "2.0.0";
 export const CI_ANALYSIS_SCHEMA_VERSION = "1.0.0";
 export const CI_ANALYSIS_INSTRUCTION_VERSION = "1.0.0";
-export const CI_PROFILE_SCAN_VERSION = "1.0.0";
+export const CI_PROFILE_SCAN_VERSION = "2.0.0";
 export const CI_PROFILE_SCAN_SCHEMA_VERSION = "1.0.0";
 export const CI_PROFILE_SCAN_INSTRUCTION_VERSION = "1.0.0";
+export const CI_PROFILE_PROPOSAL_VERSION = "1.0.0";
+export const CI_PROFILE_PROPOSAL_SCHEMA_VERSION = "1.0.0";
+export const CI_PROFILE_PROPOSAL_INSTRUCTION_VERSION = "1.0.0";
+
+export const CI_SOURCE_CLASSES = [
+  "corporate_website",
+  "product_documentation",
+  "blog",
+  "release_notes",
+  "newsroom",
+  "press_release_service",
+  "linkedin",
+  "youtube",
+  "podcast_transcript",
+  "business_database",
+  "web_archive",
+  "public_newsletter",
+  "event_website",
+] as const;
+
+export type CiSourceClass = (typeof CI_SOURCE_CLASSES)[number];
+export type CiOperationState =
+  | "queued"
+  | "running"
+  | "awaiting_review"
+  | "partially_succeeded"
+  | "succeeded"
+  | "blocked"
+  | "unresolved"
+  | "failed"
+  | "stale";
+
+export interface CiOperation {
+  id: string;
+  operationType: string;
+  parentOperationId: string | null;
+  correlationKey: string | null;
+  retryOfId: string | null;
+  companyId: string | null;
+  companyName: string | null;
+  sourceId: string | null;
+  evidenceId: string | null;
+  scanId: string | null;
+  analysisId: string | null;
+  proposalId: string | null;
+  briefId: string | null;
+  state: CiOperationState;
+  stage: string;
+  completedUnits: number;
+  totalUnits: number | null;
+  message: string;
+  safeErrorCode: string | null;
+  retryable: boolean;
+  attemptCount: number;
+  initiator: string;
+  createdAt: string;
+  startedAt: string | null;
+  heartbeatAt: string | null;
+  completedAt: string | null;
+  resultRoute: string | null;
+  resolvedByOperationId: string | null;
+}
+
+export interface CiOperationalIssue {
+  id: string;
+  fingerprint: string;
+  issueType: "source" | "scan" | "analysis" | "profile_extraction" | string;
+  companyId: string | null;
+  companyName: string | null;
+  sourceId: string | null;
+  evidenceId: string | null;
+  scanId: string | null;
+  analysisId: string | null;
+  proposalId: string | null;
+  stage: string;
+  safeErrorCode: string;
+  status: "open" | "resolved" | "acknowledged";
+  occurrenceCount: number;
+  preservedWork: string;
+  failedWork: string;
+  retryability: string;
+  primaryAction: string;
+  primaryActionRoute: string;
+  alternativeActions: Array<{ label: string; route?: string; action?: string }>;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  lastOperationId: string | null;
+  resolvedAt: string | null;
+  resolvedByOperationId: string | null;
+  resolutionSummary: string | null;
+  events: Array<{
+    id: string;
+    operationId: string | null;
+    occurredAt: string;
+    stage: string;
+    safeErrorCode: string;
+    canonicalUrl: string | null;
+    safeDetails: Record<string, unknown>;
+  }>;
+  resolutions: Array<{
+    id: string;
+    chosenAction: string;
+    outcome: string;
+    userReason: string | null;
+    createdAt: string;
+  }>;
+}
 
 export const CI_TAXONOMY = [
   ["product", "Product"],
@@ -73,7 +180,8 @@ export interface CiCompanySuggestionEvidence {
 
 export interface CiCompanyFieldSuggestion {
   id: string;
-  scanId: string;
+  scanId: string | null;
+  proposalRunId: string | null;
   companyId: string;
   fieldName: CiCompanyProfileField;
   operation: "fill" | "add" | "replace";
@@ -118,8 +226,9 @@ export interface CiCompanyProfileScan {
 export interface CiCompanyProfileRevision {
   id: string;
   companyId: string;
-  source: "manual" | "scan";
+  source: "manual" | "scan" | "evidence_proposal";
   scanId: string | null;
+  proposalRunId: string | null;
   beforeProfile: CiCompanyProfile;
   afterProfile: CiCompanyProfile;
   createdAt: string;
@@ -129,6 +238,7 @@ export interface CiSource {
   id: string;
   companyId: string;
   companyName?: string;
+  companyStatus?: CiCompany["status"];
   sourceType: string;
   label: string;
   url: string;
@@ -140,6 +250,8 @@ export interface CiSource {
   lastCheckedAt: string | null;
   nextDueAt: string | null;
   latestStatus: string;
+  enabledBeforeArchive: boolean | null;
+  statusBeforeArchive: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -161,6 +273,50 @@ export interface CiEvidenceSummary {
   previousEvidenceId: string | null;
   processingStatus: string;
   categories: string[];
+  companyStatus?: CiCompany["status"];
+  reviewedAt?: string | null;
+  profileLinkedAt?: string | null;
+}
+
+export interface CiScanManifestEntry {
+  id: string;
+  scanId: string;
+  requestedUrl: string;
+  finalUrl: string | null;
+  aliases: string[];
+  sourceClass: CiSourceClass;
+  accessMode: "collectable" | "adapter_required" | "manual_required" | "blocked_unsupported";
+  decision: "monitor" | "collect_once" | "ignore" | "needs_manual_access";
+  score: Record<string, number>;
+  collectionStatus: string;
+  safeErrorCode: string | null;
+  evidenceId: string | null;
+  createdAt: string;
+}
+
+export interface CiProfileProposalRun {
+  id: string;
+  operationId: string;
+  companyId: string;
+  evidenceId: string;
+  annotationId: string | null;
+  userContext: string | null;
+  companyUpdatedAt: string;
+  version: number;
+  status: "running" | "pending_review" | "completed" | "unresolved" | "failed";
+  taskId: string | null;
+  feedbackToken: string | null;
+  providerId: string | null;
+  modelId: string | null;
+  policyVersion: string | null;
+  instructionVersion: string;
+  schemaVersion: string;
+  safeErrorCode: string | null;
+  unresolvedReason: string | null;
+  reviewOutcome: string | null;
+  createdAt: string;
+  completedAt: string | null;
+  suggestions: CiCompanyFieldSuggestion[];
 }
 
 export interface CiEvidenceDetail extends CiEvidenceSummary {
@@ -171,6 +327,15 @@ export interface CiEvidenceDetail extends CiEvidenceSummary {
   originalHash: string;
   metadata: Record<string, unknown>;
   sourceLabel: string | null;
+  aliases: Array<{ requestedUrl: string; finalUrl: string; scanId: string | null }>;
+  archiveProvenance: {
+    originalTargetUrl: string;
+    snapshotUrl: string;
+    archiveHost: string;
+    snapshotAt: string | null;
+    retrievedAt: string;
+    initiatedBy: string;
+  } | null;
   checks: Array<{
     id: string;
     status: string;

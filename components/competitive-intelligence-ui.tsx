@@ -32,7 +32,7 @@ export function EvidenceCard({ evidence }: { evidence: CiEvidenceSummary }) {
   return (
     <Link className="ci-record-card" href={`/competitive-intelligence/evidence/${evidence.id}`}>
       <div className="ci-record-topline">
-        <span>{evidence.companyName}</span>
+        <span>{evidence.companyName}{evidence.companyStatus === "archived" ? " · archived/read-only" : ""}</span>
         <Badge tone={evidence.processingStatus === "completed" ? "positive" : evidence.processingStatus === "unresolved" ? "warning" : "neutral"}>
           {evidence.processingStatus.replaceAll("_", " ")}
         </Badge>

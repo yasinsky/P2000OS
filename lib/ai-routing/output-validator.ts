@@ -16,12 +16,59 @@ export interface OutputValidationResult {
   output?: unknown;
   checks: ValidationCheckResult[];
   failureType?:
-    | "provider_error"
     | "timeout"
+    | "rate_limit"
+    | "temporary_provider_failure"
+    | "authentication_failure"
+    | "request_rejected"
+    | "refusal"
+    | "invalid_provider_response"
     | "invalid_json"
     | "schema_validation"
     | "incomplete_output"
-    | "quality_validation";
+    | "module_validation";
+  responseCategory?: string;
+  validationCategory?: string;
+}
+
+export function normalizeProviderFailure(result: ModelInvocationResult) {
+  if (result.status === "timeout" || result.errorCode === "PROVIDER_TIMEOUT") {
+    return { failureType: "timeout" as const, responseCategory: "transient_timeout" };
+  }
+  switch (result.errorCode) {
+    case "PROVIDER_RATE_LIMIT":
+      return { failureType: "rate_limit" as const, responseCategory: "rate_limit" };
+    case "PROVIDER_UNAVAILABLE":
+    case "PROVIDER_NETWORK_ERROR":
+    case "PROVIDER_INVOCATION_THROWN":
+    case "CONCURRENCY_LIMIT_REACHED":
+      return {
+        failureType: "temporary_provider_failure" as const,
+        responseCategory: "temporary_provider_failure",
+      };
+    case "PROVIDER_AUTH_ERROR":
+      return {
+        failureType: "authentication_failure" as const,
+        responseCategory: "authentication_authorization_failure",
+      };
+    case "PROVIDER_REQUEST_REJECTED":
+      return {
+        failureType: "request_rejected" as const,
+        responseCategory: "deterministic_request_rejection",
+      };
+    case "PROVIDER_REFUSAL":
+      return { failureType: "refusal" as const, responseCategory: "refusal" };
+    case "PROVIDER_RESPONSE_INCOMPLETE":
+      return {
+        failureType: "incomplete_output" as const,
+        responseCategory: "incomplete_token_limited_response",
+      };
+    default:
+      return {
+        failureType: "invalid_provider_response" as const,
+        responseCategory: "invalid_provider_response",
+      };
+  }
 }
 
 function valueLength(value: unknown) {
@@ -122,6 +169,7 @@ export function validateOutput(
 ): OutputValidationResult {
   const checks: ValidationCheckResult[] = [];
   if (result.status !== "success") {
+    const normalized = normalizeProviderFailure(result);
     checks.push({
       check: "provider_status",
       passed: false,
@@ -131,7 +179,9 @@ export function validateOutput(
     return {
       passed: false,
       checks,
-      failureType: result.status === "timeout" ? "timeout" : "provider_error",
+      failureType: normalized.failureType,
+      responseCategory: normalized.responseCategory,
+      validationCategory: "provider_status",
     };
   }
   checks.push({ check: "provider_status", passed: true });
@@ -144,7 +194,13 @@ export function validateOutput(
       message: parsed.error,
       severity: "error",
     });
-    return { passed: false, checks, failureType: "invalid_json" };
+    return {
+      passed: false,
+      checks,
+      failureType: "invalid_json",
+      responseCategory: "success",
+      validationCategory: "invalid_json",
+    };
   }
   checks.push({ check: "parse", passed: true });
   const output = parsed.output;
@@ -161,7 +217,16 @@ export function validateOutput(
       message: nonEmpty ? undefined : "Output was empty",
       severity: nonEmpty ? undefined : "error",
     });
-    if (!nonEmpty) return { passed: false, output, checks, failureType: "incomplete_output" };
+    if (!nonEmpty) {
+      return {
+        passed: false,
+        output,
+        checks,
+        failureType: "incomplete_output",
+        responseCategory: "success",
+        validationCategory: "incomplete_output",
+      };
+    }
   }
 
   if (validation.schema) {
@@ -172,7 +237,16 @@ export function validateOutput(
       message: errors.length ? errors.slice(0, 10).join("; ") : undefined,
       severity: errors.length ? "error" : undefined,
     });
-    if (errors.length) return { passed: false, output, checks, failureType: "schema_validation" };
+    if (errors.length) {
+      return {
+        passed: false,
+        output,
+        checks,
+        failureType: "schema_validation",
+        responseCategory: "success",
+        validationCategory: "schema_failure",
+      };
+    }
   }
 
   if (validation.requiredFields?.length) {
@@ -188,7 +262,14 @@ export function validateOutput(
       severity: missing.length ? "error" : undefined,
     });
     if (missing.length) {
-      return { passed: false, output, checks, failureType: "schema_validation" };
+      return {
+        passed: false,
+        output,
+        checks,
+        failureType: "schema_validation",
+        responseCategory: "success",
+        validationCategory: "schema_failure",
+      };
     }
   }
 
@@ -201,7 +282,16 @@ export function validateOutput(
       message: passed ? undefined : `Output length ${length} is below ${validation.minimumLength}`,
       severity: passed ? undefined : "error",
     });
-    if (!passed) return { passed: false, output, checks, failureType: "incomplete_output" };
+    if (!passed) {
+      return {
+        passed: false,
+        output,
+        checks,
+        failureType: "incomplete_output",
+        responseCategory: "success",
+        validationCategory: "incomplete_output",
+      };
+    }
   }
   if (validation.maximumLength != null) {
     const passed = length <= validation.maximumLength;
@@ -211,7 +301,16 @@ export function validateOutput(
       message: passed ? undefined : `Output length ${length} exceeds ${validation.maximumLength}`,
       severity: passed ? undefined : "error",
     });
-    if (!passed) return { passed: false, output, checks, failureType: "quality_validation" };
+    if (!passed) {
+      return {
+        passed: false,
+        output,
+        checks,
+        failureType: "module_validation",
+        responseCategory: "success",
+        validationCategory: "deterministic_module_validation",
+      };
+    }
   }
 
   if (validation.allowedValues?.length) {
@@ -223,7 +322,16 @@ export function validateOutput(
       message: passed ? undefined : "Output is not one of the allowed values",
       severity: passed ? undefined : "error",
     });
-    if (!passed) return { passed: false, output, checks, failureType: "quality_validation" };
+    if (!passed) {
+      return {
+        passed: false,
+        output,
+        checks,
+        failureType: "module_validation",
+        responseCategory: "success",
+        validationCategory: "deterministic_module_validation",
+      };
+    }
   }
 
   if (validation.citationRequirement === "required") {
@@ -235,7 +343,16 @@ export function validateOutput(
       message: passed ? undefined : "Required citation markers were not found",
       severity: passed ? undefined : "error",
     });
-    if (!passed) return { passed: false, output, checks, failureType: "quality_validation" };
+    if (!passed) {
+      return {
+        passed: false,
+        output,
+        checks,
+        failureType: "module_validation",
+        responseCategory: "success",
+        validationCategory: "deterministic_module_validation",
+      };
+    }
   }
 
   if (validation.customValidatorId) {
@@ -247,7 +364,14 @@ export function validateOutput(
         message: `Custom validator is not registered: ${validation.customValidatorId}`,
         severity: "error",
       });
-      return { passed: false, output, checks, failureType: "quality_validation" };
+      return {
+        passed: false,
+        output,
+        checks,
+        failureType: "module_validation",
+        responseCategory: "success",
+        validationCategory: "deterministic_module_validation",
+      };
     }
     const custom = validator(output);
     checks.push({
@@ -256,8 +380,23 @@ export function validateOutput(
       message: custom.message,
       severity: custom.passed ? (custom.warning ? "warning" : undefined) : "error",
     });
-    if (!custom.passed) return { passed: false, output, checks, failureType: "quality_validation" };
+    if (!custom.passed) {
+      return {
+        passed: false,
+        output,
+        checks,
+        failureType: "module_validation",
+        responseCategory: "success",
+        validationCategory: "deterministic_module_validation",
+      };
+    }
   }
 
-  return { passed: true, output, checks };
+  return {
+    passed: true,
+    output,
+    checks,
+    responseCategory: "success",
+    validationCategory: "passed",
+  };
 }

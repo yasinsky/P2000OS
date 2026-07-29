@@ -14,12 +14,14 @@ import {
   resolveCompanyProfileReview,
   runCompanyProfileScan,
 } from "./profile-scan";
+import { runEvidenceProfileProposal } from "./profile-proposal";
 import type { AiReasoningRouter } from "../ai-routing/router";
 import { getServerAiRouter } from "../ai-routing/service";
 import {
   CI_PIPELINE_VERSION,
   CI_TAXONOMY,
   type CiCompany,
+  type CiOperation,
   type CiProfileScanTrigger,
   type CiSource,
   CiValidationError,
@@ -54,6 +56,100 @@ export class CompetitiveIntelligenceService {
     this.now = options.now ?? (() => new Date());
     this.id = options.id ?? (() => crypto.randomUUID());
     this.router = options.router;
+  }
+
+  private async beginOperation(input: {
+    operationType: string;
+    companyId?: string | null;
+    sourceId?: string | null;
+    evidenceId?: string | null;
+    retryOfId?: string | null;
+    correlationKey?: string | null;
+    stage: string;
+    message: string;
+    resultRoute?: string | null;
+    initiator?: string;
+  }) {
+    const createdAt = this.now().toISOString();
+    return this.repository.createOperation({
+      id: this.id(),
+      operationType: input.operationType,
+      parentOperationId: null,
+      correlationKey: input.correlationKey ?? null,
+      retryOfId: input.retryOfId ?? null,
+      companyId: input.companyId ?? null,
+      sourceId: input.sourceId ?? null,
+      evidenceId: input.evidenceId ?? null,
+      scanId: null,
+      analysisId: null,
+      proposalId: null,
+      briefId: null,
+      state: "queued",
+      stage: input.stage,
+      completedUnits: 0,
+      totalUnits: null,
+      message: input.message,
+      safeErrorCode: null,
+      retryable: false,
+      attemptCount: 0,
+      initiator: input.initiator ?? "user",
+      createdAt,
+      startedAt: null,
+      heartbeatAt: createdAt,
+      completedAt: null,
+      resultRoute: input.resultRoute ?? null,
+      resolvedByOperationId: null,
+    } satisfies Omit<CiOperation, "companyName">);
+  }
+
+  private async failOperation(
+    operationId: string,
+    error: unknown,
+    fallbackCode: string,
+    message: string,
+  ) {
+    const completedAt = this.now().toISOString();
+    const safeErrorCode =
+      error instanceof CiValidationError ? error.code : fallbackCode;
+    await this.repository.updateOperation(operationId, {
+      state: safeErrorCode === "ROBOTS_BLOCKED" ? "blocked" : "failed",
+      stage: "failed",
+      message,
+      safeErrorCode,
+      retryable:
+        safeErrorCode !== "ROBOTS_BLOCKED" &&
+        safeErrorCode !== "AUTHENTICATION_REQUIRED",
+      completedAt,
+      heartbeatAt: completedAt,
+    });
+  }
+
+  private async resolveRecoveredIssues(
+    operationId: string,
+    scope: {
+      issueTypes?: string[];
+      companyId?: string;
+      sourceId?: string;
+      evidenceId?: string;
+    },
+    chosenAction: string,
+    summary: string,
+  ) {
+    const issueIds = await this.repository.findOpenOperationalIssueIds(scope);
+    for (const issueId of issueIds) {
+      await this.repository.resolveOperationalIssue({
+        issueId,
+        signalId: this.id(),
+        operationId,
+        replacementOperationId: operationId,
+        chosenAction,
+        outcome: "resolved",
+        userReason: summary,
+        pipelineVersion: CI_PIPELINE_VERSION,
+        createdAt: this.now().toISOString(),
+        terminal: true,
+      });
+    }
   }
 
   async createCompany(input: Record<string, unknown>) {
@@ -134,13 +230,186 @@ export class CompetitiveIntelligenceService {
         "INVALID_PROFILE_SCAN_TRIGGER",
       );
     }
-    return runCompanyProfileScan(companyId, trigger, {
-      repository: this.repository,
-      fetcher: this.fetcher,
-      router: this.router,
-      now: this.now,
-      id: this.id,
+    const operation = await this.beginOperation({
+      operationType: "company_profile_scan",
+      companyId,
+      correlationKey:
+        trigger === "initial" ? `company-profile-initial:${companyId}` : null,
+      stage: "queued",
+      message: "Company discovery is queued in this request.",
+      resultRoute: `/competitive-intelligence/companies/${companyId}`,
     });
+    try {
+      const result = await runCompanyProfileScan(companyId, trigger, {
+        repository: this.repository,
+        fetcher: this.fetcher,
+        router: this.router,
+        now: this.now,
+        id: this.id,
+        onProgress: async (progress) => {
+          await this.repository.updateOperation(operation.id, {
+            state: "running",
+            stage: progress.stage,
+            completedUnits: progress.completedUnits,
+            totalUnits: progress.totalUnits ?? null,
+            message: progress.message,
+            scanId: progress.scanId ?? null,
+            startedAt: operation.startedAt ?? this.now().toISOString(),
+            heartbeatAt: this.now().toISOString(),
+          });
+        },
+      });
+      if ("scan" in result && result.scan) {
+        const completedAt = this.now().toISOString();
+        await this.repository.updateOperation(operation.id, {
+          scanId: result.scan.id,
+          state:
+            result.scan.status === "pending_review"
+              ? "awaiting_review"
+              : result.scan.status === "completed"
+                ? "succeeded"
+                : result.scan.status === "unresolved"
+                  ? "unresolved"
+                  : "failed",
+          stage: result.scan.status,
+          message: result.idempotent
+            ? "The existing initial scan remains the authoritative operation."
+            : `Company profile scan ${result.scan.status.replaceAll("_", " ")}.`,
+          safeErrorCode: result.scan.safeErrorCode,
+          retryable: result.scan.status === "unresolved" || result.scan.status === "failed",
+          completedAt:
+            result.scan.status === "pending_review" ? null : completedAt,
+          heartbeatAt: completedAt,
+        });
+        if (
+          result.scan.status === "pending_review" ||
+          result.scan.status === "completed"
+        ) {
+          await this.resolveRecoveredIssues(
+            operation.id,
+            { issueTypes: ["scan", "profile_extraction"], companyId },
+            "company_profile_scan_retry",
+            "A linked profile scan reached review or completed successfully.",
+          );
+        }
+        return { ...result, operationId: operation.id };
+      }
+      const scan = await this.repository.getCompanyProfileScan(companyId, result.scanId);
+      const completedAt = this.now().toISOString();
+      const operationState =
+        result.status === "pending_review"
+          ? "awaiting_review"
+          : result.status === "completed"
+            ? "succeeded"
+            : result.status === "unresolved"
+              ? "unresolved"
+              : scan?.safeErrorCode === "ROBOTS_BLOCKED"
+                ? "blocked"
+                : scan?.evidence.some((item) => item.evidenceId)
+                  ? "partially_succeeded"
+                  : "failed";
+      await this.repository.updateOperation(operation.id, {
+        scanId: result.scanId,
+        state: operationState,
+        stage: result.status,
+        completedUnits:
+          result.status === "pending_review" || result.status === "completed" ? 6 : 3,
+        totalUnits: 6,
+        message:
+          operationState === "blocked"
+            ? "The site policy blocked collection; PMM OS did not bypass it."
+            : operationState === "partially_succeeded"
+              ? "Collected evidence remains safe; a later scan step needs recovery."
+              : result.status === "unresolved"
+                ? "Evidence remains safe, but analysis did not produce an acceptable result."
+                : result.status === "pending_review"
+                  ? "Profile suggestions await a user decision."
+                  : "Company discovery completed.",
+        safeErrorCode: scan?.safeErrorCode ?? null,
+        retryable:
+          operationState === "unresolved" ||
+          operationState === "partially_succeeded" ||
+          operationState === "failed",
+        completedAt: operationState === "awaiting_review" ? null : completedAt,
+        heartbeatAt: completedAt,
+      });
+      if (operationState === "awaiting_review" || operationState === "succeeded") {
+        await this.resolveRecoveredIssues(
+          operation.id,
+          { issueTypes: ["scan", "profile_extraction"], companyId },
+          "company_profile_scan_retry",
+          "A linked profile scan reached review or completed successfully.",
+        );
+      }
+      if (
+        scan &&
+        (operationState === "blocked" ||
+          operationState === "partially_succeeded" ||
+          operationState === "failed" ||
+          operationState === "unresolved")
+      ) {
+        const issueType =
+          operationState === "unresolved" ? "profile_extraction" : "scan";
+        const safeErrorCode = scan.safeErrorCode ?? "PROFILE_SCAN_FAILED";
+        await this.repository.recordOperationalIssue({
+          id: this.id(),
+          eventId: this.id(),
+          fingerprint: `${issueType}|${scan.companyId}|${safeErrorCode}|${operationState === "unresolved" ? "analysis" : "collection"}`,
+          issueType,
+          companyId: scan.companyId,
+          scanId: scan.id,
+          evidenceId: scan.evidence.find((item) => item.evidenceId)?.evidenceId ?? null,
+          stage: operationState === "unresolved" ? "profile_analysis" : "profile_collection",
+          safeErrorCode,
+          preservedWork: scan.evidence.some((item) => item.evidenceId)
+            ? `${scan.evidence.filter((item) => item.evidenceId).length} immutable evidence record(s) remain available.`
+            : "Configuration and the complete attempt history remain available.",
+          failedWork:
+            operationState === "blocked"
+              ? "The live page could not be collected under its access policy."
+              : operationState === "unresolved"
+                ? "Profile extraction did not produce an acceptable result."
+                : "A later persistence or collection stage did not complete.",
+          retryability:
+            safeErrorCode === "ROBOTS_BLOCKED"
+              ? "Do not retry automatically. Recheck only after an explicit user action."
+              : scan.evidence.some((item) => item.evidenceId)
+                ? "Safe to retry from collected evidence without refetching."
+                : "Retry is safe after reviewing the failure details.",
+          primaryAction:
+            safeErrorCode === "ROBOTS_BLOCKED"
+              ? "Use archived snapshot"
+              : safeErrorCode === "PROFILE_EVIDENCE_PERSISTENCE_FAILED"
+                ? "Retry from collected evidence"
+                : "Retry analysis",
+          primaryActionRoute:
+            `/competitive-intelligence/issues?category=${issueType === "scan" ? "scan" : "analysis"}&code=${encodeURIComponent(safeErrorCode)}`,
+          alternativeActions:
+            safeErrorCode === "ROBOTS_BLOCKED"
+              ? [
+                  { label: "Add an allowed source", route: `/competitive-intelligence/companies/${companyId}` },
+                  { label: "Submit public text", route: "/competitive-intelligence/evidence#capture" },
+                  { label: "Disable source", action: "disable_source" },
+                ]
+              : [{ label: "Inspect company history", route: `/competitive-intelligence/companies/${companyId}` }],
+          operationId: operation.id,
+          canonicalUrl: scan.evidence.find((item) => item.errorCode)?.canonicalUrl ?? null,
+          safeDetails: { scan_id: scan.id, operation_state: operationState },
+          pipelineVersion: CI_PIPELINE_VERSION,
+          policyVersion: scan.policyVersion,
+          occurredAt: completedAt,
+        });
+      }
+      return { ...result, operationId: operation.id };
+    } catch (error) {
+      await this.failOperation(
+        operation.id,
+        error,
+        "PROFILE_SCAN_FAILED",
+        "The company scan stopped before producing a safe result.",
+      );
+      throw error;
+    }
   }
 
   async reviewCompanyProfileScan(
@@ -226,6 +495,174 @@ export class CompetitiveIntelligenceService {
     return { updated: true, reviewOutcome, routerFeedback };
   }
 
+  async proposeProfileUpdate(
+    evidenceId: string,
+    input: Record<string, unknown>,
+  ) {
+    const evidence = await this.repository.getEvidence(evidenceId);
+    if (!evidence) {
+      throw new CiValidationError("Evidence not found.", "EVIDENCE_NOT_FOUND", 404);
+    }
+    const operation = await this.beginOperation({
+      operationType: "evidence_profile_proposal",
+      companyId: evidence.companyId,
+      evidenceId,
+      stage: "queued",
+      message: "Profile proposal analysis is queued in this request.",
+      resultRoute: `/competitive-intelligence/evidence/${evidenceId}`,
+    });
+    try {
+      const result = await runEvidenceProfileProposal(evidenceId, input, {
+        repository: this.repository,
+        operationId: operation.id,
+        router: this.router,
+        now: this.now,
+        id: this.id,
+      });
+      if (result.status === "unresolved") {
+        const completedAt = this.now().toISOString();
+        const proposal = await this.repository.getProfileProposal(result.proposalId);
+        await this.repository.recordOperationalIssue({
+          id: this.id(),
+          eventId: this.id(),
+          fingerprint: `profile_extraction|${evidenceId}|profile_proposal|${proposal?.safeErrorCode ?? "PROFILE_PROPOSAL_UNRESOLVED"}`,
+          issueType: "profile_extraction",
+          companyId: evidence.companyId,
+          evidenceId,
+          proposalId: result.proposalId,
+          stage: "profile_proposal",
+          safeErrorCode: proposal?.safeErrorCode ?? "PROFILE_PROPOSAL_UNRESOLVED",
+          preservedWork: "The immutable evidence, annotation, and proposal context remain available.",
+          failedWork: "No acceptable evidence-backed profile proposal was produced.",
+          retryability: "Safe to retry the proposal without recollecting evidence.",
+          primaryAction: "Retry profile proposal",
+          primaryActionRoute: `/competitive-intelligence/evidence/${evidenceId}#profile-proposal`,
+          alternativeActions: [
+            { label: "Review evidence", route: `/competitive-intelligence/evidence/${evidenceId}` },
+            { label: "Acknowledge insufficiency", action: "acknowledge_insufficient" },
+          ],
+          operationId: operation.id,
+          canonicalUrl: evidence.canonicalUrl,
+          safeDetails: { proposal_id: result.proposalId },
+          pipelineVersion: CI_PIPELINE_VERSION,
+          policyVersion: proposal?.policyVersion,
+          occurredAt: completedAt,
+        });
+      } else {
+        await this.resolveRecoveredIssues(
+          operation.id,
+          { issueTypes: ["profile_extraction"], evidenceId },
+          "profile_proposal_retry",
+          "A linked evidence profile proposal completed or reached review.",
+        );
+      }
+      return { ...result, companyId: evidence.companyId };
+    } catch (error) {
+      await this.failOperation(
+        operation.id,
+        error,
+        "PROFILE_PROPOSAL_FAILED",
+        "The proposal stopped without changing the company profile.",
+      );
+      throw error;
+    }
+  }
+
+  async reviewEvidenceProfileProposal(
+    companyId: string,
+    proposalId: string,
+    input: Record<string, unknown>,
+  ) {
+    const [company, proposal] = await Promise.all([
+      this.repository.getCompany(companyId),
+      this.repository.getProfileProposal(proposalId),
+    ]);
+    if (!company) {
+      throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
+    }
+    if (!proposal || proposal.companyId !== companyId) {
+      throw new CiValidationError(
+        "Evidence profile proposal not found.",
+        "PROFILE_PROPOSAL_NOT_FOUND",
+        404,
+      );
+    }
+    if (proposal.status !== "pending_review") {
+      throw new CiValidationError(
+        "This profile proposal is not awaiting review.",
+        "PROFILE_PROPOSAL_NOT_REVIEWABLE",
+        409,
+      );
+    }
+    if (company.updatedAt !== proposal.companyUpdatedAt) {
+      throw new CiValidationError(
+        "The company changed after this proposal. Review it against the latest profile.",
+        "COMPANY_PROPOSAL_REVIEW_CONFLICT",
+        409,
+      );
+    }
+    const resolved = resolveCompanyProfileReview(
+      companyProfile(company),
+      proposal.suggestions,
+      input.decisions,
+    );
+    const updatedAt = nextUpdatedAt(this.now(), proposal.companyUpdatedAt);
+    const suggestionById = new Map(
+      proposal.suggestions.map((suggestion) => [suggestion.id, suggestion]),
+    );
+    const decisions = resolved.decisions.map((decision) => ({
+      ...decision,
+      fieldName: suggestionById.get(decision.suggestionId)?.fieldName ?? "notes",
+    }));
+    await this.repository.applyEvidenceProfileProposalReview({
+      companyId,
+      proposalId,
+      operationId: proposal.operationId,
+      evidenceId: proposal.evidenceId,
+      expectedUpdatedAt: proposal.companyUpdatedAt,
+      updatedAt,
+      revisionId: this.id(),
+      before: companyProfile(company),
+      after: resolved.after,
+      slug: slugifyCompany(resolved.after.name),
+      reviewOutcome: resolved.reviewOutcome,
+      reviewedBy: "user",
+      decisions,
+      provenanceIds: decisions.filter((decision) => decision.applied).map(() => this.id()),
+    });
+    let routerFeedback = "not_available";
+    if (proposal.taskId && proposal.feedbackToken) {
+      try {
+        await (this.router ?? getServerAiRouter()).submitFeedback({
+          taskId: proposal.taskId,
+          feedbackToken: proposal.feedbackToken,
+          moduleId: "competitor-intelligence",
+          outcome: resolved.reviewOutcome,
+          scores: {
+            correctness: resolved.accepted ? 4 : 1,
+            usefulness: resolved.accepted ? 4 : 1,
+          },
+          reasonCodes: resolved.accepted ? [] : ["not_actionable"],
+          editedOutputProvided: resolved.edited,
+          metadata: {
+            company_id: companyId,
+            evidence_id: proposal.evidenceId,
+            proposal_id: proposalId,
+            accepted_count: resolved.accepted,
+          },
+        });
+        routerFeedback = "submitted";
+      } catch {
+        routerFeedback = "failed";
+      }
+    }
+    return {
+      updated: true,
+      reviewOutcome: resolved.reviewOutcome,
+      routerFeedback,
+    };
+  }
+
   async createSource(companyId: string, input: Record<string, unknown>) {
     if (!await this.repository.getCompany(companyId)) {
       throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
@@ -255,6 +692,8 @@ export class CompetitiveIntelligenceService {
       lastCheckedAt: null,
       nextDueAt: now,
       latestStatus: "not_checked",
+      enabledBeforeArchive: null,
+      statusBeforeArchive: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -329,7 +768,308 @@ export class CompetitiveIntelligenceService {
     return { evidenceId, duplicateOfId };
   }
 
+  async useArchivedSnapshot(input: Record<string, unknown>) {
+    const companyId = boundedText(input.companyId, "Company", { required: true });
+    const company = await this.repository.getCompany(companyId);
+    if (!company) {
+      throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
+    }
+    if (company.status !== "active") {
+      throw new CiValidationError(
+        "Archived companies are read-only.",
+        "ARCHIVED_COMPANY_READ_ONLY",
+        409,
+      );
+    }
+    const originalTargetUrl = normalizePublicUrl(
+      boundedText(input.originalTargetUrl, "Original target URL", {
+        required: true,
+        max: 2_000,
+      }),
+    );
+    const snapshotUrl = normalizePublicUrl(
+      boundedText(input.snapshotUrl, "Public snapshot URL", {
+        required: true,
+        max: 2_000,
+      }),
+    );
+    if (snapshotUrl === originalTargetUrl) {
+      throw new CiValidationError(
+        "Select a distinct public snapshot URL.",
+        "SNAPSHOT_URL_REQUIRED",
+      );
+    }
+    const snapshotAt =
+      boundedText(input.snapshotAt, "Snapshot date", { max: 50 }) || null;
+    if (snapshotAt && !Number.isFinite(new Date(snapshotAt).getTime())) {
+      throw new CiValidationError("Snapshot date is invalid.", "INVALID_SNAPSHOT_DATE");
+    }
+    const issueId = boundedText(input.issueId, "Issue", { max: 100 }) || null;
+    const operation = await this.beginOperation({
+      operationType: "archived_snapshot_collection",
+      companyId,
+      stage: "queued",
+      message: "The user-selected public snapshot is queued for safe collection.",
+      resultRoute: `/competitive-intelligence/companies/${companyId}`,
+    });
+    const startedAt = this.now().toISOString();
+    await this.repository.updateOperation(operation.id, {
+      state: "running",
+      stage: "snapshot_validation",
+      completedUnits: 1,
+      totalUnits: 3,
+      message: "Validating the selected snapshot with the live collector safety boundary.",
+      startedAt,
+      heartbeatAt: startedAt,
+    });
+    try {
+      const acquired = await acquirePublicDocument(snapshotUrl, {
+        fetcher: this.fetcher,
+      });
+      if (acquired.status !== "captured") {
+        throw new CiValidationError(
+          "The selected snapshot did not return collectable content.",
+          "SNAPSHOT_NOT_COLLECTABLE",
+        );
+      }
+      const duplicateOfId = await this.repository.findEvidenceByHash(
+        acquired.normalizedHash,
+      );
+      const evidenceId = this.id();
+      const retrievedAt = this.now().toISOString();
+      await this.persistAndProcessEvidence({
+        id: evidenceId,
+        companyId,
+        sourceId: null,
+        versionNumber: 1,
+        previousEvidenceId: null,
+        duplicateOfId,
+        originalUrl: originalTargetUrl,
+        canonicalUrl: acquired.finalUrl,
+        title: acquired.title,
+        author: null,
+        language: acquired.language,
+        mediaType: acquired.contentType?.split(";")[0] ?? "text/html",
+        publishedAt: snapshotAt,
+        retrievedAt,
+        originalContent: acquired.originalContent,
+        normalizedContent: acquired.normalizedContent,
+        originalHash: acquired.originalHash,
+        normalizedHash: acquired.normalizedHash,
+        metadata: {
+          acquisition: "user_selected_public_snapshot",
+          original_target_url: originalTargetUrl,
+          snapshot_url: acquired.finalUrl,
+          archive_host: new URL(acquired.finalUrl).hostname,
+          snapshot_at: snapshotAt,
+          stale_content_warning: true,
+          user_initiated: true,
+        },
+      });
+      await this.repository.insertArchiveRetrieval({
+        id: this.id(),
+        operationId: operation.id,
+        issueId,
+        companyId,
+        originalTargetUrl,
+        snapshotUrl: acquired.finalUrl,
+        archiveHost: new URL(acquired.finalUrl).hostname,
+        snapshotAt,
+        retrievedAt,
+        initiatedBy: "user",
+        evidenceId,
+        resolvedIssue: Boolean(issueId),
+      });
+      await this.repository.updateOperation(operation.id, {
+        evidenceId,
+        state: "succeeded",
+        stage: "completed",
+        completedUnits: 3,
+        message: "The user-selected snapshot was stored as immutable, snapshot-dated evidence.",
+        completedAt: retrievedAt,
+        heartbeatAt: retrievedAt,
+        resultRoute: `/competitive-intelligence/evidence/${evidenceId}`,
+      });
+      if (issueId) {
+        await this.repository.resolveOperationalIssue({
+          issueId,
+          signalId: this.id(),
+          operationId: operation.id,
+          chosenAction: "use_archived_snapshot",
+          outcome: "resolved",
+          userReason: "A user-selected public snapshot passed normal collection gates.",
+          pipelineVersion: CI_PIPELINE_VERSION,
+          createdAt: retrievedAt,
+          terminal: true,
+        });
+      }
+      return {
+        operationId: operation.id,
+        evidenceId,
+        duplicateOfId,
+        archiveHost: new URL(acquired.finalUrl).hostname,
+        stale: true,
+      };
+    } catch (error) {
+      await this.failOperation(
+        operation.id,
+        error,
+        "SNAPSHOT_COLLECTION_FAILED",
+        "The selected snapshot was not promoted to evidence.",
+      );
+      throw error;
+    }
+  }
+
+  async resolveIssue(issueId: string, input: Record<string, unknown>) {
+    const chosenAction = boundedText(input.action, "Resolution action", {
+      required: true,
+      max: 80,
+    });
+    const allowed = new Set([
+      "acknowledge",
+      "acknowledge_insufficient",
+      "disable_source",
+      "policy_recheck",
+      "retry_analysis",
+      "retry_from_evidence",
+      "replacement_source",
+    ]);
+    if (!allowed.has(chosenAction)) {
+      throw new CiValidationError(
+        "Resolution action is not supported.",
+        "INVALID_RESOLUTION_ACTION",
+      );
+    }
+    const userReason =
+      boundedText(input.reason, "Resolution reason", { max: 500 }) || null;
+    const terminal =
+      chosenAction === "acknowledge" ||
+      chosenAction === "acknowledge_insufficient" ||
+      chosenAction === "disable_source";
+    await this.repository.resolveOperationalIssue({
+      issueId,
+      signalId: this.id(),
+      chosenAction,
+      outcome:
+        chosenAction === "acknowledge_insufficient"
+          ? "acknowledged"
+          : terminal
+            ? "resolved"
+            : "selected",
+      userReason,
+      pipelineVersion: CI_PIPELINE_VERSION,
+      createdAt: this.now().toISOString(),
+      terminal,
+    });
+    return { recorded: true, terminal };
+  }
+
   async scanSource(sourceId: string) {
+    const source = await this.repository.getSource(sourceId);
+    if (!source) {
+      throw new CiValidationError("Source not found.", "SOURCE_NOT_FOUND", 404);
+    }
+    if (source.companyStatus === "archived") {
+      throw new CiValidationError(
+        "Archived-company sources are suspended and read-only.",
+        "ARCHIVED_SOURCE_SUSPENDED",
+        409,
+      );
+    }
+    const operation = await this.beginOperation({
+      operationType: "source_collection",
+      companyId: source.companyId,
+      sourceId,
+      stage: "queued",
+      message: "Source collection is queued in this request.",
+      resultRoute: `/competitive-intelligence/companies/${source.companyId}`,
+    });
+    const startedAt = this.now().toISOString();
+    await this.repository.updateOperation(operation.id, {
+      state: "running",
+      stage: "live_source_collection",
+      totalUnits: 3,
+      message: "Validating policy and collecting the live public source.",
+      startedAt,
+      heartbeatAt: startedAt,
+    });
+    try {
+      const result = await this.performSourceScan(sourceId);
+      const completedAt = this.now().toISOString();
+      await this.repository.updateOperation(operation.id, {
+        evidenceId: result.evidenceId,
+        state: "succeeded",
+        stage: result.status,
+        completedUnits: 3,
+        message:
+          result.status === "unchanged"
+            ? "The source was checked and remains unchanged."
+            : "A new immutable evidence version was collected.",
+        completedAt,
+        heartbeatAt: completedAt,
+        resultRoute: result.evidenceId
+          ? `/competitive-intelligence/evidence/${result.evidenceId}`
+          : `/competitive-intelligence/companies/${source.companyId}`,
+      });
+      await this.resolveRecoveredIssues(
+        operation.id,
+        { issueTypes: ["source"], sourceId },
+        "source_retry",
+        "A linked source collection completed successfully.",
+      );
+      return { ...result, operationId: operation.id };
+    } catch (error) {
+      const completedAt = this.now().toISOString();
+      const safeErrorCode =
+        error instanceof CiValidationError ? error.code : "SOURCE_SCAN_FAILED";
+      const blocked =
+        safeErrorCode === "ROBOTS_BLOCKED" ||
+        safeErrorCode === "AUTHENTICATION_REQUIRED";
+      await this.repository.updateOperation(operation.id, {
+        state: blocked ? "blocked" : "failed",
+        stage: "live_source_collection",
+        completedUnits: 1,
+        totalUnits: 3,
+        message: blocked
+          ? "An external access rule blocked collection; no evidence was fabricated."
+          : "The live source did not produce useful evidence.",
+        safeErrorCode,
+        retryable: !blocked,
+        completedAt,
+        heartbeatAt: completedAt,
+      });
+      await this.repository.recordOperationalIssue({
+        id: this.id(),
+        eventId: this.id(),
+        fingerprint: `source|${source.id}|live_source_collection|${safeErrorCode}`,
+        issueType: "source",
+        companyId: source.companyId,
+        sourceId: source.id,
+        stage: "live_source_collection",
+        safeErrorCode,
+        preservedWork: "Source configuration and earlier immutable evidence remain available.",
+        failedWork: "The latest live-source collection did not produce evidence.",
+        retryability: blocked
+          ? "No automatic retry. A user may recheck policy or choose an allowed alternative."
+          : "A user-initiated retry is safe.",
+        primaryAction: blocked ? "Use archived snapshot" : "Retry source",
+        primaryActionRoute: `/competitive-intelligence/issues?category=source&code=${encodeURIComponent(safeErrorCode)}`,
+        alternativeActions: [
+          { label: "Add an allowed source", route: `/competitive-intelligence/companies/${source.companyId}` },
+          { label: "Submit public text", route: "/competitive-intelligence/evidence#capture" },
+        ],
+        operationId: operation.id,
+        canonicalUrl: source.canonicalUrl,
+        safeDetails: { source_id: source.id },
+        pipelineVersion: CI_PIPELINE_VERSION,
+        occurredAt: completedAt,
+      });
+      throw error;
+    }
+  }
+
+  private async performSourceScan(sourceId: string) {
     const source = await this.repository.getSource(sourceId);
     if (!source) {
       throw new CiValidationError("Source not found.", "SOURCE_NOT_FOUND", 404);
@@ -485,15 +1225,154 @@ export class CompetitiveIntelligenceService {
   }
 
   async analyzeEvidence(evidenceId: string) {
-    return processEvidence(evidenceId, {
-      repository: this.repository,
-      router: this.router,
-      now: this.now,
-      id: this.id,
+    const evidence = await this.repository.getEvidence(evidenceId);
+    if (!evidence) {
+      throw new CiValidationError("Evidence not found.", "EVIDENCE_NOT_FOUND", 404);
+    }
+    const operation = await this.beginOperation({
+      operationType: "evidence_analysis",
+      companyId: evidence.companyId,
+      evidenceId,
+      stage: "queued",
+      message: "Evidence analysis is queued in this request.",
+      resultRoute: `/competitive-intelligence/evidence/${evidenceId}`,
     });
+    const startedAt = this.now().toISOString();
+    await this.repository.updateOperation(operation.id, {
+      state: "running",
+      stage: "evidence_analysis",
+      totalUnits: 3,
+      completedUnits: 1,
+      message: "Deterministic processing completed; AI analysis is running.",
+      startedAt,
+      heartbeatAt: startedAt,
+    });
+    try {
+      const result = await processEvidence(evidenceId, {
+        repository: this.repository,
+        router: this.router,
+        now: this.now,
+        id: this.id,
+      });
+      const completedAt = this.now().toISOString();
+      await this.repository.updateOperation(operation.id, {
+        analysisId: result.analysisId,
+        state: result.status === "completed" ? "succeeded" : "unresolved",
+        stage: result.status === "completed" ? "ranking_completed" : "analysis_unresolved",
+        completedUnits: result.status === "completed" ? 3 : 2,
+        totalUnits: 3,
+        message:
+          result.status === "completed"
+            ? result.insightIds.length
+              ? `${result.insightIds.length} evidence-backed insight${result.insightIds.length === 1 ? "" : "s"} created.`
+              : "Analysis completed honestly with no relevant insights."
+            : "Immutable evidence remains safe; analysis did not produce an acceptable result.",
+        safeErrorCode:
+          result.status === "unresolved" ? result.failureCode : null,
+        retryable: result.status === "unresolved",
+        attemptCount: result.attemptCount,
+        completedAt,
+        heartbeatAt: completedAt,
+        resultRoute:
+          result.insightIds.length === 1
+            ? `/competitive-intelligence/insights/${result.insightIds[0]}`
+            : `/competitive-intelligence/evidence/${evidenceId}`,
+      });
+      if (result.status === "unresolved") {
+        await this.repository.recordOperationalIssue({
+          id: this.id(),
+          eventId: this.id(),
+          fingerprint: `analysis|${evidenceId}|evidence_analysis|${result.failureCode}`,
+          issueType: "analysis",
+          companyId: evidence.companyId,
+          evidenceId,
+          analysisId: result.analysisId,
+          stage: "evidence_analysis",
+          safeErrorCode: result.failureCode,
+          preservedWork: "The selected immutable evidence and deterministic classifications remain available.",
+          failedWork: "AI analysis did not produce an acceptable evidence-grounded result.",
+          retryability: "Safe to retry analysis without recollecting evidence.",
+          primaryAction: "Retry analysis",
+          primaryActionRoute: `/competitive-intelligence/evidence/${evidenceId}`,
+          alternativeActions: [
+            { label: "Inspect attempts", route: `/competitive-intelligence/issues?category=analysis&evidence=${evidenceId}` },
+            { label: "Acknowledge insufficiency", action: "acknowledge_insufficient" },
+          ],
+          operationId: operation.id,
+          canonicalUrl: evidence.canonicalUrl,
+          safeDetails: { analysis_id: result.analysisId, attempt_count: result.attemptCount },
+          pipelineVersion: CI_PIPELINE_VERSION,
+          policyVersion: result.policyVersion,
+          occurredAt: completedAt,
+        });
+      } else {
+        await this.resolveRecoveredIssues(
+          operation.id,
+          { issueTypes: ["analysis"], evidenceId },
+          "retry_analysis",
+          "A linked analysis completed without recollecting evidence.",
+        );
+      }
+      return { ...result, operationId: operation.id };
+    } catch (error) {
+      await this.failOperation(
+        operation.id,
+        error,
+        "EVIDENCE_ANALYSIS_FAILED",
+        "Evidence remains safe, but analysis stopped before it could be recorded.",
+      );
+      throw error;
+    }
   }
 
   async generateBrief(companyId: string) {
+    const company = await this.repository.getCompany(companyId);
+    if (!company) {
+      throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
+    }
+    const operation = await this.beginOperation({
+      operationType: "brief_generation",
+      companyId,
+      stage: "queued",
+      message: "Brief generation is queued in this request.",
+      resultRoute: `/competitive-intelligence/companies/${companyId}`,
+    });
+    const startedAt = this.now().toISOString();
+    await this.repository.updateOperation(operation.id, {
+      state: "running",
+      stage: "brief_composition",
+      completedUnits: 1,
+      totalUnits: 2,
+      message: "Composing a versioned brief from active evidence and insights.",
+      startedAt,
+      heartbeatAt: startedAt,
+    });
+    try {
+      const result = await this.performGenerateBrief(companyId);
+      const completedAt = this.now().toISOString();
+      await this.repository.updateOperation(operation.id, {
+        state: "succeeded",
+        stage: "completed",
+        completedUnits: 2,
+        briefId: result.briefId,
+        message: `Competitive brief version ${result.version} is ready.`,
+        completedAt,
+        heartbeatAt: completedAt,
+        resultRoute: `/competitive-intelligence/briefs/${result.briefId}`,
+      });
+      return { ...result, operationId: operation.id };
+    } catch (error) {
+      await this.failOperation(
+        operation.id,
+        error,
+        "BRIEF_GENERATION_FAILED",
+        "Brief generation failed without changing source evidence.",
+      );
+      throw error;
+    }
+  }
+
+  private async performGenerateBrief(companyId: string) {
     const company = await this.repository.getCompany(companyId);
     if (!company) {
       throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);

@@ -8,6 +8,7 @@ import {
   CompanyProfileReview,
   CompanyProfileScanAction,
 } from "../../../../components/competitive-intelligence-actions";
+import { EvidenceProfileProposalReview } from "../../../../components/competitive-intelligence-recovery-actions";
 import {
   EvidenceCard,
   InsightCard,
@@ -25,26 +26,40 @@ export default async function CompanyPage({
   searchParams,
 }: {
   params: Promise<{ companyId: string }>;
-  searchParams: Promise<{ scan?: string }>;
+  searchParams: Promise<{ scan?: string; proposal?: string }>;
 }) {
   const { companyId } = await params;
   const query = await searchParams;
   const repository = getCiRepository();
   const company = await repository.getCompany(companyId);
   if (!company) notFound();
-  const [sources, evidence, insights, scans, revisions] = await Promise.all([
+  const [sources, evidence, insights, scans, revisions, proposals] = await Promise.all([
     repository.listSources(companyId),
     repository.listEvidence({ companyId, limit: 12 }),
     repository.listInsights({ companyId, limit: 8 }),
     repository.listCompanyProfileScans(companyId),
     repository.listCompanyProfileRevisions(companyId),
+    repository.listProfileProposals({ companyId }),
   ]);
   const latestScan = scans[0] ?? null;
   const pendingSuggestions = scans.reduce(
     (count, scan) =>
       count + scan.suggestions.filter((suggestion) => suggestion.status === "pending").length,
     0,
+  ) + proposals.reduce(
+    (count, proposal) =>
+      count + proposal.suggestions.filter((suggestion) => suggestion.status === "pending").length,
+    0,
   );
+  const pendingProposals = proposals.filter((proposal) => proposal.status === "pending_review");
+  const selectedProposal = query.proposal
+    ? pendingProposals.find((proposal) => proposal.id === query.proposal)
+    : null;
+  const orderedProposals = selectedProposal
+    ? [selectedProposal, ...pendingProposals.filter((proposal) => proposal.id !== selectedProposal.id)]
+    : pendingProposals;
+  const collectedCount = latestScan?.evidence.filter((item) => item.evidenceId).length ?? 0;
+  const failedCount = latestScan?.evidence.filter((item) => item.collectionStatus === "failed").length ?? 0;
   return (
     <div className="page-stack ci-page">
       <div className="back-row"><Link href="/competitive-intelligence/companies">← Companies</Link></div>
@@ -54,7 +69,7 @@ export default async function CompanyPage({
         description={company.notes || "Evidence-backed competitor profile. Facts and interpretations remain traceable to immutable sources."}
         actions={
           <>
-            <ApiActionButton
+            {company.status === "active" ? <ApiActionButton
               endpoint={`/api/v1/competitive-intelligence/companies/${company.id}`}
               body={{ status: company.status === "active" ? "archived" : "active" }}
               pendingLabel="Updating…"
@@ -63,7 +78,7 @@ export default async function CompanyPage({
               method="PATCH"
             >
               {company.status === "active" ? "Archive company" : "Restore company"}
-            </ApiActionButton>
+            </ApiActionButton> : null}
             <CompanyProfileScanAction
               companyId={company.id}
               hasScans={scans.length > 0}
@@ -96,7 +111,9 @@ export default async function CompanyPage({
           title="Company profile"
           description="Manual values are versioned and never overwritten by a scan."
         >
-          <CompanyProfileForm company={company} />
+          {company.status === "active"
+            ? <CompanyProfileForm company={company} />
+            : <div className="empty-state"><strong>Archived · read-only</strong><p>Configuration and history are retained. Restore the company to edit its profile.</p></div>}
         </Section>
         <Section
           title="Collection & analysis status"
@@ -119,11 +136,12 @@ export default async function CompanyPage({
                 <strong>{latestScan.trigger} scan · {formatCiDate(latestScan.startedAt)}</strong>
               </div>
               <p>
-                {latestScan.evidence.filter((item) => item.evidenceId).length} page
-                {latestScan.evidence.filter((item) => item.evidenceId).length === 1 ? "" : "s"} collected
-                {" · "}
-                {latestScan.evidence.filter((item) => item.collectionStatus === "failed").length} partial failure
-                {latestScan.evidence.filter((item) => item.collectionStatus === "failed").length === 1 ? "" : "s"}
+                {collectedCount} page{collectedCount === 1 ? "" : "s"} collected
+                {failedCount
+                  ? collectedCount
+                    ? ` · ${failedCount} later collection ${failedCount === 1 ? "step" : "steps"} failed (partial success)`
+                    : ` · collection failed before any page was stored`
+                  : " · no collection failures"}
               </p>
               {latestScan.unresolvedReason ? <p>{latestScan.unresolvedReason}</p> : null}
               {latestScan.safeErrorCode ? <code>{latestScan.safeErrorCode}</code> : null}
@@ -147,6 +165,22 @@ export default async function CompanyPage({
           <CompanyProfileReview company={company} scan={latestScan} />
         </Section>
       ) : null}
+      {orderedProposals.length ? (
+        <Section
+          title={`Evidence-backed profile review · ${pendingSuggestions} pending`}
+          description="Accept, edit, or reject every suggestion. The complete decision set applies atomically and retains evidence provenance."
+          className="ci-capture-panel"
+        >
+          <div id="profile-review" className="ci-review-list">
+            {orderedProposals.map((proposal) => (
+              <div key={proposal.id}>
+                <div className="ci-record-topline"><span>Evidence proposal v{proposal.version}</span><code>{proposal.id}</code></div>
+                <EvidenceProfileProposalReview company={company} proposal={proposal} />
+              </div>
+            ))}
+          </div>
+        </Section>
+      ) : null}
       <div className="ci-two-column ci-two-column--wide">
         <Section title="Monitored sources" description="Public HTML/text only in v1">
           <div className="ci-source-list">
@@ -158,19 +192,21 @@ export default async function CompanyPage({
                   <span>Last checked: {formatCiDate(source.lastCheckedAt)}</span>
                 </div>
                 <SourceStatus source={source} />
-                <ApiActionButton
+                {company.status === "active" ? <ApiActionButton
                   endpoint={`/api/v1/competitive-intelligence/sources/${source.id}/scan`}
                   pendingLabel="Capturing…"
                   success="Source check completed."
                 >
                   Capture now
-                </ApiActionButton>
+                </ApiActionButton> : <Badge tone="neutral">Suspended</Badge>}
               </div>
             )) : <div className="empty-state"><strong>No sources configured</strong><p>Add a public website, newsroom, blog, or release-notes page.</p></div>}
           </div>
         </Section>
         <Section title="Add monitoring source">
-          <AddSourceForm companyId={company.id} />
+          {company.status === "active"
+            ? <AddSourceForm companyId={company.id} />
+            : <div className="empty-state"><strong>Archived · read-only</strong><p>Restore the company before adding a source.</p></div>}
         </Section>
       </div>
       <Section title="Recent intelligence" action={<Link className="text-link" href={`/competitive-intelligence/insights?company=${company.id}`}>All insights →</Link>}>

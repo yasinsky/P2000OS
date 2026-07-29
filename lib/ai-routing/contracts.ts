@@ -29,11 +29,15 @@ export type AttemptType =
 export type FailureType =
   | "timeout"
   | "rate_limit"
-  | "provider_error"
+  | "temporary_provider_failure"
+  | "authentication_failure"
+  | "request_rejected"
+  | "refusal"
+  | "invalid_provider_response"
   | "invalid_json"
   | "schema_validation"
   | "incomplete_output"
-  | "quality_validation";
+  | "module_validation";
 
 export interface RetryPolicy {
   maxTotalAttempts: number;
@@ -316,6 +320,11 @@ export interface TaskAttemptSummary {
   latencyMs: number;
   failureCategory?: string;
   retryReason?: string;
+  providerErrorCode?: string;
+  safeErrorMessage?: string;
+  providerRequestId?: string;
+  responseCategory?: string;
+  validationCategory?: string;
 }
 
 export interface AiTaskResult<TOutput = unknown> {

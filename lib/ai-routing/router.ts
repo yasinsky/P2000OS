@@ -195,14 +195,35 @@ export class SharedAiReasoningRouter implements AiReasoningRouter {
         routingReasonCode: plan.routingReasonCode,
       }),
     );
-    const result = await this.controller.execute(
-      normalized.task,
-      plan,
-      candidates,
-      feedbackToken,
-    );
-    await this.dependencies.repository.completeRun(normalized.task.taskId, result);
-    return result as AiTaskResult<TOutput>;
+    try {
+      const result = await this.controller.execute(
+        normalized.task,
+        plan,
+        candidates,
+        feedbackToken,
+      );
+      await this.dependencies.repository.completeRun(normalized.task.taskId, result);
+      return result as AiTaskResult<TOutput>;
+    } catch {
+      const result: AiTaskResult = {
+        taskId: normalized.task.taskId,
+        moduleId: normalized.task.moduleId,
+        status: "failed",
+        attempts: [],
+        validation: { passed: false, checks: [] },
+        routing: {
+          policyVersion: this.dependencies.policy.version,
+          reasonCode: plan.routingReasonCode,
+          explanation: plan.routingExplanation,
+        },
+        usage: { latencyMs: 0 },
+        unresolvedReason: "The task stopped before a safe result could be completed.",
+        failureCode: "PROVIDER_UNAVAILABLE",
+        feedbackToken,
+      };
+      await this.dependencies.repository.completeRun(normalized.task.taskId, result);
+      return result as AiTaskResult<TOutput>;
+    }
   }
 
   async submitFeedback(feedback: AiTaskFeedback) {

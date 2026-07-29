@@ -13,6 +13,17 @@ const unsafeHostnames = new Set([
   "instance-data",
 ]);
 
+const trackingQueryKeys = new Set([
+  "fbclid",
+  "gclid",
+  "dclid",
+  "msclkid",
+  "mc_cid",
+  "mc_eid",
+  "ref",
+  "ref_src",
+]);
+
 function parseIpv4(hostname: string) {
   const parts = hostname.split(".");
   if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part))) {
@@ -76,6 +87,13 @@ export function normalizePublicUrl(input: string) {
   }
   url.hostname = hostname;
   url.hash = "";
+  for (const key of [...url.searchParams.keys()]) {
+    if (key.toLowerCase().startsWith("utm_") || trackingQueryKeys.has(key.toLowerCase())) {
+      url.searchParams.delete(key);
+    }
+  }
+  url.searchParams.sort();
+  if (url.pathname.length > 1) url.pathname = url.pathname.replace(/\/+$/, "");
   if (
     (url.protocol === "https:" && url.port === "443") ||
     (url.protocol === "http:" && url.port === "80")

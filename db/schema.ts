@@ -206,6 +206,11 @@ export const aiTaskAttempts = sqliteTable("ai_task_attempts", {
   validationJson: text("validation_json").notNull(),
   failureCategory: text("failure_category"),
   retryReason: text("retry_reason"),
+  providerErrorCode: text("provider_error_code"),
+  safeErrorMessage: text("safe_error_message"),
+  providerRequestId: text("provider_request_id"),
+  responseCategory: text("response_category"),
+  validationCategory: text("validation_category"),
 }, (table) => [
   uniqueIndex("ai_task_attempts_task_number_idx").on(table.taskId, table.attemptNumber),
   index("ai_task_attempts_performance_idx").on(table.providerId, table.modelId),
@@ -258,6 +263,8 @@ export const ciSources = sqliteTable("ci_sources", {
   lastCheckedAt: text("last_checked_at"),
   nextDueAt: text("next_due_at"),
   latestStatus: text("latest_status").notNull().default("not_checked"),
+  enabledBeforeArchive: integer("enabled_before_archive", { mode: "boolean" }),
+  statusBeforeArchive: text("status_before_archive"),
   ...timestamps,
 }, (table) => [
   uniqueIndex("ci_sources_company_url_idx").on(table.companyId, table.canonicalUrl),
@@ -501,7 +508,8 @@ export const ciCompanyProfileScanEvidence = sqliteTable("ci_company_profile_scan
 
 export const ciCompanyFieldSuggestions = sqliteTable("ci_company_field_suggestions", {
   id: text("id").primaryKey(),
-  scanId: text("scan_id").notNull().references(() => ciCompanyProfileScanRuns.id),
+  scanId: text("scan_id").references(() => ciCompanyProfileScanRuns.id),
+  proposalRunId: text("proposal_run_id"),
   companyId: text("company_id").notNull().references(() => ciCompanies.id),
   fieldName: text("field_name").notNull(),
   operation: text("operation").notNull(),
@@ -515,6 +523,7 @@ export const ciCompanyFieldSuggestions = sqliteTable("ci_company_field_suggestio
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [
   index("ci_company_field_suggestions_scan_idx").on(table.scanId, table.status),
+  index("ci_company_field_suggestions_proposal_idx").on(table.proposalRunId, table.status),
   index("ci_company_field_suggestions_pending_idx").on(
     table.companyId,
     table.status,
@@ -526,6 +535,7 @@ export const ciCompanyProfileRevisions = sqliteTable("ci_company_profile_revisio
   companyId: text("company_id").notNull().references(() => ciCompanies.id),
   source: text("source").notNull(),
   scanId: text("scan_id").references(() => ciCompanyProfileScanRuns.id),
+  proposalRunId: text("proposal_run_id"),
   beforeProfileJson: text("before_profile_json").notNull(),
   afterProfileJson: text("after_profile_json").notNull(),
   createdAt: text("created_at").notNull(),
@@ -534,4 +544,205 @@ export const ciCompanyProfileRevisions = sqliteTable("ci_company_profile_revisio
     table.companyId,
     table.createdAt,
   ),
+]);
+
+export const ciOperations = sqliteTable("ci_operations", {
+  id: text("id").primaryKey(),
+  operationType: text("operation_type").notNull(),
+  parentOperationId: text("parent_operation_id"),
+  correlationKey: text("correlation_key"),
+  retryOfId: text("retry_of_id"),
+  companyId: text("company_id").references(() => ciCompanies.id),
+  sourceId: text("source_id").references(() => ciSources.id),
+  evidenceId: text("evidence_id").references(() => ciEvidence.id),
+  scanId: text("scan_id").references(() => ciCompanyProfileScanRuns.id),
+  analysisId: text("analysis_id").references(() => ciAnalyses.id),
+  proposalId: text("proposal_id"),
+  briefId: text("brief_id").references(() => ciBriefs.id),
+  state: text("state").notNull(),
+  stage: text("stage").notNull(),
+  completedUnits: integer("completed_units").notNull().default(0),
+  totalUnits: integer("total_units"),
+  message: text("message").notNull(),
+  safeErrorCode: text("safe_error_code"),
+  retryable: integer("retryable", { mode: "boolean" }).notNull().default(false),
+  attemptCount: integer("attempt_count").notNull().default(0),
+  initiator: text("initiator").notNull(),
+  createdAt: text("created_at").notNull(),
+  startedAt: text("started_at"),
+  heartbeatAt: text("heartbeat_at"),
+  completedAt: text("completed_at"),
+  resultRoute: text("result_route"),
+  resolvedByOperationId: text("resolved_by_operation_id"),
+}, (table) => [
+  uniqueIndex("ci_operations_correlation_idx").on(table.correlationKey),
+  index("ci_operations_active_idx").on(table.state, table.heartbeatAt, table.createdAt),
+  index("ci_operations_company_idx").on(table.companyId, table.createdAt),
+]);
+
+export const ciOperationalIssues = sqliteTable("ci_operational_issues", {
+  id: text("id").primaryKey(),
+  fingerprint: text("fingerprint").notNull(),
+  issueType: text("issue_type").notNull(),
+  companyId: text("company_id").references(() => ciCompanies.id),
+  sourceId: text("source_id").references(() => ciSources.id),
+  evidenceId: text("evidence_id").references(() => ciEvidence.id),
+  scanId: text("scan_id").references(() => ciCompanyProfileScanRuns.id),
+  analysisId: text("analysis_id").references(() => ciAnalyses.id),
+  proposalId: text("proposal_id"),
+  stage: text("stage").notNull(),
+  safeErrorCode: text("safe_error_code").notNull(),
+  status: text("status").notNull().default("open"),
+  occurrenceCount: integer("occurrence_count").notNull().default(1),
+  preservedWork: text("preserved_work").notNull(),
+  failedWork: text("failed_work").notNull(),
+  retryability: text("retryability").notNull(),
+  primaryAction: text("primary_action").notNull(),
+  primaryActionRoute: text("primary_action_route").notNull(),
+  alternativeActionsJson: text("alternative_actions_json").notNull().default("[]"),
+  firstSeenAt: text("first_seen_at").notNull(),
+  lastSeenAt: text("last_seen_at").notNull(),
+  lastOperationId: text("last_operation_id").references(() => ciOperations.id),
+  resolvedAt: text("resolved_at"),
+  resolvedByOperationId: text("resolved_by_operation_id").references(() => ciOperations.id),
+  resolutionSummary: text("resolution_summary"),
+}, (table) => [
+  uniqueIndex("ci_operational_issues_fingerprint_idx").on(table.fingerprint),
+  index("ci_operational_issues_open_idx").on(table.status, table.issueType, table.lastSeenAt),
+]);
+
+export const ciIssueEvents = sqliteTable("ci_issue_events", {
+  id: text("id").primaryKey(),
+  issueId: text("issue_id").notNull().references(() => ciOperationalIssues.id),
+  operationId: text("operation_id").references(() => ciOperations.id),
+  stage: text("stage").notNull(),
+  safeErrorCode: text("safe_error_code").notNull(),
+  canonicalUrl: text("canonical_url"),
+  safeDetailsJson: text("safe_details_json").notNull().default("{}"),
+  pipelineVersion: text("pipeline_version"),
+  policyVersion: text("policy_version"),
+  occurredAt: text("occurred_at").notNull(),
+}, (table) => [
+  index("ci_issue_events_issue_idx").on(table.issueId, table.occurredAt),
+]);
+
+export const ciResolutionSignals = sqliteTable("ci_resolution_signals", {
+  id: text("id").primaryKey(),
+  issueId: text("issue_id").references(() => ciOperationalIssues.id),
+  operationId: text("operation_id").references(() => ciOperations.id),
+  replacementOperationId: text("replacement_operation_id").references(() => ciOperations.id),
+  chosenAction: text("chosen_action").notNull(),
+  outcome: text("outcome").notNull(),
+  userReason: text("user_reason"),
+  sourceClass: text("source_class"),
+  host: text("host"),
+  redirectPattern: text("redirect_pattern"),
+  safeErrorCategory: text("safe_error_category"),
+  providerId: text("provider_id"),
+  modelId: text("model_id"),
+  pipelineVersion: text("pipeline_version"),
+  policyVersion: text("policy_version"),
+  consentScope: text("consent_scope").notNull().default("structured_outcome_only"),
+  createdAt: text("created_at").notNull(),
+}, (table) => [
+  index("ci_resolution_signals_policy_idx").on(
+    table.safeErrorCategory,
+    table.pipelineVersion,
+    table.policyVersion,
+  ),
+]);
+
+export const ciScanManifest = sqliteTable("ci_scan_manifest", {
+  id: text("id").primaryKey(),
+  scanId: text("scan_id").notNull().references(() => ciCompanyProfileScanRuns.id),
+  requestedUrl: text("requested_url").notNull(),
+  finalUrl: text("final_url"),
+  aliasesJson: text("aliases_json").notNull().default("[]"),
+  sourceClass: text("source_class").notNull(),
+  accessMode: text("access_mode").notNull(),
+  decision: text("decision").notNull(),
+  scoreJson: text("score_json").notNull().default("{}"),
+  collectionStatus: text("collection_status").notNull(),
+  safeErrorCode: text("safe_error_code"),
+  evidenceId: text("evidence_id").references(() => ciEvidence.id),
+  createdAt: text("created_at").notNull(),
+}, (table) => [
+  uniqueIndex("ci_scan_manifest_requested_idx").on(table.scanId, table.requestedUrl),
+  index("ci_scan_manifest_final_idx").on(table.scanId, table.finalUrl),
+]);
+
+export const ciEvidenceAliases = sqliteTable("ci_evidence_aliases", {
+  evidenceId: text("evidence_id").notNull().references(() => ciEvidence.id),
+  requestedUrl: text("requested_url").notNull(),
+  finalUrl: text("final_url").notNull(),
+  scanId: text("scan_id").references(() => ciCompanyProfileScanRuns.id),
+  createdAt: text("created_at").notNull(),
+});
+
+export const ciArchiveRetrievals = sqliteTable("ci_archive_retrievals", {
+  id: text("id").primaryKey(),
+  operationId: text("operation_id").notNull().references(() => ciOperations.id),
+  issueId: text("issue_id").references(() => ciOperationalIssues.id),
+  companyId: text("company_id").notNull().references(() => ciCompanies.id),
+  originalTargetUrl: text("original_target_url").notNull(),
+  snapshotUrl: text("snapshot_url").notNull(),
+  archiveHost: text("archive_host").notNull(),
+  snapshotAt: text("snapshot_at"),
+  retrievedAt: text("retrieved_at").notNull(),
+  acquisitionMethod: text("acquisition_method").notNull().default("user_selected_public_snapshot"),
+  initiatedBy: text("initiated_by").notNull(),
+  evidenceId: text("evidence_id").references(() => ciEvidence.id),
+  resolvedIssue: integer("resolved_issue", { mode: "boolean" }).notNull().default(false),
+}, (table) => [
+  uniqueIndex("ci_archive_retrievals_operation_idx").on(table.operationId),
+]);
+
+export const ciEvidenceWorkflowState = sqliteTable("ci_evidence_workflow_state", {
+  evidenceId: text("evidence_id").primaryKey().references(() => ciEvidence.id),
+  reviewedAt: text("reviewed_at"),
+  reviewedBy: text("reviewed_by"),
+  profileLinkedAt: text("profile_linked_at"),
+  latestProposalId: text("latest_proposal_id"),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const ciProfileProposalRuns = sqliteTable("ci_profile_proposal_runs", {
+  id: text("id").primaryKey(),
+  operationId: text("operation_id").notNull(),
+  companyId: text("company_id").notNull().references(() => ciCompanies.id),
+  evidenceId: text("evidence_id").notNull().references(() => ciEvidence.id),
+  annotationId: text("annotation_id").references(() => ciAnnotations.id),
+  userContext: text("user_context"),
+  companyUpdatedAt: text("company_updated_at").notNull(),
+  version: integer("version").notNull(),
+  status: text("status").notNull(),
+  taskId: text("task_id"),
+  feedbackToken: text("feedback_token"),
+  providerId: text("provider_id"),
+  modelId: text("model_id"),
+  policyVersion: text("policy_version"),
+  instructionVersion: text("instruction_version").notNull(),
+  schemaVersion: text("schema_version").notNull(),
+  safeErrorCode: text("safe_error_code"),
+  unresolvedReason: text("unresolved_reason"),
+  reviewOutcome: text("review_outcome"),
+  createdAt: text("created_at").notNull(),
+  completedAt: text("completed_at"),
+}, (table) => [
+  uniqueIndex("ci_profile_proposal_version_idx").on(table.evidenceId, table.version),
+  index("ci_profile_proposal_company_idx").on(table.companyId, table.status, table.createdAt),
+]);
+
+export const ciProfileFieldProvenance = sqliteTable("ci_profile_field_provenance", {
+  id: text("id").primaryKey(),
+  revisionId: text("revision_id").notNull().references(() => ciCompanyProfileRevisions.id),
+  companyId: text("company_id").notNull().references(() => ciCompanies.id),
+  fieldName: text("field_name").notNull(),
+  evidenceId: text("evidence_id").notNull().references(() => ciEvidence.id),
+  proposalRunId: text("proposal_run_id").notNull().references(() => ciProfileProposalRuns.id),
+  suggestionId: text("suggestion_id").notNull().references(() => ciCompanyFieldSuggestions.id),
+  appliedValueJson: text("applied_value_json").notNull(),
+  createdAt: text("created_at").notNull(),
+}, (table) => [
+  index("ci_profile_field_provenance_evidence_idx").on(table.evidenceId, table.fieldName),
 ]);

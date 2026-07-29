@@ -80,16 +80,42 @@ function syntheticProviderError(
   };
 }
 
+function safeProviderCode(value?: string) {
+  if (!value) return undefined;
+  const normalized = value.toUpperCase().replace(/[^A-Z0-9_.:-]/g, "_").slice(0, 120);
+  return normalized || undefined;
+}
+
+function safeProviderMessage(value?: string) {
+  if (!value) return undefined;
+  return value
+    .replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
+    .replace(/\b(?:sk|key|token)[-_][A-Za-z0-9_-]{8,}\b/gi, "[redacted]")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300) || undefined;
+}
+
+function safeProviderRequestId(value?: string) {
+  if (!value || !/^[A-Za-z0-9_.:-]{1,160}$/.test(value)) return undefined;
+  return value;
+}
+
 function failureCode(failureType?: string) {
   switch (failureType) {
     case "timeout":
       return "PROVIDER_TIMEOUT";
+    case "rate_limit":
+      return "PROVIDER_RATE_LIMIT";
+    case "authentication_failure":
+      return "PROVIDER_AUTH_ERROR";
     case "invalid_json":
       return "OUTPUT_PARSE_FAILED";
     case "schema_validation":
       return "OUTPUT_SCHEMA_FAILED";
     case "incomplete_output":
-    case "quality_validation":
+    case "module_validation":
       return "OUTPUT_QUALITY_FAILED";
     default:
       return "PROVIDER_UNAVAILABLE";
@@ -100,13 +126,23 @@ function publicFailureReason(failureType?: string) {
   switch (failureType) {
     case "timeout":
       return "The provider timed out and the retry policy was exhausted.";
+    case "rate_limit":
+      return "The provider rate limit prevented a successful attempt.";
+    case "authentication_failure":
+      return "Provider authentication or authorization failed.";
+    case "request_rejected":
+      return "The provider deterministically rejected the request.";
+    case "refusal":
+      return "The provider refused the request.";
+    case "invalid_provider_response":
+      return "The provider returned an invalid response.";
     case "invalid_json":
       return "The output could not be parsed as the requested format.";
     case "schema_validation":
       return "The output did not satisfy the required schema.";
     case "incomplete_output":
       return "The provider returned an incomplete output.";
-    case "quality_validation":
+    case "module_validation":
       return "The output failed deterministic quality validation.";
     default:
       return "No provider attempt produced an acceptable result.";
@@ -190,17 +226,21 @@ export class ExecutionController {
     let limitReason: string | undefined;
     let limitFailureCode: FailureCode | undefined;
 
-    while (attempts.length < plan.retryPolicy.maxTotalAttempts) {
+    const maxTotalAttempts = Math.min(
+      this.dependencies.policy.hardMaxTotalAttempts,
+      plan.retryPolicy.maxTotalAttempts,
+    );
+    while (attempts.length < maxTotalAttempts) {
       const model = this.dependencies.models.get(next.providerId, next.modelId);
       const adapter = this.dependencies.adapters.get(next.providerId);
       if (!model || !adapter) {
-        latestFailureType = "provider_error";
+        latestFailureType = "temporary_provider_failure";
         break;
       }
       const modelKey = `${next.providerId}/${next.modelId}`;
       const modelAttemptCount = attemptsByModel.get(modelKey) ?? 0;
       if (modelAttemptCount >= plan.retryPolicy.maxAttemptsPerModel) {
-        latestFailureType = "provider_error";
+        latestFailureType = "temporary_provider_failure";
         break;
       }
       if (
@@ -305,6 +345,11 @@ export class ExecutionController {
         latencyMs: invocation.latencyMs,
         failureCategory: validation.passed ? undefined : failureCode(validation.failureType),
         retryReason: next.retryReason,
+        providerErrorCode: safeProviderCode(invocation.errorCode),
+        safeErrorMessage: safeProviderMessage(invocation.errorMessage),
+        providerRequestId: safeProviderRequestId(invocation.providerRequestId),
+        responseCategory: validation.responseCategory,
+        validationCategory: validation.validationCategory,
       };
       attempts.push(summary);
       await this.dependencies.repository.recordAttempt({
@@ -381,7 +426,8 @@ export class ExecutionController {
 
       const isTransient =
         validation.failureType === "timeout" ||
-        validation.failureType === "provider_error";
+        validation.failureType === "rate_limit" ||
+        validation.failureType === "temporary_provider_failure";
       const canRetrySame =
         isTransient &&
         plan.retryPolicy.allowSameModelRetry &&
@@ -398,12 +444,20 @@ export class ExecutionController {
 
       const isRepairable =
         validation.failureType === "invalid_json" ||
-        validation.failureType === "schema_validation";
+        validation.failureType === "schema_validation" ||
+        (
+          validation.failureType === "incomplete_output" &&
+          invocation.errorCode === "PROVIDER_RESPONSE_INCOMPLETE"
+        );
+      const hasUsableRepairSource =
+        (typeof lastOutput === "string" && lastOutput.trim().length > 2) ||
+        (typeof lastOutput === "object" && lastOutput !== null);
       if (
         isRepairable &&
+        hasUsableRepairSource &&
         plan.retryPolicy.allowRepairAttempt &&
         !repairUsed &&
-        attempts.length < plan.retryPolicy.maxTotalAttempts
+        attempts.length < maxTotalAttempts
       ) {
         const repairCandidate = fallbackQueue.shift();
         if (repairCandidate) {
@@ -443,7 +497,7 @@ export class ExecutionController {
 
     const unresolvedReason =
       limitReason ??
-      (attempts.length >= plan.retryPolicy.maxTotalAttempts
+      (attempts.length >= maxTotalAttempts
         ? "The maximum total attempt count was reached."
         : publicFailureReason(latestFailureType));
     const result = buildResult({
@@ -457,7 +511,7 @@ export class ExecutionController {
       unresolvedReason,
       failureCode:
         limitFailureCode ??
-        (attempts.length >= plan.retryPolicy.maxTotalAttempts
+        (attempts.length >= maxTotalAttempts
           ? "RETRY_LIMIT_REACHED"
           : (failureCode(latestFailureType) as FailureCode)),
       estimatedCostUsd: cumulativeEstimatedCost,

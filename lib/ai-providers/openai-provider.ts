@@ -51,6 +51,13 @@ function textFromResponse(payload: OpenAiResponse) {
     .join("");
 }
 
+function refusalFromResponse(payload: OpenAiResponse) {
+  return (payload.output ?? [])
+    .flatMap((item) => item.content ?? [])
+    .find((item) => item.type === "refusal" || typeof item.refusal === "string")
+    ?.refusal;
+}
+
 export class OpenAiProviderAdapter implements ModelProviderAdapter {
   readonly providerId = "openai";
   private readonly baseUrl: string;
@@ -132,18 +139,37 @@ export class OpenAiProviderAdapter implements ModelProviderAdapter {
         });
       }
       const rawOutput = textFromResponse(payload);
+      const refusal = refusalFromResponse(payload);
+      if (refusal) {
+        return failedInvocation({
+          providerId: this.providerId,
+          modelId: payload.model ?? request.model.modelId,
+          startedAt,
+          status: "invalid_response",
+          errorCode: "PROVIDER_REFUSAL",
+          errorMessage: "OpenAI refused the request",
+          providerRequestId: requestId,
+          rawOutput,
+          finishReason: payload.status,
+        });
+      }
       if (payload.status && payload.status !== "completed") {
         return failedInvocation({
           providerId: this.providerId,
           modelId: payload.model ?? request.model.modelId,
           startedAt,
           status: "invalid_response",
-          errorCode: payload.error?.code ?? "PROVIDER_RESPONSE_INCOMPLETE",
+          errorCode:
+            payload.status === "incomplete"
+              ? "PROVIDER_RESPONSE_INCOMPLETE"
+              : "PROVIDER_REQUEST_REJECTED",
           errorMessage:
             payload.error?.message ??
             payload.incomplete_details?.reason ??
             `OpenAI response status was ${payload.status}`,
           providerRequestId: requestId,
+          rawOutput,
+          finishReason: payload.status,
         });
       }
       const totalInputTokens = payload.usage?.input_tokens;

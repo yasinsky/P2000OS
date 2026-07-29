@@ -13,10 +13,11 @@ export default async function EvidencePage({ searchParams }: { searchParams: Pro
   const query = typeof params.q === "string" ? params.q : undefined;
   const category = typeof params.category === "string" ? params.category : undefined;
   const companyId = typeof params.company === "string" ? params.company : undefined;
+  const showArchived = params.showArchived === "1";
   const repository = getCiRepository();
   const [evidence, companies] = await Promise.all([
-    repository.listEvidence({ query, category, companyId, limit: 100 }),
-    repository.listCompanies(),
+    repository.listEvidence({ query, category, companyId, limit: 100, includeArchived: showArchived }),
+    repository.listCompanies({ includeArchived: showArchived }),
   ]);
   return (
     <div className="page-stack ci-page">
@@ -36,6 +37,7 @@ export default async function EvidencePage({ searchParams }: { searchParams: Pro
             <option value="">All categories</option>
             {CI_TAXONOMY.map(([slug, label]) => <option key={slug} value={slug}>{label}</option>)}
           </select>
+          <label className="ci-show-archived"><input type="checkbox" name="showArchived" value="1" defaultChecked={showArchived} />Show archived</label>
           <button className="button secondary">Apply</button>
         </form>
       </Section>
@@ -50,4 +52,3 @@ export default async function EvidencePage({ searchParams }: { searchParams: Pro
     </div>
   );
 }
-

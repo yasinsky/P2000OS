@@ -11,11 +11,16 @@ import { getCiRepository } from "../../../lib/competitive-intelligence/repositor
 export const metadata: Metadata = { title: "Companies · Competitive Intelligence" };
 export const dynamic = "force-dynamic";
 
-export default async function CompaniesPage() {
+export default async function CompaniesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ showArchived?: string }>;
+}) {
+  const showArchived = (await searchParams).showArchived === "1";
   const repository = getCiRepository();
   const [companies, sources] = await Promise.all([
-    repository.listCompanies({ includeArchived: true }),
-    repository.listSources(),
+    repository.listCompanies({ includeArchived: showArchived }),
+    repository.listSources(undefined, { includeArchived: showArchived }),
   ]);
   const companyScans = await Promise.all(
     companies.map((company) => repository.listCompanyProfileScans(company.id)),
@@ -30,6 +35,12 @@ export default async function CompaniesPage() {
         title="Companies under watch"
         description="Configure up to 10 active competitors. Archiving stops monitoring without deleting their evidence or history."
       />
+      <div className="ci-scope-toggle">
+        <span>Active scope is the default.</span>
+        <Link className="button secondary" href={showArchived ? "/competitive-intelligence/companies" : "/competitive-intelligence/companies?showArchived=1"}>
+          {showArchived ? "Hide archived" : "Show archived"}
+        </Link>
+      </div>
       <ScanUnscannedCompanies
         companies={companies}
         scannedCompanyIds={scannedCompanyIds}

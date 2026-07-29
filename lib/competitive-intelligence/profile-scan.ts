@@ -18,6 +18,8 @@ import {
   type CiCompanyProfileField,
   type CiCompanyProfileScan,
   type CiProfileScanTrigger,
+  type CiScanManifestEntry,
+  type CiSourceClass,
   CiValidationError,
 } from "./types";
 import {
@@ -45,6 +47,19 @@ const candidateTerms = [
   "solution",
   "platform",
   "contact",
+  "docs",
+  "documentation",
+  "release-notes",
+  "releases",
+  "changelog",
+  "news",
+  "newsroom",
+  "press",
+  "blog",
+  "resources",
+  "events",
+  "webinar",
+  "newsletter",
 ] as const;
 
 const socialHosts = [
@@ -69,6 +84,9 @@ const profileFields = new Set<CiCompanyProfileField>([
 export interface ProfileScanCollectedDocument {
   requestedUrl: string;
   canonicalUrl: string;
+  aliases: string[];
+  sourceClass: CiSourceClass;
+  score: Record<string, number>;
   acquired: AcquiredDocument;
 }
 
@@ -76,6 +94,7 @@ export interface ProfileScanCollectionResult {
   documents: ProfileScanCollectedDocument[];
   failures: Array<{ canonicalUrl: string; errorCode: string }>;
   detectedSocialUrls: string[];
+  manifest: Array<Omit<CiScanManifestEntry, "id" | "scanId" | "createdAt" | "evidenceId">>;
 }
 
 export interface ProfileScanEvidenceDocument {
@@ -109,6 +128,14 @@ export interface CompanyProfileScanRepository {
     canonicalUrl: string;
     collectionStatus: string;
     errorCode: string | null;
+  }): Promise<void>;
+  upsertScanManifest?(entries: CiScanManifestEntry[]): Promise<void>;
+  linkEvidenceAlias?(input: {
+    evidenceId: string;
+    requestedUrl: string;
+    finalUrl: string;
+    scanId: string | null;
+    createdAt: string;
   }): Promise<void>;
   latestEvidenceForCanonicalUrl(
     companyId: string,
@@ -244,18 +271,89 @@ function candidateScore(url: URL) {
   }, 0);
 }
 
+export function classifyDiscoverySource(url: string): {
+  sourceClass: CiSourceClass;
+  accessMode: CiScanManifestEntry["accessMode"];
+} {
+  const parsed = new URL(url);
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  const path = `${parsed.pathname}${parsed.search}`.toLowerCase();
+  if (host === "linkedin.com" || host.endsWith(".linkedin.com")) {
+    return { sourceClass: "linkedin", accessMode: "manual_required" };
+  }
+  if (host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be") {
+    return { sourceClass: "youtube", accessMode: "adapter_required" };
+  }
+  if (/archive|wayback/.test(host)) {
+    return { sourceClass: "web_archive", accessMode: "collectable" };
+  }
+  if (/release-notes|releases|changelog/.test(path)) {
+    return { sourceClass: "release_notes", accessMode: "collectable" };
+  }
+  if (/docs|documentation|developer/.test(path)) {
+    return { sourceClass: "product_documentation", accessMode: "collectable" };
+  }
+  if (/newsroom|press-release|press\//.test(path)) {
+    return { sourceClass: "newsroom", accessMode: "collectable" };
+  }
+  if (/blog|articles|resources/.test(path)) {
+    return { sourceClass: "blog", accessMode: "collectable" };
+  }
+  if (/events|webinar|conference/.test(path)) {
+    return { sourceClass: "event_website", accessMode: "collectable" };
+  }
+  if (/newsletter/.test(path)) {
+    return { sourceClass: "public_newsletter", accessMode: "collectable" };
+  }
+  if (/podcast|transcript/.test(path)) {
+    return { sourceClass: "podcast_transcript", accessMode: "adapter_required" };
+  }
+  return { sourceClass: "corporate_website", accessMode: "collectable" };
+}
+
+function discoveryScore(url: URL, sourceClass: CiSourceClass) {
+  const sourceClassMatch = sourceClass === "corporate_website" ? 12 : 25;
+  const pmmRelevance = Math.min(25, Math.max(8, Math.round(candidateScore(url) / 10)));
+  return {
+    sourceClassMatch,
+    sameCompanyConfidence: 25,
+    accessSupport: 20,
+    recencySignals: /news|release|blog|event|changelog/.test(url.pathname) ? 12 : 6,
+    uniqueness: 10,
+    pmmRelevance,
+  };
+}
+
 export function discoverCompanyProfileLinks(
   html: string,
   baseUrl: string,
   limit = CI_PROFILE_SCAN_LIMITS.maxRelevantPages,
 ) {
   const base = new URL(normalizePublicUrl(baseUrl));
-  const candidates = new Map<string, { url: string; score: number }>();
+  const candidates = new Map<string, {
+    url: string;
+    aliases: Set<string>;
+    score: number;
+    sourceClass: CiSourceClass;
+    accessMode: CiScanManifestEntry["accessMode"];
+    scoreComponents: Record<string, number>;
+  }>();
   const social = new Set<string>();
   for (const href of hrefsFromHtml(html)) {
     let normalized: string;
+    let requestedAlias: string;
     try {
-      normalized = normalizePublicUrl(new URL(href, base).toString());
+      const resolved = new URL(href, base);
+      normalized = normalizePublicUrl(resolved.toString());
+      resolved.hash = "";
+      resolved.hostname = resolved.hostname.toLowerCase().replace(/\.$/, "");
+      if (
+        (resolved.protocol === "https:" && resolved.port === "443") ||
+        (resolved.protocol === "http:" && resolved.port === "80")
+      ) {
+        resolved.port = "";
+      }
+      requestedAlias = resolved.toString();
     } catch {
       continue;
     }
@@ -268,17 +366,34 @@ export function discoverCompanyProfileLinks(
     if (url.pathname === base.pathname && url.search === base.search) continue;
     const score = candidateScore(url);
     if (score <= 0) continue;
+    const classification = classifyDiscoverySource(normalized);
+    const scoreComponents = discoveryScore(url, classification.sourceClass);
+    const totalScore = Object.values(scoreComponents).reduce((sum, value) => sum + value, 0);
     const previous = candidates.get(normalized);
-    if (!previous || score > previous.score) {
-      candidates.set(normalized, { url: normalized, score });
+    if (previous) {
+      previous.aliases.add(requestedAlias);
+    }
+    if (!previous || totalScore > previous.score) {
+      candidates.set(normalized, {
+        url: normalized,
+        aliases: previous?.aliases ?? new Set([requestedAlias]),
+        score: totalScore,
+        ...classification,
+        scoreComponents,
+      });
     }
   }
+  const ranked = [...candidates.values()]
+    .sort((a, b) => b.score - a.score || a.url.localeCompare(b.url));
   return {
-    pageUrls: [...candidates.values()]
-      .sort((a, b) => b.score - a.score || a.url.localeCompare(b.url))
+    pageUrls: ranked
       .slice(0, Math.min(CI_PROFILE_SCAN_LIMITS.maxRelevantPages, Math.max(0, limit)))
       .map((item) => item.url),
     socialUrls: [...social].sort(),
+    candidates: ranked.slice(0, 24).map((candidate) => ({
+      ...candidate,
+      aliases: [...candidate.aliases].sort(),
+    })),
   };
 }
 
@@ -321,7 +436,11 @@ async function acquireOutcome(url: string, fetcher?: FetchLike) {
 
 export async function collectCompanyProfileDocuments(
   websiteUrl: string,
-  options: { fetcher?: FetchLike } = {},
+  options: {
+    fetcher?: FetchLike;
+    productUrls?: string[];
+    socialUrls?: string[];
+  } = {},
 ): Promise<ProfileScanCollectionResult> {
   const homepageUrl = normalizePublicUrl(websiteUrl);
   const homepage = await acquireOutcome(homepageUrl, options.fetcher);
@@ -336,27 +455,86 @@ export async function collectCompanyProfileDocuments(
     homepage.acquired.originalContent,
     homepageCanonical,
   );
+  const homepageHost = new URL(homepageCanonical).hostname;
+  const seeded = new Map(discovered.candidates.map((candidate) => [candidate.url, candidate]));
+  for (const rawUrl of options.productUrls ?? []) {
+    try {
+      const url = normalizePublicUrl(rawUrl);
+      if (new URL(url).hostname !== homepageHost) continue;
+      const classification = classifyDiscoverySource(url);
+      const scoreComponents = discoveryScore(new URL(url), classification.sourceClass);
+      seeded.set(url, {
+        url,
+        aliases: [rawUrl],
+        score: Object.values(scoreComponents).reduce((sum, value) => sum + value, 0),
+        ...classification,
+        scoreComponents,
+      });
+    } catch {
+      continue;
+    }
+  }
+  const rankedCandidates = [...seeded.values()]
+    .sort((left, right) => right.score - left.score || left.url.localeCompare(right.url));
+  const selectedCandidates = rankedCandidates
+    .filter((candidate) => candidate.accessMode === "collectable")
+    .slice(0, CI_PROFILE_SCAN_LIMITS.maxRelevantPages);
+  const selectedUrls = new Set(selectedCandidates.map((candidate) => candidate.url));
   const outcomes: Awaited<ReturnType<typeof acquireOutcome>>[] = [];
   for (
     let index = 0;
-    index < discovered.pageUrls.length;
+    index < selectedCandidates.length;
     index += CI_PROFILE_SCAN_LIMITS.maxConcurrentFetches
   ) {
     outcomes.push(...await Promise.all(
-      discovered.pageUrls
+      selectedCandidates
         .slice(index, index + CI_PROFILE_SCAN_LIMITS.maxConcurrentFetches)
-        .map((url) => acquireOutcome(url, options.fetcher)),
+        .map((candidate) => acquireOutcome(candidate.url, options.fetcher)),
     ));
   }
   const documents: ProfileScanCollectedDocument[] = [{
     requestedUrl: homepageUrl,
     canonicalUrl: homepageCanonical,
+    aliases: [homepageUrl],
+    sourceClass: "corporate_website",
+    score: {
+      sourceClassMatch: 25,
+      sameCompanyConfidence: 25,
+      accessSupport: 20,
+      recencySignals: 5,
+      uniqueness: 10,
+      pmmRelevance: 20,
+    },
     acquired: homepage.acquired,
   }];
   const failures: ProfileScanCollectionResult["failures"] = [];
+  const manifest: ProfileScanCollectionResult["manifest"] = [{
+    requestedUrl: homepageUrl,
+    finalUrl: homepageCanonical,
+    aliases: [homepageUrl],
+    sourceClass: "corporate_website",
+    accessMode: "collectable",
+    decision: "collect_once",
+    score: documents[0].score,
+    collectionStatus: "captured",
+    safeErrorCode: null,
+  }];
+  const byFinalUrl = new Map([[homepageCanonical, documents[0]]]);
   for (const outcome of outcomes) {
+    const candidate = seeded.get(outcome.url);
     if (outcome.status === "rejected") {
       failures.push({ canonicalUrl: outcome.url, errorCode: outcome.errorCode });
+      manifest.push({
+        requestedUrl: outcome.url,
+        finalUrl: null,
+        aliases: candidate?.aliases ?? [outcome.url],
+        sourceClass: candidate?.sourceClass ?? "corporate_website",
+        accessMode: candidate?.accessMode ?? "collectable",
+        decision: "collect_once",
+        score: candidate?.scoreComponents ?? {},
+        collectionStatus: "failed",
+        safeErrorCode: outcome.errorCode,
+      });
       continue;
     }
     const finalUrl = normalizePublicUrl(outcome.acquired.finalUrl);
@@ -365,18 +543,106 @@ export async function collectCompanyProfileDocuments(
         canonicalUrl: outcome.url,
         errorCode: "CROSS_DOMAIN_REDIRECT",
       });
+      manifest.push({
+        requestedUrl: outcome.url,
+        finalUrl,
+        aliases: candidate?.aliases ?? [outcome.url],
+        sourceClass: candidate?.sourceClass ?? "corporate_website",
+        accessMode: "blocked_unsupported",
+        decision: "ignore",
+        score: candidate?.scoreComponents ?? {},
+        collectionStatus: "failed",
+        safeErrorCode: "CROSS_DOMAIN_REDIRECT",
+      });
       continue;
     }
-    documents.push({
+    const existing = byFinalUrl.get(finalUrl);
+    const aliases = [...new Set([
+      ...(existing?.aliases ?? []),
+      ...(candidate?.aliases ?? [outcome.url]),
+      outcome.url,
+    ])].sort();
+    if (existing) {
+      existing.aliases = aliases;
+    } else {
+      const document: ProfileScanCollectedDocument = {
       requestedUrl: outcome.url,
       canonicalUrl: finalUrl,
+      aliases,
+      sourceClass: candidate?.sourceClass ?? "corporate_website",
+      score: candidate?.scoreComponents ?? {},
       acquired: outcome.acquired,
+      };
+      documents.push(document);
+      byFinalUrl.set(finalUrl, document);
+    }
+    manifest.push({
+      requestedUrl: outcome.url,
+      finalUrl,
+      aliases,
+      sourceClass: candidate?.sourceClass ?? "corporate_website",
+      accessMode: candidate?.accessMode ?? "collectable",
+      decision: "collect_once",
+      score: candidate?.scoreComponents ?? {},
+      collectionStatus: existing ? "canonical_duplicate" : "captured",
+      safeErrorCode: null,
     });
+  }
+  for (const candidate of rankedCandidates.filter((item) => !selectedUrls.has(item.url))) {
+    manifest.push({
+      requestedUrl: candidate.url,
+      finalUrl: null,
+      aliases: candidate.aliases,
+      sourceClass: candidate.sourceClass,
+      accessMode: candidate.accessMode,
+      decision:
+        candidate.accessMode === "collectable" ? "ignore" : "needs_manual_access",
+      score: candidate.scoreComponents,
+      collectionStatus: "qualified_not_collected",
+      safeErrorCode: null,
+    });
+  }
+  for (const rawUrl of options.socialUrls ?? []) {
+    try {
+      const url = normalizePublicUrl(rawUrl);
+      if (manifest.some((entry) => entry.requestedUrl === url)) continue;
+      const classification = classifyDiscoverySource(url);
+      manifest.push({
+        requestedUrl: url,
+        finalUrl: null,
+        aliases: [rawUrl],
+        sourceClass: classification.sourceClass,
+        accessMode: classification.accessMode,
+        decision: "needs_manual_access",
+        score: {
+          sourceClassMatch: 25,
+          sameCompanyConfidence: 20,
+          accessSupport: 0,
+          recencySignals: 5,
+          uniqueness: 10,
+          pmmRelevance: 15,
+        },
+        collectionStatus: "manual_or_adapter_required",
+        safeErrorCode: null,
+      });
+    } catch {
+      continue;
+    }
   }
   return {
     documents: documents.slice(0, CI_PROFILE_SCAN_LIMITS.maxDocuments),
     failures,
-    detectedSocialUrls: discovered.socialUrls,
+    detectedSocialUrls: [...new Set([
+      ...discovered.socialUrls,
+      ...(options.socialUrls ?? []).flatMap((url) => {
+        try {
+          return [normalizePublicUrl(url)];
+        } catch {
+          return [];
+        }
+      }),
+    ])].sort(),
+    manifest,
   };
 }
 
@@ -467,6 +733,7 @@ export function validateCompanyProfileScanOutput(
   companyId: string,
   id: () => string,
   createdAt: string,
+  scope: { proposalRunId?: string } = {},
 ): CiCompanyFieldSuggestion[] | null {
   if (!value || typeof value !== "object") return null;
   const rawSuggestions = (value as Record<string, unknown>).suggestions;
@@ -572,7 +839,8 @@ export function validateCompanyProfileScanOutput(
     if (suggestionIsNoop(profile, fieldName, operation, suggestedValue)) continue;
     suggestions.push({
       id: id(),
-      scanId,
+      scanId: scope.proposalRunId ? null : scanId,
+      proposalRunId: scope.proposalRunId ?? null,
       companyId,
       fieldName,
       operation,
@@ -647,6 +915,13 @@ export async function runCompanyProfileScan(
     router?: AiReasoningRouter;
     now?: () => Date;
     id?: () => string;
+    onProgress?: (progress: {
+      stage: string;
+      completedUnits: number;
+      totalUnits?: number;
+      message: string;
+      scanId?: string;
+    }) => Promise<void>;
   } = {},
 ) {
   const repository: CompanyProfileScanRepository =
@@ -671,6 +946,13 @@ export async function runCompanyProfileScan(
   const id = dependencies.id ?? (() => crypto.randomUUID());
   const startedAt = now().toISOString();
   const scanId = id();
+  await dependencies.onProgress?.({
+    stage: "homepage_validation",
+    completedUnits: 0,
+    totalUnits: 6,
+    message: "Validating the configured homepage.",
+    scanId,
+  });
   const scan: CiCompanyProfileScan = {
     id: scanId,
     companyId,
@@ -709,8 +991,17 @@ export async function runCompanyProfileScan(
 
   let collection: ProfileScanCollectionResult;
   try {
+    await dependencies.onProgress?.({
+      stage: "source_discovery",
+      completedUnits: 1,
+      totalUnits: 6,
+      message: "Discovering and qualifying bounded source candidates.",
+      scanId,
+    });
     collection = await collectCompanyProfileDocuments(company.websiteUrl, {
       fetcher: dependencies.fetcher,
+      productUrls: company.productUrls,
+      socialUrls: company.socialUrls,
     });
   } catch (error) {
     const code =
@@ -732,10 +1023,26 @@ export async function runCompanyProfileScan(
     });
     return { scanId, status: "failed" as const, idempotent: false };
   }
+  await repository.upsertScanManifest?.(collection.manifest.map((entry) => ({
+    ...entry,
+    id: id(),
+    scanId,
+    evidenceId: null,
+    createdAt: now().toISOString(),
+  })));
 
   const evidenceDocuments: ProfileScanEvidenceDocument[] = [];
+  let persistenceCanonicalUrl: string | null = null;
   try {
+    await dependencies.onProgress?.({
+      stage: "evidence_seed",
+      completedUnits: 3,
+      totalUnits: 6,
+      message: `Persisting ${collection.documents.length} qualified page${collection.documents.length === 1 ? "" : "s"} as immutable evidence.`,
+      scanId,
+    });
     for (const document of collection.documents) {
+      persistenceCanonicalUrl = document.canonicalUrl;
       const persisted = await persistProfileEvidence(
         repository,
         company,
@@ -751,6 +1058,25 @@ export async function runCompanyProfileScan(
         collectionStatus: persisted.status,
         errorCode: null,
       });
+      for (const alias of document.aliases) {
+        await repository.linkEvidenceAlias?.({
+          evidenceId: persisted.evidenceId,
+          requestedUrl: alias,
+          finalUrl: document.canonicalUrl,
+          scanId,
+          createdAt: now().toISOString(),
+        });
+      }
+      const linkedManifest = collection.manifest
+        .filter((entry) => entry.finalUrl === document.canonicalUrl)
+        .map((entry): CiScanManifestEntry => ({
+          ...entry,
+          id: id(),
+          scanId,
+          evidenceId: persisted.evidenceId,
+          createdAt: now().toISOString(),
+        }));
+      await repository.upsertScanManifest?.(linkedManifest);
       evidenceDocuments.push({
         id: persisted.evidenceId,
         canonicalUrl: document.canonicalUrl,
@@ -767,16 +1093,49 @@ export async function runCompanyProfileScan(
         errorCode: failure.errorCode,
       });
     }
-  } catch {
+  } catch (error) {
+    const databaseCategory =
+      error instanceof Error && /unique/i.test(error.message)
+        ? "DATABASE_UNIQUE_CONSTRAINT"
+        : error instanceof Error && /foreign key/i.test(error.message)
+          ? "DATABASE_FOREIGN_KEY_CONSTRAINT"
+          : error instanceof Error && /not null/i.test(error.message)
+            ? "DATABASE_NOT_NULL_CONSTRAINT"
+            : "DATABASE_WRITE_FAILED";
+    if (persistenceCanonicalUrl) {
+      const existing = collection.manifest.find(
+        (entry) => entry.finalUrl === persistenceCanonicalUrl,
+      );
+      if (existing) {
+        await repository.upsertScanManifest?.([{
+          ...existing,
+          id: id(),
+          scanId,
+          evidenceId: null,
+          collectionStatus: "persistence_failed",
+          safeErrorCode: databaseCategory,
+          createdAt: now().toISOString(),
+        }]);
+      }
+    }
     await repository.updateCompanyProfileScanRun(scanId, {
       status: "failed",
       safeErrorCode: "PROFILE_EVIDENCE_PERSISTENCE_FAILED",
-      unresolvedReason: "Collected profile material could not be persisted safely.",
+      unresolvedReason:
+        `Collected profile material remains safe, but association persistence failed` +
+        `${persistenceCanonicalUrl ? ` for ${persistenceCanonicalUrl}` : ""} (${databaseCategory}).`,
       completedAt: now().toISOString(),
     });
     return { scanId, status: "failed" as const, idempotent: false };
   }
   await repository.updateCompanyProfileScanRun(scanId, { status: "analyzing" });
+  await dependencies.onProgress?.({
+    stage: "profile_signal_analysis",
+    completedUnits: 4,
+    totalUnits: 6,
+    message: "Analyzing selected evidence for profile and PMM signals.",
+    scanId,
+  });
 
   const taskId = id();
   const workflowId = `ci-company-profile-${scanId}`;
@@ -899,6 +1258,15 @@ export async function runCompanyProfileScan(
     modelId: result.selectedModelId ?? null,
     policyVersion: result.routing.policyVersion,
     completedAt: parsed.length ? null : now().toISOString(),
+  });
+  await dependencies.onProgress?.({
+    stage: parsed.length ? "review" : "completed",
+    completedUnits: 6,
+    totalUnits: 6,
+    message: parsed.length
+      ? `${parsed.length} evidence-backed profile suggestion${parsed.length === 1 ? "" : "s"} await review.`
+      : "Discovery and analysis completed with no supported profile changes.",
+    scanId,
   });
   return {
     scanId,

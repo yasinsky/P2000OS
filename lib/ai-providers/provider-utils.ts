@@ -60,16 +60,19 @@ export function failedInvocation(input: {
   errorCode: string;
   errorMessage: string;
   providerRequestId?: string;
+  rawOutput?: unknown;
+  finishReason?: string;
 }): ModelInvocationResult {
   return {
     providerId: input.providerId,
     modelId: input.modelId,
-    rawOutput: undefined,
+    rawOutput: input.rawOutput,
     latencyMs: Date.now() - input.startedAt,
     status: input.status ?? "provider_error",
     errorCode: input.errorCode,
     errorMessage: input.errorMessage,
     providerRequestId: input.providerRequestId,
+    finishReason: input.finishReason,
   };
 }
 

@@ -7,6 +7,7 @@ import {
   ClassificationForm,
 } from "../../../../components/competitive-intelligence-actions";
 import { formatCiDate } from "../../../../components/competitive-intelligence-ui";
+import { EvidenceProfileProposalForm } from "../../../../components/competitive-intelligence-recovery-actions";
 import { Badge, Section } from "../../../../components/ui";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
 
@@ -28,18 +29,21 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
             <Badge tone="info">{evidence.companyName}</Badge>
             <Badge tone={evidence.processingStatus === "completed" ? "positive" : evidence.processingStatus === "unresolved" ? "warning" : "neutral"}>{evidence.processingStatus.replaceAll("_", " ")}</Badge>
             {evidence.duplicateOfId ? <Badge tone="neutral">Exact duplicate linked</Badge> : null}
+            {evidence.companyStatus === "archived" ? <Badge tone="neutral">Archived · read-only</Badge> : null}
+            {evidence.reviewedAt ? <Badge tone="info">Reviewed</Badge> : null}
+            {evidence.profileLinkedAt ? <Badge tone="positive">Profile-linked</Badge> : null}
           </div>
           <h1>{evidence.title}</h1>
           <p>Immutable evidence {evidence.id} · version {evidence.versionNumber}</p>
         </div>
-        <ApiActionButton
+        {evidence.companyStatus !== "archived" ? <ApiActionButton
           endpoint={`/api/v1/competitive-intelligence/evidence/${evidence.id}/process`}
           pendingLabel="Analyzing…"
           success="Evidence processing finished."
           className="button primary"
         >
           {evidence.processingStatus === "unresolved" ? "Retry AI analysis" : "Run AI analysis"}
-        </ApiActionButton>
+        </ApiActionButton> : null}
       </div>
       <div className="ci-evidence-meta">
         <div><span>Published</span><strong>{formatCiDate(evidence.publishedAt)}</strong></div>
@@ -52,6 +56,12 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
           <pre className="ci-evidence-text">{evidence.normalizedContent}</pre>
         </Section>
         <Section title="Provenance and integrity">
+          {evidence.archiveProvenance ? (
+            <div className="ci-archive-provenance">
+              <strong>Archived snapshot · {evidence.archiveProvenance.archiveHost}</strong>
+              <p>Snapshot-dated evidence may be stale and must not be read as a current live-page claim.</p>
+            </div>
+          ) : null}
           <dl className="detail-list ci-detail-single">
             <div><dt>Original URL</dt><dd>{evidence.originalUrl ? <a className="text-link" href={evidence.originalUrl} target="_blank" rel="noreferrer">{evidence.originalUrl} ↗</a> : "User-submitted text"}</dd></div>
             <div><dt>Canonical URL</dt><dd>{evidence.canonicalUrl ?? "Not available"}</dd></div>
@@ -61,6 +71,13 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
             <div><dt>Normalized SHA-256</dt><dd><code>{evidence.normalizedHash}</code></dd></div>
             <div><dt>Previous version</dt><dd>{evidence.previousEvidenceId ? <Link className="text-link" href={`/competitive-intelligence/evidence/${evidence.previousEvidenceId}`}>{evidence.previousEvidenceId}</Link> : "First version"}</dd></div>
             <div><dt>Duplicate of</dt><dd>{evidence.duplicateOfId ? <Link className="text-link" href={`/competitive-intelligence/evidence/${evidence.duplicateOfId}`}>{evidence.duplicateOfId}</Link> : "Unique hash"}</dd></div>
+            {evidence.archiveProvenance ? <>
+              <div><dt>Archive source</dt><dd><a className="text-link" href={evidence.archiveProvenance.snapshotUrl} target="_blank" rel="noreferrer">{evidence.archiveProvenance.archiveHost} ↗</a></dd></div>
+              <div><dt>Original target</dt><dd>{evidence.archiveProvenance.originalTargetUrl}</dd></div>
+              <div><dt>Snapshot date</dt><dd>{formatCiDate(evidence.archiveProvenance.snapshotAt)}</dd></div>
+              <div><dt>Recovery initiated by</dt><dd>{evidence.archiveProvenance.initiatedBy}</dd></div>
+            </> : null}
+            {evidence.aliases.length ? <div><dt>Requested URL aliases</dt><dd>{evidence.aliases.map((alias) => <code key={`${alias.requestedUrl}-${alias.scanId}`}>{alias.requestedUrl} → {alias.finalUrl}</code>)}</dd></div> : null}
           </dl>
         </Section>
       </div>
@@ -85,6 +102,17 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
           <AnnotationForm entityType="evidence" entityId={evidence.id} />
         </Section>
       </div>
+      <Section
+        title="Propose profile update"
+        description="Explicit, evidence-backed AI proposal. This is separate from passive annotations and always requires human review."
+        className="ci-capture-panel"
+      >
+        <div id="profile-proposal">
+          {evidence.companyStatus === "archived"
+            ? <div className="empty-state"><strong>Archived company is read-only</strong><p>Restore the company before starting a profile proposal.</p></div>
+            : <EvidenceProfileProposalForm evidenceId={evidence.id} annotations={annotations} />}
+        </div>
+      </Section>
       <Section title="Escaped original" description="Stored original shown as inert text. Scripts and markup are never executed.">
         <details className="raw-details">
           <summary>View original source text</summary>
@@ -94,4 +122,3 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
     </div>
   );
 }
-

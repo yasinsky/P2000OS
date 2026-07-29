@@ -103,7 +103,22 @@ export class AnthropicProviderAdapter implements ModelProviderAdapter {
           providerRequestId: requestId,
         });
       }
+      if (payload.type === "error" || payload.error) {
+        return failedInvocation({
+          providerId: this.providerId,
+          modelId: payload.model ?? request.model.modelId,
+          startedAt,
+          status: "invalid_response",
+          errorCode: "PROVIDER_REQUEST_REJECTED",
+          errorMessage: payload.error?.message ?? "Anthropic rejected the request",
+          providerRequestId: requestId,
+        });
+      }
       if (payload.stop_reason === "refusal" || payload.stop_reason === "max_tokens") {
+        const rawOutput = (payload.content ?? [])
+          .filter((block) => block.type === "text" && typeof block.text === "string")
+          .map((block) => block.text)
+          .join("");
         return failedInvocation({
           providerId: this.providerId,
           modelId: payload.model ?? request.model.modelId,
@@ -118,6 +133,8 @@ export class AnthropicProviderAdapter implements ModelProviderAdapter {
               ? "Anthropic refused the request"
               : "Anthropic reached the output-token limit",
           providerRequestId: requestId,
+          rawOutput,
+          finishReason: payload.stop_reason,
         });
       }
       const rawOutput = (payload.content ?? [])

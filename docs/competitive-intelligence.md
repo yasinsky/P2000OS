@@ -28,6 +28,7 @@ User routes:
 - `/competitive-intelligence/briefs`
 - `/competitive-intelligence/briefs/:briefId`
 - `/competitive-intelligence/sources`
+- `/competitive-intelligence/issues`
 
 Mutation and integration routes live under `/api/v1/competitive-intelligence`. The scheduler-compatible due-scan route requires `COMPETITIVE_INTELLIGENCE_API_KEY`, falling back to `INGESTION_API_KEY`. Browser-triggered mutations inherit the private Sites access boundary; provider and ingestion credentials never reach browser code.
 
@@ -37,6 +38,11 @@ Company-profile enrichment uses:
 - `POST /api/v1/competitive-intelligence/companies/:companyId/profile-scans` for one synchronous initial, manual, or bulk scan;
 - `GET /api/v1/competitive-intelligence/companies/:companyId/profile-scans` for collection, analysis, suggestion, and review history;
 - `POST /api/v1/competitive-intelligence/companies/:companyId/profile-scans/:scanId/review` for atomic accept, edit, reject, and apply decisions.
+- `POST /api/v1/competitive-intelligence/evidence/:evidenceId/profile-proposals` for explicit evidence-to-profile proposals;
+- `POST /api/v1/competitive-intelligence/companies/:companyId/profile-proposals/:proposalId/review` for atomic proposal review;
+- `GET /api/v1/competitive-intelligence/operations?state=active` for the global task bar;
+- `GET /api/v1/competitive-intelligence/issues` and `POST /api/v1/competitive-intelligence/issues/:issueId/resolution` for current faults and structured outcomes;
+- `POST /api/v1/competitive-intelligence/archive-snapshots` for user-selected public snapshot recovery.
 
 ## Data model
 
@@ -62,6 +68,46 @@ Migration `drizzle/0005_company_profile_enrichment.sql` adds:
 
 A partial unique index prevents concurrent active profile scans for one company. A separate initial-scan index makes redirect-triggered initial collection idempotent. Failed or unresolved work can be retried with a manual refresh while earlier runs remain available.
 
+Migration `drizzle/0006_competitive_intelligence_reliability.sql` adds safe AI-attempt diagnostics, archived-source preservation fields, the `ci_operations` ledger, current/occurrence/resolution issue tables, discovery manifests and URL aliases, archive-retrieval provenance, evidence workflow state, versioned evidence proposal runs, and field-level evidence provenance. It generalizes profile suggestions and revisions so a suggestion belongs to either a scan or an evidence proposal without creating a fake scan.
+
+Database triggers still reject `UPDATE` and `DELETE` against `ci_evidence`. Workflow state, aliases, archive retrievals, and profile relationships live in separate records.
+
+## Reliability, operations, and current issues
+
+Every request-owned collection, scan, analysis, evidence proposal, and brief task creates a durable operation before work starts. The shared states are `queued`, `running`, `awaiting_review`, `partially_succeeded`, `succeeded`, `blocked`, `unresolved`, `failed`, and `stale`. Meaningful stages update progress and heartbeat timestamps. The sticky task bar polls faster while active, survives navigation, links to exact entities/results, and states truthfully that work remains owned by the initiating request.
+
+The Issue Center counts distinct open fingerprints in active-company scope. A fingerprint combines stage, safe code, and normalized entity scope. Another occurrence increments the current issue and adds an immutable event; it does not create another Overview count. Awaiting review is shown separately because it is a user decision, not a malfunction. Empty valid output or confirmed evidence insufficiency is an honest outcome and never inflates failure counts.
+
+Successful recovery resolves by a structured signal and replacement-operation linkage. Historical scans, checks, operations, attempts, analyses, and suggestions retain their original outcomes. Stale queued/running operations reconcile after a missed heartbeat rather than remaining permanently active.
+
+## Active and archived scope
+
+Repository list methods default to active companies. Archived companies and all related sources, evidence, checks, scans, analyses, suggestions, revisions, operations, insights, and briefs remain retained. `Show archived` exposes them with read-only/suspended labeling.
+
+Archiving atomically stores each source’s prior enabled/status state, disables due collection, and clears its due time. Restoring the company restores the exact saved state instead of inventing a new configuration. Scheduled/due collection, default metrics, Issue Center counts, and the active task bar exclude archived-company work.
+
+## Discovery manifests and canonical convergence
+
+Initial discovery seeds from configured company/product/social URLs and bounded same-domain navigation. It classifies the controlled source classes: corporate website, product documentation, blog, release notes, newsroom, press-release service, LinkedIn, YouTube, podcast transcript, business database, web archive, public newsletter, and event website.
+
+Candidate scoring is deterministic across source-class match, same-company confidence, access support, recency signals, uniqueness, and PMM relevance. Selected, ignored, adapter/manual-required, blocked, failed, and canonical-duplicate decisions are retained in `ci_scan_manifest`; rejected candidate bodies never become evidence.
+
+Requested URLs and redirect targets are normalized before and after fetch. Fragments, tracking parameters, default ports, slash variants, redirects, and normalized hashes converge without losing requested aliases. Scan-to-evidence associations use idempotent upserts, so a Tangelo-style `/solutions` and `/solutions/` collision cannot turn preserved evidence into a false persistence failure.
+
+## Passive annotations and explicit profile proposals
+
+**Add context without changing the source** remains passive: it inserts only an annotation and never starts AI or edits a company profile. **Propose profile update** is a separate explicit evidence-detail action. It creates an operation and versioned proposal run and supplies the current profile, exact selected immutable evidence, and clearly labeled optional user guidance to the router. Guidance directs attention but is not proof.
+
+Suggestions are limited to the existing controlled profile fields. Every item must cite the selected evidence ID, an exact stored excerpt, source URL, claim, rationale, and confidence. Unknown fields, invented excerpts, invalid URLs/operations, and out-of-company evidence are rejected deterministically. Empty valid suggestions complete honestly.
+
+Pending suggestions deep-link to the company review section. Accept/edit/reject decisions are complete and atomic with optimistic concurrency, a profile revision, router feedback, reviewed/profile-linked workflow state, and field-level provenance back to immutable evidence. Evidence and annotations remain unchanged and visible after review.
+
+## Manual archived snapshot recovery
+
+Archive recovery is never automatic. The user must enter a distinct public snapshot URL from an issue card. The normal URL, SSRF, redirect, robots, authentication, content-type, byte, and timeout boundary is reused. PMM OS does not search the internet for archives, choose a vendor, bypass access controls, or fetch arbitrary favicons.
+
+Accepted snapshot content passes normal uniqueness and evidence gates, is stored immutably, and displays original target plus snapshot URL, archive host, optional snapshot date, retrieval time, and initiator. The UI labels the archive source in text and warns that snapshot claims may be stale.
+
 Database triggers reject `UPDATE` and `DELETE` against `ci_evidence`. A changed source inserts a new evidence version linked to the previous row. An unchanged response or normalized hash creates a source-check record without duplicating evidence. Matching content from another source is kept in retrieval history and linked through `duplicate_of_id`.
 
 ## Processing pipeline
@@ -85,7 +131,7 @@ The module owns this explicit workflow. It does not use an autonomous-agent loop
 
 Deterministic stages run before AI. The current enrichment detects dates and source metadata when supplied, configured company context, media type, URLs, and controlled PMM categories. Classification uses seeded taxonomy IDs; AI output can only reference allowed taxonomy slugs.
 
-Every processing run stores pipeline version `1.0.0`. Failed or unresolved analysis can be rerun without recollecting or changing evidence.
+New processing runs store pipeline version `2.0.0`; historical rows retain their original versions. Failed or unresolved analysis can be rerun without recollecting or changing evidence.
 
 ## Company-profile enrichment
 
@@ -192,11 +238,13 @@ Monitoring is on-demand until a scheduler is configured:
 - each source uses a compare-and-set `scanning` state to prevent overlapping checks;
 - exact hashes and source versions make repeated calls idempotent at the evidence layer.
 
-`GET /api/health` reports Competitive Intelligence database status, configured source count, last successful check, unresolved processing, and current on-demand monitoring mode.
+`GET /api/health` reports Competitive Intelligence database status, configured source count, last successful check, unresolved processing, active operation count, current issue counts, operation/issue endpoints, `execution_model: request_owned`, and current on-demand monitoring mode. Background jobs remain `not_configured`.
 
 ## Local setup
 
 `npm run db:local:setup` applies the Competitive Intelligence migration and seeds only the controlled taxonomy. It does not create companies, sources, evidence, insights, briefs, or activity totals.
+
+Run `npm run db:ci:remediate` after migration when historical local data exists. It is idempotent and offline: it suspends archived-company sources, projects latest historical faults with occurrence counts, and reconstructs historical manifests/aliases without retrying providers or live pages.
 
 The full validation sequence is:
 
@@ -212,6 +260,8 @@ Unit tests use injected fetch responses, clocks, and IDs; they do not make live 
 ## Current limitations
 
 - No scheduled trigger is configured by this repository.
+- No queue/workflow binding is configured; operations are durable but execution is request-owned.
+- Archived snapshot discovery is manual URL entry only; there is no archive-vendor integration.
 - D1 stores bounded text evidence; R2 is not configured for large originals.
 - No PDF, presentation, image, audio/video, authenticated-source, social API, or business-database adapter exists yet.
 - Robots parsing implements the relevant allow/disallow subset rather than every non-standard extension.

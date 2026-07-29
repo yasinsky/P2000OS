@@ -313,6 +313,50 @@ test("a transient timeout retries the same model within limits", async () => {
   );
 });
 
+test("a deterministic provider response failure moves to fallback and preserves safe diagnostics", async () => {
+  const { router } = makeRouter({
+    responses: [
+      {
+        status: "invalid_response",
+        errorCode: "invalid-response.code",
+        errorMessage: `Provider rejected the response ${"x".repeat(600)}`,
+        providerRequestId: "req-safe-123",
+      },
+      { status: "success", rawOutput: { ok: true } },
+    ],
+  });
+  const result = await router.execute(task({ taskId: "invalid-response-fallback" }));
+  assert.equal(result.status, "completed");
+  assert.equal(result.attempts.length, 2);
+  assert.equal(result.attempts[0].attemptType, "primary");
+  assert.ok(["fallback", "quality_escalation"].includes(result.attempts[1].attemptType));
+  assert.notEqual(result.attempts[0].modelId, result.attempts[1].modelId);
+  assert.equal(result.attempts[0].providerErrorCode, "INVALID-RESPONSE.CODE");
+  assert.equal(result.attempts[0].providerRequestId, "req-safe-123");
+  assert.equal(result.attempts[0].responseCategory, "invalid_provider_response");
+  assert.ok((result.attempts[0].safeErrorMessage?.length ?? 0) <= 300);
+});
+
+test("Competitive Intelligence receives three total attempts while unrelated defaults stay lower", () => {
+  const ci = normalizeTaskRequest(
+    task({ taskId: "ci-attempt-policy" }),
+    routingPolicyV1,
+    new ModulePolicyRegistry().get("competitor-intelligence"),
+  );
+  const costLab = normalizeTaskRequest(
+    task({
+      taskId: "cost-attempt-policy",
+      moduleId: "ai-cost-lab",
+      qualityTier: "economy",
+    }),
+    routingPolicyV1,
+    new ModulePolicyRegistry().get("ai-cost-lab"),
+  );
+  assert.equal(ci.retryPolicy.maxTotalAttempts, 3);
+  assert.equal(costLab.retryPolicy.maxTotalAttempts, 1);
+  assert.equal(routingPolicyV1.hardMaxTotalAttempts, 3);
+});
+
 test("an invalid task is rejected without invoking or retrying a provider", async () => {
   const { router, adapter } = makeRouter();
   const result = await router.execute(task({ taskId: "", instructions: "" }));

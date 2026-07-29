@@ -20,8 +20,14 @@ Competitive Intelligence is available at `/competitive-intelligence`. It provide
 - structured AI analysis through the existing reasoning router, with deterministic validation of every evidence ID and excerpt;
 - transparent, versioned insight ranking across importance, relevance, confidence, evidence quality, novelty, recency, and bounded feedback;
 - company profiles, evidence search, insight details, annotations, feedback, and versioned Markdown briefs.
+- a durable cross-workflow operation ledger and sticky task bar on every Competitive Intelligence screen;
+- an Issue Center whose counts are distinct current faults in active-company scope, with exact recovery links and immutable occurrence history;
+- active/archive filtering that suspends archived-company collection while retaining and restoring prior source configuration;
+- deterministic source discovery manifests, controlled source classes, canonical URL aliases, and idempotent scan/evidence linkage;
+- manual, user-selected public archive snapshot recovery with original/snapshot provenance and stale-content labeling;
+- passive annotations plus a separate explicit evidence-to-profile proposal and atomic human-review workflow.
 
-Monitoring is **on-demand** in the current deployment. The module exposes an API-key-authenticated `POST /api/v1/competitive-intelligence/scans/due` endpoint for a future scheduler, but it does not claim continuous monitoring until a scheduled trigger is configured.
+Monitoring is **on-demand** and execution is **request-owned** in the current deployment. Durable operation records survive navigation and reconcile stale heartbeats, but there is no configured queue/workflow that makes tasks request-independent. The module exposes an API-key-authenticated `POST /api/v1/competitive-intelligence/scans/due` endpoint for a future scheduler, but it does not claim continuous monitoring until a scheduled trigger is configured.
 
 Supported v1 evidence is bounded public HTTP(S) HTML/plain text plus user-submitted plain text. PDFs, presentations, images, audio/video, authenticated sources, social APIs, and large binary uploads are recorded as unsupported or review states. The current Sites project has no R2 binding, so large immutable originals remain a future D1-metadata/R2-bytes extension.
 
@@ -58,6 +64,8 @@ Requirements: Node.js 22.13 or later and a package manager compatible with the i
 5. Use `scripts/seed.ts` only in a disposable local database when explicitly testing the ingestion path. Its generated events are demonstration data and are removed by the production cleanup migration.
 
 The starter is configured for the Sites runtime and declares the logical D1 binding `DB` in `.openai/hosting.json`. Run `npm run db:local:setup` to initialize or repair the local D1 database without starting the development server. Deployed environments continue to receive the packaged migrations through Sites.
+
+Migration `0006_competitive_intelligence_reliability.sql` is forward-only. After it is applied, `npm run db:ci:remediate` can idempotently project confirmed historical CI faults into the Issue Center, suspend sources belonging to archived companies, and reconstruct safe scan manifests/aliases. The remediation makes no network requests or paid provider calls.
 
 ## Environment variables
 

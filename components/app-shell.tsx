@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
+import { CompetitiveIntelligenceTaskBar } from "./competitive-intelligence-task-bar";
 
 const costNavigation = [
   { href: "/ai-cost-center", label: "Overview", mark: "⌂" },
@@ -21,6 +22,7 @@ const competitiveNavigation = [
   { href: "/competitive-intelligence/insights", label: "Insights", mark: "↗" },
   { href: "/competitive-intelligence/briefs", label: "Briefs", mark: "◇" },
   { href: "/competitive-intelligence/sources", label: "Sources", mark: "⌁" },
+  { href: "/competitive-intelligence/issues", label: "Issue Center", mark: "!" },
 ];
 
 export function AppShell({
@@ -59,7 +61,7 @@ export function AppShell({
         </nav>
         <div className="sidebar-foot">
           <div className="project-chip"><span className={moduleStatus.connected ? "status-dot" : "status-dot status-dot-warning"} />{moduleStatus.projectName}{moduleStatus.environment ? ` · ${moduleStatus.environment}` : ""}</div>
-          <p>{competitive ? (competitiveStatus.unresolved ? `${competitiveStatus.unresolved} analyses need attention` : `Latest check ${moduleStatus.freshness}`) : (moduleStatus.freshness === "No data" ? "No usage received" : `Data received ${moduleStatus.freshness}`)}</p>
+          <p>{competitive ? (competitiveStatus.unresolved ? `${competitiveStatus.unresolved} current issues need attention` : `Latest check ${moduleStatus.freshness}`) : (moduleStatus.freshness === "No data" ? "No usage received" : `Data received ${moduleStatus.freshness}`)}</p>
         </div>
       </aside>
       <div className="content-shell">
@@ -68,6 +70,7 @@ export function AppShell({
           <div className="mobile-brand"><span className="brand-mark">{competitive ? "CI" : "AI"}</span><strong>{competitive ? "Competitive Intel" : "Cost Lab"}</strong></div>
           <div className="topbar-status"><span className={moduleStatus.connected ? "status-dot" : "status-dot status-dot-warning"} />{competitive ? (moduleStatus.connected ? "Evidence repository connected" : "Evidence repository unavailable") : (moduleStatus.connected ? "Cost data connected" : "Cost data unavailable")}</div>
         </header>
+        {competitive ? <CompetitiveIntelligenceTaskBar /> : null}
         <main className="main-content">{children}</main>
       </div>
     </div>

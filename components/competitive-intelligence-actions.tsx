@@ -33,6 +33,7 @@ function useApiAction() {
     options: { method?: string; success?: string; redirect?: (result: ActionResult) => string | null } = {},
   ) {
     setMessage(null);
+    window.dispatchEvent(new Event("ci-operations-refresh"));
     startTransition(async () => {
       try {
         const response = await fetch(endpoint, {
@@ -50,6 +51,8 @@ function useApiAction() {
       } catch (error) {
         setTone("error");
         setMessage(error instanceof Error ? error.message : "The action could not be completed.");
+      } finally {
+        window.dispatchEvent(new Event("ci-operations-refresh"));
       }
     });
   }

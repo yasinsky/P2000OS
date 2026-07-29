@@ -85,6 +85,42 @@ function stricterRetryPolicy(base: RetryPolicy, override?: Partial<RetryPolicy>)
   };
 }
 
+function applyModuleRetryAllowance(
+  base: RetryPolicy,
+  override: Partial<RetryPolicy> | undefined,
+  hardMaxTotalAttempts: number,
+): RetryPolicy {
+  if (!override) return base;
+  const maxTotalAttempts = Math.min(
+    hardMaxTotalAttempts,
+    Math.max(base.maxTotalAttempts, override.maxTotalAttempts ?? base.maxTotalAttempts),
+  );
+  return {
+    ...base,
+    maxTotalAttempts,
+    maxAttemptsPerModel: Math.min(
+      maxTotalAttempts,
+      Math.max(base.maxAttemptsPerModel, override.maxAttemptsPerModel ?? base.maxAttemptsPerModel),
+    ),
+    maxDistinctModels: Math.min(
+      maxTotalAttempts,
+      Math.max(base.maxDistinctModels, override.maxDistinctModels ?? base.maxDistinctModels),
+    ),
+    allowSameModelRetry:
+      base.allowSameModelRetry || override.allowSameModelRetry === true,
+    allowFallbackModel:
+      base.allowFallbackModel || override.allowFallbackModel === true,
+    allowQualityEscalation:
+      base.allowQualityEscalation || override.allowQualityEscalation === true,
+    allowRepairAttempt:
+      base.allowRepairAttempt || override.allowRepairAttempt === true,
+    maxCumulativeCostUsd:
+      override.maxCumulativeCostUsd ?? base.maxCumulativeCostUsd,
+    maxCumulativeLatencyMs:
+      override.maxCumulativeLatencyMs ?? base.maxCumulativeLatencyMs,
+  };
+}
+
 export function normalizeTaskRequest<TInput>(
   request: AiTaskRequest<TInput>,
   policy: RoutingPolicy,
@@ -135,8 +171,11 @@ export function normalizeTaskRequest<TInput>(
     validation.requireNonEmpty = true;
   }
 
-  let retryPolicy = tier.retryPolicy;
-  retryPolicy = stricterRetryPolicy(retryPolicy, modulePolicy?.retryPolicy);
+  let retryPolicy = applyModuleRetryAllowance(
+    tier.retryPolicy,
+    modulePolicy?.retryPolicy,
+    policy.hardMaxTotalAttempts,
+  );
   retryPolicy = stricterRetryPolicy(retryPolicy, request.retryPolicyOverride);
   retryPolicy = {
     ...retryPolicy,

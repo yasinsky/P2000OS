@@ -6,6 +6,11 @@ export const defaultModulePolicies: ModuleAiPolicy[] = [
     defaultQualityTier: "standard",
     defaultMaxCostUsd: 0.25,
     policyTags: ["evidence-grounded", "structured-output"],
+    retryPolicy: {
+      maxTotalAttempts: 3,
+      maxAttemptsPerModel: 2,
+      maxDistinctModels: 2,
+    },
     scoreWeightOverrides: {
       expectedQuality: 0.24,
       structuredOutputReliability: 0.15,

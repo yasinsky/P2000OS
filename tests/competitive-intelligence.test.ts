@@ -217,6 +217,30 @@ test("profile page discovery is deterministic, same-domain, social-aware, and bo
   );
 });
 
+test("Tangelo-style slash aliases converge to one canonical candidate", () => {
+  const discovered = discoverCompanyProfileLinks(
+    `
+      <a href="/solutions">Solutions</a>
+      <a href="/solutions/">Solutions trailing slash</a>
+      <a href="/solutions/?utm_source=newsletter#overview">Tracked</a>
+    `,
+    "https://tangelo-software.com/",
+  );
+  const candidate = discovered.candidates.find(
+    (item) => item.url === "https://tangelo-software.com/solutions",
+  );
+  assert.ok(candidate);
+  assert.equal(
+    discovered.candidates.filter((item) => item.url.includes("/solutions")).length,
+    1,
+  );
+  assert.deepEqual(candidate.aliases, [
+    "https://tangelo-software.com/solutions",
+    "https://tangelo-software.com/solutions/",
+    "https://tangelo-software.com/solutions/?utm_source=newsletter",
+  ]);
+});
+
 test("profile collection keeps partial successes and never exceeds six documents", async () => {
   const links = Array.from(
     { length: 8 },
@@ -451,15 +475,17 @@ test("profile scans reuse unchanged evidence and version changed canonical conte
   };
   await runCompanyProfileScan(company.id, "manual", dependencies);
   await runCompanyProfileScan(company.id, "manual", dependencies);
-  assert.equal(inserted.length, 2);
+  assert.equal(inserted.length, 3);
   assert.equal(inserted[1].duplicateOfId, inserted[0].id);
   assert.equal(associations.at(-1)?.collectionStatus, "reused");
   homepageBody =
     "<html><title>Acme</title><nav><a href=\"/about\">About</a></nav><main>Changed Acme profile</main></html>";
   await runCompanyProfileScan(company.id, "manual", dependencies);
-  assert.equal(inserted.length, 3);
-  assert.equal(inserted[2].versionNumber, 2);
-  assert.equal(inserted[2].previousEvidenceId, inserted[0].id);
+  assert.equal(inserted.length, 5);
+  const homepageVersion = inserted.find(
+    (item) => item.canonicalUrl === "https://example.com/" && item.versionNumber === 2,
+  );
+  assert.equal(homepageVersion?.previousEvidenceId, inserted[0].id);
 });
 
 test("initial profile scans are idempotent and do not start duplicate collection", async () => {
@@ -540,6 +566,7 @@ test("scan review applies accepted and edited values, rejects others, and preser
     {
       id: "suggestion-legal",
       scanId: "scan-1",
+      proposalRunId: null,
       companyId: company.id,
       fieldName: "legalEntities",
       operation: "add",
@@ -555,6 +582,7 @@ test("scan review applies accepted and edited values, rejects others, and preser
     {
       id: "suggestion-notes",
       scanId: "scan-1",
+      proposalRunId: null,
       companyId: company.id,
       fieldName: "notes",
       operation: "replace",
@@ -570,6 +598,7 @@ test("scan review applies accepted and edited values, rejects others, and preser
     {
       id: "suggestion-website",
       scanId: "scan-1",
+      proposalRunId: null,
       companyId: company.id,
       fieldName: "websiteUrl",
       operation: "replace",
@@ -666,6 +695,8 @@ function evidenceFixture(): CiEvidenceDetail {
     normalizedContent: "Acme launched a new enterprise pricing tier for security teams.",
     metadata: {},
     sourceLabel: null,
+    aliases: [],
+    archiveProvenance: null,
     checks: [],
     stages: [],
   };

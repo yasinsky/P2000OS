@@ -10,6 +10,10 @@ import type {
   CiEvidenceDetail,
   CiEvidenceSummary,
   CiInsight,
+  CiOperation,
+  CiOperationalIssue,
+  CiProfileProposalRun,
+  CiScanManifestEntry,
   CiSource,
 } from "./types";
 import { CiValidationError } from "./types";
@@ -53,7 +57,8 @@ function mapCompany(row: Row): CiCompany {
 function mapCompanySuggestion(row: Row): CiCompanyFieldSuggestion {
   return {
     id: String(row.id),
-    scanId: String(row.scanId),
+    scanId: text(row.scanId),
+    proposalRunId: text(row.proposalRunId),
     companyId: String(row.companyId),
     fieldName: String(row.fieldName) as CiCompanyFieldSuggestion["fieldName"],
     operation: String(row.operation) as CiCompanyFieldSuggestion["operation"],
@@ -114,6 +119,7 @@ function mapSource(row: Row): CiSource {
     id: String(row.id),
     companyId: String(row.companyId),
     companyName: text(row.companyName) ?? undefined,
+    companyStatus: text(row.companyStatus) as CiCompany["status"] | undefined,
     sourceType: String(row.sourceType),
     label: String(row.label),
     url: String(row.url),
@@ -125,6 +131,9 @@ function mapSource(row: Row): CiSource {
     lastCheckedAt: text(row.lastCheckedAt),
     nextDueAt: text(row.nextDueAt),
     latestStatus: String(row.latestStatus),
+    enabledBeforeArchive:
+      row.enabledBeforeArchive == null ? null : Boolean(row.enabledBeforeArchive),
+    statusBeforeArchive: text(row.statusBeforeArchive),
     createdAt: String(row.createdAt),
     updatedAt: String(row.updatedAt),
   };
@@ -153,6 +162,9 @@ function mapEvidence(row: Row): CiEvidenceSummary {
     previousEvidenceId: text(row.previousEvidenceId),
     processingStatus: text(row.processingStatus) ?? "not_processed",
     categories: categories(row.categories),
+    companyStatus: text(row.companyStatus) as CiCompany["status"] | undefined,
+    reviewedAt: text(row.reviewedAt),
+    profileLinkedAt: text(row.profileLinkedAt),
   };
 }
 
@@ -200,7 +212,8 @@ const evidenceSelect = `
     e.media_type AS mediaType, e.published_at AS publishedAt,
     e.retrieved_at AS retrievedAt, e.normalized_hash AS normalizedHash,
     e.duplicate_of_id AS duplicateOfId,
-    e.previous_evidence_id AS previousEvidenceId,
+    e.previous_evidence_id AS previousEvidenceId, c.status AS companyStatus,
+    ws.reviewed_at AS reviewedAt, ws.profile_linked_at AS profileLinkedAt,
     (SELECT pr.status FROM ci_processing_runs pr WHERE pr.evidence_id = e.id
       ORDER BY pr.started_at DESC LIMIT 1) AS processingStatus,
     (SELECT GROUP_CONCAT(t.label, '||')
@@ -209,6 +222,7 @@ const evidenceSelect = `
       WHERE ec.evidence_id = e.id) AS categories
   FROM ci_evidence e
   JOIN ci_companies c ON c.id = e.company_id
+  LEFT JOIN ci_evidence_workflow_state ws ON ws.evidence_id = e.id
 `;
 
 const insightSelect = `
@@ -228,6 +242,59 @@ const insightSelect = `
   FROM ci_insights i
   JOIN ci_companies c ON c.id = i.company_id
   JOIN ci_analyses a ON a.id = i.analysis_id
+`;
+
+function mapOperation(row: Row): CiOperation {
+  return {
+    id: String(row.id),
+    operationType: String(row.operationType),
+    parentOperationId: text(row.parentOperationId),
+    correlationKey: text(row.correlationKey),
+    retryOfId: text(row.retryOfId),
+    companyId: text(row.companyId),
+    companyName: text(row.companyName),
+    sourceId: text(row.sourceId),
+    evidenceId: text(row.evidenceId),
+    scanId: text(row.scanId),
+    analysisId: text(row.analysisId),
+    proposalId: text(row.proposalId),
+    briefId: text(row.briefId),
+    state: String(row.state) as CiOperation["state"],
+    stage: String(row.stage),
+    completedUnits: number(row.completedUnits),
+    totalUnits: row.totalUnits == null ? null : number(row.totalUnits),
+    message: String(row.message),
+    safeErrorCode: text(row.safeErrorCode),
+    retryable: Boolean(row.retryable),
+    attemptCount: number(row.attemptCount),
+    initiator: String(row.initiator),
+    createdAt: String(row.createdAt),
+    startedAt: text(row.startedAt),
+    heartbeatAt: text(row.heartbeatAt),
+    completedAt: text(row.completedAt),
+    resultRoute: text(row.resultRoute),
+    resolvedByOperationId: text(row.resolvedByOperationId),
+  };
+}
+
+const operationSelect = `
+  SELECT o.id, o.operation_type AS operationType,
+    o.parent_operation_id AS parentOperationId,
+    o.correlation_key AS correlationKey, o.retry_of_id AS retryOfId,
+    o.company_id AS companyId, c.name AS companyName,
+    o.source_id AS sourceId, o.evidence_id AS evidenceId,
+    o.scan_id AS scanId, o.analysis_id AS analysisId,
+    o.proposal_id AS proposalId, o.brief_id AS briefId,
+    o.state, o.stage, o.completed_units AS completedUnits,
+    o.total_units AS totalUnits, o.message,
+    o.safe_error_code AS safeErrorCode, o.retryable,
+    o.attempt_count AS attemptCount, o.initiator,
+    o.created_at AS createdAt, o.started_at AS startedAt,
+    o.heartbeat_at AS heartbeatAt, o.completed_at AS completedAt,
+    o.result_route AS resultRoute,
+    o.resolved_by_operation_id AS resolvedByOperationId
+  FROM ci_operations o
+  LEFT JOIN ci_companies c ON c.id = o.company_id
 `;
 
 export interface EvidenceInsert {
@@ -280,21 +347,43 @@ export class D1CompetitiveIntelligenceRepository {
         this.db.prepare(`
           SELECT
             (SELECT COUNT(*) FROM ci_companies WHERE status = 'active') AS activeCompanies,
-            (SELECT COUNT(*) FROM ci_sources WHERE enabled = 1) AS activeSources,
-            (SELECT COUNT(*) FROM ci_evidence) AS evidenceCount,
-            (SELECT COUNT(*) FROM ci_evidence WHERE retrieved_at >= datetime('now', '-7 days')) AS recentEvidence,
-            (SELECT COUNT(*) FROM ci_insights WHERE status = 'active') AS activeInsights,
-            (SELECT COUNT(*) FROM ci_analyses WHERE status = 'unresolved') AS unresolvedAnalyses,
-            (SELECT COUNT(*) FROM ci_source_checks WHERE status NOT IN ('captured','unchanged')) AS sourceIssues
+            (SELECT COUNT(*) FROM ci_sources s JOIN ci_companies c ON c.id = s.company_id
+              WHERE s.enabled = 1 AND c.status = 'active') AS activeSources,
+            (SELECT COUNT(*) FROM ci_evidence e JOIN ci_companies c ON c.id = e.company_id
+              WHERE c.status = 'active') AS evidenceCount,
+            (SELECT COUNT(*) FROM ci_evidence e JOIN ci_companies c ON c.id = e.company_id
+              WHERE c.status = 'active' AND e.retrieved_at >= datetime('now', '-7 days')) AS recentEvidence,
+            (SELECT COUNT(*) FROM ci_insights i JOIN ci_companies c ON c.id = i.company_id
+              WHERE i.status = 'active' AND c.status = 'active') AS activeInsights,
+            (SELECT COUNT(*) FROM ci_operational_issues oi JOIN ci_companies c ON c.id = oi.company_id
+              WHERE oi.status = 'open' AND oi.issue_type IN ('analysis','profile_extraction')
+                AND c.status = 'active') AS unresolvedAnalyses,
+            (SELECT COUNT(*) FROM ci_operational_issues oi JOIN ci_companies c ON c.id = oi.company_id
+              WHERE oi.status = 'open' AND oi.issue_type = 'source'
+                AND c.status = 'active') AS sourceIssues,
+            (SELECT COUNT(*) FROM ci_operational_issues oi JOIN ci_companies c ON c.id = oi.company_id
+              WHERE oi.status = 'open' AND oi.issue_type = 'scan'
+                AND c.status = 'active') AS scanIssues,
+            (SELECT COUNT(*) FROM ci_company_profile_scan_runs r JOIN ci_companies c ON c.id = r.company_id
+              WHERE r.status = 'pending_review' AND c.status = 'active')
+              + (SELECT COUNT(*) FROM ci_profile_proposal_runs p JOIN ci_companies c ON c.id = p.company_id
+                 WHERE p.status = 'pending_review' AND c.status = 'active') AS awaitingReviews
         `).first<Row>(),
         this.db.prepare(`
-          SELECT checked_at AS checkedAt, status
-          FROM ci_source_checks ORDER BY checked_at DESC LIMIT 1
+          SELECT sc.checked_at AS checkedAt, sc.status AS status
+          FROM ci_source_checks sc
+          JOIN ci_sources s ON s.id = sc.source_id
+          JOIN ci_companies c ON c.id = s.company_id
+          WHERE c.status = 'active'
+          ORDER BY checked_at DESC LIMIT 1
         `).first<Row>(),
         this.db.prepare(`
           SELECT t.label, COUNT(*) AS count
           FROM ci_evidence_classifications ec
           JOIN ci_taxonomy_terms t ON t.id = ec.term_id
+          JOIN ci_evidence e ON e.id = ec.evidence_id
+          JOIN ci_companies c ON c.id = e.company_id
+          WHERE c.status = 'active'
           GROUP BY t.id ORDER BY count DESC, t.label LIMIT 8
         `).all<Row>(),
         this.listEvidence({ limit: 5 }),
@@ -308,6 +397,8 @@ export class D1CompetitiveIntelligenceRepository {
       activeInsights: number(counts?.activeInsights),
       unresolvedAnalyses: number(counts?.unresolvedAnalyses),
       sourceIssues: number(counts?.sourceIssues),
+      scanIssues: number(counts?.scanIssues),
+      awaitingReviews: number(counts?.awaitingReviews),
       latestCheck: latestCheck
         ? { checkedAt: String(latestCheck.checkedAt), status: String(latestCheck.status) }
         : null,
@@ -325,8 +416,13 @@ export class D1CompetitiveIntelligenceRepository {
       const row = await this.db.prepare(`
         SELECT
           (SELECT COUNT(*) FROM ci_companies WHERE status = 'active') AS companies,
-          (SELECT MAX(checked_at) FROM ci_source_checks WHERE status IN ('captured','unchanged')) AS lastCheck,
-          (SELECT COUNT(*) FROM ci_analyses WHERE status = 'unresolved') AS unresolved
+          (SELECT MAX(sc.checked_at) FROM ci_source_checks sc
+            JOIN ci_sources s ON s.id = sc.source_id
+            JOIN ci_companies c ON c.id = s.company_id
+            WHERE sc.status IN ('captured','unchanged') AND c.status = 'active') AS lastCheck,
+          (SELECT COUNT(*) FROM ci_operational_issues oi
+            JOIN ci_companies c ON c.id = oi.company_id
+            WHERE oi.status = 'open' AND c.status = 'active') AS unresolved
       `).first<Row>();
       return {
         connected: true,
@@ -418,9 +514,31 @@ export class D1CompetitiveIntelligenceRepository {
         409,
       );
     }
-    await this.db.prepare(
-      "UPDATE ci_companies SET status = ?, updated_at = ? WHERE id = ?",
-    ).bind(status, now, id).run();
+    const sourceTransition = status === "archived"
+      ? this.db.prepare(`
+          UPDATE ci_sources SET
+            enabled_before_archive = COALESCE(enabled_before_archive, enabled),
+            status_before_archive = COALESCE(status_before_archive, latest_status),
+            enabled = 0,
+            latest_status = 'suspended_archived',
+            updated_at = ?
+          WHERE company_id = ?
+        `).bind(now, id)
+      : this.db.prepare(`
+          UPDATE ci_sources SET
+            enabled = COALESCE(enabled_before_archive, enabled),
+            latest_status = COALESCE(status_before_archive, latest_status),
+            enabled_before_archive = NULL,
+            status_before_archive = NULL,
+            updated_at = ?
+          WHERE company_id = ?
+        `).bind(now, id);
+    await this.db.batch([
+      this.db.prepare(
+        "UPDATE ci_companies SET status = ?, updated_at = ? WHERE id = ?",
+      ).bind(status, now, id),
+      sourceTransition,
+    ]);
   }
 
   async updateCompanyProfile(input: {
@@ -438,11 +556,11 @@ export class D1CompetitiveIntelligenceRepository {
       await this.db.batch([
         this.db.prepare(`
           INSERT INTO ci_company_profile_revisions (
-            id, company_id, source, scan_id, before_profile_json,
+            id, company_id, source, scan_id, proposal_run_id, before_profile_json,
             after_profile_json, created_at
           ) VALUES (
             ?, (SELECT id FROM ci_companies WHERE id = ? AND updated_at = ?),
-            ?, ?, ?, ?, ?
+            ?, ?, NULL, ?, ?, ?
           )
         `).bind(
           input.revisionId,
@@ -580,7 +698,8 @@ export class D1CompetitiveIntelligenceRepository {
         WHERE scan_id = ? ORDER BY canonical_url
       `).bind(scan.id).all<Row>(),
       this.db.prepare(`
-        SELECT id, scan_id AS scanId, company_id AS companyId,
+        SELECT id, scan_id AS scanId, proposal_run_id AS proposalRunId,
+          company_id AS companyId,
           field_name AS fieldName, operation,
           suggested_value_json AS suggestedValueJson, confidence, rationale,
           evidence_references_json AS evidenceReferencesJson, status,
@@ -636,6 +755,10 @@ export class D1CompetitiveIntelligenceRepository {
       INSERT INTO ci_company_profile_scan_evidence (
         scan_id, evidence_id, canonical_url, collection_status, error_code
       ) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(scan_id, canonical_url) DO UPDATE SET
+        evidence_id = COALESCE(excluded.evidence_id, ci_company_profile_scan_evidence.evidence_id),
+        collection_status = excluded.collection_status,
+        error_code = excluded.error_code
     `).bind(
       input.scanId,
       input.evidenceId,
@@ -649,13 +772,14 @@ export class D1CompetitiveIntelligenceRepository {
     if (!suggestions.length) return;
     await this.db.batch(suggestions.map((suggestion) => this.db.prepare(`
       INSERT INTO ci_company_field_suggestions (
-        id, scan_id, company_id, field_name, operation, suggested_value_json,
+        id, scan_id, proposal_run_id, company_id, field_name, operation, suggested_value_json,
         confidence, rationale, evidence_references_json, status, reviewed_at,
         applied_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       suggestion.id,
       suggestion.scanId,
+      suggestion.proposalRunId,
       suggestion.companyId,
       suggestion.fieldName,
       suggestion.operation,
@@ -673,6 +797,7 @@ export class D1CompetitiveIntelligenceRepository {
   async listCompanyProfileRevisions(companyId: string) {
     const result = await this.db.prepare(`
       SELECT id, company_id AS companyId, source, scan_id AS scanId,
+        proposal_run_id AS proposalRunId,
         before_profile_json AS beforeProfileJson,
         after_profile_json AS afterProfileJson, created_at AS createdAt
       FROM ci_company_profile_revisions
@@ -683,6 +808,7 @@ export class D1CompetitiveIntelligenceRepository {
       companyId: String(row.companyId),
       source: String(row.source) as CiCompanyProfileRevision["source"],
       scanId: text(row.scanId),
+      proposalRunId: text(row.proposalRunId),
       beforeProfile: json(row.beforeProfileJson, {} as CiCompanyProfile),
       afterProfile: json(row.afterProfileJson, {} as CiCompanyProfile),
       createdAt: String(row.createdAt),
@@ -709,11 +835,11 @@ export class D1CompetitiveIntelligenceRepository {
     const statements: D1PreparedStatement[] = [
       this.db.prepare(`
         INSERT INTO ci_company_profile_revisions (
-          id, company_id, source, scan_id, before_profile_json,
+          id, company_id, source, scan_id, proposal_run_id, before_profile_json,
           after_profile_json, created_at
         ) VALUES (
           ?, (SELECT id FROM ci_companies WHERE id = ? AND updated_at = ?),
-          'scan', ?, ?, ?, ?
+          'scan', ?, NULL, ?, ?, ?
         )
       `).bind(
         input.revisionId,
@@ -768,6 +894,19 @@ export class D1CompetitiveIntelligenceRepository {
       input.scanId,
       input.companyId,
     ));
+    statements.push(this.db.prepare(`
+      UPDATE ci_operations SET state = 'succeeded', stage = 'review_completed',
+        message = 'Profile scan suggestions were reviewed and applied atomically.',
+        completed_units = COALESCE(total_units, completed_units),
+        completed_at = ?, heartbeat_at = ?,
+        result_route = ?
+      WHERE scan_id = ? AND state = 'awaiting_review'
+    `).bind(
+      input.updatedAt,
+      input.updatedAt,
+      `/competitive-intelligence/companies/${input.companyId}#profile-review`,
+      input.scanId,
+    ));
     try {
       await this.db.batch(statements);
     } catch (error) {
@@ -789,7 +928,10 @@ export class D1CompetitiveIntelligenceRepository {
     }
   }
 
-  async listSources(companyId?: string) {
+  async listSources(
+    companyId?: string,
+    options: { includeArchived?: boolean } = {},
+  ) {
     const query = `
       SELECT s.id, s.company_id AS companyId, c.name AS companyName,
         s.source_type AS sourceType, s.label, s.url,
@@ -797,9 +939,16 @@ export class D1CompetitiveIntelligenceRepository {
         s.cadence_hours AS cadenceHours, s.etag,
         s.last_modified AS lastModified, s.last_checked_at AS lastCheckedAt,
         s.next_due_at AS nextDueAt, s.latest_status AS latestStatus,
+        s.enabled_before_archive AS enabledBeforeArchive,
+        s.status_before_archive AS statusBeforeArchive,
+        c.status AS companyStatus,
         s.created_at AS createdAt, s.updated_at AS updatedAt
       FROM ci_sources s JOIN ci_companies c ON c.id = s.company_id
-      ${companyId ? "WHERE s.company_id = ?" : ""}
+      ${companyId
+        ? "WHERE s.company_id = ?"
+        : options.includeArchived
+          ? ""
+          : "WHERE c.status = 'active'"}
       ORDER BY c.name, s.label
     `;
     const statement = this.db.prepare(query);
@@ -815,6 +964,9 @@ export class D1CompetitiveIntelligenceRepository {
         s.cadence_hours AS cadenceHours, s.etag,
         s.last_modified AS lastModified, s.last_checked_at AS lastCheckedAt,
         s.next_due_at AS nextDueAt, s.latest_status AS latestStatus,
+        s.enabled_before_archive AS enabledBeforeArchive,
+        s.status_before_archive AS statusBeforeArchive,
+        c.status AS companyStatus,
         s.created_at AS createdAt, s.updated_at AS updatedAt
       FROM ci_sources s JOIN ci_companies c ON c.id = s.company_id
       WHERE s.id = ? LIMIT 1
@@ -868,9 +1020,13 @@ export class D1CompetitiveIntelligenceRepository {
         s.cadence_hours AS cadenceHours, s.etag,
         s.last_modified AS lastModified, s.last_checked_at AS lastCheckedAt,
         s.next_due_at AS nextDueAt, s.latest_status AS latestStatus,
+        s.enabled_before_archive AS enabledBeforeArchive,
+        s.status_before_archive AS statusBeforeArchive,
+        c.status AS companyStatus,
         s.created_at AS createdAt, s.updated_at AS updatedAt
       FROM ci_sources s JOIN ci_companies c ON c.id = s.company_id
-      WHERE s.enabled = 1 AND (s.next_due_at IS NULL OR s.next_due_at <= ?)
+      WHERE s.enabled = 1 AND c.status = 'active'
+        AND (s.next_due_at IS NULL OR s.next_due_at <= ?)
       ORDER BY COALESCE(s.next_due_at, s.created_at) LIMIT ?
     `).bind(now, limit).all<Row>();
     return result.results.map(mapSource);
@@ -880,6 +1036,10 @@ export class D1CompetitiveIntelligenceRepository {
     const result = await this.db.prepare(`
       UPDATE ci_sources SET latest_status = 'scanning', updated_at = ?
       WHERE id = ? AND enabled = 1 AND latest_status != 'scanning'
+        AND EXISTS (
+          SELECT 1 FROM ci_companies c
+          WHERE c.id = ci_sources.company_id AND c.status = 'active'
+        )
     `).bind(now, sourceId).run();
     return Number(result.meta.changes ?? 0) === 1;
   }
@@ -1110,12 +1270,15 @@ export class D1CompetitiveIntelligenceRepository {
     query?: string;
     category?: string;
     limit?: number;
+    includeArchived?: boolean;
   } = {}) {
     const where: string[] = [];
     const values: unknown[] = [];
     if (options.companyId) {
       where.push("e.company_id = ?");
       values.push(options.companyId);
+    } else if (!options.includeArchived) {
+      where.push("c.status = 'active'");
     }
     if (options.query) {
       where.push("(e.title LIKE ? OR e.normalized_content LIKE ?)");
@@ -1147,7 +1310,8 @@ export class D1CompetitiveIntelligenceRepository {
       e.media_type AS mediaType, e.published_at AS publishedAt,
       e.retrieved_at AS retrievedAt, e.normalized_hash AS normalizedHash,
       e.duplicate_of_id AS duplicateOfId,
-      e.previous_evidence_id AS previousEvidenceId,
+      e.previous_evidence_id AS previousEvidenceId, c.status AS companyStatus,
+      ws.reviewed_at AS reviewedAt, ws.profile_linked_at AS profileLinkedAt,
       (SELECT pr.status FROM ci_processing_runs pr WHERE pr.evidence_id = e.id
         ORDER BY pr.started_at DESC LIMIT 1) AS processingStatus,
       (SELECT GROUP_CONCAT(t.label, '||')
@@ -1159,11 +1323,12 @@ export class D1CompetitiveIntelligenceRepository {
       e.metadata_json AS metadataJson, s.label AS sourceLabel
       FROM ci_evidence e
       JOIN ci_companies c ON c.id = e.company_id
+      LEFT JOIN ci_evidence_workflow_state ws ON ws.evidence_id = e.id
       LEFT JOIN ci_sources s ON s.id = e.source_id
       WHERE e.id = ? LIMIT 1
     `).bind(id).first<Row>();
     if (!row) return null;
-    const [checks, stages] = await Promise.all([
+    const [checks, stages, aliases, archive] = await Promise.all([
       this.db.prepare(`
         SELECT id, status, checked_at AS checkedAt, http_status AS httpStatus,
           final_url AS finalUrl, error_code AS errorCode
@@ -1175,6 +1340,19 @@ export class D1CompetitiveIntelligenceRepository {
           started_at AS startedAt, completed_at AS completedAt
         FROM ci_processing_runs WHERE evidence_id = ? ORDER BY started_at DESC
       `).bind(id).all<Row>(),
+      this.db.prepare(`
+        SELECT requested_url AS requestedUrl, final_url AS finalUrl,
+          scan_id AS scanId
+        FROM ci_evidence_aliases WHERE evidence_id = ? ORDER BY created_at, requested_url
+      `).bind(id).all<Row>(),
+      this.db.prepare(`
+        SELECT original_target_url AS originalTargetUrl,
+          snapshot_url AS snapshotUrl, archive_host AS archiveHost,
+          snapshot_at AS snapshotAt, retrieved_at AS retrievedAt,
+          initiated_by AS initiatedBy
+        FROM ci_archive_retrievals WHERE evidence_id = ?
+        ORDER BY retrieved_at DESC LIMIT 1
+      `).bind(id).first<Row>(),
     ]);
     return {
       ...mapEvidence(row),
@@ -1185,6 +1363,21 @@ export class D1CompetitiveIntelligenceRepository {
       originalHash: String(row.originalHash),
       metadata: json(row.metadataJson, {}),
       sourceLabel: text(row.sourceLabel),
+      aliases: aliases.results.map((alias) => ({
+        requestedUrl: String(alias.requestedUrl),
+        finalUrl: String(alias.finalUrl),
+        scanId: text(alias.scanId),
+      })),
+      archiveProvenance: archive
+        ? {
+            originalTargetUrl: String(archive.originalTargetUrl),
+            snapshotUrl: String(archive.snapshotUrl),
+            archiveHost: String(archive.archiveHost),
+            snapshotAt: text(archive.snapshotAt),
+            retrievedAt: String(archive.retrievedAt),
+            initiatedBy: String(archive.initiatedBy),
+          }
+        : null,
       checks: checks.results.map((check) => ({
         id: String(check.id),
         status: String(check.status),
@@ -1356,12 +1549,15 @@ export class D1CompetitiveIntelligenceRepository {
     query?: string;
     status?: string;
     limit?: number;
+    includeArchived?: boolean;
   } = {}) {
     const where: string[] = [];
     const values: unknown[] = [];
     if (options.companyId) {
       where.push("i.company_id = ?");
       values.push(options.companyId);
+    } else if (!options.includeArchived) {
+      where.push("c.status = 'active'");
     }
     if (options.query) {
       where.push("(i.title LIKE ? OR i.summary LIKE ?)");
@@ -1520,14 +1716,21 @@ export class D1CompetitiveIntelligenceRepository {
     await this.db.batch(statements);
   }
 
-  async listBriefs(companyId?: string) {
+  async listBriefs(
+    companyId?: string,
+    options: { includeArchived?: boolean } = {},
+  ) {
     const statement = this.db.prepare(`
       SELECT b.id, b.company_id AS companyId, c.name AS companyName, b.title,
         b.content_markdown AS contentMarkdown, b.version, b.status,
         b.generated_at AS generatedAt,
         (SELECT COUNT(*) FROM ci_brief_evidence be WHERE be.brief_id = b.id) AS evidenceCount
       FROM ci_briefs b JOIN ci_companies c ON c.id = b.company_id
-      ${companyId ? "WHERE b.company_id = ?" : ""}
+      ${companyId
+        ? "WHERE b.company_id = ?"
+        : options.includeArchived
+          ? ""
+          : "WHERE c.status = 'active'"}
       ORDER BY b.generated_at DESC
     `);
     const result = await (companyId ? statement.bind(companyId) : statement).all<Row>();
@@ -1566,12 +1769,946 @@ export class D1CompetitiveIntelligenceRepository {
     } satisfies CiBrief : null;
   }
 
+  async createOperation(input: Omit<CiOperation, "companyName">) {
+    await this.db.prepare(`
+      INSERT OR IGNORE INTO ci_operations (
+        id, operation_type, parent_operation_id, correlation_key, retry_of_id,
+        company_id, source_id, evidence_id, scan_id, analysis_id, proposal_id,
+        brief_id, state, stage, completed_units, total_units, message,
+        safe_error_code, retryable, attempt_count, initiator, created_at,
+        started_at, heartbeat_at, completed_at, result_route,
+        resolved_by_operation_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      input.id,
+      input.operationType,
+      input.parentOperationId,
+      input.correlationKey,
+      input.retryOfId,
+      input.companyId,
+      input.sourceId,
+      input.evidenceId,
+      input.scanId,
+      input.analysisId,
+      input.proposalId,
+      input.briefId,
+      input.state,
+      input.stage,
+      input.completedUnits,
+      input.totalUnits,
+      input.message,
+      input.safeErrorCode,
+      input.retryable ? 1 : 0,
+      input.attemptCount,
+      input.initiator,
+      input.createdAt,
+      input.startedAt,
+      input.heartbeatAt,
+      input.completedAt,
+      input.resultRoute,
+      input.resolvedByOperationId,
+    ).run();
+    const row = input.correlationKey
+      ? await this.db.prepare(`
+          ${operationSelect} WHERE o.correlation_key = ? LIMIT 1
+        `).bind(input.correlationKey).first<Row>()
+      : await this.db.prepare(`
+          ${operationSelect} WHERE o.id = ? LIMIT 1
+        `).bind(input.id).first<Row>();
+    if (!row) throw new Error("Operation could not be created");
+    return mapOperation(row);
+  }
+
+  async updateOperation(
+    operationId: string,
+    update: Partial<Pick<
+      CiOperation,
+      | "state"
+      | "stage"
+      | "completedUnits"
+      | "totalUnits"
+      | "message"
+      | "safeErrorCode"
+      | "retryable"
+      | "attemptCount"
+      | "startedAt"
+      | "heartbeatAt"
+      | "completedAt"
+      | "resultRoute"
+      | "companyId"
+      | "sourceId"
+      | "evidenceId"
+      | "scanId"
+      | "analysisId"
+      | "proposalId"
+      | "briefId"
+      | "resolvedByOperationId"
+    >>,
+  ) {
+    const columns = new Map<string, string>([
+      ["state", "state"],
+      ["stage", "stage"],
+      ["completedUnits", "completed_units"],
+      ["totalUnits", "total_units"],
+      ["message", "message"],
+      ["safeErrorCode", "safe_error_code"],
+      ["retryable", "retryable"],
+      ["attemptCount", "attempt_count"],
+      ["startedAt", "started_at"],
+      ["heartbeatAt", "heartbeat_at"],
+      ["completedAt", "completed_at"],
+      ["resultRoute", "result_route"],
+      ["companyId", "company_id"],
+      ["sourceId", "source_id"],
+      ["evidenceId", "evidence_id"],
+      ["scanId", "scan_id"],
+      ["analysisId", "analysis_id"],
+      ["proposalId", "proposal_id"],
+      ["briefId", "brief_id"],
+      ["resolvedByOperationId", "resolved_by_operation_id"],
+    ]);
+    const assignments: string[] = [];
+    const values: unknown[] = [];
+    for (const [key, column] of columns) {
+      if (!Object.hasOwn(update, key)) continue;
+      assignments.push(`${column} = ?`);
+      const value = update[key as keyof typeof update];
+      values.push(key === "retryable" ? (value ? 1 : 0) : value);
+    }
+    if (!assignments.length) return;
+    values.push(operationId);
+    await this.db.prepare(
+      `UPDATE ci_operations SET ${assignments.join(", ")} WHERE id = ?`,
+    ).bind(...values).run();
+  }
+
+  async getOperation(operationId: string) {
+    const row = await this.db.prepare(`
+      ${operationSelect} WHERE o.id = ? LIMIT 1
+    `).bind(operationId).first<Row>();
+    return row ? mapOperation(row) : null;
+  }
+
+  async listOperations(options: {
+    active?: boolean;
+    companyId?: string;
+    limit?: number;
+  } = {}) {
+    const where: string[] = [];
+    const values: unknown[] = [];
+    if (options.active) {
+      where.push("o.state IN ('queued','running','awaiting_review')");
+      where.push("(o.company_id IS NULL OR c.status = 'active')");
+    }
+    if (options.companyId) {
+      where.push("o.company_id = ?");
+      values.push(options.companyId);
+    }
+    values.push(Math.min(200, Math.max(1, options.limit ?? 100)));
+    const result = await this.db.prepare(`
+      ${operationSelect}
+      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+      ORDER BY
+        CASE o.state WHEN 'running' THEN 0 WHEN 'queued' THEN 1
+          WHEN 'awaiting_review' THEN 2 ELSE 3 END,
+        o.created_at DESC
+      LIMIT ?
+    `).bind(...values).all<Row>();
+    return result.results.map(mapOperation);
+  }
+
+  async reconcileStaleOperations(now: string) {
+    const result = await this.db.prepare(`
+      UPDATE ci_operations SET
+        state = 'stale',
+        stage = 'reconciliation',
+        message = 'This request-owned task stopped heartbeating and needs a safe retry.',
+        safe_error_code = 'OPERATION_HEARTBEAT_STALE',
+        retryable = 1,
+        completed_at = ?
+      WHERE state IN ('queued','running')
+        AND datetime(COALESCE(heartbeat_at, started_at, created_at)) <= datetime(?, '-15 minutes')
+    `).bind(now, now).run();
+    return Number(result.meta.changes ?? 0);
+  }
+
+  async upsertScanManifest(entries: CiScanManifestEntry[]) {
+    if (!entries.length) return;
+    await this.db.batch(entries.map((entry) => this.db.prepare(`
+      INSERT INTO ci_scan_manifest (
+        id, scan_id, requested_url, final_url, aliases_json, source_class,
+        access_mode, decision, score_json, collection_status, safe_error_code,
+        evidence_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(scan_id, requested_url) DO UPDATE SET
+        final_url = excluded.final_url,
+        aliases_json = excluded.aliases_json,
+        source_class = excluded.source_class,
+        access_mode = excluded.access_mode,
+        decision = excluded.decision,
+        score_json = excluded.score_json,
+        collection_status = excluded.collection_status,
+        safe_error_code = excluded.safe_error_code,
+        evidence_id = COALESCE(excluded.evidence_id, ci_scan_manifest.evidence_id)
+    `).bind(
+      entry.id,
+      entry.scanId,
+      entry.requestedUrl,
+      entry.finalUrl,
+      JSON.stringify(entry.aliases),
+      entry.sourceClass,
+      entry.accessMode,
+      entry.decision,
+      JSON.stringify(entry.score),
+      entry.collectionStatus,
+      entry.safeErrorCode,
+      entry.evidenceId,
+      entry.createdAt,
+    )));
+  }
+
+  async linkEvidenceAlias(input: {
+    evidenceId: string;
+    requestedUrl: string;
+    finalUrl: string;
+    scanId: string | null;
+    createdAt: string;
+  }) {
+    await this.db.prepare(`
+      INSERT INTO ci_evidence_aliases (
+        evidence_id, requested_url, final_url, scan_id, created_at
+      ) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(evidence_id, requested_url) DO NOTHING
+    `).bind(
+      input.evidenceId,
+      input.requestedUrl,
+      input.finalUrl,
+      input.scanId,
+      input.createdAt,
+    ).run();
+  }
+
+  async listScanManifest(scanId: string) {
+    const result = await this.db.prepare(`
+      SELECT id, scan_id AS scanId, requested_url AS requestedUrl,
+        final_url AS finalUrl, aliases_json AS aliasesJson,
+        source_class AS sourceClass, access_mode AS accessMode, decision,
+        score_json AS scoreJson, collection_status AS collectionStatus,
+        safe_error_code AS safeErrorCode, evidence_id AS evidenceId,
+        created_at AS createdAt
+      FROM ci_scan_manifest WHERE scan_id = ? ORDER BY created_at, requested_url
+    `).bind(scanId).all<Row>();
+    return result.results.map((row): CiScanManifestEntry => ({
+      id: String(row.id),
+      scanId: String(row.scanId),
+      requestedUrl: String(row.requestedUrl),
+      finalUrl: text(row.finalUrl),
+      aliases: json(row.aliasesJson, []),
+      sourceClass: String(row.sourceClass) as CiScanManifestEntry["sourceClass"],
+      accessMode: String(row.accessMode) as CiScanManifestEntry["accessMode"],
+      decision: String(row.decision) as CiScanManifestEntry["decision"],
+      score: json(row.scoreJson, {}),
+      collectionStatus: String(row.collectionStatus),
+      safeErrorCode: text(row.safeErrorCode),
+      evidenceId: text(row.evidenceId),
+      createdAt: String(row.createdAt),
+    }));
+  }
+
+  async recordOperationalIssue(input: {
+    id: string;
+    eventId: string;
+    fingerprint: string;
+    issueType: string;
+    companyId: string | null;
+    sourceId?: string | null;
+    evidenceId?: string | null;
+    scanId?: string | null;
+    analysisId?: string | null;
+    proposalId?: string | null;
+    stage: string;
+    safeErrorCode: string;
+    preservedWork: string;
+    failedWork: string;
+    retryability: string;
+    primaryAction: string;
+    primaryActionRoute: string;
+    alternativeActions: Array<{ label: string; route?: string; action?: string }>;
+    operationId?: string | null;
+    canonicalUrl?: string | null;
+    safeDetails?: Record<string, unknown>;
+    pipelineVersion?: string | null;
+    policyVersion?: string | null;
+    occurredAt: string;
+  }) {
+    await this.db.batch([
+      this.db.prepare(`
+        INSERT INTO ci_operational_issues (
+          id, fingerprint, issue_type, company_id, source_id, evidence_id,
+          scan_id, analysis_id, proposal_id, stage, safe_error_code, status,
+          occurrence_count, preserved_work, failed_work, retryability,
+          primary_action, primary_action_route, alternative_actions_json,
+          first_seen_at, last_seen_at, last_operation_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(fingerprint) DO UPDATE SET
+          status = 'open',
+          occurrence_count = ci_operational_issues.occurrence_count + 1,
+          last_seen_at = excluded.last_seen_at,
+          last_operation_id = excluded.last_operation_id,
+          preserved_work = excluded.preserved_work,
+          failed_work = excluded.failed_work,
+          retryability = excluded.retryability,
+          primary_action = excluded.primary_action,
+          primary_action_route = excluded.primary_action_route,
+          alternative_actions_json = excluded.alternative_actions_json,
+          resolved_at = NULL,
+          resolved_by_operation_id = NULL,
+          resolution_summary = NULL
+      `).bind(
+        input.id,
+        input.fingerprint,
+        input.issueType,
+        input.companyId,
+        input.sourceId ?? null,
+        input.evidenceId ?? null,
+        input.scanId ?? null,
+        input.analysisId ?? null,
+        input.proposalId ?? null,
+        input.stage,
+        input.safeErrorCode,
+        input.preservedWork,
+        input.failedWork,
+        input.retryability,
+        input.primaryAction,
+        input.primaryActionRoute,
+        JSON.stringify(input.alternativeActions),
+        input.occurredAt,
+        input.occurredAt,
+        input.operationId ?? null,
+      ),
+      this.db.prepare(`
+        INSERT INTO ci_issue_events (
+          id, issue_id, operation_id, stage, safe_error_code, canonical_url,
+          safe_details_json, pipeline_version, policy_version, occurred_at
+        ) SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, ?
+          FROM ci_operational_issues WHERE fingerprint = ?
+      `).bind(
+        input.eventId,
+        input.operationId ?? null,
+        input.stage,
+        input.safeErrorCode,
+        input.canonicalUrl ?? null,
+        JSON.stringify(input.safeDetails ?? {}),
+        input.pipelineVersion ?? null,
+        input.policyVersion ?? null,
+        input.occurredAt,
+        input.fingerprint,
+      ),
+    ]);
+  }
+
+  async getIssueCounts() {
+    const row = await this.db.prepare(`
+      SELECT
+        SUM(CASE WHEN oi.issue_type = 'source' THEN 1 ELSE 0 END) AS source,
+        SUM(CASE WHEN oi.issue_type = 'scan' THEN 1 ELSE 0 END) AS scan,
+        SUM(CASE WHEN oi.issue_type IN ('analysis','profile_extraction') THEN 1 ELSE 0 END) AS analysis
+      FROM ci_operational_issues oi
+      JOIN ci_companies c ON c.id = oi.company_id
+      WHERE oi.status = 'open' AND c.status = 'active'
+    `).first<Row>();
+    const review = await this.db.prepare(`
+      SELECT
+        (SELECT COUNT(*) FROM ci_company_profile_scan_runs r
+          JOIN ci_companies c ON c.id = r.company_id
+          WHERE r.status = 'pending_review' AND c.status = 'active')
+        + (SELECT COUNT(*) FROM ci_profile_proposal_runs p
+          JOIN ci_companies c ON c.id = p.company_id
+          WHERE p.status = 'pending_review' AND c.status = 'active') AS count
+    `).first<Row>();
+    return {
+      source: number(row?.source),
+      scan: number(row?.scan),
+      analysis: number(row?.analysis),
+      review: number(review?.count),
+    };
+  }
+
+  async listOperationalIssues(options: {
+    category?: string;
+    includeResolved?: boolean;
+    limit?: number;
+  } = {}) {
+    const where = ["c.status = 'active'"];
+    const values: unknown[] = [];
+    if (!options.includeResolved) where.push("oi.status = 'open'");
+    if (options.category && options.category !== "all") {
+      if (options.category === "analysis") {
+        where.push("oi.issue_type IN ('analysis','profile_extraction')");
+      } else {
+        where.push("oi.issue_type = ?");
+        values.push(options.category);
+      }
+    }
+    values.push(Math.min(200, Math.max(1, options.limit ?? 100)));
+    const result = await this.db.prepare(`
+      SELECT oi.*, c.name AS companyName
+      FROM ci_operational_issues oi
+      JOIN ci_companies c ON c.id = oi.company_id
+      WHERE ${where.join(" AND ")}
+      ORDER BY oi.last_seen_at DESC LIMIT ?
+    `).bind(...values).all<Row>();
+    return Promise.all(result.results.map(async (row): Promise<CiOperationalIssue> => {
+      const [events, resolutions] = await Promise.all([
+        this.db.prepare(`
+          SELECT id, operation_id AS operationId, stage,
+            safe_error_code AS safeErrorCode, canonical_url AS canonicalUrl,
+            safe_details_json AS safeDetailsJson, occurred_at AS occurredAt
+          FROM ci_issue_events WHERE issue_id = ? ORDER BY occurred_at DESC
+        `).bind(String(row.id)).all<Row>(),
+        this.db.prepare(`
+          SELECT id, chosen_action AS chosenAction, outcome,
+            user_reason AS userReason, created_at AS createdAt
+          FROM ci_resolution_signals WHERE issue_id = ? ORDER BY created_at DESC
+        `).bind(String(row.id)).all<Row>(),
+      ]);
+      return {
+        id: String(row.id),
+        fingerprint: String(row.fingerprint),
+        issueType: String(row.issue_type),
+        companyId: text(row.company_id),
+        companyName: text(row.companyName),
+        sourceId: text(row.source_id),
+        evidenceId: text(row.evidence_id),
+        scanId: text(row.scan_id),
+        analysisId: text(row.analysis_id),
+        proposalId: text(row.proposal_id),
+        stage: String(row.stage),
+        safeErrorCode: String(row.safe_error_code),
+        status: String(row.status) as CiOperationalIssue["status"],
+        occurrenceCount: number(row.occurrence_count),
+        preservedWork: String(row.preserved_work),
+        failedWork: String(row.failed_work),
+        retryability: String(row.retryability),
+        primaryAction: String(row.primary_action),
+        primaryActionRoute: String(row.primary_action_route),
+        alternativeActions: json(row.alternative_actions_json, []),
+        firstSeenAt: String(row.first_seen_at),
+        lastSeenAt: String(row.last_seen_at),
+        lastOperationId: text(row.last_operation_id),
+        resolvedAt: text(row.resolved_at),
+        resolvedByOperationId: text(row.resolved_by_operation_id),
+        resolutionSummary: text(row.resolution_summary),
+        events: events.results.map((event) => ({
+          id: String(event.id),
+          operationId: text(event.operationId),
+          occurredAt: String(event.occurredAt),
+          stage: String(event.stage),
+          safeErrorCode: String(event.safeErrorCode),
+          canonicalUrl: text(event.canonicalUrl),
+          safeDetails: json(event.safeDetailsJson, {}),
+        })),
+        resolutions: resolutions.results.map((resolution) => ({
+          id: String(resolution.id),
+          chosenAction: String(resolution.chosenAction),
+          outcome: String(resolution.outcome),
+          userReason: text(resolution.userReason),
+          createdAt: String(resolution.createdAt),
+        })),
+      };
+    }));
+  }
+
+  async findOpenOperationalIssueIds(options: {
+    issueTypes?: string[];
+    companyId?: string;
+    sourceId?: string;
+    evidenceId?: string;
+  }) {
+    const where = ["status = 'open'"];
+    const values: unknown[] = [];
+    if (options.issueTypes?.length) {
+      where.push(`issue_type IN (${options.issueTypes.map(() => "?").join(",")})`);
+      values.push(...options.issueTypes);
+    }
+    if (options.companyId) {
+      where.push("company_id = ?");
+      values.push(options.companyId);
+    }
+    if (options.sourceId) {
+      where.push("source_id = ?");
+      values.push(options.sourceId);
+    }
+    if (options.evidenceId) {
+      where.push("evidence_id = ?");
+      values.push(options.evidenceId);
+    }
+    const result = await this.db.prepare(`
+      SELECT id FROM ci_operational_issues
+      WHERE ${where.join(" AND ")}
+      ORDER BY last_seen_at
+    `).bind(...values).all<Row>();
+    return result.results.map((row) => String(row.id));
+  }
+
+  async resolveOperationalIssue(input: {
+    issueId: string;
+    signalId: string;
+    operationId?: string | null;
+    replacementOperationId?: string | null;
+    chosenAction: string;
+    outcome: string;
+    userReason?: string | null;
+    policyVersion?: string | null;
+    pipelineVersion?: string | null;
+    createdAt: string;
+    terminal: boolean;
+  }) {
+    const statements: D1PreparedStatement[] = [
+      this.db.prepare(`
+        INSERT INTO ci_resolution_signals (
+          id, issue_id, operation_id, replacement_operation_id, chosen_action,
+          outcome, user_reason, pipeline_version, policy_version, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        input.signalId,
+        input.issueId,
+        input.operationId ?? null,
+        input.replacementOperationId ?? null,
+        input.chosenAction,
+        input.outcome,
+        input.userReason ?? null,
+        input.pipelineVersion ?? null,
+        input.policyVersion ?? null,
+        input.createdAt,
+      ),
+    ];
+    if (input.terminal) {
+      statements.push(this.db.prepare(`
+        UPDATE ci_operational_issues SET
+          status = CASE WHEN ? = 'acknowledged' THEN 'acknowledged' ELSE 'resolved' END,
+          resolved_at = ?, resolved_by_operation_id = ?,
+          resolution_summary = ?
+        WHERE id = ? AND status = 'open'
+      `).bind(
+        input.outcome,
+        input.createdAt,
+        input.replacementOperationId ?? input.operationId ?? null,
+        input.userReason ?? input.chosenAction,
+        input.issueId,
+      ));
+    }
+    await this.db.batch(statements);
+  }
+
+  async nextProfileProposalVersion(evidenceId: string) {
+    const row = await this.db.prepare(`
+      SELECT MAX(version) AS version FROM ci_profile_proposal_runs WHERE evidence_id = ?
+    `).bind(evidenceId).first<Row>();
+    return number(row?.version) + 1;
+  }
+
+  async createProfileProposalRun(proposal: CiProfileProposalRun) {
+    await this.db.prepare(`
+      INSERT INTO ci_profile_proposal_runs (
+        id, operation_id, company_id, evidence_id, annotation_id, user_context,
+        company_updated_at, version, status, task_id, feedback_token, provider_id,
+        model_id, policy_version, instruction_version, schema_version,
+        safe_error_code, unresolved_reason, review_outcome, created_at, completed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      proposal.id,
+      proposal.operationId,
+      proposal.companyId,
+      proposal.evidenceId,
+      proposal.annotationId,
+      proposal.userContext,
+      proposal.companyUpdatedAt,
+      proposal.version,
+      proposal.status,
+      proposal.taskId,
+      proposal.feedbackToken,
+      proposal.providerId,
+      proposal.modelId,
+      proposal.policyVersion,
+      proposal.instructionVersion,
+      proposal.schemaVersion,
+      proposal.safeErrorCode,
+      proposal.unresolvedReason,
+      proposal.reviewOutcome,
+      proposal.createdAt,
+      proposal.completedAt,
+    ).run();
+  }
+
+  async updateProfileProposalRun(
+    proposalId: string,
+    update: Partial<Pick<
+      CiProfileProposalRun,
+      | "status"
+      | "taskId"
+      | "feedbackToken"
+      | "providerId"
+      | "modelId"
+      | "policyVersion"
+      | "safeErrorCode"
+      | "unresolvedReason"
+      | "reviewOutcome"
+      | "completedAt"
+    >>,
+  ) {
+    const columns = new Map<string, string>([
+      ["status", "status"],
+      ["taskId", "task_id"],
+      ["feedbackToken", "feedback_token"],
+      ["providerId", "provider_id"],
+      ["modelId", "model_id"],
+      ["policyVersion", "policy_version"],
+      ["safeErrorCode", "safe_error_code"],
+      ["unresolvedReason", "unresolved_reason"],
+      ["reviewOutcome", "review_outcome"],
+      ["completedAt", "completed_at"],
+    ]);
+    const assignments: string[] = [];
+    const values: unknown[] = [];
+    for (const [key, column] of columns) {
+      if (!Object.hasOwn(update, key)) continue;
+      assignments.push(`${column} = ?`);
+      values.push(update[key as keyof typeof update]);
+    }
+    if (!assignments.length) return;
+    values.push(proposalId);
+    await this.db.prepare(`
+      UPDATE ci_profile_proposal_runs SET ${assignments.join(", ")} WHERE id = ?
+    `).bind(...values).run();
+  }
+
+  private async hydrateProfileProposal(row: Row) {
+    const suggestions = await this.db.prepare(`
+      SELECT id, scan_id AS scanId, proposal_run_id AS proposalRunId,
+        company_id AS companyId, field_name AS fieldName, operation,
+        suggested_value_json AS suggestedValueJson, confidence, rationale,
+        evidence_references_json AS evidenceReferencesJson, status,
+        reviewed_at AS reviewedAt, applied_at AS appliedAt, created_at AS createdAt
+      FROM ci_company_field_suggestions
+      WHERE proposal_run_id = ? ORDER BY created_at, id
+    `).bind(String(row.id)).all<Row>();
+    return {
+      id: String(row.id),
+      operationId: String(row.operationId),
+      companyId: String(row.companyId),
+      evidenceId: String(row.evidenceId),
+      annotationId: text(row.annotationId),
+      userContext: text(row.userContext),
+      companyUpdatedAt: String(row.companyUpdatedAt),
+      version: number(row.version),
+      status: String(row.status) as CiProfileProposalRun["status"],
+      taskId: text(row.taskId),
+      feedbackToken: text(row.feedbackToken),
+      providerId: text(row.providerId),
+      modelId: text(row.modelId),
+      policyVersion: text(row.policyVersion),
+      instructionVersion: String(row.instructionVersion),
+      schemaVersion: String(row.schemaVersion),
+      safeErrorCode: text(row.safeErrorCode),
+      unresolvedReason: text(row.unresolvedReason),
+      reviewOutcome: text(row.reviewOutcome),
+      createdAt: String(row.createdAt),
+      completedAt: text(row.completedAt),
+      suggestions: suggestions.results.map(mapCompanySuggestion),
+    } satisfies CiProfileProposalRun;
+  }
+
+  async getProfileProposal(proposalId: string) {
+    const row = await this.db.prepare(`
+      SELECT id, operation_id AS operationId, company_id AS companyId,
+        evidence_id AS evidenceId, annotation_id AS annotationId,
+        user_context AS userContext, company_updated_at AS companyUpdatedAt,
+        version, status, task_id AS taskId, feedback_token AS feedbackToken,
+        provider_id AS providerId, model_id AS modelId,
+        policy_version AS policyVersion, instruction_version AS instructionVersion,
+        schema_version AS schemaVersion, safe_error_code AS safeErrorCode,
+        unresolved_reason AS unresolvedReason, review_outcome AS reviewOutcome,
+        created_at AS createdAt, completed_at AS completedAt
+      FROM ci_profile_proposal_runs WHERE id = ? LIMIT 1
+    `).bind(proposalId).first<Row>();
+    return row ? this.hydrateProfileProposal(row) : null;
+  }
+
+  async listProfileProposals(options: { companyId?: string; evidenceId?: string } = {}) {
+    const where: string[] = [];
+    const values: unknown[] = [];
+    if (options.companyId) {
+      where.push("company_id = ?");
+      values.push(options.companyId);
+    }
+    if (options.evidenceId) {
+      where.push("evidence_id = ?");
+      values.push(options.evidenceId);
+    }
+    const result = await this.db.prepare(`
+      SELECT id, operation_id AS operationId, company_id AS companyId,
+        evidence_id AS evidenceId, annotation_id AS annotationId,
+        user_context AS userContext, company_updated_at AS companyUpdatedAt,
+        version, status, task_id AS taskId, feedback_token AS feedbackToken,
+        provider_id AS providerId, model_id AS modelId,
+        policy_version AS policyVersion, instruction_version AS instructionVersion,
+        schema_version AS schemaVersion, safe_error_code AS safeErrorCode,
+        unresolved_reason AS unresolvedReason, review_outcome AS reviewOutcome,
+        created_at AS createdAt, completed_at AS completedAt
+      FROM ci_profile_proposal_runs
+      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+      ORDER BY created_at DESC
+    `).bind(...values).all<Row>();
+    return Promise.all(result.results.map((row) => this.hydrateProfileProposal(row)));
+  }
+
+  async applyEvidenceProfileProposalReview(input: {
+    companyId: string;
+    proposalId: string;
+    operationId: string;
+    evidenceId: string;
+    expectedUpdatedAt: string;
+    updatedAt: string;
+    revisionId: string;
+    before: CiCompanyProfile;
+    after: CiCompanyProfile;
+    slug: string;
+    reviewOutcome: string;
+    reviewedBy: string;
+    decisions: Array<{
+      suggestionId: string;
+      status: "applied" | "edited" | "rejected";
+      suggestedValue: string | string[];
+      applied: boolean;
+      fieldName: string;
+    }>;
+    provenanceIds: string[];
+  }) {
+    const statements: D1PreparedStatement[] = [
+      this.db.prepare(`
+        INSERT INTO ci_company_profile_revisions (
+          id, company_id, source, scan_id, proposal_run_id,
+          before_profile_json, after_profile_json, created_at
+        ) VALUES (
+          ?, (SELECT id FROM ci_companies WHERE id = ? AND updated_at = ?),
+          'evidence_proposal', NULL, ?, ?, ?, ?
+        )
+      `).bind(
+        input.revisionId,
+        input.companyId,
+        input.expectedUpdatedAt,
+        input.proposalId,
+        profileJson(input.before),
+        profileJson(input.after),
+        input.updatedAt,
+      ),
+      this.db.prepare(`
+        UPDATE ci_companies SET name = ?, slug = ?, legal_entities_json = ?,
+          website_url = ?, product_urls_json = ?, social_urls_json = ?,
+          notes = ?, updated_at = ?
+        WHERE id = ? AND updated_at = ?
+      `).bind(
+        input.after.name,
+        input.slug,
+        JSON.stringify(input.after.legalEntities),
+        input.after.websiteUrl,
+        JSON.stringify(input.after.productUrls),
+        JSON.stringify(input.after.socialUrls),
+        input.after.notes,
+        input.updatedAt,
+        input.companyId,
+        input.expectedUpdatedAt,
+      ),
+    ];
+    let provenanceIndex = 0;
+    for (const decision of input.decisions) {
+      statements.push(this.db.prepare(`
+        UPDATE ci_company_field_suggestions
+        SET status = ?, suggested_value_json = ?, reviewed_at = ?, applied_at = ?
+        WHERE id = ? AND proposal_run_id = ? AND company_id = ? AND status = 'pending'
+      `).bind(
+        decision.status,
+        JSON.stringify(decision.suggestedValue),
+        input.updatedAt,
+        decision.applied ? input.updatedAt : null,
+        decision.suggestionId,
+        input.proposalId,
+        input.companyId,
+      ));
+      if (decision.applied) {
+        statements.push(this.db.prepare(`
+          INSERT INTO ci_profile_field_provenance (
+            id, revision_id, company_id, field_name, evidence_id,
+            proposal_run_id, suggestion_id, applied_value_json, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).bind(
+          input.provenanceIds[provenanceIndex],
+          input.revisionId,
+          input.companyId,
+          decision.fieldName,
+          input.evidenceId,
+          input.proposalId,
+          decision.suggestionId,
+          JSON.stringify(decision.suggestedValue),
+          input.updatedAt,
+        ));
+        provenanceIndex += 1;
+      }
+    }
+    statements.push(
+      this.db.prepare(`
+        UPDATE ci_profile_proposal_runs SET status = 'completed',
+          review_outcome = ?, completed_at = ?
+        WHERE id = ? AND company_id = ? AND status = 'pending_review'
+      `).bind(
+        input.reviewOutcome,
+        input.updatedAt,
+        input.proposalId,
+        input.companyId,
+      ),
+      this.db.prepare(`
+        INSERT INTO ci_evidence_workflow_state (
+          evidence_id, reviewed_at, reviewed_by, profile_linked_at,
+          latest_proposal_id, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(evidence_id) DO UPDATE SET
+          reviewed_at = excluded.reviewed_at,
+          reviewed_by = excluded.reviewed_by,
+          profile_linked_at = COALESCE(excluded.profile_linked_at, ci_evidence_workflow_state.profile_linked_at),
+          latest_proposal_id = excluded.latest_proposal_id,
+          updated_at = excluded.updated_at
+      `).bind(
+        input.evidenceId,
+        input.updatedAt,
+        input.reviewedBy,
+        input.decisions.some((decision) => decision.applied) ? input.updatedAt : null,
+        input.proposalId,
+        input.updatedAt,
+      ),
+      this.db.prepare(`
+        UPDATE ci_operations SET state = 'succeeded', stage = 'review_completed',
+          completed_units = COALESCE(total_units, completed_units),
+          message = ?, completed_at = ?, heartbeat_at = ?,
+          result_route = ?
+        WHERE id = ? AND state = 'awaiting_review'
+      `).bind(
+        input.decisions.some((decision) => decision.applied)
+          ? "Profile changes were reviewed and linked to immutable evidence."
+          : "The proposal was reviewed; no profile fields were applied.",
+        input.updatedAt,
+        input.updatedAt,
+        `/competitive-intelligence/companies/${input.companyId}#profile-review`,
+        input.operationId,
+      ),
+    );
+    try {
+      await this.db.batch(statements);
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE/i.test(error.message)) {
+        throw new CiValidationError(
+          "A company with this name already exists.",
+          "COMPANY_ALREADY_EXISTS",
+          409,
+        );
+      }
+      if (error instanceof Error && /NOT NULL|constraint/i.test(error.message)) {
+        throw new CiValidationError(
+          "The company changed after this proposal. Review it against the latest profile.",
+          "COMPANY_PROPOSAL_REVIEW_CONFLICT",
+          409,
+        );
+      }
+      throw error;
+    }
+  }
+
+  async getAnnotationForEvidence(annotationId: string, evidenceId: string) {
+    const row = await this.db.prepare(`
+      SELECT id, body, created_at AS createdAt FROM ci_annotations
+      WHERE id = ? AND entity_type = 'evidence' AND entity_id = ? LIMIT 1
+    `).bind(annotationId, evidenceId).first<Row>();
+    return row
+      ? { id: String(row.id), body: String(row.body), createdAt: String(row.createdAt) }
+      : null;
+  }
+
+  async markEvidenceReviewed(input: {
+    evidenceId: string;
+    reviewedAt: string;
+    reviewedBy: string;
+    latestProposalId: string;
+    profileLinkedAt?: string | null;
+  }) {
+    await this.db.prepare(`
+      INSERT INTO ci_evidence_workflow_state (
+        evidence_id, reviewed_at, reviewed_by, profile_linked_at,
+        latest_proposal_id, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(evidence_id) DO UPDATE SET
+        reviewed_at = excluded.reviewed_at,
+        reviewed_by = excluded.reviewed_by,
+        profile_linked_at = COALESCE(excluded.profile_linked_at, ci_evidence_workflow_state.profile_linked_at),
+        latest_proposal_id = excluded.latest_proposal_id,
+        updated_at = excluded.updated_at
+    `).bind(
+      input.evidenceId,
+      input.reviewedAt,
+      input.reviewedBy,
+      input.profileLinkedAt ?? null,
+      input.latestProposalId,
+      input.reviewedAt,
+    ).run();
+  }
+
+  async insertArchiveRetrieval(input: {
+    id: string;
+    operationId: string;
+    issueId: string | null;
+    companyId: string;
+    originalTargetUrl: string;
+    snapshotUrl: string;
+    archiveHost: string;
+    snapshotAt: string | null;
+    retrievedAt: string;
+    initiatedBy: string;
+    evidenceId: string | null;
+    resolvedIssue: boolean;
+  }) {
+    await this.db.prepare(`
+      INSERT INTO ci_archive_retrievals (
+        id, operation_id, issue_id, company_id, original_target_url,
+        snapshot_url, archive_host, snapshot_at, retrieved_at,
+        acquisition_method, initiated_by, evidence_id, resolved_issue
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'user_selected_public_snapshot', ?, ?, ?)
+    `).bind(
+      input.id,
+      input.operationId,
+      input.issueId,
+      input.companyId,
+      input.originalTargetUrl,
+      input.snapshotUrl,
+      input.archiveHost,
+      input.snapshotAt,
+      input.retrievedAt,
+      input.initiatedBy,
+      input.evidenceId,
+      input.resolvedIssue ? 1 : 0,
+    ).run();
+  }
+
   async getHealth() {
     const row = await this.db.prepare(`
       SELECT
-        (SELECT COUNT(*) FROM ci_sources WHERE enabled = 1) AS sources,
-        (SELECT MAX(checked_at) FROM ci_source_checks WHERE status IN ('captured','unchanged')) AS lastSuccess,
-        (SELECT COUNT(*) FROM ci_processing_runs WHERE status != 'completed') AS unresolved
+        (SELECT COUNT(*) FROM ci_sources s JOIN ci_companies c ON c.id = s.company_id
+          WHERE s.enabled = 1 AND c.status = 'active') AS sources,
+        (SELECT MAX(sc.checked_at) FROM ci_source_checks sc
+          JOIN ci_sources s ON s.id = sc.source_id
+          JOIN ci_companies c ON c.id = s.company_id
+          WHERE sc.status IN ('captured','unchanged') AND c.status = 'active') AS lastSuccess,
+        (SELECT COUNT(*) FROM ci_operational_issues oi
+          JOIN ci_companies c ON c.id = oi.company_id
+          WHERE oi.status = 'open' AND c.status = 'active') AS unresolved
     `).first<Row>();
     return {
       configuredSources: number(row?.sources),

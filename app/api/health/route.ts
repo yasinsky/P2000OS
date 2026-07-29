@@ -38,13 +38,23 @@ export async function GET() {
       imported_at: exchange.imported_at,
     } : null;
     rateInventory = rates ?? rateInventory;
-    const competitive = await getCiRepository().getHealth();
+    const repository = getCiRepository();
+    const [competitive, operations, issueCounts] = await Promise.all([
+      repository.getHealth(),
+      repository.listOperations({ active: true }),
+      repository.getIssueCounts(),
+    ]);
     competitiveIntelligence = {
       status: "operational",
       configured_sources: competitive.configuredSources,
       last_successful_check: competitive.lastSuccessfulCheck,
       unresolved_processing: competitive.unresolvedProcessing,
+      active_operations: operations.length,
+      current_issue_counts: issueCounts,
       monitoring: "on_demand",
+      execution_model: "request_owned",
+      operation_endpoint: "/api/v1/competitive-intelligence/operations?state=active",
+      issue_endpoint: "/api/v1/competitive-intelligence/issues",
       scheduler_endpoint: "/api/v1/competitive-intelligence/scans/due",
     };
   } catch {
@@ -59,7 +69,7 @@ export async function GET() {
     exchange_rates: { status: exchangeRate ? "operational" : "not_configured", latest: exchangeRate },
     provider_rates: { status: Number(rateInventory.active) ? "operational" : "not_configured", ...rateInventory },
     competitive_intelligence: competitiveIntelligence,
-    background_jobs: { status: "not_configured", note: "Competitive Intelligence exposes a protected due-scan endpoint; no scheduled trigger is configured in this deployment." },
+    background_jobs: { status: "not_configured", note: "Competitive Intelligence writes durable operation progress, but work remains owned by the initiating request. A protected due-scan endpoint exists; no queue, workflow, or scheduled trigger is configured." },
   };
   const overall = database === "degraded" ? "degraded" : "operational";
   return NextResponse.json({ status: overall, checked_at: checkedAt, components });

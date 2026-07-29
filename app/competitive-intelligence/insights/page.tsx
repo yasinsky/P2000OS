@@ -10,10 +10,11 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
   const params = await searchParams;
   const query = typeof params.q === "string" ? params.q : undefined;
   const companyId = typeof params.company === "string" ? params.company : undefined;
+  const showArchived = params.showArchived === "1";
   const repository = getCiRepository();
   const [insights, companies] = await Promise.all([
-    repository.listInsights({ query, companyId, limit: 100 }),
-    repository.listCompanies(),
+    repository.listInsights({ query, companyId, limit: 100, includeArchived: showArchived }),
+    repository.listCompanies({ includeArchived: showArchived }),
   ]);
   return (
     <div className="page-stack ci-page">
@@ -29,6 +30,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
             <option value="">All companies</option>
             {companies.map((company) => <option value={company.id} key={company.id}>{company.name}</option>)}
           </select>
+          <label className="ci-show-archived"><input type="checkbox" name="showArchived" value="1" defaultChecked={showArchived} />Show archived</label>
           <button className="button secondary">Apply</button>
         </form>
       </Section>
@@ -40,4 +42,3 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
     </div>
   );
 }
-

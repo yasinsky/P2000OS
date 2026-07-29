@@ -350,7 +350,14 @@ export async function processEvidence(
       startedAt,
       completedAt: generatedAt,
     });
-    return { status: "unresolved" as const, analysisId, insightIds: [] };
+    return {
+      status: "unresolved" as const,
+      analysisId,
+      insightIds: [],
+      failureCode: result.failureCode ?? "OUTPUT_EVIDENCE_VALIDATION_FAILED",
+      attemptCount: result.attempts.length,
+      policyVersion: result.routing.policyVersion,
+    };
   }
 
   const confidence = parsed.insights.length
@@ -441,5 +448,11 @@ export async function processEvidence(
     startedAt,
     completedAt: generatedAt,
   });
-  return { status: "completed" as const, analysisId, insightIds };
+  return {
+    status: "completed" as const,
+    analysisId,
+    insightIds,
+    attemptCount: result.attempts.length,
+    policyVersion: result.routing.policyVersion,
+  };
 }

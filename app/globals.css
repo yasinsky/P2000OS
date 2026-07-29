@@ -825,6 +825,58 @@ body:has(.os-shell) {
 
 /* Competitive Intelligence */
 .ci-page { --ci-signal: #d8f04b; }
+.ci-task-bar { position: sticky; top: 0; z-index: 18; border-bottom: 1px solid #bfd2cb; background: rgba(240, 247, 244, .97); backdrop-filter: blur(12px); }
+.ci-task-summary { min-height: 42px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 7px 28px; }
+.ci-task-summary strong, .ci-task-summary span { display: block; }
+.ci-task-summary strong { color: #24473d; font-size: 10px; }
+.ci-task-summary span { margin-top: 2px; color: #647a72; font-size: 8px; }
+.ci-task-summary button { border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 9px; font-weight: 800; cursor: pointer; }
+.ci-task-dot, .ci-task-spinner { width: 8px; height: 8px; border-radius: 50%; background: #86a198; }
+.ci-task-spinner { border: 2px solid #a9c6bc; border-top-color: var(--accent); background: transparent; animation: ci-spin .8s linear infinite; }
+@keyframes ci-spin { to { transform: rotate(360deg); } }
+.ci-task-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 0 28px 12px; }
+.ci-task-groups h2 { margin: 5px 0 7px; color: #60736d; font-size: 8px; letter-spacing: .06em; text-transform: uppercase; }
+.ci-task-row { display: grid; grid-template-columns: minmax(0, 1fr) 100px auto; gap: 10px; align-items: center; padding: 8px; border: 1px solid #cadaD4; border-radius: 8px; background: white; }
+.ci-task-row + .ci-task-row { margin-top: 5px; }
+.ci-task-row strong, .ci-task-row span { display: block; }
+.ci-task-row strong { font-size: 9px; }
+.ci-task-row > div:first-child span { margin-top: 2px; overflow: hidden; color: var(--muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.ci-task-row small { color: var(--faint); font-size: 8px; white-space: nowrap; }
+.ci-task-progress { height: 4px; overflow: hidden; border-radius: 99px; background: #e8efec; }
+.ci-task-progress span { height: 100%; border-radius: inherit; background: var(--accent); }
+.ci-task-truth { grid-column: 1 / -1; margin: 0; color: var(--faint); font-size: 8px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.ci-issue-filters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.ci-issue-filters a { display: flex; justify-content: space-between; gap: 10px; padding: 11px 12px; border: 1px solid var(--border); border-radius: 9px; background: white; color: var(--muted); font-size: 9px; }
+.ci-issue-filters a.active { border-color: var(--accent); color: var(--accent-dark); background: var(--accent-soft); }
+.ci-issue-list { display: grid; gap: 10px; }
+.ci-operational-issue { padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
+.ci-operational-issue.review { border-color: #b9d5cb; }
+.ci-operational-issue h2 { margin: 12px 0 8px; font-size: 14px; }
+.ci-operational-issue > p { color: var(--muted); font-size: 10px; }
+.ci-issue-heading { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+.ci-issue-heading time { color: var(--faint); font-size: 8px; }
+.ci-preserved-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+.ci-preserved-grid > div { padding: 10px; border-radius: 8px; background: #f2f7f5; }
+.ci-preserved-grid > div + div { background: #fbf4f2; }
+.ci-preserved-grid strong { font-size: 9px; }
+.ci-preserved-grid p { margin: 5px 0 0; color: var(--muted); font-size: 9px; line-height: 1.45; }
+.ci-issue-actions, .ci-alternative-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.ci-alternative-actions > strong { width: 100%; font-size: 9px; }
+.ci-alternative-actions a { color: var(--accent); font-size: 9px; font-weight: 750; }
+.ci-recovery-details { margin-top: 12px; padding: 10px; border: 1px solid #d8cba8; border-radius: 8px; background: #fffaf0; }
+.ci-recovery-details summary { color: #725817; font-size: 10px; font-weight: 800; cursor: pointer; }
+.ci-recovery-details form { margin-top: 12px; }
+.ci-stale-warning { margin: 0; color: #795f20; font-size: 9px; line-height: 1.45; }
+.ci-scope-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; background: #f7f9f8; color: var(--muted); font-size: 9px; }
+.ci-show-archived { display: flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--muted); font-size: 9px; white-space: nowrap; }
+.ci-show-archived input { width: auto; min-height: auto; }
+.ci-archive-provenance { margin-bottom: 12px; padding: 10px; border: 1px solid #d8cba8; border-radius: 8px; background: #fff8e9; }
+.ci-archive-provenance strong { color: #6f5417; font-size: 10px; }
+.ci-archive-provenance p { margin: 5px 0 0; color: #7c652d; font-size: 9px; line-height: 1.45; }
+.ci-alert-counts { display: flex !important; flex-wrap: wrap; gap: 8px; }
+.ci-alert-counts a { text-decoration: underline; text-underline-offset: 2px; }
+.ci-history-list > div > div { min-width: 0; }
 .ci-overview-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 12px; }
 .ci-card-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .ci-record-card { min-width: 0; padding: 15px; border: 1px solid var(--border); border-radius: 10px; background: #fbfcfb; transition: border-color .15s, transform .15s, box-shadow .15s; }
@@ -999,6 +1051,12 @@ body:has(.os-shell) {
 }
 
 @media (max-width: 780px) {
+  .sidebar { width: 100%; max-width: 100vw; min-width: 0; overflow: hidden; }
+  .primary-nav { width: 100%; max-width: 100vw; min-width: 0; }
+  .ci-task-summary { padding-inline: 16px; }
+  .ci-task-groups { grid-template-columns: 1fr; padding-inline: 16px; }
+  .ci-issue-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ci-preserved-grid { grid-template-columns: 1fr; }
   .ci-overview-grid, .ci-two-column, .ci-two-column--wide, .ci-three-column { grid-template-columns: 1fr; }
   .ci-card-grid, .ci-brief-grid, .ci-evidence-links { grid-template-columns: 1fr; }
   .ci-profile-strip, .ci-evidence-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
