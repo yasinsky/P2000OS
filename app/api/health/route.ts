@@ -72,5 +72,5 @@ export async function GET() {
     background_jobs: { status: "not_configured", note: "Competitive Intelligence writes durable operation progress, but work remains owned by the initiating request. A protected due-scan endpoint exists; no queue, workflow, or scheduled trigger is configured." },
   };
   const overall = database === "degraded" ? "degraded" : "operational";
-  return NextResponse.json({ status: overall, checked_at: checkedAt, components });
+  return NextResponse.json({ service: "pmm-os", status: overall, checked_at: checkedAt, components });
 }
