@@ -311,6 +311,8 @@ export class CompetitiveIntelligenceService {
         };
       }
       const scan = await this.repository.getCompanyProfileScan(companyId, result.scanId);
+      const validationFailure =
+        "validationFailure" in result ? result.validationFailure : undefined;
       const completedAt = this.now().toISOString();
       const operationState =
         result.status === "pending_review"
@@ -337,7 +339,8 @@ export class CompetitiveIntelligenceService {
             : operationState === "partially_succeeded"
               ? "Collected evidence remains safe; a later scan step needs recovery."
               : result.status === "unresolved"
-                ? "Evidence remains safe, but analysis did not produce an acceptable result."
+                ? scan?.unresolvedReason ??
+                  "Evidence remains safe, but analysis did not produce an acceptable result."
                 : result.status === "pending_review"
                   ? "Profile suggestions await a user decision."
                   : "Company discovery completed.",
@@ -411,7 +414,12 @@ export class CompetitiveIntelligenceService {
               : [{ label: "Inspect company history", route: `/competitive-intelligence/companies/${companyId}` }],
           operationId: operation.id,
           canonicalUrl: scan.evidence.find((item) => item.errorCode)?.canonicalUrl ?? null,
-          safeDetails: { scan_id: scan.id, operation_state: operationState },
+          safeDetails: {
+            scan_id: scan.id,
+            operation_state: operationState,
+            validation_failure_code: validationFailure?.code,
+            validation_failure_path: validationFailure?.path,
+          },
           pipelineVersion: CI_PIPELINE_VERSION,
           policyVersion: scan.policyVersion,
           occurredAt: completedAt,
@@ -584,6 +592,8 @@ export class CompetitiveIntelligenceService {
           });
         },
       });
+      const validationFailure =
+        "validationFailure" in result ? result.validationFailure : undefined;
       const scan = await this.repository.getCompanyProfileScan(companyId, retryScanId);
       const completedAt = this.now().toISOString();
       const operationState =
@@ -603,7 +613,8 @@ export class CompetitiveIntelligenceService {
             ? "Profile suggestions from preserved evidence await review."
             : operationState === "succeeded"
               ? "Profile analysis retry completed from preserved evidence."
-              : "Preserved evidence remains safe, but the analysis retry is unresolved.",
+              : scan?.unresolvedReason ??
+                "Preserved evidence remains safe, but the analysis retry is unresolved.",
         safeErrorCode: scan?.safeErrorCode ?? null,
         retryable: operationState === "unresolved",
         attemptCount: result.attemptCount,
@@ -643,6 +654,8 @@ export class CompetitiveIntelligenceService {
             scan_id: retryScanId,
             source_scan_id: sourceScanId,
             attempt_count: result.attemptCount,
+            validation_failure_code: validationFailure?.code,
+            validation_failure_path: validationFailure?.path,
           },
           pipelineVersion: CI_PIPELINE_VERSION,
           policyVersion: scan.policyVersion,

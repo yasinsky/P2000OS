@@ -52,6 +52,17 @@ function timeoutSignal(timeoutMs: number) {
   return AbortSignal.timeout(timeoutMs);
 }
 
+function normalizePublicFetchUrl(input: string) {
+  const resolved = new URL(input);
+  const preservesDirectorySlash =
+    resolved.pathname.length > 1 && resolved.pathname.endsWith("/");
+  const normalized = new URL(normalizePublicUrl(resolved.toString()));
+  if (preservesDirectorySlash && !normalized.pathname.endsWith("/")) {
+    normalized.pathname = `${normalized.pathname}/`;
+  }
+  return normalized.toString();
+}
+
 async function readBoundedText(response: Response, maxBytes: number) {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) {
@@ -254,7 +265,9 @@ export async function acquirePublicDocument(
           response.status,
         );
       }
-      currentUrl = normalizePublicUrl(new URL(location, currentUrl).toString());
+      currentUrl = normalizePublicFetchUrl(
+        new URL(location, currentUrl).toString(),
+      );
       await assertRobotsAllowed(fetcher, new URL(currentUrl));
       continue;
     }

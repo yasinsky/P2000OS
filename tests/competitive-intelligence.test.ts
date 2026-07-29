@@ -28,12 +28,14 @@ import {
 } from "../lib/competitive-intelligence/validation";
 import {
   analyzeCompanyProfileEvidence,
+  buildCompanyProfileEvidenceSpans,
   buildCompanyProfileScanInput,
   collectCompanyProfileDocuments,
   discoverCompanyProfileLinks,
   resolveCompanyProfileReview,
   runCompanyProfileScan,
   validateCompanyProfileScanOutput,
+  validateCompanyProfileScanOutputDetailed,
   type CompanyProfileScanRepository,
 } from "../lib/competitive-intelligence/profile-scan";
 import {
@@ -136,6 +138,35 @@ test("source acquisition validates redirects and extracts bounded HTML", async (
   assert.match(document.normalizedContent, /Launch announcement/);
   assert.equal(document.etag, "\"v1\"");
   assert.equal(requested.length, 4);
+});
+
+test("source acquisition preserves a redirect-required directory slash", async () => {
+  const requested: string[] = [];
+  const document = await acquirePublicDocument("https://example.com/solutions", {
+    fetcher: async (input) => {
+      const url = String(input);
+      requested.push(url);
+      if (url.endsWith("/robots.txt")) {
+        return new Response("User-agent: *\nAllow: /", { status: 200 });
+      }
+      if (url === "https://example.com/solutions") {
+        return new Response(null, {
+          status: 308,
+          headers: { location: "/solutions/" },
+        });
+      }
+      return new Response(
+        "<html><title>Solutions</title><main>Reporting platform</main></html>",
+        { status: 200, headers: { "content-type": "text/html" } },
+      );
+    },
+  });
+  assert.equal(document.finalUrl, "https://example.com/solutions/");
+  assert.equal(
+    requested.filter((url) => url === "https://example.com/solutions").length,
+    1,
+  );
+  assert.equal(requested.includes("https://example.com/solutions/"), true);
 });
 
 test("source acquisition rejects unsupported content types without reading bodies", async () => {
@@ -487,15 +518,26 @@ test("profile extraction reserves a distinct fallback and persists attempt diagn
     id: () => "task-1",
   });
   assert.equal(captured?.qualityTier, "high");
+  assert.equal(captured?.expectedOutputTokens, 3_200);
   assert.equal(captured?.maxLatencyMs, 240_000);
+  const capturedEvidence = (
+    captured?.input as {
+      evidence?: Array<{ spans?: Array<{ evidenceSpanId: string; text: string }> }>;
+    }
+  )?.evidence;
+  assert.equal(capturedEvidence?.[0]?.spans?.[0]?.text, "Acme Holdings AB builds the Acme Platform.");
+  assert.match(
+    capturedEvidence?.[0]?.spans?.[0]?.evidenceSpanId ?? "",
+    /^evidence-1:span-001$/,
+  );
   assert.deepEqual(captured?.retryPolicyOverride, {
-    maxTotalAttempts: 2,
-    maxAttemptsPerModel: 1,
+    maxTotalAttempts: 3,
+    maxAttemptsPerModel: 2,
     maxDistinctModels: 2,
     allowSameModelRetry: false,
     allowFallbackModel: true,
     allowQualityEscalation: false,
-    allowRepairAttempt: false,
+    allowRepairAttempt: true,
     preferFallbackOnTimeout: true,
     maxCumulativeLatencyMs: 240_000,
     maxAttemptLatencyMs: 120_000,
@@ -609,6 +651,96 @@ test("structured profile output rejects unknown evidence, invented excerpts, and
     ),
     null,
   );
+  const detailedFailure = validateCompanyProfileScanOutputDetailed(
+    {
+      suggestions: [{
+        ...base.suggestions[0],
+        evidenceReferences: [{
+          ...base.suggestions[0].evidenceReferences[0],
+          excerpt: "invented legal entity",
+        }],
+      }],
+    },
+    companyProfile(company),
+    evidence,
+    "scan-1",
+    company.id,
+    () => "suggestion-1",
+    "2026-07-29T00:00:00.000Z",
+  );
+  assert.equal(detailedFailure.passed, false);
+  if (!detailedFailure.passed) {
+    assert.equal(detailedFailure.code, "EXCERPT_NOT_FOUND");
+    assert.equal(
+      detailedFailure.path,
+      "$.suggestions[0].evidenceReferences[0].excerpt",
+    );
+  }
+});
+
+test("profile output hydrates preserved verbatim excerpts from stable evidence span IDs", () => {
+  const company = companyFixture();
+  const evidence = [{
+    id: "evidence-1",
+    canonicalUrl: "https://example.com/about",
+    title: "About Acme",
+    normalizedContent:
+      "About Acme\nAcme Holdings AB builds the Acme Platform.\nTrusted by teams.",
+  }];
+  const spans = buildCompanyProfileEvidenceSpans(evidence);
+  const identitySpan = spans.find(
+    (span) => span.text === "Acme Holdings AB builds the Acme Platform.",
+  );
+  assert.ok(identitySpan);
+  const output = {
+    suggestions: [{
+      fieldName: "legalEntities",
+      suggestedValue: ["Acme Holdings AB"],
+      operation: "add",
+      confidence: 91,
+      rationale: "The company page states the legal entity.",
+      evidenceReferences: [{
+        evidenceId: evidence[0].id,
+        evidenceSpanId: identitySpan.evidenceSpanId,
+        claim: "The page identifies Acme Holdings AB.",
+        sourceUrl: evidence[0].canonicalUrl,
+      }],
+    }],
+  };
+  const valid = validateCompanyProfileScanOutput(
+    output,
+    companyProfile(company),
+    evidence,
+    "scan-1",
+    company.id,
+    () => "suggestion-1",
+    "2026-07-29T00:00:00.000Z",
+  );
+  assert.equal(
+    valid?.[0].evidenceReferences[0].excerpt,
+    "Acme Holdings AB builds the Acme Platform.",
+  );
+  const invalid = validateCompanyProfileScanOutputDetailed(
+    {
+      suggestions: [{
+        ...output.suggestions[0],
+        evidenceReferences: [{
+          ...output.suggestions[0].evidenceReferences[0],
+          evidenceSpanId: "evidence-1:span-999",
+        }],
+      }],
+    },
+    companyProfile(company),
+    evidence,
+    "scan-1",
+    company.id,
+    () => "suggestion-1",
+    "2026-07-29T00:00:00.000Z",
+  );
+  assert.equal(invalid.passed, false);
+  if (!invalid.passed) {
+    assert.equal(invalid.code, "UNKNOWN_EVIDENCE_SPAN");
+  }
 });
 
 test("profile merge preserves manual scalar values and deduplicates array additions", () => {

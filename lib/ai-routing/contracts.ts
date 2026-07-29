@@ -64,6 +64,11 @@ export interface TaskValidationConfig {
   allowedValues?: string[];
   citationRequirement?: "none" | "optional" | "required";
   customValidatorId?: string;
+  customValidator?: (output: unknown) => {
+    passed: boolean;
+    message?: string;
+    warning?: boolean;
+  };
   semanticValidation?: {
     enabled: boolean;
     validatorTaskKind?: TaskKind;

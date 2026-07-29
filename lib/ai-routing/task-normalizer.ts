@@ -175,6 +175,7 @@ export function normalizeTaskRequest<TInput>(
     !request.validation?.schema &&
     !request.validation?.requiredFields?.length &&
     !request.validation?.customValidatorId &&
+    !request.validation?.customValidator &&
     request.validation?.minimumLength == null &&
     request.validation?.maximumLength == null &&
     !request.requiresCitations

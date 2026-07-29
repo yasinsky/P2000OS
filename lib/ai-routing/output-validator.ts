@@ -100,6 +100,10 @@ function validateJsonSchema(
     properties?: Record<string, unknown>;
     items?: unknown;
     enum?: unknown[];
+    const?: unknown;
+    anyOf?: unknown[];
+    oneOf?: unknown[];
+    additionalProperties?: boolean;
     minLength?: number;
     maxLength?: number;
     minItems?: number;
@@ -108,8 +112,27 @@ function validateJsonSchema(
     maximum?: number;
   };
   const errors: string[] = [];
+  if (definition.anyOf?.length) {
+    const matches = definition.anyOf.filter(
+      (variant) => validateJsonSchema(value, variant, path).length === 0,
+    );
+    if (!matches.length) {
+      errors.push(`${path} does not match any allowed shape`);
+    }
+  }
+  if (definition.oneOf?.length) {
+    const matches = definition.oneOf.filter(
+      (variant) => validateJsonSchema(value, variant, path).length === 0,
+    );
+    if (matches.length !== 1) {
+      errors.push(`${path} must match exactly one allowed shape`);
+    }
+  }
   if (definition.type && !matchesType(value, definition.type)) {
     return [`${path} must be ${definition.type}`];
+  }
+  if ("const" in definition && !Object.is(definition.const, value)) {
+    errors.push(`${path} is not the required value`);
   }
   if (definition.enum && !definition.enum.some((allowed) => Object.is(allowed, value))) {
     errors.push(`${path} is not an allowed value`);
@@ -151,6 +174,12 @@ function validateJsonSchema(
     for (const [key, propertySchema] of Object.entries(definition.properties ?? {})) {
       if (key in object) {
         errors.push(...validateJsonSchema(object[key], propertySchema, `${path}.${key}`));
+      }
+    }
+    if (definition.additionalProperties === false) {
+      const allowed = new Set(Object.keys(definition.properties ?? {}));
+      for (const key of Object.keys(object)) {
+        if (!allowed.has(key)) errors.push(`${path}.${key} is not allowed`);
       }
     }
   }
@@ -375,13 +404,18 @@ export function validateOutput(
     }
   }
 
-  if (validation.customValidatorId) {
-    const validator = customValidators.get(validation.customValidatorId);
+  if (validation.customValidator || validation.customValidatorId) {
+    const validator =
+      validation.customValidator ??
+      (validation.customValidatorId
+        ? customValidators.get(validation.customValidatorId)
+        : undefined);
+    const validatorName = validation.customValidatorId ?? "inline";
     if (!validator) {
       checks.push({
         check: "custom_validator",
         passed: false,
-        message: `Custom validator is not registered: ${validation.customValidatorId}`,
+        message: `Custom validator is not registered: ${validatorName}`,
         severity: "error",
       });
       return {
@@ -395,7 +429,7 @@ export function validateOutput(
     }
     const custom = validator(output);
     checks.push({
-      check: `custom:${validation.customValidatorId}`,
+      check: `custom:${validatorName}`,
       passed: custom.passed,
       message: custom.message,
       severity: custom.passed ? (custom.warning ? "warning" : undefined) : "error",

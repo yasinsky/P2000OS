@@ -38,6 +38,7 @@ type NextAttempt = {
   type: AttemptType;
   retryReason?: string;
   repairSource?: unknown;
+  repairValidationMessage?: string;
 };
 
 function actualEstimatedCost(result: ModelInvocationResult, model: ModelProfile) {
@@ -223,6 +224,7 @@ export class ExecutionController {
     let outputTokens = 0;
     let latestChecks: AiTaskResult["validation"]["checks"] = [];
     let latestFailureType: string | undefined;
+    let latestValidationMessage: string | undefined;
     let repairUsed = false;
     let lastOutput: unknown;
     let limitReason: string | undefined;
@@ -317,11 +319,20 @@ export class ExecutionController {
             "Follow the task contract. Return only the requested output. Do not reveal private chain-of-thought.",
           taskInstructions:
             next.type === "repair"
-              ? "Repair the supplied output so it is valid for the requested JSON schema. Preserve valid content; do not redo the original analysis."
+              ? [
+                  "Repair the supplied output so it passes the JSON schema and deterministic module validation.",
+                  "Preserve valid content and use only the original task input as evidence.",
+                  "For evidence citations, use only identifiers, citation fields, and source URLs supplied in the original task.",
+                  "Return only the repaired requested output.",
+                ].join(" ")
               : task.instructions,
           input:
             next.type === "repair"
-              ? { invalidOutput: next.repairSource }
+              ? {
+                  originalInput: task.input,
+                  invalidOutput: next.repairSource,
+                  validationError: next.repairValidationMessage,
+                }
               : task.input,
           outputSchema: task.outputSchema ?? task.validation.schema,
           outputFormat: task.outputFormat,
@@ -346,6 +357,9 @@ export class ExecutionController {
       );
       latestChecks = validation.checks;
       latestFailureType = validation.failureType;
+      latestValidationMessage = validation.checks
+        .findLast((check) => !check.passed && check.message)
+        ?.message;
       lastOutput = validation.output ?? invocation.rawOutput;
       const estimatedCost =
         actualEstimatedCost(invocation, model) ?? candidate?.estimatedCostUsd ?? 0;
@@ -498,6 +512,7 @@ export class ExecutionController {
       const isRepairable =
         validation.failureType === "invalid_json" ||
         validation.failureType === "schema_validation" ||
+        validation.failureType === "module_validation" ||
         (
           validation.failureType === "incomplete_output" &&
           invocation.errorCode === "PROVIDER_RESPONSE_INCOMPLETE"
@@ -512,7 +527,14 @@ export class ExecutionController {
         !repairUsed &&
         attempts.length < maxTotalAttempts
       ) {
-        const repairCandidate = fallbackQueue.shift();
+        const repairCandidate =
+          fallbackQueue.shift() ??
+          (
+            (attemptsByModel.get(modelKey) ?? 0) <
+                plan.retryPolicy.maxAttemptsPerModel
+              ? { providerId: next.providerId, modelId: next.modelId }
+              : undefined
+          );
         if (repairCandidate) {
           repairUsed = true;
           next = {
@@ -520,6 +542,7 @@ export class ExecutionController {
             type: "repair",
             retryReason: validation.failureType,
             repairSource: lastOutput,
+            repairValidationMessage: latestValidationMessage,
           };
           continue;
         }

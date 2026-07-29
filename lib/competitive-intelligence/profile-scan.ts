@@ -793,86 +793,266 @@ export async function collectSearchGroundedCompanyProfileDocuments(
   };
 }
 
-const evidenceReferenceSchema = {
-  type: "object",
-  required: ["evidenceId", "excerpt", "claim", "sourceUrl"],
-  additionalProperties: false,
-  properties: {
-    evidenceId: { type: "string", minLength: 1, maxLength: 100 },
-    excerpt: { type: "string", minLength: 1, maxLength: 1_000 },
-    claim: { type: "string", minLength: 1, maxLength: 800 },
-    sourceUrl: { type: "string", minLength: 1, maxLength: 2_000 },
-  },
-} as const;
-
-export const ciCompanyProfileScanOutputSchema = {
-  type: "object",
-  required: ["suggestions"],
-  additionalProperties: false,
-  properties: {
-    suggestions: {
-      type: "array",
-      maxItems: 6,
-      items: {
-        type: "object",
-        required: [
-          "fieldName",
-          "suggestedValue",
-          "operation",
-          "confidence",
-          "rationale",
-          "evidenceReferences",
-        ],
-        additionalProperties: false,
-        properties: {
-          fieldName: { type: "string" },
-          suggestedValue: {
-            anyOf: [
-              { type: "string" },
-              {
-                type: "array",
-                minItems: 1,
-                maxItems: 20,
-                items: { type: "string" },
-              },
-            ],
-          },
-          operation: { type: "string", enum: ["fill", "add", "replace"] },
-          confidence: { type: "number", minimum: 0, maximum: 100 },
-          rationale: { type: "string", minLength: 1, maxLength: 500 },
-          evidenceReferences: {
-            type: "array",
-            minItems: 1,
-            maxItems: 8,
-            items: evidenceReferenceSchema,
-          },
-        },
-      },
-    },
-  },
-} as const;
-
-function suggestionIsNoop(
-  profile: CiCompanyProfile,
-  fieldName: CiCompanyProfileField,
-  operation: "fill" | "add" | "replace",
-  value: string | string[],
-) {
-  if (operation === "fill" && profile[fieldName]) return true;
-  const current = profile[fieldName];
-  if (Array.isArray(current)) {
-    if (operation === "replace") {
-      return (
-        current.length === (value as string[]).length &&
-        (value as string[]).every((item) => current.includes(item))
-      );
-    }
-    return (value as string[]).every((item) => current.includes(item));
-  }
-  return current === value;
+export interface ProfileScanEvidenceSpan {
+  evidenceId: string;
+  evidenceSpanId: string;
+  text: string;
 }
 
-export function validateCompanyProfileScanOutput(
+const CI_PROFILE_EVIDENCE_SPAN_LIMITS = {
+  maxChars: 700,
+  maxPerDocument: 120,
+  maxTotal: 360,
+} as const;
+
+function splitEvidenceLine(line: string) {
+  const chunks: string[] = [];
+  let remaining = line.trim();
+  while (remaining.length > CI_PROFILE_EVIDENCE_SPAN_LIMITS.maxChars) {
+    const boundary = remaining.lastIndexOf(
+      " ",
+      CI_PROFILE_EVIDENCE_SPAN_LIMITS.maxChars,
+    );
+    const end = boundary >= 200
+      ? boundary
+      : CI_PROFILE_EVIDENCE_SPAN_LIMITS.maxChars;
+    chunks.push(remaining.slice(0, end).trim());
+    remaining = remaining.slice(end).trim();
+  }
+  if (remaining) chunks.push(remaining);
+  return chunks;
+}
+
+export function buildCompanyProfileEvidenceSpans(
+  evidence: ProfileScanEvidenceDocument[],
+) {
+  const spans: ProfileScanEvidenceSpan[] = [];
+  for (const document of evidence) {
+    let documentSpanCount = 0;
+    const lines = normalizeEvidenceText(document.normalizedContent)
+      .split("\n")
+      .flatMap(splitEvidenceLine)
+      .filter(Boolean);
+    for (const line of lines) {
+      if (
+        documentSpanCount >= CI_PROFILE_EVIDENCE_SPAN_LIMITS.maxPerDocument ||
+        spans.length >= CI_PROFILE_EVIDENCE_SPAN_LIMITS.maxTotal
+      ) {
+        break;
+      }
+      documentSpanCount += 1;
+      spans.push({
+        evidenceId: document.id,
+        evidenceSpanId:
+          `${document.id}:span-${String(documentSpanCount).padStart(3, "0")}`,
+        text: line,
+      });
+    }
+    if (spans.length >= CI_PROFILE_EVIDENCE_SPAN_LIMITS.maxTotal) break;
+  }
+  return spans;
+}
+
+const evidenceReferenceProperties = {
+  evidenceId: { type: "string", minLength: 1, maxLength: 100 },
+  evidenceSpanId: { type: "string", minLength: 1, maxLength: 200 },
+  claim: { type: "string", minLength: 1, maxLength: 800 },
+  sourceUrl: { type: "string", minLength: 1, maxLength: 2_000 },
+} as const;
+
+const evidenceReferenceSchema = {
+  type: "object",
+  required: ["evidenceId", "evidenceSpanId", "claim", "sourceUrl"],
+  additionalProperties: false,
+  properties: evidenceReferenceProperties,
+} as const;
+
+const suggestionProperties = {
+  confidence: { type: "number", minimum: 0, maximum: 100 },
+  rationale: { type: "string", minLength: 1, maxLength: 500 },
+  evidenceReferences: {
+    type: "array",
+    minItems: 1,
+    maxItems: 8,
+    items: evidenceReferenceSchema,
+  },
+} as const;
+
+const suggestionRequired = [
+  "fieldName",
+  "suggestedValue",
+  "operation",
+  "confidence",
+  "rationale",
+  "evidenceReferences",
+] as const;
+
+function suggestionSchema(referenceSchema: unknown = evidenceReferenceSchema) {
+  const commonProperties = {
+    ...suggestionProperties,
+    evidenceReferences: {
+      ...suggestionProperties.evidenceReferences,
+      items: referenceSchema,
+    },
+  };
+  return {
+    anyOf: [
+      {
+        type: "object",
+        required: suggestionRequired,
+        additionalProperties: false,
+        properties: {
+          ...commonProperties,
+          fieldName: {
+            type: "string",
+            enum: ["name", "websiteUrl", "notes"],
+          },
+          suggestedValue: { type: "string", minLength: 1, maxLength: 4_000 },
+          operation: { type: "string", enum: ["fill", "replace"] },
+        },
+      },
+      {
+        type: "object",
+        required: suggestionRequired,
+        additionalProperties: false,
+        properties: {
+          ...commonProperties,
+          fieldName: {
+            type: "string",
+            enum: ["legalEntities", "productUrls", "socialUrls"],
+          },
+          suggestedValue: {
+            type: "array",
+            minItems: 1,
+            maxItems: 20,
+            items: { type: "string", minLength: 1, maxLength: 2_000 },
+          },
+          operation: { type: "string", enum: ["add", "replace"] },
+        },
+      },
+    ],
+  } as const;
+}
+
+function profileOutputSchema(referenceSchema: unknown = evidenceReferenceSchema) {
+  return {
+    type: "object",
+    required: ["suggestions"],
+    additionalProperties: false,
+    properties: {
+      suggestions: {
+        type: "array",
+        maxItems: 6,
+        items: suggestionSchema(referenceSchema),
+      },
+    },
+  } as const;
+}
+
+export const ciCompanyProfileScanOutputSchema = profileOutputSchema();
+
+export function buildCompanyProfileScanOutputSchema(
+  evidence: ProfileScanEvidenceDocument[],
+) {
+  const evidenceSpans = buildCompanyProfileEvidenceSpans(evidence);
+  const referenceVariants = evidence.flatMap((document) => {
+    const sourceUrls = document.sourceUrls?.length
+      ? document.sourceUrls
+      : [document.canonicalUrl];
+    const normalizedSourceUrls = [...new Set(sourceUrls.flatMap((value) => {
+      try {
+        return [normalizePublicUrl(value)];
+      } catch {
+        return [];
+      }
+    }))];
+    const evidenceSpanIds = evidenceSpans
+      .filter((span) => span.evidenceId === document.id)
+      .map((span) => span.evidenceSpanId);
+    if (!normalizedSourceUrls.length || !evidenceSpanIds.length) return [];
+    return [{
+      type: "object",
+      required: ["evidenceId", "evidenceSpanId", "claim", "sourceUrl"],
+      additionalProperties: false,
+      properties: {
+        ...evidenceReferenceProperties,
+        evidenceId: { type: "string", enum: [document.id] },
+        evidenceSpanId: { type: "string", enum: evidenceSpanIds },
+        sourceUrl: { type: "string", enum: normalizedSourceUrls },
+      },
+    }];
+  });
+  return profileOutputSchema(
+    referenceVariants.length
+      ? { anyOf: referenceVariants }
+      : evidenceReferenceSchema,
+  );
+}
+
+export type CompanyProfileOutputValidationFailureCode =
+  | "INVALID_OUTPUT"
+  | "INVALID_SUGGESTIONS"
+  | "INVALID_SUGGESTION"
+  | "INVALID_FIELD"
+  | "INVALID_OPERATION"
+  | "INVALID_CONFIDENCE"
+  | "INVALID_FIELD_OPERATION"
+  | "INVALID_VALUE"
+  | "INVALID_RATIONALE"
+  | "INVALID_EVIDENCE_REFERENCES"
+  | "INVALID_EVIDENCE_REFERENCE"
+  | "UNKNOWN_EVIDENCE"
+  | "UNKNOWN_EVIDENCE_SPAN"
+  | "INVALID_SOURCE_URL"
+  | "SOURCE_URL_MISMATCH"
+  | "EXCERPT_NOT_FOUND"
+  | "INVALID_CLAIM";
+
+export type CompanyProfileOutputValidationResult =
+  | { passed: true; suggestions: CiCompanyFieldSuggestion[] }
+  | {
+      passed: false;
+      code: CompanyProfileOutputValidationFailureCode;
+      path: string;
+      message: string;
+    };
+
+const profileValidationMessages: Record<
+  CompanyProfileOutputValidationFailureCode,
+  string
+> = {
+  INVALID_OUTPUT: "The profile output must be an object.",
+  INVALID_SUGGESTIONS: "The suggestions collection is invalid.",
+  INVALID_SUGGESTION: "A profile suggestion is invalid.",
+  INVALID_FIELD: "A suggestion uses an unsupported profile field.",
+  INVALID_OPERATION: "A suggestion uses an unsupported operation.",
+  INVALID_CONFIDENCE: "A suggestion confidence is outside the allowed range.",
+  INVALID_FIELD_OPERATION: "A suggestion operation is incompatible with its field.",
+  INVALID_VALUE: "A suggested profile value is invalid.",
+  INVALID_RATIONALE: "A suggestion rationale is invalid.",
+  INVALID_EVIDENCE_REFERENCES: "A suggestion must contain bounded evidence references.",
+  INVALID_EVIDENCE_REFERENCE: "An evidence reference is malformed.",
+  UNKNOWN_EVIDENCE: "A suggestion cites evidence outside this task.",
+  UNKNOWN_EVIDENCE_SPAN: "A suggestion cites an unknown evidence span.",
+  INVALID_SOURCE_URL: "An evidence source URL is invalid.",
+  SOURCE_URL_MISMATCH: "An evidence source URL is not permitted for the cited evidence.",
+  EXCERPT_NOT_FOUND: "A cited excerpt was not found verbatim in the preserved evidence.",
+  INVALID_CLAIM: "An evidence claim is invalid.",
+};
+
+function failedProfileValidation(
+  code: CompanyProfileOutputValidationFailureCode,
+  path: string,
+): CompanyProfileOutputValidationResult {
+  return {
+    passed: false,
+    code,
+    path,
+    message: profileValidationMessages[code],
+  };
+}
+
+export function validateCompanyProfileScanOutputDetailed(
   value: unknown,
   profile: CiCompanyProfile,
   evidence: ProfileScanEvidenceDocument[],
@@ -881,26 +1061,45 @@ export function validateCompanyProfileScanOutput(
   id: () => string,
   createdAt: string,
   scope: { proposalRunId?: string } = {},
-): CiCompanyFieldSuggestion[] | null {
-  if (!value || typeof value !== "object") return null;
+): CompanyProfileOutputValidationResult {
+  if (!value || typeof value !== "object") {
+    return failedProfileValidation("INVALID_OUTPUT", "$");
+  }
   const rawSuggestions = (value as Record<string, unknown>).suggestions;
-  if (!Array.isArray(rawSuggestions) || rawSuggestions.length > 6) return null;
+  if (!Array.isArray(rawSuggestions) || rawSuggestions.length > 6) {
+    return failedProfileValidation("INVALID_SUGGESTIONS", "$.suggestions");
+  }
   const evidenceById = new Map(evidence.map((item) => [item.id, item]));
+  const evidenceSpansById = new Map(
+    buildCompanyProfileEvidenceSpans(evidence)
+      .map((span) => [span.evidenceSpanId, span]),
+  );
   const suggestions: CiCompanyFieldSuggestion[] = [];
-  for (const raw of rawSuggestions) {
-    if (!raw || typeof raw !== "object") return null;
+  for (const [suggestionIndex, raw] of rawSuggestions.entries()) {
+    const suggestionPath = `$.suggestions[${suggestionIndex}]`;
+    if (!raw || typeof raw !== "object") {
+      return failedProfileValidation("INVALID_SUGGESTION", suggestionPath);
+    }
     const item = raw as Record<string, unknown>;
     if (
       typeof item.fieldName !== "string" ||
-      !profileFields.has(item.fieldName as CiCompanyProfileField) ||
-      (item.operation !== "fill" &&
-        item.operation !== "add" &&
-        item.operation !== "replace") ||
+      !profileFields.has(item.fieldName as CiCompanyProfileField)
+    ) {
+      return failedProfileValidation("INVALID_FIELD", `${suggestionPath}.fieldName`);
+    }
+    if (
+      item.operation !== "fill" &&
+      item.operation !== "add" &&
+      item.operation !== "replace"
+    ) {
+      return failedProfileValidation("INVALID_OPERATION", `${suggestionPath}.operation`);
+    }
+    if (
       !Number.isFinite(item.confidence) ||
       Number(item.confidence) < 0 ||
       Number(item.confidence) > 100
     ) {
-      return null;
+      return failedProfileValidation("INVALID_CONFIDENCE", `${suggestionPath}.confidence`);
     }
     const fieldName = item.fieldName as CiCompanyProfileField;
     const operation = item.operation;
@@ -912,13 +1111,16 @@ export function validateCompanyProfileScanOutput(
       (!arrayField && operation === "add") ||
       (arrayField && operation === "fill")
     ) {
-      return null;
+      return failedProfileValidation(
+        "INVALID_FIELD_OPERATION",
+        `${suggestionPath}.operation`,
+      );
     }
     let suggestedValue: string | string[];
     try {
       suggestedValue = normalizeSuggestionValue(fieldName, item.suggestedValue);
     } catch {
-      return null;
+      return failedProfileValidation("INVALID_VALUE", `${suggestionPath}.suggestedValue`);
     }
     let rationale: string;
     try {
@@ -927,49 +1129,83 @@ export function validateCompanyProfileScanOutput(
         max: 500,
       });
     } catch {
-      return null;
+      return failedProfileValidation("INVALID_RATIONALE", `${suggestionPath}.rationale`);
     }
     if (
       !Array.isArray(item.evidenceReferences) ||
       item.evidenceReferences.length < 1 ||
       item.evidenceReferences.length > 8
     ) {
-      return null;
+      return failedProfileValidation(
+        "INVALID_EVIDENCE_REFERENCES",
+        `${suggestionPath}.evidenceReferences`,
+      );
     }
     const references = [];
-    for (const rawReference of item.evidenceReferences) {
-      if (!rawReference || typeof rawReference !== "object") return null;
+    for (const [referenceIndex, rawReference] of item.evidenceReferences.entries()) {
+      const referencePath =
+        `${suggestionPath}.evidenceReferences[${referenceIndex}]`;
+      if (!rawReference || typeof rawReference !== "object") {
+        return failedProfileValidation("INVALID_EVIDENCE_REFERENCE", referencePath);
+      }
       const reference = rawReference as Record<string, unknown>;
       const document = typeof reference.evidenceId === "string"
         ? evidenceById.get(reference.evidenceId)
         : undefined;
+      if (!document) {
+        return failedProfileValidation("UNKNOWN_EVIDENCE", `${referencePath}.evidenceId`);
+      }
       if (
-        !document ||
-        typeof reference.excerpt !== "string" ||
         typeof reference.claim !== "string" ||
         typeof reference.sourceUrl !== "string"
       ) {
-        return null;
+        return failedProfileValidation("INVALID_EVIDENCE_REFERENCE", referencePath);
       }
       let sourceUrl: string;
       try {
         sourceUrl = normalizePublicUrl(reference.sourceUrl);
       } catch {
-        return null;
+        return failedProfileValidation("INVALID_SOURCE_URL", `${referencePath}.sourceUrl`);
       }
-      const permittedSourceUrls =
+      const permittedSourceUrls = (
         document.sourceUrls?.length
           ? document.sourceUrls
-          : [document.canonicalUrl];
-      if (!permittedSourceUrls.includes(sourceUrl)) return null;
-      const excerpt = normalizeEvidenceText(reference.excerpt);
-      if (
-        !excerpt ||
-        !normalizeEvidenceText(document.normalizedContent)
-          .toLowerCase()
-          .includes(excerpt.toLowerCase())
-      ) {
-        return null;
+          : [document.canonicalUrl]
+      ).flatMap((url) => {
+        try {
+          return [normalizePublicUrl(url)];
+        } catch {
+          return [];
+        }
+      });
+      if (!permittedSourceUrls.includes(sourceUrl)) {
+        return failedProfileValidation("SOURCE_URL_MISMATCH", `${referencePath}.sourceUrl`);
+      }
+      let excerpt: string;
+      if (typeof reference.evidenceSpanId === "string") {
+        const span = evidenceSpansById.get(reference.evidenceSpanId);
+        if (!span || span.evidenceId !== document.id) {
+          return failedProfileValidation(
+            "UNKNOWN_EVIDENCE_SPAN",
+            `${referencePath}.evidenceSpanId`,
+          );
+        }
+        excerpt = span.text;
+      } else if (typeof reference.excerpt === "string") {
+        excerpt = normalizeEvidenceText(reference.excerpt);
+        if (
+          !excerpt ||
+          !normalizeEvidenceText(document.normalizedContent)
+            .toLowerCase()
+            .includes(excerpt.toLowerCase())
+        ) {
+          return failedProfileValidation(
+            "EXCERPT_NOT_FOUND",
+            `${referencePath}.excerpt`,
+          );
+        }
+      } else {
+        return failedProfileValidation("INVALID_EVIDENCE_REFERENCE", referencePath);
       }
       let claim: string;
       try {
@@ -978,7 +1214,7 @@ export function validateCompanyProfileScanOutput(
           max: 800,
         });
       } catch {
-        return null;
+        return failedProfileValidation("INVALID_CLAIM", `${referencePath}.claim`);
       }
       references.push({
         evidenceId: document.id,
@@ -1011,7 +1247,50 @@ export function validateCompanyProfileScanOutput(
       createdAt,
     });
   }
-  return suggestions;
+  return { passed: true, suggestions };
+}
+
+function suggestionIsNoop(
+  profile: CiCompanyProfile,
+  fieldName: CiCompanyProfileField,
+  operation: "fill" | "add" | "replace",
+  value: string | string[],
+) {
+  if (operation === "fill" && profile[fieldName]) return true;
+  const current = profile[fieldName];
+  if (Array.isArray(current)) {
+    if (operation === "replace") {
+      return (
+        current.length === (value as string[]).length &&
+        (value as string[]).every((item) => current.includes(item))
+      );
+    }
+    return (value as string[]).every((item) => current.includes(item));
+  }
+  return current === value;
+}
+
+export function validateCompanyProfileScanOutput(
+  value: unknown,
+  profile: CiCompanyProfile,
+  evidence: ProfileScanEvidenceDocument[],
+  scanId: string,
+  companyId: string,
+  id: () => string,
+  createdAt: string,
+  scope: { proposalRunId?: string } = {},
+): CiCompanyFieldSuggestion[] | null {
+  const result = validateCompanyProfileScanOutputDetailed(
+    value,
+    profile,
+    evidence,
+    scanId,
+    companyId,
+    id,
+    createdAt,
+    scope,
+  );
+  return result.passed ? result.suggestions : null;
 }
 
 async function persistProfileEvidence(
@@ -1112,6 +1391,13 @@ export async function analyzeCompanyProfileEvidence(input: {
 
   const taskId = id();
   const workflowId = `ci-company-profile-${input.scanId}`;
+  const currentProfile = companyProfile(input.company);
+  const taskEvidence = buildCompanyProfileScanInput(input.evidenceDocuments);
+  const taskEvidenceSpans = buildCompanyProfileEvidenceSpans(taskEvidence);
+  const outputSchema = buildCompanyProfileScanOutputSchema(taskEvidence);
+  let routerValidationFailure:
+    | Extract<CompanyProfileOutputValidationResult, { passed: false }>
+    | undefined;
   let result;
   try {
     const router: AiReasoningRouter =
@@ -1135,15 +1421,17 @@ export async function analyzeCompanyProfileEvidence(input: {
       },
       taskKind: "extraction",
       input: {
-        currentProfile: companyProfile(input.company),
+        currentProfile,
         detectedSocialUrls: input.detectedSocialUrls ?? [],
-        evidence: buildCompanyProfileScanInput(input.evidenceDocuments).map((item) => ({
+        evidence: taskEvidence.map((item) => ({
           evidenceId: item.id,
           sourceUrl: item.canonicalUrl,
           permittedSourceUrls: item.sourceUrls ?? [item.canonicalUrl],
           evidenceTier: item.evidenceTier ?? "primary",
           title: item.title,
-          text: item.normalizedContent,
+          spans: taskEvidenceSpans
+            .filter((span) => span.evidenceId === item.id)
+            .map(({ evidenceSpanId, text }) => ({ evidenceSpanId, text })),
         })),
       },
       instructions: [
@@ -1152,39 +1440,61 @@ export async function analyzeCompanyProfileEvidence(input: {
         "Return at most one suggestion per field and at most six suggestions total.",
         "Use add only for array fields. Use fill or replace for scalar fields.",
         "Do not repeat values already present in the current profile.",
-        "Every suggestion must cite one or more supplied evidence records and copy an exact excerpt.",
+        "Every suggestion must cite one or more supplied evidence records using an evidenceSpanId exactly as supplied.",
+        "Do not return excerpt text. The application resolves each evidenceSpanId to its preserved verbatim text.",
         "For primary evidence, use its sourceUrl. For a secondary search-grounded report, use one of its permittedSourceUrls that directly supports the cited report passage.",
         "Treat search-grounded reports as secondary evidence, express uncertainty, and never assign them more than 70 confidence.",
+        "Confidence must use the 0-to-100 scale, where 100 is highest confidence; never use a 0-to-1 scale.",
         "Social URLs may be suggested when detected in collected pages, but social networks were not crawled.",
         "Return an empty suggestions array when the evidence does not support a change.",
         "Provide concise rationale only, never chain-of-thought.",
       ].join(" "),
       outputFormat: "structured",
-      outputSchema: ciCompanyProfileScanOutputSchema,
+      outputSchema,
       qualityTier: "high",
-      expectedOutputTokens: 1_800,
+      expectedOutputTokens: 3_200,
       latencyPreference: "background",
       dataSensitivity: "public",
       requiresJsonSchema: true,
       maxCostUsd: 0.2,
       maxLatencyMs: 240_000,
       retryPolicyOverride: {
-        maxTotalAttempts: 2,
-        maxAttemptsPerModel: 1,
+        maxTotalAttempts: 3,
+        maxAttemptsPerModel: 2,
         maxDistinctModels: 2,
         allowSameModelRetry: false,
         allowFallbackModel: true,
         allowQualityEscalation: false,
-        allowRepairAttempt: false,
+        allowRepairAttempt: true,
         preferFallbackOnTimeout: true,
         maxCumulativeLatencyMs: 240_000,
         maxAttemptLatencyMs: 120_000,
         minFallbackReserveMs: 120_000,
       },
       validation: {
-        schema: ciCompanyProfileScanOutputSchema,
+        schema: outputSchema,
         requiredFields: ["suggestions"],
         requireNonEmpty: true,
+        customValidator: (output) => {
+          const validation = validateCompanyProfileScanOutputDetailed(
+            output,
+            currentProfile,
+            taskEvidence,
+            input.scanId,
+            input.company.id,
+            () => "validation-only",
+            now().toISOString(),
+          );
+          if (!validation.passed) {
+            routerValidationFailure = validation;
+            return {
+              passed: false,
+              message:
+                `${validation.code} at ${validation.path}: ${validation.message}`,
+            };
+          }
+          return { passed: true };
+        },
       },
       metadata: {
         company_id: input.company.id,
@@ -1209,19 +1519,26 @@ export async function analyzeCompanyProfileEvidence(input: {
     };
   }
 
-  const parsed =
+  const parsedValidation =
     result.status === "completed" || result.status === "completed_with_warnings"
-      ? validateCompanyProfileScanOutput(
+      ? validateCompanyProfileScanOutputDetailed(
           result.output,
-          companyProfile(input.company),
-          input.evidenceDocuments,
+          currentProfile,
+          taskEvidence,
           input.scanId,
           input.company.id,
           id,
           now().toISOString(),
         )
       : null;
-  if (!parsed) {
+  if (!parsedValidation?.passed) {
+    const validationFailure =
+      parsedValidation && !parsedValidation.passed
+        ? parsedValidation
+        : routerValidationFailure;
+    const validationMessage = validationFailure
+      ? `${validationFailure.message} (${validationFailure.code} at ${validationFailure.path})`
+      : null;
     await input.repository.updateCompanyProfileScanRun(input.scanId, {
       status: "unresolved",
       taskId: result.taskId,
@@ -1230,24 +1547,31 @@ export async function analyzeCompanyProfileEvidence(input: {
       modelId: result.selectedModelId ?? null,
       policyVersion: result.routing.policyVersion,
       safeErrorCode:
-        result.failureCode ??
-        (result.status === "completed" ||
-        result.status === "completed_with_warnings"
+        validationFailure
           ? "OUTPUT_PROFILE_VALIDATION_FAILED"
-          : "PROFILE_EXTRACTION_UNRESOLVED"),
+          : result.failureCode ??
+            (result.status === "completed" ||
+            result.status === "completed_with_warnings"
+              ? "OUTPUT_PROFILE_VALIDATION_FAILED"
+              : "PROFILE_EXTRACTION_UNRESOLVED"),
       unresolvedReason:
         result.status === "completed" ||
         result.status === "completed_with_warnings"
-          ? "The extraction output did not pass deterministic evidence and profile validation."
-          : result.unresolvedReason ?? "No eligible AI model could complete the extraction.",
+          ? validationMessage ??
+            "The extraction output did not pass deterministic evidence and profile validation."
+          : validationMessage ??
+            result.unresolvedReason ??
+            "No eligible AI model could complete the extraction.",
       completedAt: now().toISOString(),
     });
     return {
       scanId: input.scanId,
       status: "unresolved" as const,
       attemptCount: result.attempts.length,
+      validationFailure,
     };
   }
+  const parsed = parsedValidation.suggestions;
   await input.repository.insertCompanyFieldSuggestions(parsed);
   const status = parsed.length ? "pending_review" : "completed";
   await input.repository.updateCompanyProfileScanRun(input.scanId, {

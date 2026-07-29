@@ -38,6 +38,8 @@ export function createExecutionPlan(
     `the ${task.qualityTier} quality tier`,
   ].filter(Boolean);
   const excludedCount = candidates.length - eligible.length;
+  const serializableValidationPlan = { ...task.validation };
+  delete serializableValidationPlan.customValidator;
 
   return {
     taskId: task.taskId,
@@ -47,7 +49,7 @@ export function createExecutionPlan(
     },
     fallbackCandidates,
     retryPolicy,
-    validationPlan: task.validation,
+    validationPlan: serializableValidationPlan,
     estimatedPrimaryCostUsd: primary.estimatedCostUsd,
     maximumPlannedCostUsd,
     routingReasonCode:

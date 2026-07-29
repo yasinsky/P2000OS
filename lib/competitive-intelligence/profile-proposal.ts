@@ -2,8 +2,10 @@ import type { AiReasoningRouter } from "../ai-routing/router";
 import { getServerAiRouter } from "../ai-routing/service";
 import type { D1CompetitiveIntelligenceRepository } from "./repository";
 import {
-  ciCompanyProfileScanOutputSchema,
-  validateCompanyProfileScanOutput,
+  buildCompanyProfileEvidenceSpans,
+  buildCompanyProfileScanOutputSchema,
+  type CompanyProfileOutputValidationResult,
+  validateCompanyProfileScanOutputDetailed,
 } from "./profile-scan";
 import {
   CI_MODULE_ID,
@@ -97,6 +99,21 @@ export async function runEvidenceProfileProposal(
 
   const taskId = id();
   const workflowId = `ci-evidence-profile-proposal-${proposalId}`;
+  const sourceUrl = evidence.canonicalUrl ?? evidence.originalUrl;
+  const currentProfile = companyProfile(company);
+  const taskEvidence = sourceUrl
+    ? [{
+        id: evidence.id,
+        canonicalUrl: sourceUrl,
+        title: evidence.title,
+        normalizedContent: evidence.normalizedContent,
+      }]
+    : [];
+  const outputSchema = buildCompanyProfileScanOutputSchema(taskEvidence);
+  const taskEvidenceSpans = buildCompanyProfileEvidenceSpans(taskEvidence);
+  let routerValidationFailure:
+    | Extract<CompanyProfileOutputValidationResult, { passed: false }>
+    | undefined;
   let result;
   try {
     result = await (dependencies.router ?? getServerAiRouter()).execute({
@@ -113,12 +130,15 @@ export async function runEvidenceProfileProposal(
       },
       taskKind: "extraction",
       input: {
-        currentProfile: companyProfile(company),
+        currentProfile,
         evidence: {
           evidenceId: evidence.id,
           sourceUrl: evidence.canonicalUrl ?? evidence.originalUrl,
           title: evidence.title,
-          text: evidence.normalizedContent,
+          spans: taskEvidenceSpans.map(({ evidenceSpanId, text }) => ({
+            evidenceSpanId,
+            text,
+          })),
         },
         userContext: userContext
           ? {
@@ -139,12 +159,14 @@ export async function runEvidenceProfileProposal(
         "User context and annotations guide attention but are not proof.",
         "Allowed fieldName values are name, websiteUrl, legalEntities, productUrls, socialUrls, and notes.",
         "Observed offices or locations may support Context notes; propose a legal entity only when the exact legal name is stated.",
-        "Every suggestion must cite the selected evidence ID, an exact excerpt, source URL, claim, concise rationale, and confidence.",
+        "Every suggestion must cite the selected evidence ID, an evidenceSpanId exactly as supplied, source URL, claim, concise rationale, and confidence.",
+        "Do not return excerpt text. The application resolves evidenceSpanId to preserved verbatim text.",
+        "Confidence must use the 0-to-100 scale, where 100 is highest confidence; never use a 0-to-1 scale.",
         "Return an empty suggestions array when the evidence does not support a profile change.",
         "Never provide chain-of-thought.",
       ].join(" "),
       outputFormat: "structured",
-      outputSchema: ciCompanyProfileScanOutputSchema,
+      outputSchema,
       qualityTier: "standard",
       latencyPreference: "background",
       dataSensitivity: "public",
@@ -152,9 +174,30 @@ export async function runEvidenceProfileProposal(
       maxCostUsd: 0.2,
       maxLatencyMs: 30_000,
       validation: {
-        schema: ciCompanyProfileScanOutputSchema,
+        schema: outputSchema,
         requiredFields: ["suggestions"],
         requireNonEmpty: true,
+        customValidator: (output) => {
+          const validation = validateCompanyProfileScanOutputDetailed(
+            output,
+            currentProfile,
+            taskEvidence,
+            proposalId,
+            company.id,
+            () => "validation-only",
+            now().toISOString(),
+            { proposalRunId: proposalId },
+          );
+          if (!validation.passed) {
+            routerValidationFailure = validation;
+            return {
+              passed: false,
+              message:
+                `${validation.code} at ${validation.path}: ${validation.message}`,
+            };
+          }
+          return { passed: true };
+        },
       },
       metadata: {
         company_id: company.id,
@@ -185,18 +228,12 @@ export async function runEvidenceProfileProposal(
     return { proposalId, operationId, status: "unresolved" as const };
   }
 
-  const sourceUrl = evidence.canonicalUrl ?? evidence.originalUrl;
-  const parsed =
+  const parsedValidation =
     sourceUrl && (result.status === "completed" || result.status === "completed_with_warnings")
-      ? validateCompanyProfileScanOutput(
+      ? validateCompanyProfileScanOutputDetailed(
           result.output,
-          companyProfile(company),
-          [{
-            id: evidence.id,
-            canonicalUrl: sourceUrl,
-            title: evidence.title,
-            normalizedContent: evidence.normalizedContent,
-          }],
+          currentProfile,
+          taskEvidence,
           proposalId,
           company.id,
           id,
@@ -204,13 +241,22 @@ export async function runEvidenceProfileProposal(
           { proposalRunId: proposalId },
         )
       : null;
-  if (!parsed) {
+  if (!parsedValidation?.passed) {
     const completedAt = now().toISOString();
+    const validationFailure =
+      parsedValidation && !parsedValidation.passed
+        ? parsedValidation
+        : routerValidationFailure;
+    const validationMessage = validationFailure
+      ? `${validationFailure.message} (${validationFailure.code} at ${validationFailure.path})`
+      : null;
     const safeErrorCode =
-      result.failureCode ??
-      (result.status === "completed" || result.status === "completed_with_warnings"
+      validationFailure
         ? "OUTPUT_PROFILE_VALIDATION_FAILED"
-        : "PROFILE_PROPOSAL_UNRESOLVED");
+        : result.failureCode ??
+          (result.status === "completed" || result.status === "completed_with_warnings"
+            ? "OUTPUT_PROFILE_VALIDATION_FAILED"
+            : "PROFILE_PROPOSAL_UNRESOLVED");
     await repository.updateProfileProposalRun(proposalId, {
       status: "unresolved",
       taskId: result.taskId,
@@ -220,6 +266,7 @@ export async function runEvidenceProfileProposal(
       policyVersion: result.routing.policyVersion,
       safeErrorCode,
       unresolvedReason:
+        validationMessage ??
         result.unresolvedReason ??
         "The proposal did not pass deterministic evidence validation.",
       completedAt,
@@ -228,7 +275,9 @@ export async function runEvidenceProfileProposal(
       state: "unresolved",
       stage: "profile_proposal_validation",
       completedUnits: 2,
-      message: "Evidence remains safe, but no acceptable profile proposal was produced.",
+      message:
+        validationMessage ??
+        "Evidence remains safe, but no acceptable profile proposal was produced.",
       safeErrorCode,
       retryable: true,
       attemptCount: result.attempts.length,
@@ -237,6 +286,7 @@ export async function runEvidenceProfileProposal(
     });
     return { proposalId, operationId, status: "unresolved" as const };
   }
+  const parsed = parsedValidation.suggestions;
 
   await repository.insertCompanyFieldSuggestions(parsed);
   const completedAt = now().toISOString();

@@ -486,7 +486,43 @@ test("repair uses a targeted call instead of repeating the original task", async
   assert.equal(result.status, "completed");
   assert.equal(result.attempts[1].attemptType, "repair");
   assert.match(adapter.invocations[1].taskInstructions, /Repair the supplied output/);
-  assert.deepEqual(adapter.invocations[1].input, { invalidOutput: '{"wrong":' });
+  assert.deepEqual(adapter.invocations[1].input, {
+    originalInput: "A competitor launched a new enterprise plan.",
+    invalidOutput: '{"wrong":',
+    validationError: "Output was not valid JSON",
+  });
+});
+
+test("deterministic module validation can repair a schema-valid response", async () => {
+  const { router, adapter } = makeRouter({
+    responses: [
+      { status: "success", rawOutput: { ok: false } },
+      { status: "success", rawOutput: { ok: true } },
+    ],
+  });
+  const result = await router.execute(
+    task({
+      taskId: "module-validation-repair",
+      validation: {
+        customValidator: (output) => ({
+          passed:
+            !!output &&
+            typeof output === "object" &&
+            (output as { ok?: unknown }).ok === true,
+          message: "EXCERPT_NOT_FOUND at $.suggestions[0].excerpt",
+        }),
+      },
+    }),
+  );
+  assert.equal(result.status, "completed");
+  assert.deepEqual(
+    result.attempts.map((attempt) => attempt.attemptType),
+    ["primary", "repair"],
+  );
+  assert.equal(
+    (adapter.invocations[1].input as { validationError?: string }).validationError,
+    "EXCERPT_NOT_FOUND at $.suggestions[0].excerpt",
+  );
 });
 
 test("execution stops at total-attempt, cumulative-cost, and cumulative-latency limits", async (t) => {
@@ -588,6 +624,58 @@ test("local schema validation retains constraints removed for provider compatibi
   );
   assert.equal(
     validateOutput(invocation([101]), constrainedTask).failureType,
+    "schema_validation",
+  );
+});
+
+test("local schema validation enforces allowed shapes and additional properties", () => {
+  const shapedTask = normalized({
+    outputSchema: {
+      anyOf: [
+        {
+          type: "object",
+          required: ["kind", "value"],
+          additionalProperties: false,
+          properties: {
+            kind: { type: "string", enum: ["scalar"] },
+            value: { type: "string" },
+          },
+        },
+        {
+          type: "object",
+          required: ["kind", "value"],
+          additionalProperties: false,
+          properties: {
+            kind: { type: "string", enum: ["list"] },
+            value: { type: "array", items: { type: "string" } },
+          },
+        },
+      ],
+    },
+  });
+  const invocation = (rawOutput: unknown) => ({
+    providerId: "mock",
+    modelId: "structured",
+    rawOutput,
+    latencyMs: 1,
+    status: "success" as const,
+  });
+  assert.equal(
+    validateOutput(invocation({ kind: "scalar", value: "ok" }), shapedTask).passed,
+    true,
+  );
+  assert.equal(
+    validateOutput(
+      invocation({ kind: "scalar", value: ["wrong"] }),
+      shapedTask,
+    ).failureType,
+    "schema_validation",
+  );
+  assert.equal(
+    validateOutput(
+      invocation({ kind: "scalar", value: "ok", extra: true }),
+      shapedTask,
+    ).failureType,
     "schema_validation",
   );
 });
