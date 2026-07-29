@@ -31,7 +31,14 @@ export function AppShell({
   competitiveStatus,
 }: {
   children: ReactNode;
-  status: { connected: boolean; projectName: string; environment: string | null; freshness: string };
+  status: {
+    connected: boolean;
+    projectName: string;
+    environment: string | null;
+    freshness: string;
+    telemetryStatus: "operational" | "degraded" | "no_data";
+    unmappedAttempts: number;
+  };
   competitiveStatus: { connected: boolean; companies: number; freshness: string; unresolved: number };
 }) {
   const pathname = usePathname();
@@ -45,7 +52,9 @@ export function AppShell({
         environment: null,
         freshness: competitiveStatus.freshness,
       }
-    : status;
+      : status;
+  const costTelemetryCurrent =
+    !competitive && status.connected && status.telemetryStatus === "operational";
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -60,15 +69,15 @@ export function AppShell({
           })}
         </nav>
         <div className="sidebar-foot">
-          <div className="project-chip"><span className={moduleStatus.connected ? "status-dot" : "status-dot status-dot-warning"} />{moduleStatus.projectName}{moduleStatus.environment ? ` · ${moduleStatus.environment}` : ""}</div>
-          <p>{competitive ? (competitiveStatus.unresolved ? `${competitiveStatus.unresolved} current issues need attention` : `Latest check ${moduleStatus.freshness}`) : (moduleStatus.freshness === "No data" ? "No usage received" : `Data received ${moduleStatus.freshness}`)}</p>
+          <div className="project-chip"><span className={competitive ? (moduleStatus.connected ? "status-dot" : "status-dot status-dot-warning") : (costTelemetryCurrent ? "status-dot" : "status-dot status-dot-warning")} />{moduleStatus.projectName}{moduleStatus.environment ? ` · ${moduleStatus.environment}` : ""}</div>
+          <p>{competitive ? (competitiveStatus.unresolved ? `${competitiveStatus.unresolved} current issues need attention` : `Latest check ${moduleStatus.freshness}`) : status.telemetryStatus === "degraded" ? `${status.unmappedAttempts} router attempt gap${status.unmappedAttempts === 1 ? "" : "s"}` : status.telemetryStatus === "no_data" ? "Database connected · no AI usage yet" : `Telemetry current · received ${moduleStatus.freshness}`}</p>
         </div>
       </aside>
       <div className="content-shell">
         <header className="topbar">
           <Link href="/" className="os-home-link">← PMM OS</Link>
           <div className="mobile-brand"><span className="brand-mark">{competitive ? "CI" : "AI"}</span><strong>{competitive ? "Competitive Intel" : "Cost Lab"}</strong></div>
-          <div className="topbar-status"><span className={moduleStatus.connected ? "status-dot" : "status-dot status-dot-warning"} />{competitive ? (moduleStatus.connected ? "Evidence repository connected" : "Evidence repository unavailable") : (moduleStatus.connected ? "Cost data connected" : "Cost data unavailable")}</div>
+          <div className="topbar-status"><span className={competitive ? (moduleStatus.connected ? "status-dot" : "status-dot status-dot-warning") : (costTelemetryCurrent ? "status-dot" : "status-dot status-dot-warning")} />{competitive ? (moduleStatus.connected ? "Evidence repository connected" : "Evidence repository unavailable") : !moduleStatus.connected ? "Cost database unavailable" : status.telemetryStatus === "degraded" ? "Cost telemetry gap detected" : status.telemetryStatus === "no_data" ? "Cost database connected · no usage" : "Cost telemetry current"}</div>
         </header>
         {competitive ? <CompetitiveIntelligenceTaskBar /> : null}
         <main className="main-content">{children}</main>

@@ -47,6 +47,8 @@ export default async function RootLayout({
         projectName: shellStatus.projectName,
         environment: shellStatus.environment,
         freshness: relativeTime(shellStatus.receivedAt),
+        telemetryStatus: shellStatus.telemetryStatus,
+        unmappedAttempts: shellStatus.unmappedAttempts,
       }} competitiveStatus={{
         connected: competitiveStatus.connected,
         companies: competitiveStatus.companies,

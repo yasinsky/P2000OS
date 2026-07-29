@@ -111,7 +111,7 @@ Migration `drizzle/0002_ai_reasoning_router.sql` adds:
 
 Model performance is derived from those tables rather than duplicated. Evidence is grouped conservatively by model, module, task kind, output format, and quality tier. Success observations are shrunk toward the registry reliability prior with strength 20. Adjustments are capped at +0.15 and -0.20 and decay with age; one or two reviews cannot dominate a baseline. Feedback changes ranking only, never hard eligibility.
 
-Migration `0006_competitive_intelligence_reliability.sql` extends each attempt with a sanitized provider error code, bounded safe message, safe provider request ID, response category, and validation category. Credentials, prompts, evidence bodies, raw provider errors, and full outputs are never stored in these fields or copied into Cost Lab metadata.
+Migration `0006_competitive_intelligence_reliability.sql` extends each attempt with a sanitized provider error code, bounded safe message, safe provider request ID, response category, and validation category. Migration `0007_cost_lab_internal_telemetry.sql` idempotently reconciles those durable attempts into the Cost Lab ledger without rewriting either ledger. Credentials, prompts, evidence bodies, raw provider errors, and full outputs are never stored in these fields or copied into Cost Lab metadata.
 
 ```ts
 await aiRouter.submitFeedback({
@@ -133,7 +133,11 @@ The feedback token is stored only as a SHA-256 digest. Comments are capped at 1,
 
 ## AI Cost Lab and privacy
 
-Every provider attempt emits one best-effort event through the existing Cost Lab client. Metadata includes task/module/workflow IDs, task kind, quality tier, attempt number and type, policy version, reason code, validation outcome, and retry/fallback reason. Usage, cost inputs, provider/model, latency, and request ID are reported.
+Every provider attempt is first written to `ai_task_attempts`, then emits one normalized event through the in-process D1 Cost Lab sink. The stable external event ID is `{taskId}:{attemptNumber}:{attemptType}` and the usage timestamp is the attempt completion time. Provider success plus deterministic validation maps to `success`; provider success with failed validation maps to `partial`; provider error, timeout, or invalid response maps to `failed`.
+
+The internal sink calls the shared `ingestUsageEvent()` path directly and never calls back into the hosted application. It does not depend on a Cost Lab URL or ingestion key. The authenticated HTTP client and `POST /api/v1/usage-events` remain available only for separate external producers. Metadata includes task/module/workflow IDs, task kind, quality tier, attempt number and type, policy version, reason code, validation outcome, and retry/fallback reason. Usage, locally estimated cost, provider-reported cost, provider/model, latency, and request ID are reported.
+
+Cost sources remain distinct: `estimated` is calculated locally from an effective rate, `provider-reported` is supplied by a provider but not invoice-reconciled, and `confirmed` is reserved for billing reconciliation. Cached input and uncached input are normalized separately and charged once each.
 
 Prompts, task input, chain-of-thought, raw provider errors, and complete outputs are never placed in Cost Lab metadata. A telemetry failure produces `TELEMETRY_WRITE_FAILED` diagnostics and never changes the module’s task result.
 
@@ -149,7 +153,13 @@ POST /api/v1/ai/tasks/:taskId/feedback
 GET  /api/v1/ai/tasks/:taskId/routing
 ```
 
-They require `AI_ROUTER_API_KEY`, falling back to `INGESTION_API_KEY`. Provider credentials never reach browser code. The existing `/api/health` response includes policy version, configured models, adapter health checks, and rolling health evidence.
+They require `AI_ROUTER_API_KEY`, falling back to `INGESTION_API_KEY`. Provider credentials never reach browser code. The `/api/health` response includes policy version, configured models, adapter health checks, rolling health evidence, and a separate `cost_lab_telemetry` component. That component compares durable attempts with normalized stable IDs and becomes degraded for any unexplained gap. External ingestion readiness is reported separately from D1 reachability.
+
+Historical or deliberately introduced gaps can be repaired idempotently with authenticated:
+
+```text
+POST /api/v1/usage-events/reconcile-router-attempts
+```
 
 Inspect a decision with:
 

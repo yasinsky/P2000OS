@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
 import { NextResponse } from "next/server";
 import { isValidIngestionKey } from "../../../../lib/api-auth";
-import { ingestUsageEvent, type UsageRepository } from "../../../../lib/ingestion-service";
-import type { RateDefinition } from "../../../../lib/types";
+import { D1UsageRepository } from "../../../../lib/d1-usage-repository";
+import { ingestUsageEvent } from "../../../../lib/ingestion-service";
 import { usageEventPayloadSchema } from "../../../../lib/usage-schema";
 
 export const dynamic = "force-dynamic";
@@ -18,98 +18,6 @@ function limited(key: string) {
   }
   window.count += 1;
   return window.count > 60;
-}
-
-function repository(): UsageRepository {
-  const db = env.DB;
-  return {
-    async findDuplicate(externalEventId) {
-      const row = await db.prepare("SELECT id, calculation_status AS calculationStatus FROM usage_events WHERE external_event_id = ? LIMIT 1").bind(externalEventId).first<{ id: string; calculationStatus: "estimated" | "unresolved" }>();
-      return row ?? null;
-    },
-    async findRate(provider, model, timestamp) {
-      const row = await db.prepare(`
-        SELECT r.id, p.slug AS provider, p.name AS providerName, m.provider_model_id AS model,
-          r.product_name AS name, r.billing_unit AS billingUnit, r.currency,
-          r.input_rate_micros AS inputRate, r.cached_input_rate_micros AS cachedInputRate,
-          r.output_rate_micros AS outputRate, r.reasoning_rate_micros AS reasoningRate,
-          r.unit_rate_micros AS unitRate, r.effective_from AS effectiveFrom,
-          r.effective_to AS effectiveTo, r.source_url AS sourceUrl,
-          r.source_note AS sourceNote, r.source_type AS sourceType,
-          r.last_verified_at AS lastVerifiedAt, r.status
-        FROM rate_versions r
-        JOIN providers p ON p.id = r.provider_id
-        LEFT JOIN models m ON m.id = r.model_id
-        WHERE p.slug = ? AND m.provider_model_id = ?
-          AND r.status = 'active'
-          AND r.effective_from <= ?
-          AND (r.effective_to IS NULL OR r.effective_to > ?)
-        ORDER BY r.effective_from DESC LIMIT 1
-      `).bind(provider, model, timestamp, timestamp).first<Record<string, unknown>>();
-      if (!row) return null;
-      const micros = (value: unknown) => Number(value ?? 0) / 1_000_000;
-      return {
-        ...row,
-        inputRate: micros(row.inputRate),
-        cachedInputRate: micros(row.cachedInputRate),
-        outputRate: micros(row.outputRate),
-        reasoningRate: micros(row.reasoningRate),
-        unitRate: micros(row.unitRate),
-      } as RateDefinition;
-    },
-    async findExchangeRate(timestamp) {
-      const date = timestamp.slice(0, 10);
-      const row = await db.prepare("SELECT rate_millionths AS rate FROM exchange_rates WHERE base_currency = 'USD' AND quote_currency = 'SEK' AND effective_date <= ? ORDER BY effective_date DESC LIMIT 1").bind(date).first<{ rate: number }>();
-      return row ? row.rate / 1_000_000 : null;
-    },
-    async storeEvent(payload, calculation, rate) {
-      const project = await db.prepare("SELECT id FROM projects WHERE slug = ? LIMIT 1").bind(payload.project).first<{ id: string }>();
-      const provider = await db.prepare("SELECT id FROM providers WHERE slug = ? LIMIT 1").bind(payload.provider).first<{ id: string }>();
-      if (!project || !provider) throw new Error("Project or provider is not configured");
-      const model = await db.prepare("SELECT id FROM models WHERE provider_id = ? AND provider_model_id = ? LIMIT 1").bind(provider.id, payload.model).first<{ id: string }>();
-      const id = crypto.randomUUID();
-      const reportedCost = payload.metadata.provider_reported_cost_usd;
-      const confirmedUsdMicros = typeof reportedCost === "number" && Number.isFinite(reportedCost) && reportedCost >= 0
-        ? Math.round(reportedCost * 1_000_000)
-        : null;
-      const confirmedSekMicros = confirmedUsdMicros == null || calculation.exchangeRate == null
-        ? null
-        : Math.round(confirmedUsdMicros * calculation.exchangeRate);
-      await db.prepare(`
-        INSERT INTO usage_events (
-          id, external_event_id, timestamp, received_at, project_id, module, workflow, task,
-          provider_id, model_id, model_name, environment, input_tokens, cached_input_tokens,
-          output_tokens, reasoning_tokens, image_units, audio_units, tool_calls, page_count,
-          search_count, browser_minutes, latency_ms, retry_count, status, request_id, trace_id,
-          prompt_version, estimated_cost_usd_micros, estimated_cost_sek_micros,
-          confirmed_cost_usd_micros, confirmed_cost_sek_micros, rate_version_id,
-          calculation_status, error_code, error_message, metadata_json, raw_usage_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).bind(
-        id, payload.external_event_id, payload.timestamp, new Date().toISOString(), project.id,
-        payload.module, payload.workflow, payload.task, provider.id, model?.id ?? null, payload.model,
-        payload.environment, payload.usage.input_tokens, payload.usage.cached_input_tokens,
-        payload.usage.output_tokens, payload.usage.reasoning_tokens, payload.usage.image_units,
-        payload.usage.audio_units, payload.usage.tool_calls, payload.usage.page_count,
-        payload.usage.search_count, payload.usage.browser_minutes, payload.latency_ms,
-        payload.retry_count, payload.status, payload.request_id ?? null, payload.trace_id ?? null,
-        payload.prompt_version ?? null, calculation.totalUsdMicros, calculation.totalSekMicros,
-        confirmedUsdMicros, confirmedSekMicros, rate?.id ?? null, calculation.status,
-        payload.status === "failed" ? "PROVIDER_OPERATION_FAILED" : null,
-        payload.status === "failed" ? "Provider operation failed" : null,
-        JSON.stringify(payload.metadata), JSON.stringify(payload.raw_usage),
-      ).run();
-      return { id, calculationStatus: calculation.status };
-    },
-    async createIssue(input) {
-      const project = await db.prepare("SELECT id FROM projects WHERE slug = 'pmm-os' LIMIT 1").first<{ id: string }>();
-      const provider = await db.prepare("SELECT id FROM providers WHERE slug = ? LIMIT 1").bind(input.provider).first<{ id: string }>();
-      await db.prepare(`
-        INSERT INTO issues (id, severity, type, title, description, project_id, provider_id, usage_event_id, workflow, suggested_action, technical_details_json, status, detected_at)
-        VALUES (?, 'high', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)
-      `).bind(crypto.randomUUID(), input.type, input.title, input.description, project?.id ?? null, provider?.id ?? null, input.eventId, input.workflow, input.suggestedAction, JSON.stringify({ source: "ingestion" }), new Date().toISOString()).run();
-    },
-  };
 }
 
 export async function POST(request: Request) {
@@ -136,7 +44,10 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await ingestUsageEvent(parsed.data, repository());
+    const result = await ingestUsageEvent(
+      parsed.data,
+      new D1UsageRepository(env.DB),
+    );
     console.info(JSON.stringify({ requestId, traceId: parsed.data.trace_id, route: "/api/v1/usage-events", provider: parsed.data.provider, model: parsed.data.model, workflow: parsed.data.workflow, status: "stored" }));
     return NextResponse.json({ event_id: result.id, calculation_status: result.calculationStatus, duplicate: result.duplicate }, { status: result.duplicate ? 200 : 201 });
   } catch (error) {

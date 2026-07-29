@@ -32,6 +32,7 @@ export type UsageEvent = {
   estimatedCostUsd: number | null;
   estimatedCostSek: number | null;
   confirmedCostUsd: number | null;
+  providerReportedCostUsd?: number | null;
   calculationStatus: "estimated" | "confirmed" | "unresolved";
   sourceType: SourceType;
   rateVersionId: string | null;

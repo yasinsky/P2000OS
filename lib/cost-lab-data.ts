@@ -5,10 +5,11 @@ import type {
   ExchangeRate,
   Issue,
   RateDefinition,
-  SourceType,
   Subscription,
   UsageEvent,
 } from "./types";
+import { getCostLabTelemetryStatus } from "./cost-lab-telemetry-status";
+import { sourceTypeFromStoredCosts } from "./cost-source";
 
 type Row = Record<string, unknown>;
 
@@ -40,14 +41,6 @@ function jsonStrings(value: unknown): Record<string, string> {
     Object.entries(jsonObject(value))
       .filter((entry): entry is [string, string] => typeof entry[1] === "string"),
   );
-}
-
-function sourceType(row: Row): SourceType {
-  if (row.confirmedCostUsdMicros != null) return "confirmed";
-  const metadata = jsonObject(row.metadataJson);
-  return typeof metadata.provider_reported_cost_usd === "number"
-    ? "provider-reported"
-    : "estimated";
 }
 
 function mapUsageEvent(row: Row): UsageEvent {
@@ -90,8 +83,9 @@ function mapUsageEvent(row: Row): UsageEvent {
     estimatedCostUsd,
     estimatedCostSek,
     confirmedCostUsd: money(row.confirmedCostUsdMicros),
+    providerReportedCostUsd: money(row.providerReportedCostUsdMicros),
     calculationStatus: calculationStatus as UsageEvent["calculationStatus"],
-    sourceType: sourceType(row),
+    sourceType: sourceTypeFromStoredCosts(row),
     rateVersionId: row.rateVersionId == null ? null : String(row.rateVersionId),
     rateLabel: row.rateLabel == null ? null : String(row.rateLabel),
     rateEffectiveDate: row.rateEffectiveDate == null ? null : String(row.rateEffectiveDate),
@@ -143,6 +137,7 @@ export async function getUsageEvents(): Promise<UsageEvent[]> {
       u.estimated_cost_usd_micros AS estimatedCostUsdMicros,
       u.estimated_cost_sek_micros AS estimatedCostSekMicros,
       u.confirmed_cost_usd_micros AS confirmedCostUsdMicros,
+      u.provider_reported_cost_usd_micros AS providerReportedCostUsdMicros,
       u.calculation_status AS calculationStatus,
       u.rate_version_id AS rateVersionId, u.error_message AS errorMessage,
       u.metadata_json AS metadataJson, u.raw_usage_json AS rawUsageJson,
@@ -293,33 +288,43 @@ export async function getExchangeRate(now = new Date()): Promise<ExchangeRate | 
 }
 
 export async function getCostLabSnapshot(now = new Date()) {
-  const [events, rates, issues, subscriptions, budget, exchangeRate] = await Promise.all([
+  const [events, rates, issues, subscriptions, budget, exchangeRate, telemetry] = await Promise.all([
     getUsageEvents(),
     getRates(),
     getIssues(),
     getSubscriptions(),
     getBudget(now),
     getExchangeRate(now),
+    getCostLabTelemetryStatus(env.DB, now),
   ]);
-  return { events, rates, issues, subscriptions, budget, exchangeRate };
+  return { events, rates, issues, subscriptions, budget, exchangeRate, telemetry };
+}
+
+export async function getCostLabTelemetry(now = new Date()) {
+  return getCostLabTelemetryStatus(env.DB, now);
 }
 
 export async function getShellStatus() {
   const startedAt = Date.now();
   try {
-    const row = await env.DB.prepare(`
+    const [row, telemetry] = await Promise.all([env.DB.prepare(`
       SELECT p.name AS projectName, u.environment, u.received_at AS receivedAt
       FROM projects p
       LEFT JOIN usage_events u ON u.project_id = p.id
       WHERE p.slug = 'pmm-os'
       ORDER BY u.received_at DESC LIMIT 1
-    `).first<Row>();
+    `).first<Row>(), getCostLabTelemetryStatus(env.DB)]);
     return {
       connected: true,
       projectName: row?.projectName ? String(row.projectName) : "PMM OS",
       environment: row?.environment == null ? null : String(row.environment),
       receivedAt: row?.receivedAt == null ? null : String(row.receivedAt),
       latencyMs: Date.now() - startedAt,
+      telemetryStatus:
+        telemetry.total_router_attempts === 0 && telemetry.total_usage_events === 0
+          ? "no_data"
+          : telemetry.status as "operational" | "degraded" | "no_data",
+      unmappedAttempts: telemetry.unmapped_router_attempts,
     };
   } catch {
     return {
@@ -328,6 +333,8 @@ export async function getShellStatus() {
       environment: null,
       receivedAt: null,
       latencyMs: null,
+      telemetryStatus: "degraded" as const,
+      unmappedAttempts: 0,
     };
   }
 }

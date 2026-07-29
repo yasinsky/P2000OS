@@ -1,5 +1,6 @@
 import { normalizeEvidenceText } from "./content";
 import { normalizePublicUrl } from "./validation";
+import type { UsageEventTelemetry } from "../ai-telemetry/d1-usage-telemetry";
 
 const SEARCH_TIMEOUT_MS = 35_000;
 const MAX_CITATIONS = 12;
@@ -12,6 +13,11 @@ const BLOCKED_SEARCH_DOMAINS = [
 export interface CompanySearchDiscoveryInput {
   companyName: string;
   websiteUrl: string;
+  telemetryContext?: {
+    scanId: string;
+    traceId: string;
+    externalEventId: string;
+  };
 }
 
 export interface CompanySearchCitation {
@@ -25,6 +31,16 @@ export interface CompanySearchDiscoveryResult {
   queries: string[];
   reportText: string;
   citations: CompanySearchCitation[];
+  requestId?: string;
+  usage?: CompanySearchUsage;
+}
+
+export interface CompanySearchUsage {
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  webSearchCalls: number;
 }
 
 export type CompanySearchDiscoverer = (
@@ -51,6 +67,30 @@ function stringValue(value: unknown) {
   return typeof value === "string" ? value : null;
 }
 
+function nonNegativeInteger(value: unknown) {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
+}
+
+export function parseSearchDiscoveryUsage(payload: unknown): CompanySearchUsage {
+  const body = record(payload);
+  const usage = record(body?.usage);
+  const inputDetails = record(usage?.input_tokens_details);
+  const outputDetails = record(usage?.output_tokens_details);
+  const cachedInputTokens = nonNegativeInteger(inputDetails?.cached_tokens);
+  const totalInputTokens = nonNegativeInteger(usage?.input_tokens);
+  const output = Array.isArray(body?.output) ? body.output : [];
+  return {
+    inputTokens: Math.max(0, totalInputTokens - cachedInputTokens),
+    cachedInputTokens,
+    outputTokens: nonNegativeInteger(usage?.output_tokens),
+    reasoningTokens: nonNegativeInteger(outputDetails?.reasoning_tokens),
+    webSearchCalls: output.filter(
+      (item) => record(item)?.type === "web_search_call",
+    ).length,
+  };
+}
+
 function citationFrom(value: unknown): CompanySearchCitation | null {
   const item = record(value);
   if (!item) return null;
@@ -75,6 +115,7 @@ export function parseSearchDiscoveryResponse(
   payload: unknown,
   modelId: string,
   queries: string[],
+  requestId?: string,
 ): CompanySearchDiscoveryResult {
   const body = record(payload);
   const output = Array.isArray(body?.output) ? body.output : [];
@@ -122,15 +163,21 @@ export function parseSearchDiscoveryResponse(
     .join("\n");
   return {
     providerId: "openai",
-    modelId,
+    modelId: stringValue(body?.model) ?? modelId,
     queries,
     reportText: `${report}\n\nCited sources\n${sourceList}`,
     citations: unique,
+    requestId: requestId ?? stringValue(body?.id) ?? undefined,
+    usage: parseSearchDiscoveryUsage(payload),
   };
 }
 
-export const discoverCompanyProfileWithWebSearch: CompanySearchDiscoverer =
-  async (input) => {
+export function createCompanyProfileWebSearchDiscoverer(options: {
+  fetcher?: typeof fetch;
+  telemetry?: UsageEventTelemetry;
+  now?: () => Date;
+} = {}): CompanySearchDiscoverer {
+  return async (input) => {
     const apiKey = process.env.OPENAI_API_KEY?.trim();
     if (!apiKey) {
       throw new SearchDiscoveryError(
@@ -151,11 +198,14 @@ export const discoverCompanyProfileWithWebSearch: CompanySearchDiscoverer =
     ];
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), SEARCH_TIMEOUT_MS);
+    const startedAt = Date.now();
     let response: Response;
     try {
       const baseUrl = process.env.OPENAI_BASE_URL?.trim() ||
         "https://api.openai.com/v1";
-      response = await fetch(`${baseUrl.replace(/\/+$/, "")}/responses`, {
+      response = await (options.fetcher ?? fetch)(
+        `${baseUrl.replace(/\/+$/, "")}/responses`,
+        {
         method: "POST",
         headers: {
           authorization: `Bearer ${apiKey}`,
@@ -187,7 +237,8 @@ export const discoverCompanyProfileWithWebSearch: CompanySearchDiscoverer =
             ...queries.map((query) => `- ${query}`),
           ].join("\n"),
         }),
-      });
+        },
+      );
     } catch (error) {
       throw new SearchDiscoveryError(
         error instanceof Error && error.name === "AbortError"
@@ -200,6 +251,17 @@ export const discoverCompanyProfileWithWebSearch: CompanySearchDiscoverer =
     } finally {
       clearTimeout(timeout);
     }
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      if (response.ok) {
+        throw new SearchDiscoveryError(
+          "The web-search provider returned an invalid response.",
+          "SEARCH_DISCOVERY_INVALID_RESPONSE",
+        );
+      }
+    }
     if (!response.ok) {
       throw new SearchDiscoveryError(
         "The web-search provider could not complete discovery.",
@@ -208,14 +270,89 @@ export const discoverCompanyProfileWithWebSearch: CompanySearchDiscoverer =
           : "SEARCH_DISCOVERY_PROVIDER_ERROR",
       );
     }
-    let payload: unknown;
+    const requestId =
+      response.headers.get("x-request-id") ??
+      stringValue(record(payload)?.id) ??
+      undefined;
+    const usage = parseSearchDiscoveryUsage(payload);
+    const actualModel =
+      stringValue(record(payload)?.model) ?? modelId;
+    let parsed: CompanySearchDiscoveryResult;
+    let parseError: unknown;
     try {
-      payload = await response.json();
-    } catch {
-      throw new SearchDiscoveryError(
-        "The web-search provider returned an invalid response.",
-        "SEARCH_DISCOVERY_INVALID_RESPONSE",
+      parsed = parseSearchDiscoveryResponse(
+        payload,
+        actualModel,
+        queries,
+        requestId,
       );
+    } catch (error) {
+      parseError = error;
+      parsed = {
+        providerId: "openai",
+        modelId: actualModel,
+        queries,
+        reportText: "",
+        citations: [],
+        requestId,
+        usage,
+      };
     }
-    return parseSearchDiscoveryResponse(payload, modelId, queries);
+    const telemetryContext = input.telemetryContext;
+    if (options.telemetry && telemetryContext) {
+      const completedAt = (options.now ?? (() => new Date()))().toISOString();
+      await options.telemetry.reportUsageEvent({
+        external_event_id: telemetryContext.externalEventId,
+        timestamp: completedAt,
+        project: "pmm-os",
+        module: "competitor-intelligence",
+        workflow: "company-profile-scan",
+        task: "search-grounded-discovery",
+        provider: "openai",
+        model: actualModel,
+        environment:
+          process.env.NODE_ENV === "production" ? "production" : "development",
+        usage: {
+          input_tokens: usage.inputTokens,
+          cached_input_tokens: usage.cachedInputTokens,
+          output_tokens: usage.outputTokens,
+          reasoning_tokens: usage.reasoningTokens,
+          image_units: 0,
+          audio_units: 0,
+          tool_calls: 0,
+          page_count: 0,
+          search_count: usage.webSearchCalls,
+          browser_minutes: 0,
+        },
+        latency_ms: Date.now() - startedAt,
+        retry_count: 0,
+        status: parseError ? "partial" : "success",
+        request_id: requestId,
+        trace_id: telemetryContext.traceId,
+        metadata: {
+          scan_id: telemetryContext.scanId,
+          operation: "search_grounded_discovery",
+          validation_outcome: parseError ? "failed" : "passed",
+          validation_category:
+            parseError instanceof SearchDiscoveryError
+              ? parseError.code
+              : parseError
+                ? "SEARCH_DISCOVERY_VALIDATION_FAILED"
+                : null,
+        },
+        raw_usage: {
+          input_tokens: usage.inputTokens,
+          cached_input_tokens: usage.cachedInputTokens,
+          output_tokens: usage.outputTokens,
+          reasoning_tokens: usage.reasoningTokens,
+          web_search_calls: usage.webSearchCalls,
+        },
+      });
+    }
+    if (parseError) throw parseError;
+    return parsed;
   };
+}
+
+export const discoverCompanyProfileWithWebSearch =
+  createCompanyProfileWebSearchDiscoverer();

@@ -1,5 +1,6 @@
 export type TrackUsageInput = {
   externalEventId?: string;
+  timestamp?: string;
   project: string;
   module: string;
   workflow: string;
@@ -20,7 +21,7 @@ export function createCostLabClient(options: { endpoint: string; apiKey: string;
     async trackUsage(input: TrackUsageInput): Promise<{ ok: boolean; eventId?: string; error?: string }> {
       const payload = {
         external_event_id: input.externalEventId ?? crypto.randomUUID(),
-        timestamp: new Date().toISOString(),
+        timestamp: input.timestamp ?? new Date().toISOString(),
         project: input.project,
         module: input.module,
         workflow: input.workflow,

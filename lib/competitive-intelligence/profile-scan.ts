@@ -1712,12 +1712,17 @@ export async function runCompanyProfileScan(
         });
         const searchDiscoverer: CompanySearchDiscoverer =
           dependencies.searchDiscoverer ??
-          await import("./search-discovery").then(
+          await import("./search-discovery-server").then(
             (module) => module.discoverCompanyProfileWithWebSearch,
           );
         const discovery = await searchDiscoverer({
           companyName: company.name,
           websiteUrl: company.websiteUrl,
+          telemetryContext: {
+            scanId,
+            traceId: scanId,
+            externalEventId: `${scanId}:search-grounded-discovery:1`,
+          },
         });
         collection = await collectSearchGroundedCompanyProfileDocuments(
           company.websiteUrl,

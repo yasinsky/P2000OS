@@ -840,6 +840,7 @@ test("Cost Lab attempt telemetry contains routing metadata but no prompt or resp
       },
       policyVersion: "1.0.0",
       routingReasonCode: "BEST_POLICY_SCORE",
+      completedAt: "2026-07-29T12:00:00.000Z",
     });
     const serialized = JSON.stringify(posted);
     assert.doesNotMatch(serialized, /PRIVATE_(?:INPUT|PROMPT|OUTPUT|PARSED_OUTPUT)_MARKER/);

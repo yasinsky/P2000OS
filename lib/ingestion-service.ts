@@ -4,15 +4,23 @@ import type { UsageEventPayload } from "./usage-schema";
 
 export type StoredIngestionResult = { id: string; calculationStatus: "estimated" | "unresolved" };
 
+export type TrustedIngestionOptions = {
+  trustedEstimatedCostUsdMicros?: number | null;
+};
+
 export interface UsageRepository {
   findDuplicate(externalEventId: string): Promise<StoredIngestionResult | null>;
   findRate(provider: string, model: string, timestamp: string): Promise<RateDefinition | null>;
   findExchangeRate(timestamp: string): Promise<number | null>;
-  storeEvent(payload: UsageEventPayload, calculation: ReturnType<typeof calculateCost>, rate: RateDefinition | null): Promise<StoredIngestionResult>;
-  createIssue(input: { type: string; title: string; description: string; provider: string; workflow: string; eventId: string; suggestedAction: string }): Promise<void>;
+  storeEvent(payload: UsageEventPayload, calculation: ReturnType<typeof calculateCost>, rate: RateDefinition | null, options?: TrustedIngestionOptions): Promise<StoredIngestionResult>;
+  createIssue(input: { type: string; title: string; description: string; project: string; provider: string; workflow: string; eventId: string; suggestedAction: string; source?: string }): Promise<void>;
 }
 
-export async function ingestUsageEvent(payload: UsageEventPayload, repository: UsageRepository) {
+export async function ingestUsageEvent(
+  payload: UsageEventPayload,
+  repository: UsageRepository,
+  options?: TrustedIngestionOptions,
+) {
   const duplicate = await repository.findDuplicate(payload.external_event_id);
   if (duplicate) {
     return { ...duplicate, duplicate: true };
@@ -38,12 +46,13 @@ export async function ingestUsageEvent(payload: UsageEventPayload, repository: U
     fx,
   );
 
-  const stored = await repository.storeEvent(payload, calculation, rate);
+  const stored = await repository.storeEvent(payload, calculation, rate, options);
   if (!rate) {
     await repository.createIssue({
       type: "missing rate",
       title: `No rate found for ${payload.model}`,
       description: "The usage event was saved, but its cost remains unresolved.",
+      project: payload.project,
       provider: payload.provider,
       workflow: payload.workflow,
       eventId: stored.id,

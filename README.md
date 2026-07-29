@@ -52,6 +52,7 @@ The product is designed to answer six practical questions: how much was spent, w
 - Fixed-point cost calculation, rate selection, exchange conversion and unresolved-cost handling.
 - Server-side PMM OS client helper in `client/cost-lab.ts`.
 - Shared, policy-versioned AI Reasoning Router with deterministic model selection, bounded retries, task feedback, and Cost Lab attempt telemetry.
+- In-process D1 telemetry for every router attempt and billable OpenAI search-grounded discovery call, with idempotent repair of durable historical attempts.
 - D1 relational schema, migration, seed data, unit tests and an ingestion integration test.
 
 ## Local setup
@@ -68,15 +69,17 @@ The starter is configured for the Sites runtime and declares the logical D1 bind
 
 Migration `0006_competitive_intelligence_reliability.sql` is forward-only. After it is applied, `npm run db:ci:remediate` can idempotently project confirmed historical CI faults into the Issue Center, suspend sources belonging to archived companies, and reconstruct safe scan manifests/aliases. The remediation makes no network requests or paid provider calls.
 
+Migration `0007_cost_lab_internal_telemetry.sql` is also forward-only. It adds dedicated provider-reported cost columns and idempotently projects durable `ai_task_attempts` into normalized `usage_events` using stable IDs of the form `{taskId}:{attemptNumber}:{attemptType}`. It preserves the router’s stored historical estimate, original completion timestamp, normalized usage, and privacy-safe diagnostics. Missing rates remain unresolved and create issues. Future gaps can be repaired with authenticated `POST /api/v1/usage-events/reconcile-router-attempts`.
+
 ## Environment variables
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `INGESTION_API_KEY` | Yes | Server-only shared key for `POST /api/v1/usage-events` |
+| `INGESTION_API_KEY` | External ingestion/API routes | Server-only shared key for external `POST /api/v1/usage-events` producers and protected repair/API routes; internal D1 telemetry does not use it |
 | `COMPETITIVE_INTELLIGENCE_API_KEY` | CI scheduler API | Server-only key for `POST /api/v1/competitive-intelligence/scans/due`; falls back to `INGESTION_API_KEY` |
 | `COST_LAB_URL` | Seed helper only | Base URL used by `scripts/seed.ts`; defaults to `http://localhost:3000` |
 | `AI_ROUTER_API_KEY` | Router API only | Server-only key for `/api/v1/ai/tasks`; falls back to `INGESTION_API_KEY` |
-| `COST_LAB_INGESTION_KEY` | Router telemetry only | Cost Lab key used for per-attempt reporting |
+| `COST_LAB_INGESTION_KEY` | External producers only | Optional server-only key used by a separate producer process with `client/cost-lab.ts`; not used by PMM OS internal telemetry |
 | `OPENAI_API_KEY` | OpenAI execution | Server-only credential; registers OpenAI and its default reasoning profile |
 | `ANTHROPIC_API_KEY` | Anthropic execution | Server-only credential; registers Anthropic and its default reasoning profile |
 | `OPENAI_MODEL`, `ANTHROPIC_MODEL` | Optional | Override the default `gpt-5-mini` and `claude-sonnet-4-5` model IDs |
@@ -132,7 +135,9 @@ Each rate also records source URL or note, source type, last verification date a
 
 ## PMM OS integration
 
-Use `createCostLabClient` from `client/cost-lab.ts` in server-side PMM OS code:
+PMM OS provider operations use an in-process D1 sink. Each router attempt is first retained in `ai_task_attempts`, then normalized through the same `ingestUsageEvent()` validation/calculation service used by the public ingestion contract. This path has no same-application HTTP request and does not depend on `COST_LAB_URL`, `COST_LAB_INGESTION_KEY`, or `INGESTION_API_KEY`. OpenAI search-grounded company discovery also reports normalized token, reasoning, cached-input, search-call, request-ID, and scan/trace context through this sink, including a partial event when a billable response later fails citation/content validation.
+
+Use `createCostLabClient` only from a genuinely separate server-side producer. For example:
 
 ```ts
 const costLab = createCostLabClient({
@@ -156,7 +161,7 @@ void costLab.trackUsage({
 });
 ```
 
-Tracking is intentionally best-effort from the PMM OS user's perspective: it has a short timeout, one limited retry, structured failure logging and a clear result. A tracking failure does not throw into or fail the main PMM OS operation.
+External tracking is intentionally best-effort: it has a short timeout, one limited retry, structured failure logging and a clear result. Internal D1 telemetry is also non-blocking from the AI task’s perspective, but every failure is logged structurally and remains detectable as an unmapped durable router attempt.
 
 Example API request:
 
@@ -170,7 +175,7 @@ The response contains `event_id`, `calculation_status` and `duplicate`.
 
 ## Inspecting failures
 
-Start with the Issues page. It shows the likely cause, affected provider/workflow/event, suggested action and expandable technical details. Open the affected event to inspect its normalized fields, warnings, rate and calculation formula. `/api/health` provides component-level machine-readable status. Structured server logs include request ID, trace ID, route, provider, model, workflow, status and error code, but never API keys, prompts or outputs.
+Start with the Issues page. It shows the likely cause, affected provider/workflow/event, suggested action and expandable technical details. Open the affected event to inspect its normalized fields, warnings, rate and calculation formula. `/api/health` reports database reachability, external-ingestion readiness, and `cost_lab_telemetry` separately, including total/recent attempts and events, the unmapped-attempt count, latest timestamps, and internal-sink status. A split ledger is degraded even while D1 is reachable. Structured server logs include request ID, trace ID, route, provider, model, workflow, status and error code, but never API keys, prompts or outputs.
 
 ## Tests
 
@@ -185,6 +190,10 @@ The test suite covers:
 - missing-rate and unknown-model behavior;
 - issue creation;
 - an integration path from ingestion through rate lookup, calculation and storage to a dashboard-ready row.
+- internal router capture without Cost Lab URL/key configuration and idempotent event IDs;
+- historical attempt normalization, split-ledger health, cached-token accounting, provider-reported semantics, and telemetry privacy;
+- billable OpenAI web-search capture even when downstream cited-output validation fails;
+- a repository check that confines paid provider fetches to routed adapters or the instrumented search wrapper.
 
 Run the test script from `package.json`.
 
@@ -192,7 +201,7 @@ Run the test script from `package.json`.
 
 - The deployed Sites build uses D1 rather than PostgreSQL/Supabase.
 - Dashboard authentication is provided by the private Sites access policy; there is no app-owned role system.
-- Provider invoice reconciliation is not implemented.
+- Provider invoice reconciliation is not implemented. Cost Lab operational totals are internal estimates, not invoice totals.
 - Exchange rates and most provider rates are entered or verified manually.
 - Alert delivery is in-app only.
 - The month-end forecast is a simple run-rate projection.
@@ -203,6 +212,6 @@ Run the test script from `package.json`.
 
 1. Add a Supabase/PostgreSQL repository adapter if the product moves off Sites or needs external SQL access.
 2. Add scheduled, reviewable exchange-rate and provider-rate imports.
-3. Add provider-reported cost imports while keeping estimated and confirmed totals separate.
+3. Add provider organization usage/cost imports and invoice reconciliation while keeping estimated, provider-reported, and confirmed totals separate.
 4. Persist editable dashboard settings and issue status changes through authenticated server actions.
 5. Add richer trend comparison and configurable workflow cost expectations.

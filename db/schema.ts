@@ -99,6 +99,8 @@ export const usageEvents = sqliteTable("usage_events", {
   promptVersion: text("prompt_version"),
   estimatedCostUsdMicros: integer("estimated_cost_usd_micros"),
   estimatedCostSekMicros: integer("estimated_cost_sek_micros"),
+  providerReportedCostUsdMicros: integer("provider_reported_cost_usd_micros"),
+  providerReportedCostSekMicros: integer("provider_reported_cost_sek_micros"),
   confirmedCostUsdMicros: integer("confirmed_cost_usd_micros"),
   confirmedCostSekMicros: integer("confirmed_cost_sek_micros"),
   rateVersionId: text("rate_version_id").references(() => rateVersions.id),

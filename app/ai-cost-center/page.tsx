@@ -27,7 +27,7 @@ function usd(value: number) {
 
 export default async function AiCostLabPage() {
   const now = new Date();
-  const { events, rates, issues, budget, exchangeRate } = await getCostLabSnapshot(now);
+  const { events, rates, issues, budget, exchangeRate, telemetry } = await getCostLabSnapshot(now);
   const period = periodFor(now);
   const currentEvents = monthEvents(events, now);
   const successful = currentEvents.filter((event) => event.status === "success");
@@ -60,6 +60,10 @@ export default async function AiCostLabPage() {
 
   return <div className="page-stack">
     <PageHeader eyebrow={`PMM OS · ${period.label}`} title="AI spend, with every number explained" description="All totals below are calculated from connected Cost Lab records. Missing configuration is shown explicitly." actions={<Link className="button primary" href="/usage">Explore usage</Link>} />
+    {telemetry.total_router_attempts === 0 && telemetry.total_usage_events === 0 ? <div className="empty-state"><strong>No AI usage recorded yet</strong><p>The internal Cost Lab sink is ready. Billable AI operations will appear here after their first completed provider call.</p></div> : null}
+    {telemetry.unmapped_router_attempts > 0 ? <div className="alert-stack">
+      <div className="alert-banner danger"><span className="alert-icon">!</span><div><strong>{telemetry.unmapped_router_attempts} durable router {telemetry.unmapped_router_attempts === 1 ? "attempt is" : "attempts are"} missing from Cost Lab</strong><p>Use the authenticated repair command <code>{telemetry.repair_endpoint}</code>. The ledger remains visibly degraded until every attempt is mapped or diagnosed.</p></div></div>
+    </div> : null}
     {unresolved.length || openIssues.length ? <div className="alert-stack">
       <Link href="/issues" className="alert-banner danger"><span className="alert-icon">!</span><div><strong>{unresolved.length} unresolved {unresolved.length === 1 ? "cost" : "costs"} and {openIssues.length} open {openIssues.length === 1 ? "issue" : "issues"}</strong><p>{highIssues.length ? `${highIssues.length} high-priority issue${highIssues.length === 1 ? "" : "s"} need attention.` : "Review the diagnostic queue for details."}</p></div><span className="alert-action">Review issues →</span></Link>
     </div> : null}
@@ -89,6 +93,6 @@ export default async function AiCostLabPage() {
       <Section title="Data freshness" description="Latest connected source timestamps"><div className="freshness-grid"><FreshnessItem label="Last usage event" value={relativeTime(events[0]?.receivedAt ?? null, now)} /><FreshnessItem label="Exchange rate" value={exchangeRate ? relativeTime(exchangeRate.importedAt, now) : "Not configured"} stale={!exchangeRate} /><FreshnessItem label="Rate table" value={latestRateVerification ? relativeTime(latestRateVerification, now) : "No active rates"} stale={!activeRates.length} />{stalestRate ? <FreshnessItem label={`${stalestRate.name} rate`} value={`${ageInDays(stalestRate.lastVerifiedAt, now)}d since verification`} stale={ageInDays(stalestRate.lastVerifiedAt, now) > 7} /> : null}</div></Section>
       <Section title="Latest activity" description="Recorded successes, failures, and diagnostics" action={<Link href="/usage" className="text-link">All usage →</Link>}><div className="activity-list">{lastSuccess ? <Link href={`/usage/${lastSuccess.id}`}><span className="activity-icon success">✓</span><div><strong>Last successful usage event</strong><p>{lastSuccess.workflow} · {lastSuccess.model}</p></div><time>{relativeTime(lastSuccess.receivedAt, now)}</time></Link> : <div className="empty-state"><strong>No successful usage yet</strong></div>}{lastFailure ? <Link href={`/usage/${lastFailure.id}`}><span className="activity-icon danger">!</span><div><strong>Last failed event</strong><p>{lastFailure.errorMessage ?? `${lastFailure.workflow} failed`}</p></div><time>{relativeTime(lastFailure.receivedAt, now)}</time></Link> : null}<Link href="/issues"><span className="activity-icon warning">?</span><div><strong>{openIssues.length} open diagnostic {openIssues.length === 1 ? "issue" : "issues"}</strong><p>{highIssues.length} high priority</p></div><time>Now</time></Link></div></Section>
     </div>
-    <div className="source-note"><span>i</span><p><strong>How this page is calculated.</strong> Estimated totals use the rate version linked to each stored event. Confirmed and unresolved values remain separate. <Link href="/providers">Inspect rates and formulas →</Link></p></div>
+    <div className="source-note"><span>i</span><p><strong>How this page is calculated.</strong> Operational totals are internal estimates based on the rate version linked to each stored event. Provider-reported costs and invoice-confirmed costs remain separate; these totals are not an invoice. <Link href="/providers">Inspect rates and formulas →</Link></p></div>
   </div>;
 }

@@ -4,10 +4,10 @@ import { DeterministicMockProvider } from "../ai-providers/mock-provider";
 import { OpenAiProviderAdapter } from "../ai-providers/openai-provider";
 import { ProviderAdapterRegistry } from "../ai-providers/registry";
 import {
-  createCostLabRoutingTelemetry,
   NoopRoutingTelemetry,
   type AiRoutingTelemetry,
 } from "../ai-telemetry/cost-lab-adapter";
+import { D1RoutingTelemetry } from "../ai-telemetry/d1-usage-telemetry";
 import { D1RoutingRepository } from "./d1-repository";
 import {
   createConfiguredModelProfiles,
@@ -91,18 +91,7 @@ export function getServerAiRouter() {
     );
   }
   if (mockEnabled) adapters.register(new DeterministicMockProvider("sample"));
-  const costLabEndpoint = process.env.COST_LAB_URL;
-  const costLabKey =
-    process.env.COST_LAB_INGESTION_KEY ?? process.env.INGESTION_API_KEY;
-  const telemetry =
-    costLabEndpoint && costLabKey
-      ? createCostLabRoutingTelemetry({
-          endpoint: costLabEndpoint,
-          apiKey: costLabKey,
-          retries: 1,
-          timeoutMs: 2_000,
-        })
-      : new NoopRoutingTelemetry();
+  const telemetry = new D1RoutingTelemetry(env.DB);
   serverRouter = new SharedAiReasoningRouter({
     policy: routingPolicyV1,
     models: new StaticModelRegistry(profiles),

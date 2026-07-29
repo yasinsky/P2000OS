@@ -41,10 +41,9 @@ type NextAttempt = {
   repairValidationMessage?: string;
 };
 
-function actualEstimatedCost(result: ModelInvocationResult, model: ModelProfile) {
-  const inputTokens = result.inputTokens ?? 0;
-  const cachedTokens = Math.min(inputTokens, result.cachedInputTokens ?? 0);
-  const uncachedTokens = Math.max(0, inputTokens - cachedTokens);
+export function actualEstimatedCost(result: ModelInvocationResult, model: ModelProfile) {
+  const uncachedTokens = result.inputTokens ?? 0;
+  const cachedTokens = result.cachedInputTokens ?? 0;
   const outputTokens = result.outputTokens ?? 0;
   const profile = model.costProfile;
   if (
@@ -392,6 +391,7 @@ export class ExecutionController {
         validationCategory: validation.validationCategory,
       };
       attempts.push(summary);
+      const completedAt = new Date().toISOString();
       await this.dependencies.repository.recordAttempt({
         taskId: task.taskId,
         summary,
@@ -399,7 +399,7 @@ export class ExecutionController {
         routingReason: plan.routingReasonCode,
         validationChecks: validation.checks,
         startedAt: startedAtIso,
-        completedAt: new Date().toISOString(),
+        completedAt,
       });
       const telemetryResult = await this.dependencies.telemetry.reportAttempt({
         task,
@@ -412,6 +412,7 @@ export class ExecutionController {
           next.type === "fallback" || next.type === "quality_escalation"
             ? next.retryReason
             : undefined,
+        completedAt,
       });
       if (!telemetryResult.ok) {
         console.warn(

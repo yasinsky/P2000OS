@@ -16,6 +16,7 @@ export interface AttemptTelemetryInput {
   retryReason?: string;
   fallbackReason?: string;
   taskOutcome?: AiTaskResult["status"];
+  completedAt: string;
 }
 
 export interface AiRoutingTelemetry {
@@ -40,6 +41,7 @@ export function createCostLabRoutingTelemetry(options: {
       try {
         const result = await client.trackUsage({
           externalEventId: `${input.task.taskId}:${input.attempt.attemptNumber}:${input.attempt.attemptType}`,
+          timestamp: input.completedAt,
           project: input.task.projectId,
           module: input.task.moduleId,
           workflow: input.task.workflowId,

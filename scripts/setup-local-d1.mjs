@@ -11,6 +11,7 @@ const files = [
   resolve(root, "drizzle/0004_competitive_intelligence.sql"),
   resolve(root, "drizzle/0005_company_profile_enrichment.sql"),
   resolve(root, "drizzle/0006_competitive_intelligence_reliability.sql"),
+  resolve(root, "drizzle/0007_cost_lab_internal_telemetry.sql"),
   resolve(root, "db/seed.sql"),
 ];
 
@@ -30,6 +31,35 @@ for (const file of files) {
         resolve(root, ".wrangler/state"),
         "--command",
         "SELECT COUNT(*) AS ready FROM pragma_table_info('ai_task_attempts') WHERE name = 'provider_error_code'",
+        "--json",
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          WRANGLER_LOG_PATH: resolve(root, ".wrangler/logs"),
+          WRANGLER_WRITE_LOGS: "false",
+        },
+      },
+    );
+    if (probe.status === 0 && /"ready"\s*:\s*1/.test(probe.stdout)) continue;
+  }
+  if (file.endsWith("0007_cost_lab_internal_telemetry.sql")) {
+    const probe = spawnSync(
+      process.execPath,
+      [
+        wrangler,
+        "d1",
+        "execute",
+        database,
+        "--local",
+        "--config",
+        config,
+        "--persist-to",
+        resolve(root, ".wrangler/state"),
+        "--command",
+        "SELECT COUNT(*) AS ready FROM pragma_table_info('usage_events') WHERE name = 'provider_reported_cost_usd_micros'",
         "--json",
       ],
       {

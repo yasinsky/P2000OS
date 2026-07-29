@@ -244,6 +244,8 @@ Monitoring is on-demand until a scheduler is configured:
 
 `GET /api/health` reports Competitive Intelligence database status, configured source count, last successful check, unresolved processing, active operation count, current issue counts, operation/issue endpoints, `execution_model: request_owned`, and current on-demand monitoring mode. Background jobs remain `not_configured`.
 
+When direct homepage collection is blocked, the bounded OpenAI Responses web-search fallback records its billable usage through the internal D1 Cost Lab sink. It preserves the actual response model, provider request ID, uncached/cached input, output, reasoning tokens, web-search call count, scan trace, and a stable scan event ID. The telemetry event is still written as `partial` when the provider response is billable but later citation/content validation fails. Search queries, response text, citations/evidence bodies, and credentials are not copied into Cost Lab.
+
 Company-profile extraction uses a 240-second cumulative background budget split into at most two 120-second model attempts. A timeout moves directly to the planned distinct fallback, with time reserved before the primary starts. The extraction schema allows at most one suggestion for each of the six supported profile fields. Provider/model and actual attempt count are retained for unresolved work.
 
 ## Local setup
