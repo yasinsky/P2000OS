@@ -18,8 +18,21 @@ import { CI_TAXONOMY } from "../lib/competitive-intelligence/types";
 type ActionResult = {
   error?: string;
   code?: string;
+  operationId?: string;
+  status?: string;
   [key: string]: unknown;
 };
+
+function actionFailureMessage(
+  result: ActionResult,
+  fallback = "The action could not be completed.",
+) {
+  const context = [
+    result.code,
+    result.operationId ? `operation ${result.operationId}` : null,
+  ].filter(Boolean).join(" · ");
+  return `${result.error ?? fallback}${context ? ` (${context})` : ""}`;
+}
 
 function useApiAction() {
   const router = useRouter();
@@ -42,7 +55,15 @@ function useApiAction() {
           body: JSON.stringify(body),
         });
         const result = await response.json() as ActionResult;
-        if (!response.ok) throw new Error(result.error ?? "The action could not be completed.");
+        if (!response.ok) {
+          throw new Error(actionFailureMessage(result));
+        }
+        if (result.status === "failed" || result.status === "unresolved") {
+          throw new Error(actionFailureMessage(
+            result,
+            `The operation finished as ${result.status}. Open the scan status for details.`,
+          ));
+        }
         setTone("success");
         setMessage(options.success ?? "Saved.");
         const redirect = options.redirect?.(result);
@@ -259,7 +280,7 @@ export function ScanUnscannedCompanies({
   async function run() {
     setPending(true);
     setTone("success");
-    let failed = 0;
+    const failures: string[] = [];
     for (let index = 0; index < eligible.length; index += 1) {
       const company = eligible[index];
       setProgress(`Scanning ${index + 1}/${eligible.length}: ${company.name}`);
@@ -272,16 +293,29 @@ export function ScanUnscannedCompanies({
             body: JSON.stringify({ trigger: "bulk" }),
           },
         );
-        if (!response.ok) failed += 1;
-      } catch {
-        failed += 1;
+        const result = await response.json() as ActionResult;
+        if (
+          !response.ok ||
+          result.status === "failed" ||
+          result.status === "unresolved"
+        ) {
+          failures.push(
+            `${company.name}: ${actionFailureMessage(result, `scan ${result.status ?? "failed"}`)}`,
+          );
+        }
+      } catch (error) {
+        failures.push(
+          `${company.name}: ${
+            error instanceof Error ? error.message : "network request failed"
+          }`,
+        );
       }
     }
     setPending(false);
-    setTone(failed ? "error" : "success");
+    setTone(failures.length ? "error" : "success");
     setProgress(
-      failed
-        ? `Finished ${eligible.length} sequential scans; ${failed} need attention.`
+      failures.length
+        ? `Finished ${eligible.length} sequential scans; ${failures.length} need attention. ${failures.slice(0, 3).join(" | ")}`
         : `Finished ${eligible.length} sequential company scan${eligible.length === 1 ? "" : "s"}.`,
     );
     router.refresh();

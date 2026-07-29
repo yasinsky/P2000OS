@@ -137,32 +137,45 @@ export function robotsAllowsPath(
 }
 
 async function assertRobotsAllowed(fetcher: FetchLike, target: URL) {
-  const robotsUrl = new URL("/robots.txt", target.origin);
-  let response: Response;
-  try {
-    response = await fetcher(robotsUrl, {
-      headers: { "user-agent": CI_FETCH_USER_AGENT, accept: "text/plain" },
-      redirect: "manual",
-      signal: timeoutSignal(Math.min(CI_FETCH_LIMITS.timeoutMs, 5_000)),
-    });
-  } catch {
+  let robotsUrl = new URL("/robots.txt", target.origin);
+  for (
+    let redirectCount = 0;
+    redirectCount <= CI_FETCH_LIMITS.maxRedirects;
+    redirectCount += 1
+  ) {
+    let response: Response;
+    try {
+      response = await fetcher(robotsUrl, {
+        headers: { "user-agent": CI_FETCH_USER_AGENT, accept: "text/plain" },
+        redirect: "manual",
+        signal: timeoutSignal(Math.min(CI_FETCH_LIMITS.timeoutMs, 5_000)),
+      });
+    } catch {
+      return;
+    }
+    if (response.status === 401 || response.status === 403) {
+      throw new SourceAcquisitionError(
+        "The site blocks automated source access.",
+        "ROBOTS_BLOCKED",
+        response.status,
+      );
+    }
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      if (!location || redirectCount === CI_FETCH_LIMITS.maxRedirects) return;
+      robotsUrl = new URL(location, robotsUrl);
+      continue;
+    }
+    if (!response.ok) return;
+    const text = await readBoundedText(response, CI_FETCH_LIMITS.maxRobotsBytes);
+    if (!robotsAllowsPath(text, target.pathname)) {
+      throw new SourceAcquisitionError(
+        "The source is disallowed by the site’s robots policy.",
+        "ROBOTS_BLOCKED",
+        response.status,
+      );
+    }
     return;
-  }
-  if (response.status === 401 || response.status === 403) {
-    throw new SourceAcquisitionError(
-      "The site blocks automated source access.",
-      "ROBOTS_BLOCKED",
-      response.status,
-    );
-  }
-  if (!response.ok) return;
-  const text = await readBoundedText(response, CI_FETCH_LIMITS.maxRobotsBytes);
-  if (!robotsAllowsPath(text, target.pathname)) {
-    throw new SourceAcquisitionError(
-      "The source is disallowed by the site’s robots policy.",
-      "ROBOTS_BLOCKED",
-      response.status,
-    );
   }
 }
 
@@ -242,6 +255,7 @@ export async function acquirePublicDocument(
         );
       }
       currentUrl = normalizePublicUrl(new URL(location, currentUrl).toString());
+      await assertRobotsAllowed(fetcher, new URL(currentUrl));
       continue;
     }
 
@@ -314,4 +328,3 @@ export async function acquirePublicDocument(
     "SOURCE_FETCH_FAILED",
   );
 }
-

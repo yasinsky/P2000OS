@@ -20,6 +20,23 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
   const evidence = await repository.getEvidence(evidenceId);
   if (!evidence) notFound();
   const annotations = await repository.listAnnotations("evidence", evidenceId);
+  const searchGrounded =
+    evidence.metadata.acquisition === "search_grounded_discovery";
+  const searchCitations = Array.isArray(evidence.metadata.citations)
+    ? evidence.metadata.citations.flatMap((value) => {
+        if (!value || typeof value !== "object") return [];
+        const citation = value as Record<string, unknown>;
+        return typeof citation.url === "string"
+          ? [{
+              url: citation.url,
+              title:
+                typeof citation.title === "string"
+                  ? citation.title
+                  : citation.url,
+            }]
+          : [];
+      })
+    : [];
   return (
     <div className="page-stack ci-page">
       <div className="back-row"><Link href="/competitive-intelligence/evidence">← Evidence library</Link></div>
@@ -32,11 +49,12 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
             {evidence.companyStatus === "archived" ? <Badge tone="neutral">Archived · read-only</Badge> : null}
             {evidence.reviewedAt ? <Badge tone="info">Reviewed</Badge> : null}
             {evidence.profileLinkedAt ? <Badge tone="positive">Profile-linked</Badge> : null}
+            {searchGrounded ? <Badge tone="warning">Secondary · search-grounded</Badge> : null}
           </div>
           <h1>{evidence.title}</h1>
           <p>Immutable evidence {evidence.id} · version {evidence.versionNumber}</p>
         </div>
-        {evidence.companyStatus !== "archived" ? <ApiActionButton
+        {evidence.companyStatus !== "archived" && !searchGrounded ? <ApiActionButton
           endpoint={`/api/v1/competitive-intelligence/evidence/${evidence.id}/process`}
           pendingLabel="Analyzing…"
           success="Evidence processing finished."
@@ -56,6 +74,31 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
           <pre className="ci-evidence-text">{evidence.normalizedContent}</pre>
         </Section>
         <Section title="Provenance and integrity">
+          {searchGrounded ? (
+            <div className="ci-archive-provenance">
+              <strong>Search-grounded secondary report</strong>
+              <p>
+                This text was generated from indexed search results. It is not a
+                direct copy of the cited pages and requires human review.
+              </p>
+              {searchCitations.length ? (
+                <ul>
+                  {searchCitations.map((citation) => (
+                    <li key={citation.url}>
+                      <a
+                        className="text-link"
+                        href={citation.url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {citation.title} ↗
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
           {evidence.archiveProvenance ? (
             <div className="ci-archive-provenance">
               <strong>Archived snapshot · {evidence.archiveProvenance.archiveHost}</strong>
@@ -63,10 +106,10 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
             </div>
           ) : null}
           <dl className="detail-list ci-detail-single">
-            <div><dt>Original URL</dt><dd>{evidence.originalUrl ? <a className="text-link" href={evidence.originalUrl} target="_blank" rel="noreferrer">{evidence.originalUrl} ↗</a> : "User-submitted text"}</dd></div>
+            <div><dt>Original URL</dt><dd>{evidence.originalUrl ? <a className="text-link" href={evidence.originalUrl} target="_blank" rel="noreferrer">{evidence.originalUrl} ↗</a> : searchGrounded ? "No direct original; inspect cited sources above" : "User-submitted text"}</dd></div>
             <div><dt>Canonical URL</dt><dd>{evidence.canonicalUrl ?? "Not available"}</dd></div>
             <div><dt>Author</dt><dd>{evidence.author ?? "Unknown"}</dd></div>
-            <div><dt>Source</dt><dd>{evidence.sourceLabel ?? "Manual submission"}</dd></div>
+            <div><dt>Source</dt><dd>{searchGrounded ? "OpenAI web search report" : evidence.sourceLabel ?? "Manual submission"}</dd></div>
             <div><dt>Original SHA-256</dt><dd><code>{evidence.originalHash}</code></dd></div>
             <div><dt>Normalized SHA-256</dt><dd><code>{evidence.normalizedHash}</code></dd></div>
             <div><dt>Previous version</dt><dd>{evidence.previousEvidenceId ? <Link className="text-link" href={`/competitive-intelligence/evidence/${evidence.previousEvidenceId}`}>{evidence.previousEvidenceId}</Link> : "First version"}</dd></div>
@@ -108,7 +151,9 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
         className="ci-capture-panel"
       >
         <div id="profile-proposal">
-          {evidence.companyStatus === "archived"
+          {searchGrounded
+            ? <div className="empty-state"><strong>Secondary report</strong><p>Profile changes derived from this report are created only by the linked company scan and remain subject to scan review.</p></div>
+            : evidence.companyStatus === "archived"
             ? <div className="empty-state"><strong>Archived company is read-only</strong><p>Restore the company before starting a profile proposal.</p></div>
             : <EvidenceProfileProposalForm evidenceId={evidence.id} annotations={annotations} />}
         </div>

@@ -117,7 +117,7 @@ export default async function CompanyPage({
         </Section>
         <Section
           title="Collection & analysis status"
-          description="Homepage plus at most five deterministically selected same-domain pages."
+          description="Direct public pages first; blocked sites fall back to bounded, citation-preserving web discovery."
         >
           {latestScan ? (
             <div className="ci-scan-summary">
@@ -136,7 +136,7 @@ export default async function CompanyPage({
                 <strong>{latestScan.trigger} scan · {formatCiDate(latestScan.startedAt)}</strong>
               </div>
               <p>
-                {collectedCount} page{collectedCount === 1 ? "" : "s"} collected
+                {collectedCount} evidence item{collectedCount === 1 ? "" : "s"} stored
                 {failedCount
                   ? collectedCount
                     ? ` · ${failedCount} later collection ${failedCount === 1 ? "step" : "steps"} failed (partial success)`

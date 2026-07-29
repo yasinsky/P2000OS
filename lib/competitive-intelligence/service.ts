@@ -292,7 +292,18 @@ export class CompetitiveIntelligenceService {
             "A linked profile scan reached review or completed successfully.",
           );
         }
-        return { ...result, operationId: operation.id };
+        return {
+          ...result,
+          status: result.scan.status,
+          code: result.scan.safeErrorCode ?? undefined,
+          error:
+            result.scan.status === "failed" ||
+            result.scan.status === "unresolved"
+              ? result.scan.unresolvedReason ??
+                "The company scan did not complete."
+              : undefined,
+          operationId: operation.id,
+        };
       }
       const scan = await this.repository.getCompanyProfileScan(companyId, result.scanId);
       const completedAt = this.now().toISOString();
@@ -400,7 +411,15 @@ export class CompetitiveIntelligenceService {
           occurredAt: completedAt,
         });
       }
-      return { ...result, operationId: operation.id };
+      return {
+        ...result,
+        code: scan?.safeErrorCode ?? undefined,
+        error:
+          result.status === "failed" || result.status === "unresolved"
+            ? scan?.unresolvedReason ?? "The company scan did not complete."
+            : undefined,
+        operationId: operation.id,
+      };
     } catch (error) {
       await this.failOperation(
         operation.id,

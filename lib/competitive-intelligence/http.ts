@@ -26,8 +26,10 @@ export function ciErrorResponse(error: unknown) {
     message: error instanceof Error ? error.message : "Unknown error",
   }));
   return NextResponse.json(
-    { error: "The Competitive Intelligence request could not be completed." },
+    {
+      error: "The Competitive Intelligence request could not be completed.",
+      code: "CI_UNEXPECTED_ERROR",
+    },
     { status: 500 },
   );
 }
-

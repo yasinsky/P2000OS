@@ -285,7 +285,12 @@ export interface CiScanManifestEntry {
   finalUrl: string | null;
   aliases: string[];
   sourceClass: CiSourceClass;
-  accessMode: "collectable" | "adapter_required" | "manual_required" | "blocked_unsupported";
+  accessMode:
+    | "collectable"
+    | "indexed_only"
+    | "adapter_required"
+    | "manual_required"
+    | "blocked_unsupported";
   decision: "monitor" | "collect_once" | "ignore" | "needs_manual_access";
   score: Record<string, number>;
   collectionStatus: string;

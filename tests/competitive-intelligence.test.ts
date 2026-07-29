@@ -35,6 +35,9 @@ import {
   validateCompanyProfileScanOutput,
   type CompanyProfileScanRepository,
 } from "../lib/competitive-intelligence/profile-scan";
+import {
+  parseSearchDiscoveryResponse,
+} from "../lib/competitive-intelligence/search-discovery";
 import type {
   CiCompany,
   CiCompanyFieldSuggestion,
@@ -110,6 +113,7 @@ test("source acquisition validates redirects and extracts bounded HTML", async (
   const responses = [
     new Response("User-agent: *\nAllow: /", { status: 200 }),
     new Response(null, { status: 302, headers: { location: "https://www.example.com/news" } }),
+    new Response("User-agent: *\nAllow: /", { status: 200 }),
     new Response("<html lang=en><title>News</title><main>Launch announcement</main></html>", {
       status: 200,
       headers: {
@@ -130,7 +134,7 @@ test("source acquisition validates redirects and extracts bounded HTML", async (
   assert.equal(document.title, "News");
   assert.match(document.normalizedContent, /Launch announcement/);
   assert.equal(document.etag, "\"v1\"");
-  assert.equal(requested.length, 3);
+  assert.equal(requested.length, 4);
 });
 
 test("source acquisition rejects unsupported content types without reading bodies", async () => {
@@ -274,6 +278,126 @@ test("profile collection keeps partial successes and never exceeds six documents
   assert.equal(result.failures[0].errorCode, "UNSUPPORTED_CONTENT_TYPE");
 });
 
+test("source redirects recheck robots rules for the destination path", async () => {
+  await assert.rejects(
+    () => acquirePublicDocument("https://example.com/start", {
+      fetcher: async (input) => {
+        const url = String(input);
+        if (url.endsWith("/robots.txt")) {
+          return new Response("User-agent: *\nDisallow: /private");
+        }
+        if (url.endsWith("/start")) {
+          return new Response(null, {
+            status: 302,
+            headers: { location: "/private/company" },
+          });
+        }
+        throw new Error("Destination content must not be fetched.");
+      },
+    }),
+    (error: unknown) =>
+      error instanceof SourceAcquisitionError &&
+      error.code === "ROBOTS_BLOCKED",
+  );
+});
+
+test("search discovery preserves cited output and the complete source list", () => {
+  const parsed = parseSearchDiscoveryResponse({
+    output: [
+      {
+        type: "message",
+        content: [{
+          type: "output_text",
+          text: "Acme sells a planning platform.",
+          annotations: [{
+            type: "url_citation",
+            url: "https://example.com/about",
+            title: "About Acme",
+          }],
+        }],
+      },
+      {
+        type: "web_search_call",
+        action: {
+          sources: [{
+            type: "url",
+            url: "https://www.sec.gov/Archives/acme",
+            title: "Acme filing",
+          }],
+        },
+      },
+    ],
+  }, "gpt-test", ["Acme company overview"]);
+  assert.equal(parsed.citations.length, 2);
+  assert.match(parsed.reportText, /Acme sells a planning platform/);
+  assert.match(parsed.reportText, /https:\/\/www\.sec\.gov/);
+});
+
+test("blocked profile collection stores a secondary search-grounded report", async () => {
+  const company = companyFixture();
+  const scans: CiCompanyProfileScan[] = [];
+  const inserted: Array<import("../lib/competitive-intelligence/repository").EvidenceInsert> = [];
+  let createdBeforeProgress = false;
+  const repository: CompanyProfileScanRepository = {
+    async getCompany() { return company; },
+    async getInitialCompanyProfileScan() { return null; },
+    async createCompanyProfileScanRun(scan) { scans.push(scan); },
+    async updateCompanyProfileScanRun(scanId, update) {
+      Object.assign(scans.find((scan) => scan.id === scanId)!, update);
+    },
+    async addCompanyProfileScanEvidence() {},
+    async latestEvidenceForCanonicalUrl() { return null; },
+    async findEvidenceByHash() { return null; },
+    async insertEvidence(input) { inserted.push(input); },
+    async insertCompanyFieldSuggestions() {},
+  };
+  const router = {
+    async execute(request: { taskId: string; moduleId: string }) {
+      return {
+        taskId: request.taskId,
+        moduleId: request.moduleId,
+        status: "completed",
+        output: { suggestions: [] },
+        selectedProviderId: "mock",
+        selectedModelId: "mock-model",
+        attempts: [],
+        validation: { passed: true, checks: [] },
+        routing: { policyVersion: "test", reasonCode: "MOCK", explanation: "Mock" },
+        usage: { latencyMs: 1 },
+        feedbackToken: "token",
+      };
+    },
+  } as unknown as AiReasoningRouter;
+  let sequence = 0;
+  const result = await runCompanyProfileScan(company.id, "manual", {
+    repository,
+    router,
+    now: () => new Date("2026-07-29T00:00:00.000Z"),
+    id: () => `search-id-${++sequence}`,
+    fetcher: async () => new Response("blocked", { status: 403 }),
+    searchDiscoverer: async () => ({
+      providerId: "openai",
+      modelId: "gpt-test",
+      queries: ["Acme company overview"],
+      reportText:
+        "Acme sells a planning platform.\n\nCited sources\n[1] About Acme — https://example.com/about",
+      citations: [{ url: "https://example.com/about", title: "About Acme" }],
+    }),
+    onProgress: async (progress) => {
+      if (progress.scanId) {
+        createdBeforeProgress ||= scans.some((scan) => scan.id === progress.scanId);
+        assert.ok(scans.some((scan) => scan.id === progress.scanId));
+      }
+    },
+  });
+  assert.equal(result.status, "completed");
+  assert.equal(createdBeforeProgress, true);
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0].canonicalUrl, null);
+  assert.equal(inserted[0].metadata.acquisition, "search_grounded_discovery");
+  assert.equal(inserted[0].metadata.direct_source_capture, false);
+});
+
 test("profile scan AI input enforces per-document and total character limits", () => {
   const documents = Array.from({ length: 10 }, (_, index) => ({
     id: `evidence-${index}`,
@@ -339,6 +463,21 @@ test("structured profile output rejects unknown evidence, invented excerpts, and
     "2026-07-29T00:00:00.000Z",
   );
   assert.equal(valid?.[0].evidenceReferences[0].sourceUrl, "https://example.com/about");
+  const secondary = validateCompanyProfileScanOutput(
+    base,
+    companyProfile(company),
+    [{
+      ...evidence[0],
+      canonicalUrl: "https://search.example/report",
+      sourceUrls: ["https://example.com/about"],
+      evidenceTier: "secondary",
+    }],
+    "scan-1",
+    company.id,
+    () => "suggestion-secondary",
+    "2026-07-29T00:00:00.000Z",
+  );
+  assert.equal(secondary?.[0].confidence, 70);
   assert.equal(
     validateCompanyProfileScanOutput(
       {

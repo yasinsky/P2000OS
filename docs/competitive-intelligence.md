@@ -143,13 +143,16 @@ The profile collector is bounded and deterministic:
 - it extracts and ranks same-domain links containing `about`, `company`, `products`, `solutions`, `platform`, or `contact`;
 - it fetches no more than five ranked pages in addition to the homepage, with concurrency limited to two;
 - it rejects cross-domain candidate redirects and reuses the source collector’s SSRF, robots, redirect, timeout, byte, and content-type controls;
+- when robots or access controls block the homepage and OpenAI is configured, it runs four bounded company-specific web searches instead of bypassing the block;
+- it retains search citations in the scan manifest, retries at most four candidates through the normal collector, and marks inaccessible citations `indexed_only`;
+- it stores the cited model summary as a clearly labelled secondary search-grounded report, never as a copy of an original page;
 - it detects configured social-network links but does not crawl them;
 - it records individual collection failures while keeping successful material;
 - it limits the structured extraction input to six documents, 40,000 normalized characters per document, and 120,000 characters in total.
 
 Successful pages enter `ci_evidence` with `acquisition: company_profile_scan`. An unchanged canonical URL reuses the immutable evidence row. Changed content creates a new version through `previousEvidenceId`; exact content found elsewhere keeps its `duplicateOfId` relationship. These pages do not automatically run the normal insight-analysis pipeline.
 
-After collection, one structured extraction task is sent to the AI Reasoning Router under module ID `competitor-intelligence`. The model receives the current stored profile and can propose only `name`, `websiteUrl`, `legalEntities`, `productUrls`, `socialUrls`, or `notes` (shown as **Context**). Deterministic validation rejects unknown fields or evidence, invented excerpts, out-of-scan source URLs, invalid URLs, invalid operations, out-of-range confidence, and values outside creation bounds. Invalid or unavailable routing is stored as unresolved rather than generating fallback suggestions.
+After collection, one structured extraction task is sent to the AI Reasoning Router under module ID `competitor-intelligence`. The model receives the current stored profile and can propose only `name`, `websiteUrl`, `legalEntities`, `productUrls`, `socialUrls`, or `notes` (shown as **Context**). Deterministic validation rejects unknown fields or evidence, invented excerpts, out-of-scan source URLs, invalid URLs, invalid operations, out-of-range confidence, and values outside creation bounds. Search-grounded suggestions must use a retained citation URL and are capped at 70% confidence. Invalid or unavailable routing is stored as unresolved rather than generating fallback suggestions.
 
 Pending suggestions show current and proposed values side by side with confidence, rationale, evidence, and source links. Users must accept, edit, or reject each item before applying. Array additions normalize and deduplicate; scalar replacement is explicit. Application checks the company against the scan-start `updatedAt`, applies the complete decision set atomically, writes a profile revision, preserves edited/rejected outcomes, and submits one aggregate router feedback result when a feedback token exists.
 

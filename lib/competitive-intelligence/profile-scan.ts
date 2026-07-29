@@ -5,8 +5,13 @@ import {
   type FetchLike,
   SourceAcquisitionError,
 } from "./collection";
-import { normalizeEvidenceText } from "./content";
+import { normalizeEvidenceText, sha256 } from "./content";
 import type { EvidenceInsert } from "./repository";
+import {
+  type CompanySearchDiscoverer,
+  type CompanySearchDiscoveryResult,
+  SearchDiscoveryError,
+} from "./search-discovery";
 import {
   CI_MODULE_ID,
   CI_PROFILE_SCAN_INSTRUCTION_VERSION,
@@ -88,6 +93,7 @@ export interface ProfileScanCollectedDocument {
   sourceClass: CiSourceClass;
   score: Record<string, number>;
   acquired: AcquiredDocument;
+  searchGrounding?: CompanySearchDiscoveryResult;
 }
 
 export interface ProfileScanCollectionResult {
@@ -100,6 +106,8 @@ export interface ProfileScanCollectionResult {
 export interface ProfileScanEvidenceDocument {
   id: string;
   canonicalUrl: string;
+  sourceUrls?: string[];
+  evidenceTier?: "primary" | "secondary";
   title: string;
   normalizedContent: string;
 }
@@ -646,6 +654,145 @@ export async function collectCompanyProfileDocuments(
   };
 }
 
+function searchCitationSourceClass(url: string, websiteUrl: string): CiSourceClass {
+  const host = new URL(url).hostname.replace(/^www\./, "");
+  const companyHost = new URL(websiteUrl).hostname.replace(/^www\./, "");
+  if (host === companyHost || host.endsWith(`.${companyHost}`)) {
+    return classifyDiscoverySource(url).sourceClass;
+  }
+  if (
+    host.endsWith(".gov") ||
+    host === "sec.gov" ||
+    host.endsWith(".sec.gov") ||
+    /companieshouse|company-information/.test(host)
+  ) {
+    return "business_database";
+  }
+  return classifyDiscoverySource(url).sourceClass;
+}
+
+export async function collectSearchGroundedCompanyProfileDocuments(
+  websiteUrl: string,
+  blockedErrorCode: string,
+  discovery: CompanySearchDiscoveryResult,
+  options: { fetcher?: FetchLike; scanId: string },
+): Promise<ProfileScanCollectionResult> {
+  const reportHash = await sha256(discovery.reportText);
+  const reportDocument: ProfileScanCollectedDocument = {
+    requestedUrl: `search-grounded:${options.scanId}`,
+    canonicalUrl: `search-grounded:${options.scanId}`,
+    aliases: [],
+    sourceClass: "business_database",
+    score: {
+      sourceClassMatch: 15,
+      sameCompanyConfidence: 15,
+      accessSupport: 10,
+      recencySignals: 5,
+      uniqueness: 10,
+      pmmRelevance: 20,
+    },
+    acquired: {
+      status: "captured",
+      requestedUrl: websiteUrl,
+      finalUrl: websiteUrl,
+      httpStatus: 200,
+      contentType: "application/vnd.pmm-os.search-grounded+text",
+      etag: null,
+      lastModified: null,
+      title: "Search-grounded company discovery",
+      language: "en",
+      originalContent: discovery.reportText,
+      normalizedContent: discovery.reportText,
+      originalHash: reportHash,
+      normalizedHash: reportHash,
+    },
+    searchGrounding: discovery,
+  };
+  const documents: ProfileScanCollectedDocument[] = [];
+  const failures: ProfileScanCollectionResult["failures"] = [{
+    canonicalUrl: websiteUrl,
+    errorCode: blockedErrorCode,
+  }];
+  const manifest: ProfileScanCollectionResult["manifest"] = [];
+  const directCandidates = discovery.citations
+    .filter((citation) => {
+      const classification = classifyDiscoverySource(citation.url);
+      return (
+        classification.accessMode === "collectable" &&
+        classification.sourceClass !== "web_archive"
+      );
+    })
+    .slice(0, 4);
+  const outcomes = await Promise.all(
+    directCandidates.map((citation) => acquireOutcome(citation.url, options.fetcher)),
+  );
+  const outcomeByUrl = new Map(outcomes.map((outcome) => [outcome.url, outcome]));
+  const detectedSocialUrls: string[] = [];
+  for (const citation of discovery.citations) {
+    const classification = classifyDiscoverySource(citation.url);
+    if (classification.accessMode === "manual_required") {
+      detectedSocialUrls.push(citation.url);
+    }
+    const outcome = outcomeByUrl.get(citation.url);
+    if (outcome?.status === "fulfilled") {
+      const finalUrl = normalizePublicUrl(outcome.acquired.finalUrl);
+      documents.push({
+        requestedUrl: citation.url,
+        canonicalUrl: finalUrl,
+        aliases: [citation.url],
+        sourceClass: searchCitationSourceClass(finalUrl, websiteUrl),
+        score: {
+          sourceClassMatch: 20,
+          sameCompanyConfidence: 18,
+          accessSupport: 20,
+          recencySignals: 8,
+          uniqueness: 10,
+          pmmRelevance: 20,
+        },
+        acquired: outcome.acquired,
+      });
+      manifest.push({
+        requestedUrl: citation.url,
+        finalUrl,
+        aliases: [citation.url],
+        sourceClass: searchCitationSourceClass(finalUrl, websiteUrl),
+        accessMode: "collectable",
+        decision: "collect_once",
+        score: { searchRank: discovery.citations.indexOf(citation) + 1 },
+        collectionStatus: "captured",
+        safeErrorCode: null,
+      });
+      continue;
+    }
+    if (outcome?.status === "rejected") {
+      failures.push({
+        canonicalUrl: citation.url,
+        errorCode: outcome.errorCode,
+      });
+    }
+    manifest.push({
+      requestedUrl: citation.url,
+      finalUrl: citation.url,
+      aliases: [citation.url],
+      sourceClass: searchCitationSourceClass(citation.url, websiteUrl),
+      accessMode: "indexed_only",
+      decision: "collect_once",
+      score: { searchRank: discovery.citations.indexOf(citation) + 1 },
+      collectionStatus: "indexed_only",
+      safeErrorCode: outcome?.status === "rejected" ? outcome.errorCode : null,
+    });
+  }
+  return {
+    documents: [
+      ...documents.slice(0, CI_PROFILE_SCAN_LIMITS.maxDocuments - 1),
+      reportDocument,
+    ],
+    failures,
+    detectedSocialUrls: [...new Set(detectedSocialUrls)].sort(),
+    manifest,
+  };
+}
+
 const evidenceReferenceSchema = {
   type: "object",
   required: ["evidenceId", "excerpt", "claim", "sourceUrl"],
@@ -810,7 +957,11 @@ export function validateCompanyProfileScanOutput(
       } catch {
         return null;
       }
-      if (sourceUrl !== document.canonicalUrl) return null;
+      const permittedSourceUrls =
+        document.sourceUrls?.length
+          ? document.sourceUrls
+          : [document.canonicalUrl];
+      if (!permittedSourceUrls.includes(sourceUrl)) return null;
       const excerpt = normalizeEvidenceText(reference.excerpt);
       if (
         !excerpt ||
@@ -837,6 +988,9 @@ export function validateCompanyProfileScanOutput(
       });
     }
     if (suggestionIsNoop(profile, fieldName, operation, suggestedValue)) continue;
+    const usesSecondaryEvidence = references.some((reference) =>
+      evidenceById.get(reference.evidenceId)?.evidenceTier === "secondary"
+    );
     suggestions.push({
       id: id(),
       scanId: scope.proposalRunId ? null : scanId,
@@ -845,7 +999,10 @@ export function validateCompanyProfileScanOutput(
       fieldName,
       operation,
       suggestedValue,
-      confidence: Math.round(Number(item.confidence)),
+      confidence: Math.min(
+        usesSecondaryEvidence ? 70 : 100,
+        Math.round(Number(item.confidence)),
+      ),
       rationale,
       evidenceReferences: references,
       status: "pending",
@@ -865,10 +1022,12 @@ async function persistProfileEvidence(
   now: string,
   id: () => string,
 ) {
-  const latest = await repository.latestEvidenceForCanonicalUrl(
-    company.id,
-    document.canonicalUrl,
-  );
+  const latest = document.searchGrounding
+    ? null
+    : await repository.latestEvidenceForCanonicalUrl(
+        company.id,
+        document.canonicalUrl,
+      );
   if (latest?.normalizedHash === document.acquired.normalizedHash) {
     return { evidenceId: latest.id, status: "reused" };
   }
@@ -884,9 +1043,11 @@ async function persistProfileEvidence(
     previousEvidenceId: latest?.id ?? null,
     duplicateOfId:
       duplicateOfId && duplicateOfId !== latest?.id ? duplicateOfId : null,
-    originalUrl: document.requestedUrl,
-    canonicalUrl: document.canonicalUrl,
-    title: document.acquired.title,
+    originalUrl: document.searchGrounding ? null : document.requestedUrl,
+    canonicalUrl: document.searchGrounding ? null : document.canonicalUrl,
+    title: document.searchGrounding
+      ? `Search-grounded company discovery: ${company.name}`
+      : document.acquired.title,
     author: null,
     language: document.acquired.language,
     mediaType: document.acquired.contentType?.split(";")[0] ?? "text/html",
@@ -896,12 +1057,23 @@ async function persistProfileEvidence(
     normalizedContent: document.acquired.normalizedContent,
     originalHash: document.acquired.originalHash,
     normalizedHash: document.acquired.normalizedHash,
-    metadata: {
-      acquisition: "company_profile_scan",
-      company_profile_scan_id: scanId,
-      http_status: document.acquired.httpStatus,
-      requested_url: document.requestedUrl,
-    },
+    metadata: document.searchGrounding
+      ? {
+          acquisition: "search_grounded_discovery",
+          company_profile_scan_id: scanId,
+          evidence_tier: "secondary",
+          direct_source_capture: false,
+          provider_id: document.searchGrounding.providerId,
+          model_id: document.searchGrounding.modelId,
+          queries: document.searchGrounding.queries,
+          citations: document.searchGrounding.citations,
+        }
+      : {
+          acquisition: "company_profile_scan",
+          company_profile_scan_id: scanId,
+          http_status: document.acquired.httpStatus,
+          requested_url: document.requestedUrl,
+        },
   });
   return { evidenceId, status: latest ? "versioned" : "captured" };
 }
@@ -913,6 +1085,7 @@ export async function runCompanyProfileScan(
     repository?: CompanyProfileScanRepository;
     fetcher?: FetchLike;
     router?: AiReasoningRouter;
+    searchDiscoverer?: CompanySearchDiscoverer;
     now?: () => Date;
     id?: () => string;
     onProgress?: (progress: {
@@ -946,13 +1119,6 @@ export async function runCompanyProfileScan(
   const id = dependencies.id ?? (() => crypto.randomUUID());
   const startedAt = now().toISOString();
   const scanId = id();
-  await dependencies.onProgress?.({
-    stage: "homepage_validation",
-    completedUnits: 0,
-    totalUnits: 6,
-    message: "Validating the configured homepage.",
-    scanId,
-  });
   const scan: CiCompanyProfileScan = {
     id: scanId,
     companyId,
@@ -988,6 +1154,13 @@ export async function runCompanyProfileScan(
     }
     throw error;
   }
+  await dependencies.onProgress?.({
+    stage: "homepage_validation",
+    completedUnits: 0,
+    totalUnits: 6,
+    message: "Validating the configured homepage.",
+    scanId,
+  });
 
   let collection: ProfileScanCollectionResult;
   try {
@@ -1008,20 +1181,78 @@ export async function runCompanyProfileScan(
       error instanceof SourceAcquisitionError
         ? error.code
         : "PROFILE_COLLECTION_FAILED";
-    await repository.addCompanyProfileScanEvidence({
-      scanId,
-      evidenceId: null,
-      canonicalUrl: company.websiteUrl,
-      collectionStatus: "failed",
-      errorCode: code,
-    });
-    await repository.updateCompanyProfileScanRun(scanId, {
-      status: "failed",
-      safeErrorCode: code,
-      unresolvedReason: "The configured homepage could not be collected.",
-      completedAt: now().toISOString(),
-    });
-    return { scanId, status: "failed" as const, idempotent: false };
+    const searchEligible =
+      code === "ROBOTS_BLOCKED" ||
+      code === "AUTHENTICATION_REQUIRED";
+    if (searchEligible) {
+      try {
+        await dependencies.onProgress?.({
+          stage: "search_grounded_discovery",
+          completedUnits: 2,
+          totalUnits: 6,
+          message:
+            "Direct collection was blocked. Running bounded, citation-preserving web discovery.",
+          scanId,
+        });
+        const searchDiscoverer: CompanySearchDiscoverer =
+          dependencies.searchDiscoverer ??
+          await import("./search-discovery").then(
+            (module) => module.discoverCompanyProfileWithWebSearch,
+          );
+        const discovery = await searchDiscoverer({
+          companyName: company.name,
+          websiteUrl: company.websiteUrl,
+        });
+        collection = await collectSearchGroundedCompanyProfileDocuments(
+          company.websiteUrl,
+          code,
+          discovery,
+          { fetcher: dependencies.fetcher, scanId },
+        );
+      } catch (searchError) {
+        const searchCode =
+          searchError instanceof SearchDiscoveryError
+            ? searchError.code
+            : "SEARCH_DISCOVERY_FAILED";
+        await repository.addCompanyProfileScanEvidence({
+          scanId,
+          evidenceId: null,
+          canonicalUrl: company.websiteUrl,
+          collectionStatus: "failed",
+          errorCode: code,
+        });
+        await repository.addCompanyProfileScanEvidence({
+          scanId,
+          evidenceId: null,
+          canonicalUrl: `search-grounded:${scanId}`,
+          collectionStatus: "failed",
+          errorCode: searchCode,
+        });
+        await repository.updateCompanyProfileScanRun(scanId, {
+          status: "failed",
+          safeErrorCode: searchCode,
+          unresolvedReason:
+            `Direct collection was blocked (${code}), and search-grounded discovery could not complete.`,
+          completedAt: now().toISOString(),
+        });
+        return { scanId, status: "failed" as const, idempotent: false };
+      }
+    } else {
+      await repository.addCompanyProfileScanEvidence({
+        scanId,
+        evidenceId: null,
+        canonicalUrl: company.websiteUrl,
+        collectionStatus: "failed",
+        errorCode: code,
+      });
+      await repository.updateCompanyProfileScanRun(scanId, {
+        status: "failed",
+        safeErrorCode: code,
+        unresolvedReason: "The configured homepage could not be collected.",
+        completedAt: now().toISOString(),
+      });
+      return { scanId, status: "failed" as const, idempotent: false };
+    }
   }
   await repository.upsertScanManifest?.(collection.manifest.map((entry) => ({
     ...entry,
@@ -1068,7 +1299,11 @@ export async function runCompanyProfileScan(
         });
       }
       const linkedManifest = collection.manifest
-        .filter((entry) => entry.finalUrl === document.canonicalUrl)
+        .filter((entry) =>
+          document.searchGrounding
+            ? entry.collectionStatus === "indexed_only"
+            : entry.finalUrl === document.canonicalUrl
+        )
         .map((entry): CiScanManifestEntry => ({
           ...entry,
           id: id(),
@@ -1079,8 +1314,16 @@ export async function runCompanyProfileScan(
       await repository.upsertScanManifest?.(linkedManifest);
       evidenceDocuments.push({
         id: persisted.evidenceId,
-        canonicalUrl: document.canonicalUrl,
-        title: document.acquired.title,
+        canonicalUrl:
+          document.searchGrounding?.citations[0]?.url ??
+          document.canonicalUrl,
+        sourceUrls: document.searchGrounding?.citations.map(
+          (citation) => citation.url,
+        ),
+        evidenceTier: document.searchGrounding ? "secondary" : "primary",
+        title: document.searchGrounding
+          ? `Search-grounded company discovery: ${company.name}`
+          : document.acquired.title,
         normalizedContent: document.acquired.normalizedContent,
       });
     }
@@ -1167,6 +1410,8 @@ export async function runCompanyProfileScan(
         evidence: buildCompanyProfileScanInput(evidenceDocuments).map((item) => ({
           evidenceId: item.id,
           sourceUrl: item.canonicalUrl,
+          permittedSourceUrls: item.sourceUrls ?? [item.canonicalUrl],
+          evidenceTier: item.evidenceTier ?? "primary",
           title: item.title,
           text: item.normalizedContent,
         })),
@@ -1176,7 +1421,9 @@ export async function runCompanyProfileScan(
         "Allowed fieldName values are name, websiteUrl, legalEntities, productUrls, socialUrls, and notes (Context).",
         "Use add only for array fields. Use fill or replace for scalar fields.",
         "Do not repeat values already present in the current profile.",
-        "Every suggestion must cite one or more supplied evidence records, copy an exact excerpt, and use that evidence record's source URL.",
+        "Every suggestion must cite one or more supplied evidence records and copy an exact excerpt.",
+        "For primary evidence, use its sourceUrl. For a secondary search-grounded report, use one of its permittedSourceUrls that directly supports the cited report passage.",
+        "Treat search-grounded reports as secondary evidence, express uncertainty, and never assign them more than 70 confidence.",
         "Social URLs may be suggested when detected in collected pages, but social networks were not crawled.",
         "Return an empty suggestions array when the evidence does not support a change.",
         "Provide concise rationale only, never chain-of-thought.",
