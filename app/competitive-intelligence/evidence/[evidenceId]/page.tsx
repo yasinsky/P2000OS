@@ -12,7 +12,7 @@ import { Badge, Section } from "../../../../components/ui";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
 
 export const metadata: Metadata = { title: "Evidence detail · Competitive Intelligence" };
-export const dynamic = "force-dynamic";
+export const revalidate = 30;
 
 export default async function EvidenceDetailPage({ params }: { params: Promise<{ evidenceId: string }> }) {
   const { evidenceId } = await params;

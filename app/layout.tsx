@@ -4,7 +4,16 @@ import { AppShell } from "../components/app-shell";
 import { getShellStatus } from "../lib/cost-lab-data";
 import { relativeTime } from "../lib/cost-lab-metrics";
 import { getCiRepository } from "../lib/competitive-intelligence/repository";
+import { createTtlCache, measureOperation } from "../lib/monitoring";
 import "./globals.css";
+
+const getCachedShellStatuses = createTtlCache(
+  () => measureOperation("page", "app_shell.status", () => Promise.all([
+    getShellStatus(),
+    getCiRepository().getShellStatus(),
+  ])),
+  30_000,
+);
 
 export async function generateMetadata(): Promise<Metadata> {
   const requestHeaders = await headers();
@@ -36,10 +45,7 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const [shellStatus, competitiveStatus] = await Promise.all([
-    getShellStatus(),
-    getCiRepository().getShellStatus(),
-  ]);
+  const [shellStatus, competitiveStatus] = await getCachedShellStatuses();
   return (
     <html lang="en">
       <body><AppShell status={{

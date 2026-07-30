@@ -19,7 +19,7 @@ import { Badge, PageHeader, Section } from "../../../../components/ui";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
 
 export const metadata: Metadata = { title: "Company · Competitive Intelligence" };
-export const dynamic = "force-dynamic";
+export const revalidate = 30;
 
 export default async function CompanyPage({
   params,

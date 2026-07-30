@@ -15,7 +15,8 @@
     "db:generate": "drizzle-kit generate",
     "db:local:setup": "node scripts/setup-local-d1.mjs",
     "db:ci:remediate": "node scripts/remediate-competitive-intelligence.mjs",
-    "ai-routing:explain": "tsx scripts/explain-ai-routing.ts"
+    "ai-routing:explain": "tsx scripts/explain-ai-routing.ts",
+    "monitor:tail": "wrangler tail --format json"
   },
   "dependencies": {
     "drizzle-orm": "0.45.2",

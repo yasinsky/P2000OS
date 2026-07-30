@@ -11,7 +11,7 @@ import { Badge, Section } from "../../../../components/ui";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
 
 export const metadata: Metadata = { title: "Insight detail · Competitive Intelligence" };
-export const dynamic = "force-dynamic";
+export const revalidate = 30;
 
 function List({ items, empty = "None recorded" }: { items: string[]; empty?: string }) {
   return items.length ? <ul className="ci-bullet-list">{items.map((item) => <li key={item}>{item}</li>)}</ul> : <p className="muted">{empty}</p>;
@@ -94,4 +94,3 @@ export default async function InsightDetailPage({ params }: { params: Promise<{ 
     </div>
   );
 }
-

@@ -7,7 +7,7 @@ import { Badge } from "../../../../components/ui";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
 
 export const metadata: Metadata = { title: "Competitive brief · Competitive Intelligence" };
-export const dynamic = "force-dynamic";
+export const revalidate = 30;
 
 export default async function BriefDetailPage({ params }: { params: Promise<{ briefId: string }> }) {
   const { briefId } = await params;
@@ -31,4 +31,3 @@ export default async function BriefDetailPage({ params }: { params: Promise<{ br
     </div>
   );
 }
-

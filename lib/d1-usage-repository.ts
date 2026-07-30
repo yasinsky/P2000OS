@@ -1,4 +1,8 @@
+import { and, desc, eq, lte } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+import { exchangeRates, usageEvents } from "../db/schema";
 import type { UsageRepository } from "./ingestion-service";
+import { measureDbQuery } from "./monitoring";
 import type { RateDefinition } from "./types";
 import type { UsageEventPayload } from "./usage-schema";
 
@@ -40,6 +44,7 @@ export function sanitizeTelemetryObject(
 export class D1UsageRepository implements UsageRepository {
   private readonly now: () => Date;
   private readonly id: () => string;
+  private readonly orm;
 
   constructor(
     private readonly db: D1Database,
@@ -47,19 +52,22 @@ export class D1UsageRepository implements UsageRepository {
   ) {
     this.now = options.now ?? (() => new Date());
     this.id = options.id ?? (() => crypto.randomUUID());
+    this.orm = drizzle(db);
   }
 
   async findDuplicate(externalEventId: string) {
-    const row = await this.db
-      .prepare(
-        "SELECT id, calculation_status AS calculationStatus FROM usage_events WHERE external_event_id = ? LIMIT 1",
-      )
-      .bind(externalEventId)
-      .first<{
-        id: string;
-        calculationStatus: "estimated" | "unresolved";
-      }>();
-    return row ?? null;
+    const [row] = await measureDbQuery("usage_repository.find_duplicate", () => this.orm
+      .select({
+        id: usageEvents.id,
+        calculationStatus: usageEvents.calculationStatus,
+      })
+      .from(usageEvents)
+      .where(eq(usageEvents.externalEventId, externalEventId))
+      .limit(1));
+    return row ? {
+      id: row.id,
+      calculationStatus: row.calculationStatus as "estimated" | "unresolved",
+    } : null;
   }
 
   async findRate(provider: string, model: string, timestamp: string) {
@@ -101,15 +109,16 @@ export class D1UsageRepository implements UsageRepository {
   }
 
   async findExchangeRate(timestamp: string) {
-    const row = await this.db
-      .prepare(
-        `SELECT rate_millionths AS rate FROM exchange_rates
-         WHERE base_currency = 'USD' AND quote_currency = 'SEK'
-           AND effective_date <= ?
-         ORDER BY effective_date DESC LIMIT 1`,
-      )
-      .bind(timestamp.slice(0, 10))
-      .first<{ rate: number }>();
+    const [row] = await measureDbQuery("usage_repository.find_exchange_rate", () => this.orm
+      .select({ rate: exchangeRates.rateMillionths })
+      .from(exchangeRates)
+      .where(and(
+        eq(exchangeRates.baseCurrency, "USD"),
+        eq(exchangeRates.quoteCurrency, "SEK"),
+        lte(exchangeRates.effectiveDate, timestamp.slice(0, 10)),
+      ))
+      .orderBy(desc(exchangeRates.effectiveDate))
+      .limit(1));
     return row ? row.rate / MICROS : null;
   }
 

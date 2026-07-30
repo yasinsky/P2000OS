@@ -4,15 +4,20 @@ import { ApiActionButton } from "../../components/competitive-intelligence-actio
 import { EvidenceCard, InsightCard, formatCiDate } from "../../components/competitive-intelligence-ui";
 import { Badge, MetricCard, PageHeader, Section } from "../../components/ui";
 import { getCiRepository } from "../../lib/competitive-intelligence/repository";
+import { measureOperation } from "../../lib/monitoring";
 
 export const metadata: Metadata = {
   title: "Competitive Intelligence",
   description: "Evidence-backed competitor monitoring, analysis, and briefs.",
 };
-export const dynamic = "force-dynamic";
+export const revalidate = 30;
 
 export default async function CompetitiveIntelligencePage() {
-  const dashboard = await getCiRepository().getDashboard();
+  const dashboard = await measureOperation(
+    "page",
+    "/competitive-intelligence",
+    () => getCiRepository().getDashboard(),
+  );
   return (
     <div className="page-stack ci-page">
       <PageHeader

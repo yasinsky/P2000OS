@@ -6,10 +6,11 @@ import {
   getCostLabTelemetryStatus,
   type CostLabTelemetryStatus,
 } from "@/lib/cost-lab-telemetry-status";
+import { measureOperation } from "@/lib/monitoring";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+async function getHealthResponse() {
   const checkedAt = new Date().toISOString();
   let database: "operational" | "degraded" = "operational";
   let databaseLatencyMs: number | null = null;
@@ -112,4 +113,8 @@ export async function GET() {
       ? "degraded"
       : "operational";
   return NextResponse.json({ service: "pmm-os", status: overall, checked_at: checkedAt, components });
+}
+
+export function GET() {
+  return measureOperation("endpoint", "GET /api/health", getHealthResponse);
 }

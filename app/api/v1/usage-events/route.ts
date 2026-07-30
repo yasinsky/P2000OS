@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { isValidIngestionKey } from "../../../../lib/api-auth";
 import { D1UsageRepository } from "../../../../lib/d1-usage-repository";
 import { ingestUsageEvent } from "../../../../lib/ingestion-service";
+import { measureOperation } from "../../../../lib/monitoring";
 import { usageEventPayloadSchema } from "../../../../lib/usage-schema";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +21,7 @@ function limited(key: string) {
   return window.count > 60;
 }
 
-export async function POST(request: Request) {
+async function postUsageEventResponse(request: Request) {
   const requestId = request.headers.get("x-request-id") ?? crypto.randomUUID();
   const configuredKey = process.env.INGESTION_API_KEY;
   const suppliedKey = request.headers.get("x-api-key") ?? request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
@@ -56,7 +57,15 @@ export async function POST(request: Request) {
   }
 }
 
-export async function GET() {
+export function POST(request: Request) {
+  return measureOperation(
+    "endpoint",
+    "POST /api/v1/usage-events",
+    () => postUsageEventResponse(request),
+  );
+}
+
+async function getUsageEventsResponse() {
   try {
     const { getUsageEvents } = await import("../../../../lib/cost-lab-data");
     const events = await getUsageEvents();
@@ -64,4 +73,8 @@ export async function GET() {
   } catch (error) {
     return NextResponse.json({ error: "Cost Lab data is unavailable", detail: error instanceof Error ? error.message : "Unknown database error" }, { status: 503 });
   }
+}
+
+export function GET() {
+  return measureOperation("endpoint", "GET /api/v1/usage-events", getUsageEventsResponse);
 }

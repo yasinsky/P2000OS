@@ -177,6 +177,10 @@ The response contains `event_id`, `calculation_status` and `duplicate`.
 
 Start with the Issues page. It shows the likely cause, affected provider/workflow/event, suggested action and expandable technical details. Open the affected event to inspect its normalized fields, warnings, rate and calculation formula. `/api/health` reports database reachability, external-ingestion readiness, and `cost_lab_telemetry` separately, including total/recent attempts and events, the unmapped-attempt count, latest timestamps, and internal-sink status. A split ledger is degraded even while D1 is reachable. Structured server logs include request ID, trace ID, route, provider, model, workflow, status and error code, but never API keys, prompts or outputs.
 
+### Runtime performance logs
+
+Overview loaders, shared shell health, selected API endpoints, and their database queries emit one-line JSON records with `event: "pmm_os.runtime"`. Each record includes a `kind` (`page`, `endpoint`, or `db_query`), operation name, status, and `duration_ms`; failures also include a safe error message. Cloudflare observability persistence is enabled in the Worker configuration, so deployed records can be filtered by that event name in Workers Logs. For a live JSON stream, run `npm run monitor:tail` while authenticated with Wrangler. During local development, the same records appear in the development server output.
+
 ## Tests
 
 The test suite covers:

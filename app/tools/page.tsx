@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import { ToolCosts } from "../../components/tool-costs";
 import { MetricCard, PageHeader, Section } from "../../components/ui";
-import { getSubscriptions } from "../../lib/cost-lab-data";
+import { getCostLabDetail } from "../../lib/cost-lab-data";
 
 export const metadata: Metadata = { title: "Tools & Subscriptions" };
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 export default async function ToolsPage() {
-  const subscriptions = await getSubscriptions();
+  const { subscriptions } = await getCostLabDetail({ subscriptions: true });
   const active = subscriptions.filter((item) => item.status === "active");
   const monthly = active.reduce((sum, item) => sum + item.monthlyCost, 0);
   const development = active.filter((item) => item.classification === "development expense").reduce((sum, item) => sum + item.monthlyCost, 0);

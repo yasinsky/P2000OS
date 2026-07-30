@@ -6,7 +6,7 @@ import { CI_TAXONOMY } from "../../../lib/competitive-intelligence/types";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 
 export const metadata: Metadata = { title: "Evidence · Competitive Intelligence" };
-export const dynamic = "force-dynamic";
+export const revalidate = 30;
 
 export default async function EvidencePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const params = await searchParams;

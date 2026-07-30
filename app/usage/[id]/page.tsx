@@ -3,17 +3,16 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Badge, Money, Section } from "../../../components/ui";
 import { calculateCost } from "../../../lib/cost-calculation";
-import { getExchangeRate, getRates, getUsageEvents } from "../../../lib/cost-lab-data";
+import { getExchangeRate, getRate, getUsageEvent } from "../../../lib/cost-lab-data";
 
 export const metadata: Metadata = { title: "Usage event" };
-export const dynamic = "force-dynamic";
+export const revalidate = 30;
 
 export default async function UsageEventPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [events, rates] = await Promise.all([getUsageEvents(), getRates()]);
-  const event = events.find((item) => item.id === id);
+  const event = await getUsageEvent(id);
   if (!event) notFound();
-  const rate = rates.find((item) => item.id === event.rateVersionId) ?? null;
+  const rate = event.rateVersionId ? await getRate(event.rateVersionId) : null;
   const exchangeRate = await getExchangeRate(new Date(event.timestamp));
   const calculation = calculateCost({ inputTokens: event.inputTokens, cachedInputTokens: event.cachedInputTokens, outputTokens: event.outputTokens, reasoningTokens: event.reasoningTokens, toolCalls: event.toolCalls, pageCount: event.pageCount, searchCount: event.searchCount, browserMinutes: event.browserMinutes }, rate, event.estimatedCostSek == null ? null : exchangeRate?.rate ?? null);
   return <div className="page-stack detail-page">

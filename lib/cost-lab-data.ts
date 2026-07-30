@@ -1,4 +1,15 @@
 import { env } from "cloudflare:workers";
+import { and, desc, eq, gte, isNull, lte, or } from "drizzle-orm";
+import { getDb } from "../db";
+import {
+  budgets,
+  exchangeRates,
+  models,
+  projects,
+  providers,
+  rateVersions,
+  usageEvents,
+} from "../db/schema";
 import type {
   Budget,
   EventStatus,
@@ -10,6 +21,7 @@ import type {
 } from "./types";
 import { getCostLabTelemetryStatus } from "./cost-lab-telemetry-status";
 import { sourceTypeFromStoredCosts } from "./cost-source";
+import { measureDbQuery } from "./monitoring";
 
 type Row = Record<string, unknown>;
 
@@ -242,16 +254,23 @@ export async function getSubscriptions(): Promise<Subscription[]> {
 
 export async function getBudget(now = new Date()): Promise<Budget | null> {
   const date = now.toISOString().slice(0, 10);
-  const row = await env.DB.prepare(`
-    SELECT b.amount_micros AS amountMicros, b.currency,
-      b.warning_thresholds_json AS thresholds, b.active_from AS activeFrom,
-      b.active_to AS activeTo
-    FROM budgets b
-    JOIN projects p ON p.id = b.project_id
-    WHERE p.slug = 'pmm-os' AND b.active_from <= ?
-      AND (b.active_to IS NULL OR b.active_to >= ?)
-    ORDER BY b.active_from DESC LIMIT 1
-  `).bind(date, date).first<Row>();
+  const [row] = await measureDbQuery("cost_lab.budget.active", () => getDb()
+    .select({
+      amountMicros: budgets.amountMicros,
+      currency: budgets.currency,
+      thresholds: budgets.warningThresholdsJson,
+      activeFrom: budgets.activeFrom,
+      activeTo: budgets.activeTo,
+    })
+    .from(budgets)
+    .innerJoin(projects, eq(projects.id, budgets.projectId))
+    .where(and(
+      eq(projects.slug, "pmm-os"),
+      lte(budgets.activeFrom, date),
+      or(isNull(budgets.activeTo), gte(budgets.activeTo, date)),
+    ))
+    .orderBy(desc(budgets.activeFrom))
+    .limit(1));
   if (!row) return null;
   let thresholds: number[] = [];
   try {
@@ -271,14 +290,21 @@ export async function getBudget(now = new Date()): Promise<Budget | null> {
 
 export async function getExchangeRate(now = new Date()): Promise<ExchangeRate | null> {
   const date = now.toISOString().slice(0, 10);
-  const row = await env.DB.prepare(`
-    SELECT rate_millionths AS rateMillionths, effective_date AS effectiveDate,
-      source, imported_at AS importedAt
-    FROM exchange_rates
-    WHERE base_currency = 'USD' AND quote_currency = 'SEK'
-      AND effective_date <= ?
-    ORDER BY effective_date DESC LIMIT 1
-  `).bind(date).first<Row>();
+  const [row] = await measureDbQuery("cost_lab.exchange_rate.latest", () => getDb()
+    .select({
+      rateMillionths: exchangeRates.rateMillionths,
+      effectiveDate: exchangeRates.effectiveDate,
+      source: exchangeRates.source,
+      importedAt: exchangeRates.importedAt,
+    })
+    .from(exchangeRates)
+    .where(and(
+      eq(exchangeRates.baseCurrency, "USD"),
+      eq(exchangeRates.quoteCurrency, "SEK"),
+      lte(exchangeRates.effectiveDate, date),
+    ))
+    .orderBy(desc(exchangeRates.effectiveDate))
+    .limit(1));
   return row ? {
     rate: number(row.rateMillionths) / MICROS,
     effectiveDate: String(row.effectiveDate),
@@ -287,17 +313,429 @@ export async function getExchangeRate(now = new Date()): Promise<ExchangeRate | 
   } : null;
 }
 
-export async function getCostLabSnapshot(now = new Date()) {
-  const [events, rates, issues, subscriptions, budget, exchangeRate, telemetry] = await Promise.all([
-    getUsageEvents(),
-    getRates(),
-    getIssues(),
-    getSubscriptions(),
+type DetailOptions = {
+  events?: boolean;
+  rates?: boolean;
+  issues?: boolean;
+  subscriptions?: boolean;
+  budget?: boolean;
+  exchangeRate?: boolean;
+  telemetry?: boolean;
+};
+
+type Breakdown = { label: string; value: number };
+
+function periodBounds(now: Date) {
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const tomorrow = new Date(today.getTime() + 86_400_000);
+  return {
+    start: start.toISOString(),
+    end: end.toISOString(),
+    today: today.toISOString(),
+    tomorrow: tomorrow.toISOString(),
+  };
+}
+
+async function getBreakdown(
+  name: string,
+  labelExpression: string,
+  joins: string,
+  start: string,
+  end: string,
+  limit = 4,
+) {
+  const result = await measureDbQuery(`cost_lab.overview.${name}`, () => env.DB.prepare(`
+    SELECT ${labelExpression} AS label,
+      SUM(u.estimated_cost_usd_micros) AS valueMicros
+    FROM usage_events u
+    ${joins}
+    WHERE u.timestamp >= ? AND u.timestamp < ?
+      AND u.estimated_cost_usd_micros IS NOT NULL
+    GROUP BY ${labelExpression}
+    ORDER BY valueMicros DESC
+    LIMIT ?
+  `).bind(start, end, limit).all<Row>());
+  return result.results.map((row) => ({
+    label: String(row.label),
+    value: money(row.valueMicros) ?? 0,
+  }));
+}
+
+async function getLatestActivity(status: EventStatus) {
+  const row = await measureDbQuery(`cost_lab.overview.latest_${status}`, () => env.DB.prepare(`
+    SELECT id, workflow, model_name AS model, received_at AS receivedAt,
+      error_message AS errorMessage
+    FROM usage_events
+    WHERE status = ?
+    ORDER BY received_at DESC
+    LIMIT 1
+  `).bind(status).first<Row>());
+  return row ? {
+    id: String(row.id),
+    workflow: String(row.workflow),
+    model: String(row.model),
+    receivedAt: String(row.receivedAt),
+    errorMessage: row.errorMessage == null ? null : String(row.errorMessage),
+  } : null;
+}
+
+/** Aggregated, bounded data for the AI Cost Lab dashboard. */
+export async function getCostLabOverview(now = new Date()) {
+  const bounds = periodBounds(now);
+  const [
+    summary,
+    issueSummary,
+    dailyResult,
+    providerSpend,
+    workflowSpend,
+    modelSpend,
+    componentResult,
+    lastSuccess,
+    lastFailure,
+    rateSummary,
+    budget,
+    exchangeRate,
+    telemetry,
+  ] = await Promise.all([
+    measureDbQuery("cost_lab.overview.summary", () => env.DB.prepare(`
+      SELECT COUNT(*) AS totalEvents,
+        SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS successfulEvents,
+        SUM(CASE WHEN status = 'success' AND estimated_cost_usd_micros IS NOT NULL THEN 1 ELSE 0 END) AS successfulResolvedEvents,
+        SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failedEvents,
+        SUM(CASE WHEN calculation_status = 'unresolved' THEN 1 ELSE 0 END) AS unresolvedEvents,
+        SUM(COALESCE(estimated_cost_usd_micros, 0)) AS spendUsdMicros,
+        SUM(CASE WHEN status = 'success' THEN COALESCE(estimated_cost_usd_micros, 0) ELSE 0 END) AS successfulSpendUsdMicros,
+        SUM(CASE WHEN timestamp >= ? AND timestamp < ? THEN COALESCE(estimated_cost_usd_micros, 0) ELSE 0 END) AS spendTodayUsdMicros,
+        SUM(COALESCE(estimated_cost_sek_micros, 0)) AS spendSekMicros,
+        SUM(CASE WHEN estimated_cost_sek_micros IS NOT NULL THEN 1 ELSE 0 END) AS sekEvents,
+        SUM(CASE WHEN estimated_cost_usd_micros IS NOT NULL AND estimated_cost_sek_micros IS NULL THEN 1 ELSE 0 END) AS missingSek,
+        MAX(received_at) AS latestReceivedAt
+      FROM usage_events
+      WHERE timestamp >= ? AND timestamp < ?
+    `).bind(bounds.today, bounds.tomorrow, bounds.start, bounds.end).first<Row>()),
+    measureDbQuery("cost_lab.overview.issues", () => env.DB.prepare(`
+      SELECT COUNT(*) AS openIssues,
+        SUM(CASE WHEN severity IN ('high', 'critical') THEN 1 ELSE 0 END) AS highIssues
+      FROM issues WHERE status = 'open'
+    `).first<Row>()),
+    measureDbQuery("cost_lab.overview.daily_spend", () => env.DB.prepare(`
+      SELECT substr(timestamp, 1, 10) AS day,
+        SUM(COALESCE(estimated_cost_usd_micros, 0)) AS valueMicros
+      FROM usage_events
+      WHERE timestamp >= ? AND timestamp < ?
+      GROUP BY substr(timestamp, 1, 10)
+      ORDER BY day
+    `).bind(bounds.start, bounds.end).all<Row>()),
+    getBreakdown("provider_spend", "p.name", "JOIN providers p ON p.id = u.provider_id", bounds.start, bounds.end),
+    getBreakdown("workflow_spend", "u.workflow", "", bounds.start, bounds.end),
+    getBreakdown("model_spend", "u.model_name", "", bounds.start, bounds.end),
+    measureDbQuery("cost_lab.overview.component_spend", () => env.DB.prepare(`
+      SELECT
+        SUM(CASE WHEN u.input_tokens > 0 AND r.input_rate_micros > 0
+          THEN ROUND(u.input_tokens * r.input_rate_micros / 1000000.0) ELSE 0 END) AS inputTokensMicros,
+        SUM(CASE WHEN u.cached_input_tokens > 0 AND r.cached_input_rate_micros > 0
+          THEN ROUND(u.cached_input_tokens * r.cached_input_rate_micros / 1000000.0) ELSE 0 END) AS cachedInputTokensMicros,
+        SUM(CASE WHEN u.output_tokens > 0 AND r.output_rate_micros > 0
+          THEN ROUND(u.output_tokens * r.output_rate_micros / 1000000.0) ELSE 0 END) AS outputTokensMicros,
+        SUM(CASE WHEN u.reasoning_tokens > 0 AND r.reasoning_rate_micros > 0
+          THEN ROUND(u.reasoning_tokens * r.reasoning_rate_micros / 1000000.0) ELSE 0 END) AS reasoningTokensMicros,
+        SUM(CASE WHEN u.tool_calls > 0 AND r.unit_rate_micros > 0
+          THEN ROUND(u.tool_calls * r.unit_rate_micros) ELSE 0 END) AS toolCallsMicros,
+        SUM(CASE WHEN u.page_count > 0 AND r.unit_rate_micros > 0
+          THEN ROUND(u.page_count * r.unit_rate_micros) ELSE 0 END) AS pagesMicros,
+        SUM(CASE WHEN u.search_count > 0 AND r.unit_rate_micros > 0
+          THEN ROUND(u.search_count * r.unit_rate_micros) ELSE 0 END) AS searchesMicros,
+        SUM(CASE WHEN u.browser_minutes > 0 AND r.unit_rate_micros > 0
+          THEN ROUND(u.browser_minutes * r.unit_rate_micros) ELSE 0 END) AS browserMinutesMicros
+      FROM usage_events u
+      JOIN rate_versions r ON r.id = u.rate_version_id
+      WHERE u.timestamp >= ? AND u.timestamp < ?
+    `).bind(bounds.start, bounds.end).first<Row>()),
+    getLatestActivity("success"),
+    getLatestActivity("failed"),
+    measureDbQuery("cost_lab.overview.rate_freshness", () => env.DB.prepare(`
+      SELECT COUNT(*) AS activeRates,
+        MAX(last_verified_at) AS latestVerification,
+        (SELECT product_name FROM rate_versions WHERE status = 'active'
+          ORDER BY last_verified_at ASC LIMIT 1) AS stalestRateName,
+        (SELECT last_verified_at FROM rate_versions WHERE status = 'active'
+          ORDER BY last_verified_at ASC LIMIT 1) AS stalestRateVerification
+      FROM rate_versions WHERE status = 'active'
+    `).first<Row>()),
     getBudget(now),
     getExchangeRate(now),
-    getCostLabTelemetryStatus(env.DB, now),
+    measureDbQuery("cost_lab.telemetry.status", () => getCostLabTelemetryStatus(env.DB, now)),
+  ]);
+
+  const dailyByDate = new Map(dailyResult.results.map((row) => [String(row.day), money(row.valueMicros) ?? 0]));
+  const elapsedDays = Math.min(now.getUTCDate(), new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate());
+  const dailySpend = Array.from({ length: elapsedDays }, (_, index) => {
+    const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), index + 1));
+    const key = date.toISOString().slice(0, 10);
+    const month = new Intl.DateTimeFormat("en", { month: "short", timeZone: "UTC" }).format(date);
+    const label = `${index + 1} ${month}`;
+    return { label, value: dailyByDate.get(key) ?? 0 };
+  });
+
+  return {
+    summary: {
+      totalEvents: number(summary?.totalEvents),
+      successfulEvents: number(summary?.successfulEvents),
+      successfulResolvedEvents: number(summary?.successfulResolvedEvents),
+      failedEvents: number(summary?.failedEvents),
+      unresolvedEvents: number(summary?.unresolvedEvents),
+      spendUsd: money(summary?.spendUsdMicros) ?? 0,
+      successfulSpendUsd: money(summary?.successfulSpendUsdMicros) ?? 0,
+      spendTodayUsd: money(summary?.spendTodayUsdMicros) ?? 0,
+      spendSek: money(summary?.spendSekMicros) ?? 0,
+      sekEvents: number(summary?.sekEvents),
+      missingSek: number(summary?.missingSek),
+      latestReceivedAt: summary?.latestReceivedAt == null ? null : String(summary.latestReceivedAt),
+    },
+    issues: {
+      open: number(issueSummary?.openIssues),
+      high: number(issueSummary?.highIssues),
+    },
+    dailySpend,
+    providerSpend,
+    workflowSpend,
+    modelSpend,
+    componentSpend: ([
+      ["input tokens", componentResult?.inputTokensMicros],
+      ["cached input tokens", componentResult?.cachedInputTokensMicros],
+      ["output tokens", componentResult?.outputTokensMicros],
+      ["reasoning tokens", componentResult?.reasoningTokensMicros],
+      ["tool calls", componentResult?.toolCallsMicros],
+      ["pages", componentResult?.pagesMicros],
+      ["searches", componentResult?.searchesMicros],
+      ["browser minutes", componentResult?.browserMinutesMicros],
+    ] as const)
+      .map(([label, value]): Breakdown => ({ label, value: money(value) ?? 0 }))
+      .filter((item) => item.value > 0)
+      .sort((a, b) => b.value - a.value),
+    activity: { lastSuccess, lastFailure },
+    rates: {
+      active: number(rateSummary?.activeRates),
+      latestVerification: rateSummary?.latestVerification == null
+        ? null
+        : `${String(rateSummary.latestVerification)}T00:00:00Z`,
+      stalest: rateSummary?.stalestRateName == null ? null : {
+        name: String(rateSummary.stalestRateName),
+        lastVerifiedAt: String(rateSummary.stalestRateVerification),
+      },
+    },
+    budget,
+    exchangeRate,
+    telemetry,
+  };
+}
+
+/** Aggregates used by the full cost-analysis page without returning event rows. */
+export async function getCostLabCostOverview(now = new Date()) {
+  const { start, end } = periodBounds(now);
+  const [summary, workflowResult, unitEconomicsResult, taskResult, runResult] = await Promise.all([
+    measureDbQuery("cost_lab.costs.summary", () => env.DB.prepare(`
+      SELECT COUNT(*) AS totalEvents,
+        SUM(CASE WHEN estimated_cost_usd_micros IS NOT NULL THEN 1 ELSE 0 END) AS resolvedEvents,
+        SUM(CASE WHEN status = 'success' AND estimated_cost_usd_micros IS NOT NULL THEN 1 ELSE 0 END) AS successfulResolvedEvents,
+        SUM(COALESCE(estimated_cost_usd_micros, 0)) AS estimatedMicros,
+        SUM(COALESCE(confirmed_cost_usd_micros, 0)) AS confirmedMicros,
+        SUM(CASE WHEN confirmed_cost_usd_micros IS NOT NULL THEN 1 ELSE 0 END) AS confirmedEvents,
+        SUM(CASE WHEN calculation_status = 'unresolved' THEN 1 ELSE 0 END) AS unresolvedEvents,
+        SUM(CASE WHEN status = 'success' THEN COALESCE(estimated_cost_usd_micros, 0) ELSE 0 END) AS successfulMicros
+      FROM usage_events WHERE timestamp >= ? AND timestamp < ?
+    `).bind(start, end).first<Row>()),
+    getBreakdown("costs_workflow_spend", "u.workflow", "", start, end, 20),
+    measureDbQuery("cost_lab.costs.unit_economics", () => env.DB.prepare(`
+      SELECT workflow AS label,
+        SUM(estimated_cost_usd_micros) * 1.0 / COUNT(*) AS valueMicros
+      FROM usage_events
+      WHERE timestamp >= ? AND timestamp < ? AND status = 'success'
+        AND estimated_cost_usd_micros IS NOT NULL
+      GROUP BY workflow ORDER BY valueMicros DESC LIMIT 20
+    `).bind(start, end).all<Row>()),
+    measureDbQuery("cost_lab.costs.workflow_tasks", () => env.DB.prepare(`
+      SELECT workflow, task, SUM(estimated_cost_usd_micros) AS valueMicros
+      FROM usage_events
+      WHERE timestamp >= ? AND timestamp < ? AND status = 'success'
+        AND estimated_cost_usd_micros IS NOT NULL
+      GROUP BY workflow, task ORDER BY workflow, valueMicros DESC
+    `).bind(start, end).all<Row>()),
+    measureDbQuery("cost_lab.costs.workflow_runs", () => env.DB.prepare(`
+      SELECT workflow, COUNT(DISTINCT COALESCE(trace_id, external_event_id)) AS runs
+      FROM usage_events
+      WHERE timestamp >= ? AND timestamp < ? AND status = 'success'
+        AND estimated_cost_usd_micros IS NOT NULL
+      GROUP BY workflow
+    `).bind(start, end).all<Row>()),
+  ]);
+
+  const runs = new Map(runResult.results.map((row) => [String(row.workflow), Math.max(1, number(row.runs))]));
+  const workflowComposition: Record<string, Breakdown[]> = {};
+  for (const row of taskResult.results) {
+    const workflow = String(row.workflow);
+    (workflowComposition[workflow] ??= []).push({
+      label: String(row.task),
+      value: (money(row.valueMicros) ?? 0) / (runs.get(workflow) ?? 1),
+    });
+  }
+
+  return {
+    summary: {
+      totalEvents: number(summary?.totalEvents),
+      resolvedEvents: number(summary?.resolvedEvents),
+      successfulResolvedEvents: number(summary?.successfulResolvedEvents),
+      estimated: money(summary?.estimatedMicros) ?? 0,
+      confirmed: money(summary?.confirmedMicros) ?? 0,
+      confirmedEvents: number(summary?.confirmedEvents),
+      unresolvedEvents: number(summary?.unresolvedEvents),
+      successfulSpend: money(summary?.successfulMicros) ?? 0,
+    },
+    workflowSpend: workflowResult,
+    costPerSuccessfulOperation: unitEconomicsResult.results.map((row): Breakdown => ({
+      label: String(row.label),
+      value: money(row.valueMicros) ?? 0,
+    })),
+    workflowComposition,
+  };
+}
+
+/** Full issue rows plus bounded diagnostics aggregates; no usage/rate tables are loaded. */
+export async function getCostLabIssueOverview(now = new Date()) {
+  const cutoff = new Date(now.getTime() - 86_400_000).toISOString();
+  const [issueRows, eventSummary, rateSummary, exchangeRate] = await Promise.all([
+    getIssues(),
+    measureDbQuery("cost_lab.issues.event_summary", () => env.DB.prepare(`
+      SELECT
+        SUM(CASE WHEN timestamp >= ? THEN 1 ELSE 0 END) AS recentEvents,
+        SUM(CASE WHEN timestamp >= ? AND status = 'failed' THEN 1 ELSE 0 END) AS recentFailed,
+        SUM(CASE WHEN calculation_status = 'unresolved' THEN 1 ELSE 0 END) AS unresolved,
+        COUNT(DISTINCT CASE WHEN calculation_status = 'unresolved' THEN model_name END) AS unresolvedModels,
+        MAX(CASE WHEN status = 'success' THEN received_at END) AS latestSuccess
+      FROM usage_events
+    `).bind(cutoff, cutoff).first<Row>()),
+    measureDbQuery("cost_lab.issues.rate_summary", () => env.DB.prepare(`
+      SELECT
+        SUM(CASE WHEN status = 'active' AND julianday(?) - julianday(last_verified_at) > 7 THEN 1 ELSE 0 END) AS staleRates,
+        SUM(CASE WHEN status = 'active' AND source_type = 'manual' THEN 1 ELSE 0 END) AS manualRates
+      FROM rate_versions
+    `).bind(now.toISOString()).first<Row>()),
+    getExchangeRate(now),
+  ]);
+  return {
+    issues: issueRows,
+    summary: {
+      recentEvents: number(eventSummary?.recentEvents),
+      recentFailed: number(eventSummary?.recentFailed),
+      unresolved: number(eventSummary?.unresolved),
+      unresolvedModels: number(eventSummary?.unresolvedModels),
+      latestSuccess: eventSummary?.latestSuccess == null ? null : String(eventSummary.latestSuccess),
+      staleRates: number(rateSummary?.staleRates),
+      manualRates: number(rateSummary?.manualRates),
+    },
+    exchangeRate,
+  };
+}
+
+/** Detailed table data is opt-in so pages cannot accidentally load every table. */
+export async function getCostLabDetail(options: DetailOptions, now = new Date()) {
+  const [events, rates, issues, subscriptions, budget, exchangeRate, telemetry] = await Promise.all([
+    options.events ? getUsageEvents() : Promise.resolve([]),
+    options.rates ? getRates() : Promise.resolve([]),
+    options.issues ? getIssues() : Promise.resolve([]),
+    options.subscriptions ? getSubscriptions() : Promise.resolve([]),
+    options.budget ? getBudget(now) : Promise.resolve(null),
+    options.exchangeRate ? getExchangeRate(now) : Promise.resolve(null),
+    options.telemetry
+      ? measureDbQuery("cost_lab.telemetry.status", () => getCostLabTelemetryStatus(env.DB, now))
+      : Promise.resolve(null),
   ]);
   return { events, rates, issues, subscriptions, budget, exchangeRate, telemetry };
+}
+
+export async function getUsageEvent(id: string): Promise<UsageEvent | null> {
+  const [row] = await measureDbQuery("cost_lab.usage_event.by_id", () => getDb()
+    .select({
+      id: usageEvents.id,
+      externalEventId: usageEvents.externalEventId,
+      timestamp: usageEvents.timestamp,
+      receivedAt: usageEvents.receivedAt,
+      project: projects.slug,
+      projectName: projects.name,
+      module: usageEvents.module,
+      workflow: usageEvents.workflow,
+      task: usageEvents.task,
+      provider: providers.slug,
+      providerName: providers.name,
+      model: usageEvents.modelName,
+      environment: usageEvents.environment,
+      inputTokens: usageEvents.inputTokens,
+      cachedInputTokens: usageEvents.cachedInputTokens,
+      outputTokens: usageEvents.outputTokens,
+      reasoningTokens: usageEvents.reasoningTokens,
+      toolCalls: usageEvents.toolCalls,
+      pageCount: usageEvents.pageCount,
+      searchCount: usageEvents.searchCount,
+      browserMinutes: usageEvents.browserMinutes,
+      latencyMs: usageEvents.latencyMs,
+      retryCount: usageEvents.retryCount,
+      status: usageEvents.status,
+      requestId: usageEvents.requestId,
+      traceId: usageEvents.traceId,
+      promptVersion: usageEvents.promptVersion,
+      estimatedCostUsdMicros: usageEvents.estimatedCostUsdMicros,
+      estimatedCostSekMicros: usageEvents.estimatedCostSekMicros,
+      confirmedCostUsdMicros: usageEvents.confirmedCostUsdMicros,
+      providerReportedCostUsdMicros: usageEvents.providerReportedCostUsdMicros,
+      calculationStatus: usageEvents.calculationStatus,
+      rateVersionId: usageEvents.rateVersionId,
+      errorMessage: usageEvents.errorMessage,
+      metadataJson: usageEvents.metadataJson,
+      rawUsageJson: usageEvents.rawUsageJson,
+      rateLabel: rateVersions.productName,
+      rateEffectiveDate: rateVersions.effectiveFrom,
+      rateSource: rateVersions.sourceNote,
+    })
+    .from(usageEvents)
+    .innerJoin(projects, eq(projects.id, usageEvents.projectId))
+    .innerJoin(providers, eq(providers.id, usageEvents.providerId))
+    .leftJoin(rateVersions, eq(rateVersions.id, usageEvents.rateVersionId))
+    .where(eq(usageEvents.id, id))
+    .limit(1));
+  return row ? mapUsageEvent(row) : null;
+}
+
+export async function getRate(id: string): Promise<RateDefinition | null> {
+  const [row] = await measureDbQuery("cost_lab.rate.by_id", () => getDb()
+    .select({
+      id: rateVersions.id,
+      provider: providers.slug,
+      providerName: providers.name,
+      model: models.providerModelId,
+      name: rateVersions.productName,
+      billingUnit: rateVersions.billingUnit,
+      inputRateMicros: rateVersions.inputRate,
+      cachedInputRateMicros: rateVersions.cachedInputRate,
+      outputRateMicros: rateVersions.outputRate,
+      reasoningRateMicros: rateVersions.reasoningRate,
+      unitRateMicros: rateVersions.unitRate,
+      currency: rateVersions.currency,
+      effectiveFrom: rateVersions.effectiveFrom,
+      effectiveTo: rateVersions.effectiveTo,
+      sourceUrl: rateVersions.sourceUrl,
+      sourceNote: rateVersions.sourceNote,
+      sourceType: rateVersions.sourceType,
+      lastVerifiedAt: rateVersions.lastVerifiedAt,
+      status: rateVersions.status,
+    })
+    .from(rateVersions)
+    .innerJoin(providers, eq(providers.id, rateVersions.providerId))
+    .leftJoin(models, eq(models.id, rateVersions.modelId))
+    .where(eq(rateVersions.id, id))
+    .limit(1));
+  return row ? mapRate(row) : null;
 }
 
 export async function getCostLabTelemetry(now = new Date()) {

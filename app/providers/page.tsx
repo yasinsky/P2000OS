@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import { Badge, PageHeader, Section } from "../../components/ui";
-import { getRates } from "../../lib/cost-lab-data";
+import { getCostLabDetail } from "../../lib/cost-lab-data";
 import { ageInDays } from "../../lib/cost-lab-metrics";
 
 export const metadata: Metadata = { title: "Providers & Rates" };
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 function rateValue(value: number) {
   return value ? `$${value}` : "—";
@@ -12,7 +12,7 @@ function rateValue(value: number) {
 
 export default async function ProvidersPage() {
   const now = new Date();
-  const rates = await getRates();
+  const { rates } = await getCostLabDetail({ rates: true });
   const providers = [...new Map(rates.map((rate) => [rate.provider, rate.providerName])).entries()];
   return <div className="page-stack"><PageHeader eyebrow="The source behind every calculation" title="Providers & rates" description="Versioned prices keep historical usage accurate; draft rates never resolve new events." /><div className="provider-summary">{providers.map(([slug, name]) => {
     const providerRates = rates.filter((rate) => rate.provider === slug);
