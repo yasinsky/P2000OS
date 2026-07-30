@@ -336,6 +336,7 @@ export class ExecutionController {
           outputSchema: task.outputSchema ?? task.validation.schema,
           outputFormat: task.outputFormat,
           maxOutputTokens: task.expectedOutputTokens,
+          reasoningEffort: task.taskKind === "extraction" ? "low" : undefined,
           timeoutMs: Math.min(
             model.operationalProfile.timeoutMs,
             plan.retryPolicy.maxAttemptLatencyMs ?? Number.POSITIVE_INFINITY,

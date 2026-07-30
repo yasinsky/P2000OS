@@ -81,7 +81,7 @@ export class RepositoryRoutingTelemetry implements AiRoutingTelemetry {
         input_tokens: input.invocation.inputTokens ?? 0,
         cached_input_tokens: input.invocation.cachedInputTokens ?? 0,
         output_tokens: input.invocation.outputTokens ?? 0,
-        reasoning_tokens: 0,
+        reasoning_tokens: input.invocation.reasoningTokens ?? 0,
         image_units: 0,
         audio_units: 0,
         tool_calls: 0,

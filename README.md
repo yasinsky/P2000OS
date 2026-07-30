@@ -77,6 +77,9 @@ Migration `0007_cost_lab_internal_telemetry.sql` is also forward-only. It adds d
 | --- | --- | --- |
 | `INGESTION_API_KEY` | External ingestion/API routes | Server-only shared key for external `POST /api/v1/usage-events` producers and protected repair/API routes; internal D1 telemetry does not use it |
 | `COMPETITIVE_INTELLIGENCE_API_KEY` | CI scheduler API | Server-only key for `POST /api/v1/competitive-intelligence/scans/due`; falls back to `INGESTION_API_KEY` |
+| `SCRAPINGBEE_API_KEY` | CI collection when enabled | Server-only ScrapingBee credential |
+| `COMPETITIVE_INTELLIGENCE_SCRAPINGBEE_ENABLED` | Optional | Enables ScrapingBee as the primary CI page transport when set to `true` |
+| `COMPETITIVE_INTELLIGENCE_SCRAPINGBEE_PREMIUM_PROXY` | Optional | Premium proxy toggle; defaults to enabled for protected public sites and can be set to `false` to reduce credit use |
 | `COST_LAB_URL` | Seed helper only | Base URL used by `scripts/seed.ts`; defaults to `http://localhost:3000` |
 | `AI_ROUTER_API_KEY` | Router API only | Server-only key for `/api/v1/ai/tasks`; falls back to `INGESTION_API_KEY` |
 | `COST_LAB_INGESTION_KEY` | External producers only | Optional server-only key used by a separate producer process with `client/cost-lab.ts`; not used by PMM OS internal telemetry |
@@ -84,6 +87,7 @@ Migration `0007_cost_lab_internal_telemetry.sql` is also forward-only. It adds d
 | `ANTHROPIC_API_KEY` | Anthropic execution | Server-only credential; registers Anthropic and its default reasoning profile |
 | `OPENAI_MODEL`, `ANTHROPIC_MODEL` | Optional | Override the default `gpt-5-mini` and `claude-sonnet-4-5` model IDs |
 | `OPENAI_SEARCH_MODEL` | Optional | Search-capable Responses API model used when a company homepage cannot be collected and for targeted fact discovery; falls back to `OPENAI_MODEL` |
+| `OPENAI_SEARCH_TIMEOUT_MS` | Optional | Deadline for CI search-grounded discovery; defaults to 120 seconds and accepts 10–300 seconds |
 | `AI_ROUTER_*` model variables | Router execution only | Environment-driven model IDs, cost inputs, and operational expectations |
 
 Never place ingestion or provider keys in browser code. Local credentials belong

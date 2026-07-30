@@ -62,6 +62,10 @@ export function failedInvocation(input: {
   providerRequestId?: string;
   rawOutput?: unknown;
   finishReason?: string;
+  inputTokens?: number;
+  cachedInputTokens?: number;
+  outputTokens?: number;
+  reasoningTokens?: number;
 }): ModelInvocationResult {
   return {
     providerId: input.providerId,
@@ -73,7 +77,68 @@ export function failedInvocation(input: {
     errorMessage: input.errorMessage,
     providerRequestId: input.providerRequestId,
     finishReason: input.finishReason,
+    inputTokens: input.inputTokens,
+    cachedInputTokens: input.cachedInputTokens,
+    outputTokens: input.outputTokens,
+    reasoningTokens: input.reasoningTokens,
   };
+}
+
+export function providerSchemaPreflight(schema: unknown) {
+  if (schema == null) return { ok: true as const };
+  let serialized = "";
+  try {
+    const encoded = JSON.stringify(schema);
+    if (typeof encoded !== "string") {
+      return { ok: false as const, message: "The output schema is not JSON-serializable." };
+    }
+    serialized = encoded;
+  } catch {
+    return { ok: false as const, message: "The output schema is not JSON-serializable." };
+  }
+  let enumValues = 0;
+  let totalStringChars = 0;
+  let largestEnumChars = 0;
+  const visit = (value: unknown) => {
+    if (typeof value === "string") {
+      totalStringChars += value.length;
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
+    }
+    if (!value || typeof value !== "object") return;
+    for (const [key, child] of Object.entries(value)) {
+      if (key === "enum" && Array.isArray(child)) {
+        enumValues += child.length;
+        if (child.length > 250) {
+          largestEnumChars = Math.max(
+            largestEnumChars,
+            child.reduce(
+              (sum, item) => sum + (typeof item === "string" ? item.length : 0),
+              0,
+            ),
+          );
+        }
+      }
+      visit(child);
+    }
+  };
+  visit(schema);
+  const reason =
+    serialized.length > 48_000
+      ? `serialized schema size ${serialized.length} exceeds the portable 48000-character guardrail`
+      : enumValues > 1_000
+        ? `schema enum count ${enumValues} exceeds the provider limit of 1000`
+        : totalStringChars > 120_000
+          ? `schema string content ${totalStringChars} exceeds the provider limit of 120000 characters`
+          : largestEnumChars > 15_000
+            ? `a large enum contains ${largestEnumChars} string characters, above the provider limit of 15000`
+            : null;
+  return reason
+    ? { ok: false as const, message: `Output schema rejected before provider invocation: ${reason}.` }
+    : { ok: true as const };
 }
 
 export async function readJsonSafely(response: Response) {

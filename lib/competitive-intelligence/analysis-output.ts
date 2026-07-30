@@ -202,3 +202,39 @@ export function validateStructuredAnalysisOutput(
   };
 }
 
+export function buildEvidenceAnalysisTaskOptions(evidence: CiEvidenceDetail) {
+  return {
+    outputFormat: "structured" as const,
+    outputSchema: ciStructuredAnalysisSchema,
+    qualityTier: "high" as const,
+    expectedOutputTokens: 3_200,
+    latencyPreference: "background" as const,
+    dataSensitivity: "public" as const,
+    requiresJsonSchema: true,
+    maxCostUsd: 0.25,
+    maxLatencyMs: 240_000,
+    retryPolicyOverride: {
+      maxTotalAttempts: 3,
+      maxAttemptsPerModel: 2,
+      maxDistinctModels: 2,
+      allowSameModelRetry: false,
+      allowFallbackModel: true,
+      allowQualityEscalation: false,
+      allowRepairAttempt: true,
+      preferFallbackOnTimeout: true,
+      maxCumulativeLatencyMs: 240_000,
+      maxAttemptLatencyMs: 120_000,
+      minFallbackReserveMs: 120_000,
+    },
+    validation: {
+      schema: ciStructuredAnalysisSchema,
+      requiredFields: ["companyOverview", "insights"],
+      requireNonEmpty: true,
+      customValidator: (output: unknown) => ({
+        passed: validateStructuredAnalysisOutput(output, evidence) !== null,
+        message:
+          "Output must use the stored evidence ID, exact source excerpts, valid scores, and the controlled taxonomy.",
+      }),
+    },
+  };
+}

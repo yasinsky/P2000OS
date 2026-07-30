@@ -26,11 +26,19 @@ function actionFailureMessage(
   result: ActionResult,
   fallback = "The action could not be completed.",
 ) {
+  const failureCode =
+    result.code ??
+    (typeof result.failureCode === "string" ? result.failureCode : undefined);
+  const reason =
+    result.error ??
+    (typeof result.unresolvedReason === "string"
+      ? result.unresolvedReason
+      : fallback);
   const context = [
-    result.code,
+    failureCode,
     result.operationId ? `operation ${result.operationId}` : null,
   ].filter(Boolean).join(" · ");
-  return `${result.error ?? fallback}${context ? ` (${context})` : ""}`;
+  return `${reason}${context ? ` (${context})` : ""}`;
 }
 
 function useApiAction() {

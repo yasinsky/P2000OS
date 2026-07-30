@@ -4,7 +4,7 @@ import { classifyEvidenceText, normalizeEvidenceText } from "./content";
 import { getCiRepository, type D1CompetitiveIntelligenceRepository } from "./repository";
 import { rankInsight } from "./ranking";
 import {
-  ciStructuredAnalysisSchema,
+  buildEvidenceAnalysisTaskOptions,
   validateStructuredAnalysisOutput,
 } from "./analysis-output";
 import {
@@ -278,19 +278,7 @@ export async function processEvidence(
       "Use only allowed taxonomy slugs. Scores must be integers from 0 to 100.",
       "Provide concise user-facing rationale, never hidden reasoning or chain-of-thought.",
     ].join(" "),
-    outputFormat: "structured",
-    outputSchema: ciStructuredAnalysisSchema,
-    qualityTier: "standard",
-    latencyPreference: "background",
-    dataSensitivity: "public",
-    requiresJsonSchema: true,
-    maxCostUsd: 0.25,
-    maxLatencyMs: 30_000,
-    validation: {
-      schema: ciStructuredAnalysisSchema,
-      requiredFields: ["companyOverview", "insights"],
-      requireNonEmpty: true,
-    },
+    ...buildEvidenceAnalysisTaskOptions(evidence),
     metadata: {
       evidence_id: evidence.id,
       instruction_version: CI_ANALYSIS_INSTRUCTION_VERSION,
@@ -355,6 +343,7 @@ export async function processEvidence(
       analysisId,
       insightIds: [],
       failureCode: result.failureCode ?? "OUTPUT_EVIDENCE_VALIDATION_FAILED",
+      unresolvedReason,
       attemptCount: result.attempts.length,
       policyVersion: result.routing.policyVersion,
     };

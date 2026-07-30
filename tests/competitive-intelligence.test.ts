@@ -12,7 +12,10 @@ import {
   normalizeEvidenceText,
   sha256,
 } from "../lib/competitive-intelligence/content";
-import { validateStructuredAnalysisOutput } from "../lib/competitive-intelligence/analysis-output";
+import {
+  buildEvidenceAnalysisTaskOptions,
+  validateStructuredAnalysisOutput,
+} from "../lib/competitive-intelligence/analysis-output";
 import {
   compareRankedInsights,
   rankInsight,
@@ -30,6 +33,7 @@ import {
 import {
   analyzeCompanyProfileEvidence,
   buildCompanyProfileEvidenceSpans,
+  buildCompanyProfileScanOutputSchema,
   buildCompanyProfileScanInput,
   collectCompanyProfileDocuments,
   discoverCompanyProfileLinks,
@@ -42,6 +46,7 @@ import {
 } from "../lib/competitive-intelligence/profile-scan";
 import {
   parseSearchDiscoveryResponse,
+  SearchDiscoveryError,
 } from "../lib/competitive-intelligence/search-discovery";
 import type {
   CiCompany,
@@ -303,7 +308,7 @@ test("primary rendered acquisition preserves an explicit target access block", a
   assert.equal(rendererCalls, 1);
 });
 
-test("ScrapingBee renderer keeps credentials in authorization and disables escalation", async () => {
+test("ScrapingBee renderer encodes target queries and enables configured premium proxy", async () => {
   let requestedUrl = "";
   let authorization = "";
   let forwardedEtag = "";
@@ -312,6 +317,7 @@ test("ScrapingBee renderer keeps credentials in authorization and disables escal
   const renderer = createScrapingBeeRenderer({
     apiKey: "test-secret",
     endpoint: "https://renderer.example/api/v1",
+    premiumProxy: true,
     id: () => "render-event-1",
     now: () => new Date("2026-07-30T10:00:00.000Z"),
     telemetry: {
@@ -335,17 +341,21 @@ test("ScrapingBee renderer keeps credentials in authorization and disables escal
       });
     },
   });
-  const result = await renderer("https://example.com/app", {
+  const targetUrl = "https://example.com/app?view=pricing&region=se";
+  const result = await renderer(targetUrl, {
     etag: '"version-1"',
     lastModified: "Wed, 29 Jul 2026 10:00:00 GMT",
   });
   const apiUrl = new URL(requestedUrl);
   assert.equal(authorization, "Bearer test-secret");
   assert.equal(apiUrl.searchParams.has("api_key"), false);
+  assert.equal(apiUrl.searchParams.get("url"), targetUrl);
+  assert.equal(apiUrl.searchParams.has("view"), false);
+  assert.equal(apiUrl.searchParams.has("region"), false);
   assert.equal(apiUrl.searchParams.get("render_js"), "true");
   assert.equal(apiUrl.searchParams.get("transparent_status_code"), "true");
   assert.equal(apiUrl.searchParams.get("forward_headers"), "true");
-  assert.equal(apiUrl.searchParams.has("premium_proxy"), false);
+  assert.equal(apiUrl.searchParams.get("premium_proxy"), "true");
   assert.equal(apiUrl.searchParams.has("stealth_proxy"), false);
   assert.equal(forwardedEtag, '"version-1"');
   assert.equal(forwardedModified, "Wed, 29 Jul 2026 10:00:00 GMT");
@@ -355,6 +365,62 @@ test("ScrapingBee renderer keeps credentials in authorization and disables escal
   assert.equal(telemetryEvents[0].usage.page_count, 1);
   assert.equal(telemetryEvents[0].usage.credit_count, 5);
   assert.equal(telemetryEvents[0].metadata.provider_credits, 5);
+  assert.equal(telemetryEvents[0].metadata.premium_proxy, true);
+});
+
+test("ScrapingBee renderer retries a provider-originated 500 once", async () => {
+  let calls = 0;
+  const telemetryEvents: UsageEventPayload[] = [];
+  const renderer = createScrapingBeeRenderer({
+    apiKey: "test-secret",
+    endpoint: "https://renderer.example/api/v1",
+    id: () => `render-event-${calls}`,
+    telemetry: {
+      async reportUsageEvent(payload) {
+        telemetryEvents.push(payload);
+        return { ok: true, eventId: `usage-${telemetryEvents.length}` };
+      },
+    },
+    fetcher: async () => {
+      calls += 1;
+      return calls === 1
+        ? new Response("temporary provider failure", { status: 500 })
+        : new Response("<html><main>Rendered</main></html>", {
+            headers: { "content-type": "text/html", "spb-cost": "5" },
+          });
+    },
+  });
+
+  const result = await renderer("https://example.com/app");
+  assert.equal(calls, 2);
+  assert.equal(result.response.status, 200);
+  assert.deepEqual(
+    telemetryEvents.map((event) => event.status),
+    ["failed", "success"],
+  );
+  assert.deepEqual(
+    telemetryEvents.map((event) => event.retry_count),
+    [0, 1],
+  );
+});
+
+test("ScrapingBee renderer does not retry a transparent target-site 500", async () => {
+  let calls = 0;
+  const renderer = createScrapingBeeRenderer({
+    apiKey: "test-secret",
+    endpoint: "https://renderer.example/api/v1",
+    fetcher: async () => {
+      calls += 1;
+      return new Response("target unavailable", {
+        status: 500,
+        headers: { "spb-initial-status-code": "500" },
+      });
+    },
+  });
+
+  const result = await renderer("https://example.com/app");
+  assert.equal(calls, 1);
+  assert.equal(result.response.status, 500);
 });
 
 test("source acquisition rejects unsupported content types without reading bodies", async () => {
@@ -553,6 +619,19 @@ test("search discovery preserves cited output and the complete source list", () 
   assert.match(parsed.reportText, /https:\/\/www\.sec\.gov/);
 });
 
+test("search discovery distinguishes an incomplete response from an empty result", () => {
+  assert.throws(
+    () => parseSearchDiscoveryResponse({
+      status: "incomplete",
+      incomplete_details: { reason: "max_output_tokens" },
+      output: [{ type: "web_search_call", action: { sources: [] } }],
+    }, "gpt-test", ["Acme company overview"]),
+    (error: unknown) =>
+      error instanceof SearchDiscoveryError &&
+      error.code === "SEARCH_DISCOVERY_INCOMPLETE",
+  );
+});
+
 test("blocked profile collection stores a secondary search-grounded report", async () => {
   const company = companyFixture();
   const scans: CiCompanyProfileScan[] = [];
@@ -708,7 +787,7 @@ test("profile scan AI input enforces per-document and total character limits", (
   );
 });
 
-test("profile extraction reserves a distinct fallback and persists attempt diagnostics", async () => {
+test("profile field extraction reserves a distinct fallback and persists attempt diagnostics", async () => {
   const company = companyFixture();
   const scans: CiCompanyProfileScan[] = [{
     id: "scan-retry-budget",
@@ -780,8 +859,8 @@ test("profile extraction reserves a distinct fallback and persists attempt diagn
     id: () => "task-1",
   });
   assert.equal(captured?.qualityTier, "high");
-  assert.equal(captured?.expectedOutputTokens, 3_200);
-  assert.equal(captured?.maxLatencyMs, 240_000);
+  assert.equal(captured?.expectedOutputTokens, 1_600);
+  assert.equal(captured?.maxLatencyMs, 120_000);
   const capturedEvidence = (
     captured?.input as {
       evidence?: Array<{ spans?: Array<{ evidenceSpanId: string; text: string }> }>;
@@ -793,20 +872,93 @@ test("profile extraction reserves a distinct fallback and persists attempt diagn
     /^evidence-1:span-001$/,
   );
   assert.deepEqual(captured?.retryPolicyOverride, {
-    maxTotalAttempts: 3,
-    maxAttemptsPerModel: 2,
+    maxTotalAttempts: 2,
+    maxAttemptsPerModel: 1,
     maxDistinctModels: 2,
     allowSameModelRetry: false,
     allowFallbackModel: true,
     allowQualityEscalation: false,
-    allowRepairAttempt: true,
+    allowRepairAttempt: false,
     preferFallbackOnTimeout: true,
-    maxCumulativeLatencyMs: 240_000,
-    maxAttemptLatencyMs: 120_000,
-    minFallbackReserveMs: 120_000,
+    maxCumulativeLatencyMs: 120_000,
+    maxAttemptLatencyMs: 60_000,
+    minFallbackReserveMs: 60_000,
   });
   assert.equal(scans[0].providerId, "anthropic");
   assert.equal(scans[0].modelId, "claude-sonnet-4-5");
+});
+
+test("profile provider schema stays constant as evidence volume grows", () => {
+  const small = buildCompanyProfileScanOutputSchema([{
+    id: "one",
+    canonicalUrl: "https://example.com/one",
+    title: "One",
+    normalizedContent: "One fact.",
+  }]);
+  const large = buildCompanyProfileScanOutputSchema(Array.from({ length: 6 }, (_, index) => ({
+    id: `evidence-${index}`,
+    canonicalUrl: `https://example.com/${index}`,
+    sourceUrls: Array.from({ length: 20 }, (__, source) =>
+      `https://example.com/${index}/${source}`),
+    title: `Evidence ${index}`,
+    normalizedContent: Array.from({ length: 120 }, (__, line) =>
+      `Evidence line ${index}-${line} with a bounded provider reference.`).join("\n"),
+  })));
+  assert.equal(JSON.stringify(large), JSON.stringify(small));
+  assert.ok(JSON.stringify(large).length < 10_000);
+});
+
+test("profile and knowledge extraction run as separate bounded provider tasks", async () => {
+  const requests: Record<string, unknown>[] = [];
+  let finalStatus = "analyzing";
+  const repository = {
+    async updateCompanyProfileScanRun(_scanId: string, update: Record<string, unknown>) {
+      if (typeof update.status === "string") finalStatus = update.status;
+    },
+    async insertCompanyFieldSuggestions() {},
+    async insertCompanyKnowledgeCandidates() {},
+  } as unknown as CompanyProfileScanRepository;
+  const router = {
+    async execute(request: Record<string, unknown>) {
+      requests.push(request);
+      const knowledge = String(request.taskId).endsWith("-knowledge");
+      return {
+        taskId: String(request.taskId),
+        moduleId: String(request.moduleId),
+        status: "completed",
+        output: knowledge ? { knowledgeCandidates: [] } : { suggestions: [] },
+        attempts: [],
+        validation: { passed: true, checks: [] },
+        routing: { policyVersion: "test", reasonCode: "TEST", explanation: "Test" },
+        usage: { latencyMs: 1 },
+      };
+    },
+  } as unknown as AiReasoningRouter;
+  const result = await analyzeCompanyProfileEvidence({
+    company: companyFixture(),
+    scanId: "scan-split",
+    evidenceDocuments: [{
+      id: "evidence-1",
+      canonicalUrl: "https://example.com/about",
+      title: "About",
+      normalizedContent: "Acme builds the Acme Platform.",
+    }],
+    repository,
+    router,
+    id: () => "task-split",
+  });
+  assert.equal(requests.length, 2);
+  assert.deepEqual(
+    requests.map((request) =>
+      (request.workflowContext as { stepName: string }).stepName),
+    ["company-profile-fields", "company-knowledge-facts"],
+  );
+  assert.deepEqual(
+    requests.map((request) => request.expectedOutputTokens),
+    [1_600, 2_400],
+  );
+  assert.equal(finalStatus, "completed");
+  assert.equal(result.status, "completed");
 });
 
 function companyFixture(): CiCompany {
@@ -1399,6 +1551,29 @@ function evidenceFixture(): CiEvidenceDetail {
     stages: [],
   };
 }
+
+test("evidence analysis reserves enough output and latency for structured results", () => {
+  const evidence = evidenceFixture();
+  const options = buildEvidenceAnalysisTaskOptions(evidence);
+
+  assert.equal(options.qualityTier, "high");
+  assert.equal(options.expectedOutputTokens, 3_200);
+  assert.equal(options.maxLatencyMs, 240_000);
+  assert.deepEqual(options.retryPolicyOverride, {
+    maxTotalAttempts: 3,
+    maxAttemptsPerModel: 2,
+    maxDistinctModels: 2,
+    allowSameModelRetry: false,
+    allowFallbackModel: true,
+    allowQualityEscalation: false,
+    allowRepairAttempt: true,
+    preferFallbackOnTimeout: true,
+    maxCumulativeLatencyMs: 240_000,
+    maxAttemptLatencyMs: 120_000,
+    minFallbackReserveMs: 120_000,
+  });
+  assert.equal(options.validation.customValidator({}).passed, false);
+});
 
 test("AI output validation requires exact stored evidence IDs and excerpts", () => {
   const valid = {

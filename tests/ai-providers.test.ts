@@ -30,6 +30,7 @@ function invocation(providerId: string): ModelInvocationRequest {
     },
     outputFormat: "structured",
     maxOutputTokens: 300,
+    reasoningEffort: "low",
     timeoutMs: 1_000,
     idempotencyKey: "task-1:1:primary",
   };
@@ -59,6 +60,7 @@ test("OpenAI adapter invokes Responses API and normalizes structured output", as
             input_tokens: 120,
             output_tokens: 14,
             input_tokens_details: { cached_tokens: 20 },
+            output_tokens_details: { reasoning_tokens: 4 },
           },
         }),
         { status: 200, headers: { "x-request-id": "req_123" } },
@@ -73,6 +75,7 @@ test("OpenAI adapter invokes Responses API and normalizes structured output", as
   assert.equal(headers.Authorization, "Bearer openai-test-key");
   assert.equal(headers["Idempotency-Key"], "task-1:1:primary");
   assert.equal(body.store, false);
+  assert.deepEqual(body.reasoning, { effort: "low" });
   assert.equal(
     ((body.text as { format: { type: string } }).format.type),
     "json_schema",
@@ -83,7 +86,52 @@ test("OpenAI adapter invokes Responses API and normalizes structured output", as
   assert.equal(result.inputTokens, 100);
   assert.equal(result.cachedInputTokens, 20);
   assert.equal(result.outputTokens, 14);
+  assert.equal(result.reasoningTokens, 4);
   assert.equal(result.providerRequestId, "req_123");
+});
+
+test("OpenAI adapter preserves usage when a response exhausts its output budget", async () => {
+  const adapter = new OpenAiProviderAdapter({
+    apiKey: "openai-test-key",
+    fetch: async () => new Response(JSON.stringify({
+      id: "resp_incomplete",
+      model: "gpt-test",
+      status: "incomplete",
+      incomplete_details: { reason: "max_output_tokens" },
+      usage: {
+        input_tokens: 90,
+        output_tokens: 300,
+        input_tokens_details: { cached_tokens: 10 },
+        output_tokens_details: { reasoning_tokens: 260 },
+      },
+    }), { status: 200 }),
+  });
+  const result = await adapter.invoke(invocation("openai"));
+  assert.equal(result.errorCode, "PROVIDER_RESPONSE_INCOMPLETE");
+  assert.equal(result.inputTokens, 80);
+  assert.equal(result.cachedInputTokens, 10);
+  assert.equal(result.outputTokens, 300);
+  assert.equal(result.reasoningTokens, 260);
+});
+
+test("provider schema preflight rejects oversized contracts before a paid call", async () => {
+  let calls = 0;
+  const adapter = new OpenAiProviderAdapter({
+    apiKey: "openai-test-key",
+    fetch: async () => {
+      calls += 1;
+      return new Response("{}", { status: 200 });
+    },
+  });
+  const request = invocation("openai");
+  request.outputSchema = {
+    type: "string",
+    enum: Array.from({ length: 1_001 }, (_, index) => `evidence-${index}`),
+  };
+  const result = await adapter.invoke(request);
+  assert.equal(calls, 0);
+  assert.equal(result.errorCode, "PROVIDER_REQUEST_REJECTED");
+  assert.match(result.errorMessage ?? "", /rejected before provider invocation/);
 });
 
 test("Anthropic adapter invokes Messages API and normalizes cache usage", async () => {

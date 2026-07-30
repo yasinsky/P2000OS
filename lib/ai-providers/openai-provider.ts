@@ -11,6 +11,7 @@ import {
   parseStructuredOutput,
   providerErrorCode,
   providerErrorMessage,
+  providerSchemaPreflight,
   readJsonSafely,
   type ProviderFetch,
 } from "./provider-utils";
@@ -28,6 +29,7 @@ type OpenAiResponse = {
     input_tokens?: number;
     output_tokens?: number;
     input_tokens_details?: { cached_tokens?: number };
+    output_tokens_details?: { reasoning_tokens?: number };
   };
   incomplete_details?: { reason?: string };
   error?: { code?: string; message?: string };
@@ -84,6 +86,16 @@ export class OpenAiProviderAdapter implements ModelProviderAdapter {
 
   async invoke(request: ModelInvocationRequest): Promise<ModelInvocationResult> {
     const startedAt = Date.now();
+    const schemaPreflight = providerSchemaPreflight(request.outputSchema);
+    if (!schemaPreflight.ok) {
+      return failedInvocation({
+        providerId: this.providerId,
+        modelId: request.model.modelId,
+        startedAt,
+        errorCode: "PROVIDER_REQUEST_REJECTED",
+        errorMessage: schemaPreflight.message,
+      });
+    }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), request.timeoutMs);
     const textFormat =
@@ -108,6 +120,9 @@ export class OpenAiProviderAdapter implements ModelProviderAdapter {
       text: textFormat,
     };
     if (request.temperature != null) body.temperature = request.temperature;
+    if (request.reasoningEffort) {
+      body.reasoning = { effort: request.reasoningEffort };
+    }
     try {
       const response = await this.fetcher(`${this.baseUrl}/responses`, {
         method: "POST",
@@ -154,6 +169,8 @@ export class OpenAiProviderAdapter implements ModelProviderAdapter {
         });
       }
       if (payload.status && payload.status !== "completed") {
+        const totalInputTokens = payload.usage?.input_tokens;
+        const cachedInputTokens = payload.usage?.input_tokens_details?.cached_tokens ?? 0;
         return failedInvocation({
           providerId: this.providerId,
           modelId: payload.model ?? request.model.modelId,
@@ -170,6 +187,12 @@ export class OpenAiProviderAdapter implements ModelProviderAdapter {
           providerRequestId: requestId,
           rawOutput,
           finishReason: payload.status,
+          inputTokens: totalInputTokens == null
+            ? undefined
+            : Math.max(0, totalInputTokens - cachedInputTokens),
+          cachedInputTokens,
+          outputTokens: payload.usage?.output_tokens,
+          reasoningTokens: payload.usage?.output_tokens_details?.reasoning_tokens,
         });
       }
       const totalInputTokens = payload.usage?.input_tokens;
@@ -182,6 +205,7 @@ export class OpenAiProviderAdapter implements ModelProviderAdapter {
         inputTokens: totalInputTokens == null ? undefined : Math.max(0, totalInputTokens - cachedInputTokens),
         cachedInputTokens,
         outputTokens: payload.usage?.output_tokens,
+        reasoningTokens: payload.usage?.output_tokens_details?.reasoning_tokens,
         latencyMs: Date.now() - startedAt,
         finishReason: payload.status ?? "completed",
         providerRequestId: requestId,

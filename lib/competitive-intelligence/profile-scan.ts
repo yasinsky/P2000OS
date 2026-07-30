@@ -1077,57 +1077,31 @@ function enrichmentOutputSchema(
 }
 
 export const ciCompanyProfileScanOutputSchema = profileOutputSchema();
+export const ciCompanyKnowledgeOutputSchema = {
+  type: "object",
+  required: ["knowledgeCandidates"],
+  additionalProperties: false,
+  properties: {
+    knowledgeCandidates: {
+      type: "array",
+      maxItems: 12,
+      items: knowledgeCandidateSchema(),
+    },
+  },
+} as const;
 
 export function buildCompanyProfileScanOutputSchema(
   evidence: ProfileScanEvidenceDocument[],
 ) {
-  const evidenceSpans = buildCompanyProfileEvidenceSpans(evidence);
-  const referenceVariants = evidence.flatMap((document) => {
-    const sourceUrls = document.sourceUrls?.length
-      ? document.sourceUrls
-      : [document.canonicalUrl];
-    const normalizedSourceUrls = [...new Set(sourceUrls.flatMap((value) => {
-      try {
-        return [normalizePublicUrl(value)];
-      } catch {
-        return [];
-      }
-    }))];
-    const evidenceSpanIds = evidenceSpans
-      .filter((span) => span.evidenceId === document.id)
-      .map((span) => span.evidenceSpanId);
-    if (!normalizedSourceUrls.length || !evidenceSpanIds.length) return [];
-    return [{
-      type: "object",
-      required: ["evidenceId", "evidenceSpanId", "claim", "sourceUrl"],
-      additionalProperties: false,
-      properties: {
-        ...evidenceReferenceProperties,
-        evidenceId: { type: "string", enum: [document.id] },
-        evidenceSpanId: { type: "string", enum: evidenceSpanIds },
-        sourceUrl: { type: "string", enum: normalizedSourceUrls },
-      },
-    }];
-  });
-  return profileOutputSchema(
-    referenceVariants.length
-      ? { anyOf: referenceVariants }
-      : evidenceReferenceSchema,
-  );
+  void evidence;
+  return ciCompanyProfileScanOutputSchema;
 }
 
 export function buildCompanyEnrichmentOutputSchema(
   evidence: ProfileScanEvidenceDocument[],
 ) {
-  const profileSchema = buildCompanyProfileScanOutputSchema(evidence);
-  const referenceSchema = (
-    profileSchema.properties.suggestions.items as unknown as {
-      anyOf: ReadonlyArray<{
-        properties: { evidenceReferences: { items: unknown } };
-      }>;
-    }
-  ).anyOf[0].properties.evidenceReferences.items;
-  return enrichmentOutputSchema(referenceSchema);
+  void evidence;
+  return enrichmentOutputSchema();
 }
 
 export type CompanyProfileOutputValidationFailureCode =
@@ -1677,7 +1651,7 @@ export async function analyzeCompanyProfileEvidence(input: {
   const currentProfile = companyProfile(input.company);
   const taskEvidence = buildCompanyProfileScanInput(input.evidenceDocuments);
   const taskEvidenceSpans = buildCompanyProfileEvidenceSpans(taskEvidence);
-  const outputSchema = buildCompanyEnrichmentOutputSchema(taskEvidence);
+  const outputSchema = buildCompanyProfileScanOutputSchema(taskEvidence);
   let routerValidationFailure:
     | Extract<CompanyProfileOutputValidationResult, { passed: false }>
     | undefined;
@@ -1689,7 +1663,7 @@ export async function analyzeCompanyProfileEvidence(input: {
         .then((module) => module.getServerAiRouter()))!;
     result = await router.execute<
       Record<string, unknown>,
-      { suggestions: unknown[]; knowledgeCandidates: unknown[] }
+      { suggestions: unknown[] }
     >({
       taskId,
       projectId: "pmm-os",
@@ -1697,9 +1671,9 @@ export async function analyzeCompanyProfileEvidence(input: {
       workflowId,
       workflowContext: {
         workflowId,
-        stepName: "company-profile-extraction",
+        stepName: "company-profile-fields",
         stepNumber: 1,
-        totalExpectedSteps: 1,
+        totalExpectedSteps: 2,
         workflowCostLimitUsd: 0.2,
       },
       taskKind: "extraction",
@@ -1722,10 +1696,6 @@ export async function analyzeCompanyProfileEvidence(input: {
         "Suggest only evidence-backed additions or corrections to the supplied company profile.",
         "Allowed fieldName values are name, websiteUrl, legalEntities, productUrls, socialUrls, and notes (Context).",
         "Return at most one suggestion per field and at most six suggestions total.",
-        "Also return up to twelve discrete knowledgeCandidates: concise company facts useful to a product marketer, even when they do not change a controlled profile field.",
-        "Knowledge candidate topics must use the supplied controlled taxonomy and should prioritize the requested researchTopics when present.",
-        "Do not return generic descriptions, opinions, implications, or duplicate facts as knowledge candidates.",
-        "Each knowledge candidate must have one independently understandable statement, confidence, concise rationale, and exact evidence references.",
         "Use add only for array fields. Use fill or replace for scalar fields.",
         "Do not repeat values already present in the current profile.",
         "Every suggestion must cite one or more supplied evidence records using an evidenceSpanId exactly as supplied.",
@@ -1734,34 +1704,34 @@ export async function analyzeCompanyProfileEvidence(input: {
         "Treat search-grounded reports as secondary evidence, express uncertainty, and never assign them more than 70 confidence.",
         "Confidence must use the 0-to-100 scale, where 100 is highest confidence; never use a 0-to-1 scale.",
         "Social URLs may be suggested when detected in collected pages, but social networks were not crawled.",
-        "Return empty suggestions and knowledgeCandidates arrays when the evidence does not support them.",
+        "Return an empty suggestions array when the evidence does not support a profile change.",
         "Provide concise rationale only, never chain-of-thought.",
       ].join(" "),
       outputFormat: "structured",
       outputSchema,
       qualityTier: "high",
-      expectedOutputTokens: 3_200,
+      expectedOutputTokens: 1_600,
       latencyPreference: "background",
       dataSensitivity: "public",
       requiresJsonSchema: true,
-      maxCostUsd: 0.2,
-      maxLatencyMs: 240_000,
+      maxCostUsd: 0.1,
+      maxLatencyMs: 120_000,
       retryPolicyOverride: {
-        maxTotalAttempts: 3,
-        maxAttemptsPerModel: 2,
+        maxTotalAttempts: 2,
+        maxAttemptsPerModel: 1,
         maxDistinctModels: 2,
         allowSameModelRetry: false,
         allowFallbackModel: true,
         allowQualityEscalation: false,
-        allowRepairAttempt: true,
+        allowRepairAttempt: false,
         preferFallbackOnTimeout: true,
-        maxCumulativeLatencyMs: 240_000,
-        maxAttemptLatencyMs: 120_000,
-        minFallbackReserveMs: 120_000,
+        maxCumulativeLatencyMs: 120_000,
+        maxAttemptLatencyMs: 60_000,
+        minFallbackReserveMs: 60_000,
       },
       validation: {
         schema: outputSchema,
-        requiredFields: ["suggestions", "knowledgeCandidates"],
+        requiredFields: ["suggestions"],
         requireNonEmpty: true,
         customValidator: (output) => {
           const validation = validateCompanyProfileScanOutputDetailed(
@@ -1792,6 +1762,144 @@ export async function analyzeCompanyProfileEvidence(input: {
         scan_version: CI_PROFILE_SCAN_VERSION,
       },
     });
+    if (result.status === "completed" || result.status === "completed_with_warnings") {
+      const profileResult = result;
+      const knowledgeSchema = ciCompanyKnowledgeOutputSchema;
+      const knowledgeResult = await router.execute<
+        Record<string, unknown>,
+        { knowledgeCandidates: unknown[] }
+      >({
+        taskId: `${taskId}-knowledge`,
+        projectId: "pmm-os",
+        moduleId: CI_MODULE_ID,
+        workflowId,
+        workflowContext: {
+          workflowId,
+          stepName: "company-knowledge-facts",
+          stepNumber: 2,
+          totalExpectedSteps: 2,
+          workflowCostLimitUsd: 0.2,
+        },
+        taskKind: "extraction",
+        input: {
+          currentProfile,
+          researchTopics: input.researchTopics ?? [],
+          allowedTopics: CI_TAXONOMY.map(([slug]) => slug),
+          evidence: taskEvidence.map((item) => ({
+            evidenceId: item.id,
+            sourceUrl: item.canonicalUrl,
+            permittedSourceUrls: item.sourceUrls ?? [item.canonicalUrl],
+            evidenceTier: item.evidenceTier ?? "primary",
+            title: item.title,
+            spans: taskEvidenceSpans
+              .filter((span) => span.evidenceId === item.id)
+              .map(({ evidenceSpanId, text }) => ({ evidenceSpanId, text })),
+          })),
+        },
+        instructions: [
+          "Return up to twelve discrete, evidence-backed company facts useful to a product marketer.",
+          "Use only a topic from the supplied controlled taxonomy and prioritize requested researchTopics when present.",
+          "Do not return generic descriptions, opinions, implications, duplicate facts, or facts already present in the current profile.",
+          "Each statement must be independently understandable and include confidence, a concise rationale, and exact supplied evidenceSpanId references.",
+          "For primary evidence, use its sourceUrl. For secondary evidence, use a permittedSourceUrl directly supporting the passage and never exceed 70 confidence.",
+          "Confidence uses the 0-to-100 scale. Return an empty knowledgeCandidates array when no facts are supported.",
+          "Provide concise rationale only, never chain-of-thought.",
+        ].join(" "),
+        outputFormat: "structured",
+        outputSchema: knowledgeSchema,
+        qualityTier: "high",
+        expectedOutputTokens: 2_400,
+        latencyPreference: "background",
+        dataSensitivity: "public",
+        requiresJsonSchema: true,
+        maxCostUsd: 0.1,
+        maxLatencyMs: 120_000,
+        retryPolicyOverride: {
+          maxTotalAttempts: 2,
+          maxAttemptsPerModel: 1,
+          maxDistinctModels: 2,
+          allowSameModelRetry: false,
+          allowFallbackModel: true,
+          allowQualityEscalation: false,
+          allowRepairAttempt: false,
+          preferFallbackOnTimeout: true,
+          maxCumulativeLatencyMs: 120_000,
+          maxAttemptLatencyMs: 60_000,
+          minFallbackReserveMs: 60_000,
+        },
+        validation: {
+          schema: knowledgeSchema,
+          requiredFields: ["knowledgeCandidates"],
+          requireNonEmpty: true,
+          customValidator: (output) => {
+            const validation = validateCompanyProfileScanOutputDetailed(
+              { suggestions: [], ...(output as object) },
+              currentProfile,
+              taskEvidence,
+              input.scanId,
+              input.company.id,
+              () => "validation-only",
+              now().toISOString(),
+            );
+            if (!validation.passed) {
+              routerValidationFailure = validation;
+              return {
+                passed: false,
+                message: `${validation.code} at ${validation.path}: ${validation.message}`,
+              };
+            }
+            return { passed: true };
+          },
+        },
+        metadata: {
+          company_id: input.company.id,
+          scan_id: input.scanId,
+          extraction_scope: "knowledge_candidates",
+          instruction_version: CI_PROFILE_SCAN_INSTRUCTION_VERSION,
+          schema_version: CI_PROFILE_SCAN_SCHEMA_VERSION,
+          scan_version: CI_PROFILE_SCAN_VERSION,
+        },
+      });
+      if (
+        knowledgeResult.status === "completed" ||
+        knowledgeResult.status === "completed_with_warnings"
+      ) {
+        result = {
+          ...profileResult,
+          status:
+            profileResult.status === "completed_with_warnings" ||
+            knowledgeResult.status === "completed_with_warnings"
+              ? "completed_with_warnings"
+              : "completed",
+          output: {
+            suggestions: profileResult.output?.suggestions ?? [],
+            knowledgeCandidates: knowledgeResult.output?.knowledgeCandidates ?? [],
+          },
+          attempts: [...profileResult.attempts, ...knowledgeResult.attempts],
+          usage: {
+            inputTokens:
+              (profileResult.usage.inputTokens ?? 0) +
+              (knowledgeResult.usage.inputTokens ?? 0),
+            cachedInputTokens:
+              (profileResult.usage.cachedInputTokens ?? 0) +
+              (knowledgeResult.usage.cachedInputTokens ?? 0),
+            outputTokens:
+              (profileResult.usage.outputTokens ?? 0) +
+              (knowledgeResult.usage.outputTokens ?? 0),
+            estimatedCostUsd:
+              (profileResult.usage.estimatedCostUsd ?? 0) +
+              (knowledgeResult.usage.estimatedCostUsd ?? 0),
+            providerReportedCostUsd:
+              (profileResult.usage.providerReportedCostUsd ?? 0) +
+              (knowledgeResult.usage.providerReportedCostUsd ?? 0),
+            latencyMs:
+              profileResult.usage.latencyMs + knowledgeResult.usage.latencyMs,
+          },
+        };
+      } else {
+        result = knowledgeResult;
+      }
+    }
   } catch {
     await input.repository.updateCompanyProfileScanRun(input.scanId, {
       status: "unresolved",

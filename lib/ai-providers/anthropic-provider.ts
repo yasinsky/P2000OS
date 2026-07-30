@@ -11,6 +11,7 @@ import {
   parseStructuredOutput,
   providerErrorCode,
   providerErrorMessage,
+  providerSchemaPreflight,
   readJsonSafely,
   type ProviderFetch,
 } from "./provider-utils";
@@ -96,6 +97,16 @@ export class AnthropicProviderAdapter implements ModelProviderAdapter {
 
   async invoke(request: ModelInvocationRequest): Promise<ModelInvocationResult> {
     const startedAt = Date.now();
+    const schemaPreflight = providerSchemaPreflight(request.outputSchema);
+    if (!schemaPreflight.ok) {
+      return failedInvocation({
+        providerId: this.providerId,
+        modelId: request.model.modelId,
+        startedAt,
+        errorCode: "PROVIDER_REQUEST_REJECTED",
+        errorMessage: schemaPreflight.message,
+      });
+    }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), request.timeoutMs);
     const body: Record<string, unknown> = {

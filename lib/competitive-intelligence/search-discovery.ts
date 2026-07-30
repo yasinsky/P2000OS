@@ -2,7 +2,11 @@ import { normalizeEvidenceText } from "./content";
 import { normalizePublicUrl } from "./validation";
 import type { UsageEventTelemetry } from "../ai-telemetry/d1-usage-telemetry";
 
-const SEARCH_TIMEOUT_MS = 35_000;
+const DEFAULT_SEARCH_TIMEOUT_MS = 120_000;
+const MIN_SEARCH_TIMEOUT_MS = 10_000;
+const MAX_SEARCH_TIMEOUT_MS = 300_000;
+const MAX_SEARCH_TOOL_CALLS = 6;
+const MAX_SEARCH_OUTPUT_TOKENS = 6_000;
 const MAX_CITATIONS = 12;
 const BLOCKED_SEARCH_DOMAINS = [
   "reddit.com",
@@ -71,6 +75,43 @@ function stringValue(value: unknown) {
 function nonNegativeInteger(value: unknown) {
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
+}
+
+function supportsLowReasoningEffort(modelId: string) {
+  return /^gpt-5(?:[.-]|$)/i.test(modelId) || /^o(?:1|3|4)(?:-|$)/i.test(modelId);
+}
+
+function responseDiagnostics(payload: unknown) {
+  const body = record(payload);
+  const output = Array.isArray(body?.output) ? body.output : [];
+  const outputTypes = output
+    .map((item) => stringValue(record(item)?.type))
+    .filter((value): value is string => Boolean(value));
+  let messageCount = 0;
+  let citationCount = 0;
+  for (const rawItem of output) {
+    const item = record(rawItem);
+    if (!item) continue;
+    if (item.type === "message") {
+      messageCount += 1;
+      const content = Array.isArray(item.content) ? item.content : [];
+      for (const rawContent of content) {
+        const annotations = record(rawContent)?.annotations;
+        if (Array.isArray(annotations)) citationCount += annotations.length;
+      }
+    }
+    if (item.type === "web_search_call") {
+      const sources = record(item.action)?.sources;
+      if (Array.isArray(sources)) citationCount += sources.length;
+    }
+  }
+  return {
+    responseStatus: stringValue(body?.status),
+    incompleteReason: stringValue(record(body?.incomplete_details)?.reason),
+    outputItemTypes: [...new Set(outputTypes)].join(",") || null,
+    messageCount,
+    citationCount,
+  };
 }
 
 export function parseSearchDiscoveryUsage(payload: unknown): CompanySearchUsage {
@@ -154,9 +195,14 @@ export function parseSearchDiscoveryResponse(
     citation,
   ])).values()].slice(0, MAX_CITATIONS);
   if (!report || !unique.length) {
+    const diagnostics = responseDiagnostics(payload);
     throw new SearchDiscoveryError(
-      "Web search returned no usable cited company information.",
-      "SEARCH_DISCOVERY_EMPTY",
+      diagnostics.responseStatus === "incomplete"
+        ? "Web search ended before producing a complete cited result."
+        : "Web search returned no usable cited company information.",
+      diagnostics.responseStatus === "incomplete"
+        ? "SEARCH_DISCOVERY_INCOMPLETE"
+        : "SEARCH_DISCOVERY_EMPTY",
     );
   }
   const sourceList = unique
@@ -177,6 +223,7 @@ export function createCompanyProfileWebSearchDiscoverer(options: {
   fetcher?: typeof fetch;
   telemetry?: UsageEventTelemetry;
   now?: () => Date;
+  timeoutMs?: number;
 } = {}): CompanySearchDiscoverer {
   return async (input) => {
     const apiKey = process.env.OPENAI_API_KEY?.trim();
@@ -206,8 +253,16 @@ export function createCompanyProfileWebSearchDiscoverer(options: {
       `"${input.companyName}" annual report subsidiaries`,
       `"${input.companyName}" company profile site:sec.gov`,
     ];
+    const configuredTimeout = Number(process.env.OPENAI_SEARCH_TIMEOUT_MS);
+    const timeoutMs = options.timeoutMs ?? (
+      Number.isFinite(configuredTimeout) &&
+      configuredTimeout >= MIN_SEARCH_TIMEOUT_MS &&
+      configuredTimeout <= MAX_SEARCH_TIMEOUT_MS
+        ? Math.round(configuredTimeout)
+        : DEFAULT_SEARCH_TIMEOUT_MS
+    );
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), SEARCH_TIMEOUT_MS);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     const startedAt = Date.now();
     let response: Response;
     try {
@@ -224,13 +279,18 @@ export function createCompanyProfileWebSearchDiscoverer(options: {
         signal: controller.signal,
         body: JSON.stringify({
           model: modelId,
+          ...(supportsLowReasoningEffort(modelId)
+            ? { reasoning: { effort: "low" } }
+            : {}),
           tools: [{
             type: "web_search",
+            search_context_size: "low",
             filters: { blocked_domains: BLOCKED_SEARCH_DOMAINS },
           }],
           tool_choice: "required",
+          max_tool_calls: MAX_SEARCH_TOOL_CALLS,
           include: ["web_search_call.action.sources"],
-          max_output_tokens: 3_000,
+          max_output_tokens: MAX_SEARCH_OUTPUT_TOKENS,
           store: false,
           instructions: [
             "Perform bounded company-profile discovery using only the supplied queries.",
@@ -242,6 +302,7 @@ export function createCompanyProfileWebSearchDiscoverer(options: {
               : "Focus on company overview, products, legal entities, and official product or social URLs.",
             "Prefer current official pricing, product, newsroom, filing, regulator, G2, Capterra, Gartner Peer Insights, Crunchbase, and Companies House pages when relevant.",
             "Clearly label uncertainty and conflicting claims.",
+            `Use no more than ${MAX_SEARCH_TOOL_CALLS} web-search calls, then produce a concise final synthesis with visible URL citations.`,
           ].join(" "),
           input: [
             `Company: ${input.companyName}`,
@@ -291,6 +352,7 @@ export function createCompanyProfileWebSearchDiscoverer(options: {
       stringValue(record(payload)?.id) ??
       undefined;
     const usage = parseSearchDiscoveryUsage(payload);
+    const diagnostics = responseDiagnostics(payload);
     const actualModel =
       stringValue(record(payload)?.model) ?? modelId;
     let parsed: CompanySearchDiscoveryResult;
@@ -349,6 +411,13 @@ export function createCompanyProfileWebSearchDiscoverer(options: {
         metadata: {
           scan_id: telemetryContext.scanId,
           operation: "search_grounded_discovery",
+          timeout_ms: timeoutMs,
+          max_tool_calls: MAX_SEARCH_TOOL_CALLS,
+          response_status: diagnostics.responseStatus,
+          incomplete_reason: diagnostics.incompleteReason,
+          output_item_types: diagnostics.outputItemTypes,
+          message_count: diagnostics.messageCount,
+          citation_count: diagnostics.citationCount,
           validation_outcome: parseError ? "failed" : "passed",
           validation_category:
             parseError instanceof SearchDiscoveryError

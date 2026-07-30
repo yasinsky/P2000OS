@@ -294,6 +294,7 @@ test("successful OpenAI search usage is recorded even when cited-output validati
         new Response(
           JSON.stringify({
             id: "resp-search-1",
+            status: "completed",
             model: "gpt-5-mini-2026-06-01",
             usage: {
               input_tokens: 120,
@@ -342,6 +343,9 @@ test("successful OpenAI search usage is recorded even when cited-output validati
     assert.equal(events[0].status, "partial");
     assert.equal(events[0].model, "gpt-5-mini-2026-06-01");
     assert.equal(events[0].request_id, "req-search-1");
+    assert.equal(events[0].metadata.response_status, "completed");
+    assert.equal(events[0].metadata.message_count, 1);
+    assert.equal(events[0].metadata.citation_count, 0);
     assert.deepEqual(events[0].usage, {
       input_tokens: 100,
       cached_input_tokens: 20,
@@ -356,6 +360,40 @@ test("successful OpenAI search usage is recorded even when cited-output validati
       browser_minutes: 0,
     });
     assert.doesNotMatch(JSON.stringify(events[0]), /Uncited result|Acme/);
+  } finally {
+    if (previousKey == null) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previousKey;
+  }
+});
+
+test("OpenAI search uses a low context and honors an injected timeout", async () => {
+  const previousKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "test-only-key";
+  let requestBody: Record<string, unknown> | null = null;
+  try {
+    const discover = createCompanyProfileWebSearchDiscoverer({
+      timeoutMs: 5,
+      fetcher: (async (_input, init) => {
+        requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("aborted", "AbortError"));
+          });
+        });
+      }) as typeof fetch,
+    });
+    await assert.rejects(
+      discover({ companyName: "Acme", websiteUrl: "https://example.com" }),
+      (error: unknown) =>
+        error instanceof SearchDiscoveryError &&
+        error.code === "SEARCH_DISCOVERY_TIMEOUT",
+    );
+    const capturedRequest = requestBody as unknown as Record<string, unknown>;
+    const tools = capturedRequest.tools as Array<Record<string, unknown>>;
+    assert.equal(tools[0].search_context_size, "low");
+    assert.equal(capturedRequest.max_tool_calls, 6);
+    assert.equal(capturedRequest.max_output_tokens, 6_000);
+    assert.deepEqual(capturedRequest.reasoning, { effort: "low" });
   } finally {
     if (previousKey == null) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = previousKey;

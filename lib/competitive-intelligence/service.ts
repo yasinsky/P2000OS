@@ -43,6 +43,13 @@ import {
   slugifyCompany,
 } from "./validation";
 
+function isRetryableProfileScanFailure(code: string | null | undefined) {
+  return code !== "PROVIDER_REQUEST_REJECTED" &&
+    code !== "OUTPUT_PROFILE_VALIDATION_FAILED" &&
+    code !== "AUTHENTICATION_REQUIRED" &&
+    code !== "PROVIDER_AUTH_ERROR";
+}
+
 export class CompetitiveIntelligenceService {
   private readonly repository: D1CompetitiveIntelligenceRepository;
   private readonly fetcher?: FetchLike;
@@ -292,7 +299,9 @@ export class CompetitiveIntelligenceService {
             ? "The existing initial scan remains the authoritative operation."
             : `Company profile scan ${result.scan.status.replaceAll("_", " ")}.`,
           safeErrorCode: result.scan.safeErrorCode,
-          retryable: result.scan.status === "unresolved" || result.scan.status === "failed",
+          retryable:
+            (result.scan.status === "unresolved" || result.scan.status === "failed") &&
+            isRetryableProfileScanFailure(result.scan.safeErrorCode),
           completedAt:
             result.scan.status === "pending_review" ? null : completedAt,
           heartbeatAt: completedAt,
@@ -357,9 +366,10 @@ export class CompetitiveIntelligenceService {
                   : "Company discovery completed.",
         safeErrorCode: scan?.safeErrorCode ?? null,
         retryable:
-          operationState === "unresolved" ||
-          operationState === "partially_succeeded" ||
-          operationState === "failed",
+          (operationState === "unresolved" ||
+            operationState === "partially_succeeded" ||
+            operationState === "failed") &&
+          isRetryableProfileScanFailure(scan?.safeErrorCode),
         attemptCount: "attemptCount" in result ? result.attemptCount : 0,
         completedAt: operationState === "awaiting_review" ? null : completedAt,
         heartbeatAt: completedAt,
@@ -627,7 +637,9 @@ export class CompetitiveIntelligenceService {
               : scan?.unresolvedReason ??
                 "Preserved evidence remains safe, but the analysis retry is unresolved.",
         safeErrorCode: scan?.safeErrorCode ?? null,
-        retryable: operationState === "unresolved",
+        retryable:
+          operationState === "unresolved" &&
+          isRetryableProfileScanFailure(scan?.safeErrorCode),
         attemptCount: result.attemptCount,
         completedAt: operationState === "awaiting_review" ? null : completedAt,
         heartbeatAt: completedAt,
@@ -1584,7 +1596,7 @@ export class CompetitiveIntelligenceService {
             ? result.insightIds.length
               ? `${result.insightIds.length} evidence-backed insight${result.insightIds.length === 1 ? "" : "s"} created.`
               : "Analysis completed honestly with no relevant insights."
-            : "Immutable evidence remains safe; analysis did not produce an acceptable result.",
+            : `Immutable evidence remains safe; ${result.unresolvedReason}`,
         safeErrorCode:
           result.status === "unresolved" ? result.failureCode : null,
         retryable: result.status === "unresolved",

@@ -18,6 +18,10 @@ export function getServerScrapingBeeRenderer() {
   }
   renderer ??= createScrapingBeeRenderer({
     apiKey,
+    premiumProxy:
+      process.env.COMPETITIVE_INTELLIGENCE_SCRAPINGBEE_PREMIUM_PROXY
+        ?.trim()
+        .toLowerCase() !== "false",
     telemetry: new D1UsageEventTelemetry(env.DB),
   });
   return renderer;

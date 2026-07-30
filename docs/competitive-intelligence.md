@@ -186,7 +186,12 @@ when enabled with the server-only
 `SCRAPINGBEE_API_KEY` and
 `COMPETITIVE_INTELLIGENCE_SCRAPINGBEE_ENABLED=true`. PMM OS first retrieves and
 evaluates `robots.txt`, then makes one bounded JavaScript-rendered HTML API
-request for the page body. The earlier direct body-fetch implementation remains
+request for the page body, with at most one retry for a provider-originated
+5xx response. Target URLs are added with `URLSearchParams`, so a
+target query string is encoded as the single `url` value and cannot leak its
+parameters into ScrapingBee's own argument namespace. This follows
+[ScrapingBee's URL-encoding guidance](https://help.scrapingbee.com/en/article/url-encoding-1w5vas8/).
+The earlier direct body-fetch implementation remains
 in the collector behind the disabled branch for controlled tests and rollback;
 it is not used while ScrapingBee is configured.
 
@@ -194,12 +199,22 @@ This transport is not a general anti-bot bypass. A missing/unretrievable robots
 policy blocks the provider call, robots denials remain terminal, final URLs are
 revalidated, and target authentication/access failures remain explicit.
 Unsupported/private destinations and sources classified for manual/adapted
-access are still rejected. Premium proxies, stealth proxies, provider AI
-extraction, cookies, and login credentials are not enabled. The API key is sent
+access are still rejected. Premium proxies are enabled by default to reduce
+blocking on protected public sites, following
+[ScrapingBee's premium-proxy guidance](https://www.scrapingbee.com/documentation/#premium_proxy),
+and can be disabled with
+`COMPETITIVE_INTELLIGENCE_SCRAPINGBEE_PREMIUM_PROXY=false` when the higher
+credit cost is not acceptable. Stealth proxies, provider AI extraction,
+cookies, and login credentials are not enabled. The API key is sent
 in an authorization header rather than the request URL. `ETag` and
 `Last-Modified` validators are forwarded through ScrapingBee when present.
 Stored evidence metadata records `direct` or `scrapingbee` transport and the
 provider-reported credit cost.
+
+`transparent_status_code=true` keeps a target site's HTTP status distinct from
+a provider failure. A provider-originated 5xx response is retried once, as the
+ScrapingBee status-code documentation recommends; target-site failures are not
+blindly retried. Both attempts are recorded separately in bounded telemetry.
 
 Each provider attempt also writes a privacy-bounded Cost Lab usage event with
 one page unit plus a distinct credit count; target URLs, page bodies, and the
@@ -285,7 +300,7 @@ Monitoring is on-demand until a scheduler is configured:
 
 `GET /api/health` reports Competitive Intelligence database status, configured source count, last successful check, unresolved processing, active operation count, current issue counts, operation/issue endpoints, `execution_model: request_owned`, and current on-demand monitoring mode. Background jobs remain `not_configured`.
 
-When direct homepage collection fails with a safe acquisition error, the bounded OpenAI Responses web-search fallback records its billable usage through the internal D1 Cost Lab sink. This includes HTTP errors, timeouts, unsupported responses, unavailable transports, and policy/access failures; unexpected internal errors still fail closed. The telemetry preserves the actual response model, provider request ID, uncached/cached input, output, reasoning tokens, web-search call count, scan trace, and a stable scan event ID. The telemetry event is still written as `partial` when the provider response is billable but later citation/content validation fails. Search queries, response text, citations/evidence bodies, and credentials are not copied into Cost Lab.
+When direct homepage collection fails with a safe acquisition error, the bounded OpenAI Responses web-search fallback records its billable usage through the internal D1 Cost Lab sink. This includes HTTP errors, timeouts, unsupported responses, unavailable transports, and policy/access failures; unexpected internal errors still fail closed. Because reasoning-model web search is agentic, the fallback uses a 120-second deadline, low search context and low reasoning effort for supported models, caps a run at six web-search calls, and reserves 6,000 output tokens for the cited synthesis. Deployments can set `OPENAI_SEARCH_TIMEOUT_MS` from 10,000 through 300,000 milliseconds. The telemetry preserves the actual response model, provider request ID, uncached/cached input, output, reasoning tokens, web-search call count, scan trace, timeout budget, response status, content-shape counts, and a stable scan event ID. It never stores response text or source URLs. The telemetry event is still written as `partial` when the provider response is billable but later citation/content validation fails. Search queries, response text, citations/evidence bodies, and credentials are not copied into Cost Lab.
 
 Company-profile extraction uses a 240-second cumulative background budget split into at most two 120-second model attempts. A timeout moves directly to the planned distinct fallback, with time reserved before the primary starts. The extraction schema allows at most one suggestion for each of the six supported profile fields. Provider/model and actual attempt count are retained for unresolved work.
 
@@ -310,7 +325,7 @@ Unit tests use injected fetch responses, clocks, and IDs; they do not make live 
 
 - No scheduled trigger is configured by this repository.
 - ScrapingBee primary-transport configuration is deployment-specific; `.env.local` is
-  ignored and production must receive the two server-side variables separately.
+  ignored and production must receive the server-side variables separately.
 - No queue/workflow binding is configured; operations are durable but execution is request-owned.
 - Archived snapshot discovery is manual URL entry only; there is no archive-vendor integration.
 - D1 stores bounded text evidence; R2 is not configured for large originals.

@@ -9,6 +9,7 @@ import { normalizePublicUrl } from "./validation";
 
 export const CI_FETCH_LIMITS = {
   maxRedirects: 3,
+  rendererMaxAttempts: 2,
   timeoutMs: 12_000,
   rendererTimeoutMs: 20_000,
   maxResponseBytes: 1_000_000,
@@ -86,6 +87,7 @@ export function createScrapingBeeRenderer(options: {
   telemetry?: UsageEventTelemetry;
   now?: () => Date;
   id?: () => string;
+  premiumProxy?: boolean;
 }): PublicPageRenderer {
   const apiKey = options.apiKey.trim();
   if (!apiKey) {
@@ -97,9 +99,9 @@ export function createScrapingBeeRenderer(options: {
   const fetcher = options.fetcher ?? fetch;
   const endpoint = options.endpoint ?? "https://app.scrapingbee.com/api/v1";
   return async (targetUrl, request = {}) => {
-    const startedAt = Date.now();
-    const eventId = (options.id ?? (() => crypto.randomUUID()))();
     const apiUrl = new URL(endpoint);
+    // URLSearchParams encodes the complete target URL as one query value. This
+    // prevents target query parameters from becoming ScrapingBee arguments.
     apiUrl.searchParams.set("url", targetUrl);
     apiUrl.searchParams.set("render_js", "true");
     apiUrl.searchParams.set("transparent_status_code", "true");
@@ -107,6 +109,9 @@ export function createScrapingBeeRenderer(options: {
     apiUrl.searchParams.set("wait_browser", "domcontentloaded");
     apiUrl.searchParams.set("timeout", "15000");
     apiUrl.searchParams.set("tag", "pmm-os-competitive-intelligence");
+    if (options.premiumProxy) {
+      apiUrl.searchParams.set("premium_proxy", "true");
+    }
     const headers: Record<string, string> = {
       authorization: `Bearer ${apiKey}`,
       accept: "text/html,application/xhtml+xml,text/plain;q=0.9",
@@ -119,16 +124,72 @@ export function createScrapingBeeRenderer(options: {
       }
     }
 
-    let response: Response;
-    try {
-      response = await fetcher(apiUrl, {
-        headers,
-        signal: timeoutSignal(CI_FETCH_LIMITS.rendererTimeoutMs),
-      });
-    } catch (error) {
-      const timedOut =
-        error instanceof Error &&
-        (error.name === "TimeoutError" || error.name === "AbortError");
+    for (
+      let attemptIndex = 0;
+      attemptIndex < CI_FETCH_LIMITS.rendererMaxAttempts;
+      attemptIndex += 1
+    ) {
+      const startedAt = Date.now();
+      const eventId = (options.id ?? (() => crypto.randomUUID()))();
+      let response: Response;
+      try {
+        response = await fetcher(apiUrl, {
+          headers,
+          signal: timeoutSignal(CI_FETCH_LIMITS.rendererTimeoutMs),
+        });
+      } catch (error) {
+        const timedOut =
+          error instanceof Error &&
+          (error.name === "TimeoutError" || error.name === "AbortError");
+        await options.telemetry?.reportUsageEvent({
+          external_event_id: `scrapingbee:${eventId}`,
+          timestamp: (options.now ?? (() => new Date()))().toISOString(),
+          project: "pmm-os",
+          module: "competitor-intelligence",
+          workflow: "public-source-collection",
+          task: "rendered-page-collection",
+          provider: "scrapingbee",
+          model: "html-api-render-js",
+          environment:
+            process.env.NODE_ENV === "production" ? "production" : "development",
+          usage: {
+            input_tokens: 0,
+            cached_input_tokens: 0,
+            output_tokens: 0,
+            reasoning_tokens: 0,
+            image_units: 0,
+            audio_units: 0,
+            tool_calls: 0,
+            page_count: 0,
+            search_count: 0,
+            credit_count: 0,
+            browser_minutes: 0,
+          },
+          latency_ms: Date.now() - startedAt,
+          retry_count: attemptIndex,
+          status: "failed",
+          trace_id: eventId,
+          metadata: {
+            operation: "rendered_page_collection",
+            premium_proxy: Boolean(options.premiumProxy),
+            provider_error_code: timedOut
+              ? "RENDERER_TIMEOUT"
+              : "RENDERER_UNAVAILABLE",
+          },
+          raw_usage: {},
+        });
+        throw new SourceAcquisitionError(
+          timedOut
+            ? "The ScrapingBee page request timed out."
+            : "The ScrapingBee page transport is unavailable.",
+          timedOut ? "RENDERER_TIMEOUT" : "RENDERER_UNAVAILABLE",
+        );
+      }
+
+      const hasTargetStatus = response.headers.has("spb-initial-status-code");
+      const providerCredits =
+        numericHeader(response, "spb-cost") ??
+        numericHeader(response, "spb-auto-cost");
       await options.telemetry?.reportUsageEvent({
         external_event_id: `scrapingbee:${eventId}`,
         timestamp: (options.now ?? (() => new Date()))().toISOString(),
@@ -148,99 +209,65 @@ export function createScrapingBeeRenderer(options: {
           image_units: 0,
           audio_units: 0,
           tool_calls: 0,
-          page_count: 0,
+          page_count: response.ok ? 1 : 0,
           search_count: 0,
-          credit_count: 0,
+          credit_count: providerCredits ?? 0,
           browser_minutes: 0,
         },
         latency_ms: Date.now() - startedAt,
-        retry_count: 0,
-        status: "failed",
+        retry_count: attemptIndex,
+        status: response.ok ? "success" : "failed",
+        request_id:
+          response.headers.get("spb-request-id") ??
+          response.headers.get("x-request-id") ??
+          undefined,
         trace_id: eventId,
         metadata: {
           operation: "rendered_page_collection",
-          provider_error_code: timedOut
-            ? "RENDERER_TIMEOUT"
-            : "RENDERER_UNAVAILABLE",
+          premium_proxy: Boolean(options.premiumProxy),
+          provider_credits: providerCredits,
+          target_status: Number(
+            response.headers.get("spb-initial-status-code") ?? response.status,
+          ),
         },
-        raw_usage: {},
+        raw_usage: {
+          provider_credits: providerCredits,
+        },
       });
-      throw new SourceAcquisitionError(
-        timedOut
-          ? "The ScrapingBee page request timed out."
-          : "The ScrapingBee page transport is unavailable.",
-        timedOut ? "RENDERER_TIMEOUT" : "RENDERER_UNAVAILABLE",
-      );
+      if (!hasTargetStatus && !response.ok) {
+        const isRetryableProviderFailure = response.status >= 500;
+        if (
+          isRetryableProviderFailure &&
+          attemptIndex + 1 < CI_FETCH_LIMITS.rendererMaxAttempts
+        ) {
+          continue;
+        }
+        const code =
+          response.status === 401
+            ? "RENDERER_AUTHENTICATION_FAILED"
+            : response.status === 429
+              ? "RENDERER_RATE_LIMITED"
+              : isRetryableProviderFailure
+                ? "RENDERER_UNAVAILABLE"
+                : "RENDERER_REQUEST_REJECTED";
+        throw new SourceAcquisitionError(
+          "The ScrapingBee page transport could not complete the request.",
+          code,
+          response.status,
+        );
+      }
+
+      return {
+        response,
+        finalUrl: response.headers.get("spb-resolved-url") ?? targetUrl,
+        providerCredits,
+      };
     }
 
-    const hasTargetStatus = response.headers.has("spb-initial-status-code");
-    const providerCredits =
-      numericHeader(response, "spb-cost") ??
-      numericHeader(response, "spb-auto-cost");
-    await options.telemetry?.reportUsageEvent({
-      external_event_id: `scrapingbee:${eventId}`,
-      timestamp: (options.now ?? (() => new Date()))().toISOString(),
-      project: "pmm-os",
-      module: "competitor-intelligence",
-      workflow: "public-source-collection",
-      task: "rendered-page-collection",
-      provider: "scrapingbee",
-      model: "html-api-render-js",
-      environment:
-        process.env.NODE_ENV === "production" ? "production" : "development",
-      usage: {
-        input_tokens: 0,
-        cached_input_tokens: 0,
-        output_tokens: 0,
-        reasoning_tokens: 0,
-        image_units: 0,
-        audio_units: 0,
-        tool_calls: 0,
-        page_count: response.ok ? 1 : 0,
-        search_count: 0,
-        credit_count: providerCredits ?? 0,
-        browser_minutes: 0,
-      },
-      latency_ms: Date.now() - startedAt,
-      retry_count: 0,
-      status: response.ok ? "success" : "failed",
-      request_id:
-        response.headers.get("spb-request-id") ??
-        response.headers.get("x-request-id") ??
-        undefined,
-      trace_id: eventId,
-      metadata: {
-        operation: "rendered_page_collection",
-        provider_credits: providerCredits,
-        target_status: Number(
-          response.headers.get("spb-initial-status-code") ?? response.status,
-        ),
-      },
-      raw_usage: {
-        provider_credits: providerCredits,
-      },
-    });
-    if (!hasTargetStatus && !response.ok) {
-      const code =
-        response.status === 401
-          ? "RENDERER_AUTHENTICATION_FAILED"
-          : response.status === 429
-            ? "RENDERER_RATE_LIMITED"
-            : response.status >= 500
-              ? "RENDERER_UNAVAILABLE"
-              : "RENDERER_REQUEST_REJECTED";
-      throw new SourceAcquisitionError(
-        "The ScrapingBee page transport could not complete the request.",
-        code,
-        response.status,
-      );
-    }
-
-    return {
-      response,
-      finalUrl: response.headers.get("spb-resolved-url") ?? targetUrl,
-      providerCredits,
-    };
+    throw new SourceAcquisitionError(
+      "The ScrapingBee page transport exhausted its retry limit.",
+      "RENDERER_UNAVAILABLE",
+    );
   };
 }
 

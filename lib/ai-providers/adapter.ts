@@ -8,6 +8,7 @@ export interface ModelInvocationRequest {
   outputSchema?: unknown;
   outputFormat: OutputFormat;
   maxOutputTokens?: number;
+  reasoningEffort?: "minimal" | "low" | "medium" | "high";
   temperature?: number;
   timeoutMs: number;
   idempotencyKey: string;
@@ -21,6 +22,7 @@ export interface ModelInvocationResult {
   inputTokens?: number;
   cachedInputTokens?: number;
   outputTokens?: number;
+  reasoningTokens?: number;
   providerReportedCostUsd?: number;
   latencyMs: number;
   finishReason?: string;

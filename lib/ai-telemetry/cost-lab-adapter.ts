@@ -52,6 +52,7 @@ export function createCostLabRoutingTelemetry(options: {
             input_tokens: input.invocation.inputTokens,
             cached_input_tokens: input.invocation.cachedInputTokens,
             output_tokens: input.invocation.outputTokens,
+            reasoning_tokens: input.invocation.reasoningTokens,
           },
           status:
             input.invocation.status === "success"
