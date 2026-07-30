@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   acquirePublicDocument,
+  createScrapingBeeRenderer,
   robotsAllowsPath,
   SourceAcquisitionError,
 } from "../lib/competitive-intelligence/collection";
@@ -47,6 +48,7 @@ import type {
   CiCompanyProfileScan,
 } from "../lib/competitive-intelligence/types";
 import type { AiReasoningRouter } from "../lib/ai-routing/router";
+import type { UsageEventPayload } from "../lib/usage-schema";
 
 test("public URL validation normalizes safe URLs and blocks local destinations", () => {
   assert.equal(
@@ -167,6 +169,176 @@ test("source acquisition preserves a redirect-required directory slash", async (
     1,
   );
   assert.equal(requested.includes("https://example.com/solutions/"), true);
+});
+
+test("source acquisition retries a JavaScript shell through the bounded renderer", async () => {
+  let rendererCalls = 0;
+  const document = await acquirePublicDocument("https://example.com/app", {
+    fetcher: async (input) =>
+      String(input).endsWith("/robots.txt")
+        ? new Response("User-agent: *\nAllow: /", { status: 200 })
+        : new Response(
+            '<html><title>App</title><div id="root"></div><script src="/app.js"></script></html>',
+            { headers: { "content-type": "text/html" } },
+          ),
+    renderer: async (targetUrl) => {
+      rendererCalls += 1;
+      return {
+        response: new Response(
+          "<html><title>Rendered app</title><main>Rendered product intelligence with complete public page content.</main></html>",
+          { headers: { "content-type": "text/html" } },
+        ),
+        finalUrl: targetUrl,
+        providerCredits: 5,
+      };
+    },
+  });
+  assert.equal(rendererCalls, 1);
+  assert.equal(document.transport, "scrapingbee");
+  assert.equal(document.providerCredits, 5);
+  assert.match(document.normalizedContent, /Rendered product intelligence/);
+});
+
+test("source acquisition retries empty HTML through the bounded renderer", async () => {
+  const document = await acquirePublicDocument("https://example.com/empty", {
+    fetcher: async (input) =>
+      String(input).endsWith("/robots.txt")
+        ? new Response("User-agent: *\nAllow: /", { status: 200 })
+        : new Response("<html><body></body></html>", {
+            headers: { "content-type": "text/html" },
+          }),
+    renderer: async (targetUrl) => ({
+      response: new Response(
+        "<html><title>Rendered</title><main>Public product details loaded after rendering.</main></html>",
+        { headers: { "content-type": "text/html" } },
+      ),
+      finalUrl: targetUrl,
+      providerCredits: 5,
+    }),
+  });
+  assert.equal(document.transport, "scrapingbee");
+  assert.match(document.normalizedContent, /product details/);
+});
+
+test("source acquisition retries a direct network failure only after robots allow it", async () => {
+  let rendererCalls = 0;
+  const document = await acquirePublicDocument("https://example.com/news", {
+    fetcher: async (input) => {
+      if (String(input).endsWith("/robots.txt")) {
+        return new Response("User-agent: *\nAllow: /");
+      }
+      throw new TypeError("network unavailable");
+    },
+    renderer: async (targetUrl) => {
+      rendererCalls += 1;
+      return {
+        response: new Response(
+          "<html><title>News</title><main>Public launch announcement</main></html>",
+          { headers: { "content-type": "text/html" } },
+        ),
+        finalUrl: targetUrl,
+        providerCredits: 5,
+      };
+    },
+  });
+  assert.equal(rendererCalls, 1);
+  assert.equal(document.transport, "scrapingbee");
+  assert.match(document.normalizedContent, /launch announcement/);
+});
+
+test("rendered fallback never runs when robots policy is unavailable", async () => {
+  let callCount = 0;
+  let rendererCalls = 0;
+  await assert.rejects(
+    acquirePublicDocument("https://example.com/app", {
+      fetcher: async () => {
+        callCount += 1;
+        if (callCount === 1) throw new TypeError("robots unavailable");
+        return new Response(
+          '<html><title>App</title><div id="root"></div><script src="/app.js"></script></html>',
+          { headers: { "content-type": "text/html" } },
+        );
+      },
+      renderer: async (targetUrl) => {
+        rendererCalls += 1;
+        return {
+          response: new Response("must not run"),
+          finalUrl: targetUrl,
+          providerCredits: 5,
+        };
+      },
+    }),
+    (error: unknown) =>
+      error instanceof SourceAcquisitionError &&
+      error.code === "ROBOTS_UNAVAILABLE",
+  );
+  assert.equal(rendererCalls, 0);
+});
+
+test("rendered fallback never retries an explicit access block", async () => {
+  let rendererCalls = 0;
+  await assert.rejects(
+    acquirePublicDocument("https://example.com/private", {
+      fetcher: async (input) =>
+        String(input).endsWith("/robots.txt")
+          ? new Response("User-agent: *\nAllow: /")
+          : new Response("Forbidden", { status: 403 }),
+      renderer: async (targetUrl) => {
+        rendererCalls += 1;
+        return {
+          response: new Response("must not run"),
+          finalUrl: targetUrl,
+          providerCredits: 5,
+        };
+      },
+    }),
+    (error: unknown) =>
+      error instanceof SourceAcquisitionError &&
+      error.code === "AUTHENTICATION_REQUIRED",
+  );
+  assert.equal(rendererCalls, 0);
+});
+
+test("ScrapingBee renderer keeps credentials in authorization and disables escalation", async () => {
+  let requestedUrl = "";
+  let authorization = "";
+  const telemetryEvents: UsageEventPayload[] = [];
+  const renderer = createScrapingBeeRenderer({
+    apiKey: "test-secret",
+    endpoint: "https://renderer.example/api/v1",
+    id: () => "render-event-1",
+    now: () => new Date("2026-07-30T10:00:00.000Z"),
+    telemetry: {
+      async reportUsageEvent(payload) {
+        telemetryEvents.push(payload);
+        return { ok: true, eventId: "usage-1" };
+      },
+    },
+    fetcher: async (input, init) => {
+      requestedUrl = String(input);
+      authorization = new Headers(init?.headers).get("authorization") ?? "";
+      return new Response("<html><main>Rendered</main></html>", {
+        headers: {
+          "content-type": "text/html",
+          "spb-cost": "5",
+          "spb-resolved-url": "https://example.com/app",
+        },
+      });
+    },
+  });
+  const result = await renderer("https://example.com/app");
+  const apiUrl = new URL(requestedUrl);
+  assert.equal(authorization, "Bearer test-secret");
+  assert.equal(apiUrl.searchParams.has("api_key"), false);
+  assert.equal(apiUrl.searchParams.get("render_js"), "true");
+  assert.equal(apiUrl.searchParams.get("transparent_status_code"), "true");
+  assert.equal(apiUrl.searchParams.has("premium_proxy"), false);
+  assert.equal(apiUrl.searchParams.has("stealth_proxy"), false);
+  assert.equal(result.providerCredits, 5);
+  assert.equal(telemetryEvents.length, 1);
+  assert.equal(telemetryEvents[0].provider, "scrapingbee");
+  assert.equal(telemetryEvents[0].usage.page_count, 1);
+  assert.equal(telemetryEvents[0].metadata.provider_credits, 5);
 });
 
 test("source acquisition rejects unsupported content types without reading bodies", async () => {

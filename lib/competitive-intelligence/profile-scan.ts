@@ -705,6 +705,8 @@ export async function collectSearchGroundedCompanyProfileDocuments(
       normalizedContent: discovery.reportText,
       originalHash: reportHash,
       normalizedHash: reportHash,
+      transport: "direct",
+      providerCredits: null,
     },
     searchGrounding: discovery,
   };
@@ -1352,6 +1354,8 @@ async function persistProfileEvidence(
           company_profile_scan_id: scanId,
           http_status: document.acquired.httpStatus,
           requested_url: document.requestedUrl,
+          transport: document.acquired.transport,
+          provider_credits: document.acquired.providerCredits,
         },
   });
   return { evidenceId, status: latest ? "versioned" : "captured" };

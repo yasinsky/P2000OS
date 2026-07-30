@@ -3,14 +3,17 @@ import {
   normalizeEvidenceText,
   sha256,
 } from "./content";
+import type { UsageEventTelemetry } from "../ai-telemetry/d1-usage-telemetry";
 import { CiValidationError } from "./types";
 import { normalizePublicUrl } from "./validation";
 
 export const CI_FETCH_LIMITS = {
   maxRedirects: 3,
   timeoutMs: 12_000,
+  rendererTimeoutMs: 20_000,
   maxResponseBytes: 1_000_000,
   maxRobotsBytes: 64_000,
+  javascriptShellTextChars: 240,
 } as const;
 
 export const CI_FETCH_USER_AGENT =
@@ -35,7 +38,19 @@ export interface AcquiredDocument {
   normalizedContent: string;
   originalHash: string;
   normalizedHash: string;
+  transport: "direct" | "scrapingbee";
+  providerCredits: number | null;
 }
+
+export interface RenderedPageResponse {
+  response: Response;
+  finalUrl: string;
+  providerCredits: number | null;
+}
+
+export type PublicPageRenderer = (
+  targetUrl: string,
+) => Promise<RenderedPageResponse>;
 
 export class SourceAcquisitionError extends CiValidationError {
   constructor(
@@ -50,6 +65,180 @@ export class SourceAcquisitionError extends CiValidationError {
 
 function timeoutSignal(timeoutMs: number) {
   return AbortSignal.timeout(timeoutMs);
+}
+
+function numericHeader(response: Response, name: string) {
+  const raw = response.headers.get(name);
+  if (raw == null || raw.trim() === "") return null;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+export function createScrapingBeeRenderer(options: {
+  apiKey: string;
+  fetcher?: FetchLike;
+  endpoint?: string;
+  telemetry?: UsageEventTelemetry;
+  now?: () => Date;
+  id?: () => string;
+}): PublicPageRenderer {
+  const apiKey = options.apiKey.trim();
+  if (!apiKey) {
+    throw new SourceAcquisitionError(
+      "The rendered-page fallback is not configured.",
+      "RENDERER_NOT_CONFIGURED",
+    );
+  }
+  const fetcher = options.fetcher ?? fetch;
+  const endpoint = options.endpoint ?? "https://app.scrapingbee.com/api/v1";
+  return async (targetUrl) => {
+    const startedAt = Date.now();
+    const eventId = (options.id ?? (() => crypto.randomUUID()))();
+    const apiUrl = new URL(endpoint);
+    apiUrl.searchParams.set("url", targetUrl);
+    apiUrl.searchParams.set("render_js", "true");
+    apiUrl.searchParams.set("transparent_status_code", "true");
+    apiUrl.searchParams.set("block_resources", "true");
+    apiUrl.searchParams.set("wait_browser", "domcontentloaded");
+    apiUrl.searchParams.set("timeout", "15000");
+    apiUrl.searchParams.set("tag", "pmm-os-competitive-intelligence");
+
+    let response: Response;
+    try {
+      response = await fetcher(apiUrl, {
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          accept: "text/html,application/xhtml+xml,text/plain;q=0.9",
+        },
+        signal: timeoutSignal(CI_FETCH_LIMITS.rendererTimeoutMs),
+      });
+    } catch (error) {
+      const timedOut =
+        error instanceof Error &&
+        (error.name === "TimeoutError" || error.name === "AbortError");
+      await options.telemetry?.reportUsageEvent({
+        external_event_id: `scrapingbee:${eventId}`,
+        timestamp: (options.now ?? (() => new Date()))().toISOString(),
+        project: "pmm-os",
+        module: "competitor-intelligence",
+        workflow: "public-source-collection",
+        task: "rendered-page-fallback",
+        provider: "scrapingbee",
+        model: "html-api-render-js",
+        environment:
+          process.env.NODE_ENV === "production" ? "production" : "development",
+        usage: {
+          input_tokens: 0,
+          cached_input_tokens: 0,
+          output_tokens: 0,
+          reasoning_tokens: 0,
+          image_units: 0,
+          audio_units: 0,
+          tool_calls: 0,
+          page_count: 0,
+          search_count: 0,
+          browser_minutes: 0,
+        },
+        latency_ms: Date.now() - startedAt,
+        retry_count: 0,
+        status: "failed",
+        trace_id: eventId,
+        metadata: {
+          operation: "rendered_page_fallback",
+          provider_error_code: timedOut
+            ? "RENDERER_TIMEOUT"
+            : "RENDERER_UNAVAILABLE",
+        },
+        raw_usage: {},
+      });
+      throw new SourceAcquisitionError(
+        timedOut
+          ? "The rendered-page fallback timed out."
+          : "The rendered-page fallback is unavailable.",
+        timedOut ? "RENDERER_TIMEOUT" : "RENDERER_UNAVAILABLE",
+      );
+    }
+
+    const hasTargetStatus = response.headers.has("spb-initial-status-code");
+    const providerCredits =
+      numericHeader(response, "spb-cost") ??
+      numericHeader(response, "spb-auto-cost");
+    await options.telemetry?.reportUsageEvent({
+      external_event_id: `scrapingbee:${eventId}`,
+      timestamp: (options.now ?? (() => new Date()))().toISOString(),
+      project: "pmm-os",
+      module: "competitor-intelligence",
+      workflow: "public-source-collection",
+      task: "rendered-page-fallback",
+      provider: "scrapingbee",
+      model: "html-api-render-js",
+      environment:
+        process.env.NODE_ENV === "production" ? "production" : "development",
+      usage: {
+        input_tokens: 0,
+        cached_input_tokens: 0,
+        output_tokens: 0,
+        reasoning_tokens: 0,
+        image_units: 0,
+        audio_units: 0,
+        tool_calls: 0,
+        page_count: providerCredits && providerCredits > 0 ? 1 : 0,
+        search_count: 0,
+        browser_minutes: 0,
+      },
+      latency_ms: Date.now() - startedAt,
+      retry_count: 0,
+      status: response.ok ? "success" : "failed",
+      request_id:
+        response.headers.get("spb-request-id") ??
+        response.headers.get("x-request-id") ??
+        undefined,
+      trace_id: eventId,
+      metadata: {
+        operation: "rendered_page_fallback",
+        provider_credits: providerCredits,
+        target_status: Number(
+          response.headers.get("spb-initial-status-code") ?? response.status,
+        ),
+      },
+      raw_usage: {
+        provider_credits: providerCredits,
+      },
+    });
+    if (!hasTargetStatus && !response.ok) {
+      const code =
+        response.status === 401
+          ? "RENDERER_AUTHENTICATION_FAILED"
+          : response.status === 429
+            ? "RENDERER_RATE_LIMITED"
+            : response.status >= 500
+              ? "RENDERER_UNAVAILABLE"
+              : "RENDERER_REQUEST_REJECTED";
+      throw new SourceAcquisitionError(
+        "The rendered-page provider could not complete the fallback request.",
+        code,
+        response.status,
+      );
+    }
+
+    return {
+      response,
+      finalUrl: response.headers.get("spb-resolved-url") ?? targetUrl,
+      providerCredits,
+    };
+  };
+}
+
+async function configuredRenderer(fetcherWasInjected: boolean) {
+  if (fetcherWasInjected) return undefined;
+  if (
+    process.env.COMPETITIVE_INTELLIGENCE_SCRAPINGBEE_ENABLED !== "true"
+  ) {
+    return undefined;
+  }
+  return import("./collection-server").then(
+    (module) => module.getServerScrapingBeeRenderer(),
+  );
 }
 
 function normalizePublicFetchUrl(input: string) {
@@ -162,7 +351,7 @@ async function assertRobotsAllowed(fetcher: FetchLike, target: URL) {
         signal: timeoutSignal(Math.min(CI_FETCH_LIMITS.timeoutMs, 5_000)),
       });
     } catch {
-      return;
+      return false;
     }
     if (response.status === 401 || response.status === 403) {
       throw new SourceAcquisitionError(
@@ -173,11 +362,15 @@ async function assertRobotsAllowed(fetcher: FetchLike, target: URL) {
     }
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
-      if (!location || redirectCount === CI_FETCH_LIMITS.maxRedirects) return;
-      robotsUrl = new URL(location, robotsUrl);
+      if (!location || redirectCount === CI_FETCH_LIMITS.maxRedirects) return false;
+      robotsUrl = new URL(
+        normalizePublicFetchUrl(new URL(location, robotsUrl).toString()),
+      );
       continue;
     }
-    if (!response.ok) return;
+    if (!response.ok) {
+      return response.status === 404 || response.status === 410;
+    }
     const text = await readBoundedText(response, CI_FETCH_LIMITS.maxRobotsBytes);
     if (!robotsAllowsPath(text, target.pathname)) {
       throw new SourceAcquisitionError(
@@ -186,25 +379,101 @@ async function assertRobotsAllowed(fetcher: FetchLike, target: URL) {
         response.status,
       );
     }
-    return;
+    return true;
   }
+  return false;
+}
+
+function isLikelyJavascriptShell(html: string, extractedText: string) {
+  if (extractedText.length >= CI_FETCH_LIMITS.javascriptShellTextChars) {
+    return false;
+  }
+  const hasApplicationRoot =
+    /<(?:div|main)[^>]+id=["'](?:root|app|__next|__nuxt)["']/i.test(html) ||
+    /\b(?:data-reactroot|__NEXT_DATA__|__NUXT__|ng-version)\b/i.test(html);
+  return hasApplicationRoot && /<script\b/i.test(html);
+}
+
+async function renderAllowedPage(
+  renderer: PublicPageRenderer,
+  policyFetcher: FetchLike,
+  targetUrl: string,
+  policyVerified: boolean,
+) {
+  if (!policyVerified) {
+    throw new SourceAcquisitionError(
+      "The rendered-page fallback requires a retrievable robots policy.",
+      "ROBOTS_UNAVAILABLE",
+    );
+  }
+  const rendered = await renderer(targetUrl);
+  const finalUrl = normalizePublicFetchUrl(rendered.finalUrl);
+  if (finalUrl !== targetUrl) {
+    const finalPolicyVerified = await assertRobotsAllowed(
+      policyFetcher,
+      new URL(finalUrl),
+    );
+    if (!finalPolicyVerified) {
+      throw new SourceAcquisitionError(
+        "The rendered redirect target has no retrievable robots policy.",
+        "ROBOTS_UNAVAILABLE",
+      );
+    }
+  }
+  return { ...rendered, finalUrl };
+}
+
+function assertCollectableResponse(response: Response) {
+  if (response.status === 401 || response.status === 403) {
+    throw new SourceAcquisitionError(
+      "The source requires authentication or blocks access.",
+      "AUTHENTICATION_REQUIRED",
+      response.status,
+    );
+  }
+  if (!response.ok) {
+    throw new SourceAcquisitionError(
+      `The source returned HTTP ${response.status}.`,
+      "SOURCE_HTTP_ERROR",
+      response.status,
+    );
+  }
+  const contentType = response.headers.get("content-type");
+  const supported =
+    contentType == null ||
+    /^(text\/html|text\/plain|application\/xhtml\+xml)(?:;|$)/i.test(contentType);
+  if (!supported) {
+    throw new SourceAcquisitionError(
+      "This evidence format is not supported in v1.",
+      "UNSUPPORTED_CONTENT_TYPE",
+      response.status,
+    );
+  }
+  return contentType;
 }
 
 export async function acquirePublicDocument(
   inputUrl: string,
   options: {
     fetcher?: FetchLike;
+    renderer?: PublicPageRenderer | null;
     etag?: string | null;
     lastModified?: string | null;
   } = {},
 ): Promise<AcquiredDocument> {
   const fetcher = options.fetcher ?? fetch;
+  const renderer =
+    options.renderer === null
+      ? undefined
+      : options.renderer ?? await configuredRenderer(Boolean(options.fetcher));
   const requestedUrl = normalizePublicUrl(inputUrl);
   let currentUrl = requestedUrl;
-  await assertRobotsAllowed(fetcher, new URL(currentUrl));
+  let policyVerified = await assertRobotsAllowed(fetcher, new URL(currentUrl));
 
   for (let redirectCount = 0; redirectCount <= CI_FETCH_LIMITS.maxRedirects; redirectCount += 1) {
     let response: Response;
+    let transport: AcquiredDocument["transport"] = "direct";
+    let providerCredits: number | null = null;
     try {
       const headers = new Headers({
         accept: "text/html,application/xhtml+xml,text/plain;q=0.9",
@@ -224,10 +493,23 @@ export async function acquirePublicDocument(
       const timedOut =
         error instanceof Error &&
         (error.name === "TimeoutError" || error.name === "AbortError");
-      throw new SourceAcquisitionError(
-        timedOut ? "The source request timed out." : "The source could not be fetched.",
-        timedOut ? "SOURCE_TIMEOUT" : "SOURCE_FETCH_FAILED",
-      );
+      if (renderer) {
+        const rendered = await renderAllowedPage(
+          renderer,
+          fetcher,
+          currentUrl,
+          policyVerified,
+        );
+        response = rendered.response;
+        currentUrl = rendered.finalUrl;
+        transport = "scrapingbee";
+        providerCredits = rendered.providerCredits;
+      } else {
+        throw new SourceAcquisitionError(
+          timedOut ? "The source request timed out." : "The source could not be fetched.",
+          timedOut ? "SOURCE_TIMEOUT" : "SOURCE_FETCH_FAILED",
+        );
+      }
     }
 
     if (response.status === 304) {
@@ -246,6 +528,8 @@ export async function acquirePublicDocument(
         normalizedContent: "",
         originalHash: "",
         normalizedHash: "",
+        transport,
+        providerCredits,
       };
     }
 
@@ -268,50 +552,62 @@ export async function acquirePublicDocument(
       currentUrl = normalizePublicFetchUrl(
         new URL(location, currentUrl).toString(),
       );
-      await assertRobotsAllowed(fetcher, new URL(currentUrl));
+      policyVerified = await assertRobotsAllowed(fetcher, new URL(currentUrl));
       continue;
     }
 
-    if (response.status === 401 || response.status === 403) {
-      throw new SourceAcquisitionError(
-        "The source requires authentication or blocks access.",
-        "AUTHENTICATION_REQUIRED",
-        response.status,
-      );
-    }
-    if (!response.ok) {
-      throw new SourceAcquisitionError(
-        `The source returned HTTP ${response.status}.`,
-        "SOURCE_HTTP_ERROR",
-        response.status,
-      );
-    }
-
-    const contentType = response.headers.get("content-type");
-    const supported =
-      contentType == null ||
-      /^(text\/html|text\/plain|application\/xhtml\+xml)(?:;|$)/i.test(contentType);
-    if (!supported) {
-      throw new SourceAcquisitionError(
-        "This evidence format is not supported in v1.",
-        "UNSUPPORTED_CONTENT_TYPE",
-        response.status,
-      );
-    }
-
-    const originalContent = await readBoundedText(
+    let contentType = assertCollectableResponse(response);
+    let originalContent = await readBoundedText(
       response,
       CI_FETCH_LIMITS.maxResponseBytes,
     );
-    const isHtml =
+    let isHtml =
       contentType == null || /html|xhtml/i.test(contentType);
-    const extracted = isHtml
+    let extracted = isHtml
       ? extractHtmlDocument(originalContent)
       : {
           title: new URL(currentUrl).hostname,
           language: null,
           text: normalizeEvidenceText(originalContent),
         };
+    if (
+      transport === "direct" &&
+      renderer &&
+      isHtml &&
+      (!extracted.text ||
+        isLikelyJavascriptShell(originalContent, extracted.text))
+    ) {
+      const rendered = await renderAllowedPage(
+        renderer,
+        fetcher,
+        currentUrl,
+        policyVerified,
+      );
+      const renderedContentType = assertCollectableResponse(rendered.response);
+      const renderedContent = await readBoundedText(
+        rendered.response,
+        CI_FETCH_LIMITS.maxResponseBytes,
+      );
+      const renderedIsHtml =
+        renderedContentType == null || /html|xhtml/i.test(renderedContentType);
+      const renderedExtracted = renderedIsHtml
+        ? extractHtmlDocument(renderedContent)
+        : {
+            title: new URL(rendered.finalUrl).hostname,
+            language: null,
+            text: normalizeEvidenceText(renderedContent),
+          };
+      if (renderedExtracted.text.length > extracted.text.length) {
+        response = rendered.response;
+        currentUrl = rendered.finalUrl;
+        transport = "scrapingbee";
+        providerCredits = rendered.providerCredits;
+        contentType = renderedContentType;
+        originalContent = renderedContent;
+        isHtml = renderedIsHtml;
+        extracted = renderedExtracted;
+      }
+    }
     if (!extracted.text) {
       throw new SourceAcquisitionError(
         "No readable evidence text could be extracted.",
@@ -333,6 +629,8 @@ export async function acquirePublicDocument(
       normalizedContent: extracted.text,
       originalHash: await sha256(originalContent),
       normalizedHash: await sha256(extracted.text),
+      transport,
+      providerCredits,
     };
   }
 

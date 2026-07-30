@@ -1423,6 +1423,8 @@ export class CompetitiveIntelligenceService {
         metadata: {
           acquisition: "public_source",
           http_status: acquired.httpStatus,
+          transport: acquired.transport,
+          provider_credits: acquired.providerCredits,
         },
       });
       await this.repository.recordSourceCheck({

@@ -408,6 +408,7 @@ test("paid provider fetches remain confined to routed adapters or the instrument
   assert.deepEqual(paidFetchFiles, [
     "lib/ai-providers/anthropic-provider.ts",
     "lib/ai-providers/openai-provider.ts",
+    "lib/competitive-intelligence/collection.ts",
     "lib/competitive-intelligence/search-discovery.ts",
   ]);
 });

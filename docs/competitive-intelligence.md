@@ -175,6 +175,29 @@ The collector:
 - stores fetched markup as inert text and never renders or executes it;
 - logs safe codes and metadata, never evidence bodies or secrets.
 
+An optional ScrapingBee transport can be enabled with the server-only
+`SCRAPINGBEE_API_KEY` and
+`COMPETITIVE_INTELLIGENCE_SCRAPINGBEE_ENABLED=true`. It is a bounded fallback,
+not a general anti-bot bypass: direct collection runs first, and one rendered
+request is attempted only after a direct network/timeout failure or when the
+returned HTML strongly resembles an unrendered JavaScript application shell.
+The fallback requires a retrievable, allowing robots policy; it never retries
+robots denials, authentication/access blocks, HTTP errors such as 403 or 429,
+unsupported/private destinations, or sources classified for manual/adapted
+access. Premium proxies, stealth proxies, provider AI extraction, cookies, and
+login credentials are not enabled. The API key is sent in an authorization
+header rather than the request URL. Stored evidence metadata records `direct`
+or `scrapingbee` transport and the provider-reported credit cost when present.
+Each provider attempt also writes a privacy-bounded Cost Lab usage event with
+one page unit and the reported credit count; target URLs, page bodies, and the
+credential are excluded. Monetary cost remains unresolved until a matching
+ScrapingBee rate is configured in Cost Lab.
+
+ScrapingBee solves JavaScript rendering and transient transport failures, but
+does not grant permission to collect or reuse content. Source terms, copyright,
+privacy rules, and any official-API preference still need to be assessed for
+the intended use.
+
 Hostname validation cannot completely remove DNS-rebinding risk in every Worker network environment. The module documents that residual risk and keeps acquisition behind one service boundary so a stricter outbound proxy/resolver policy can replace it.
 
 Oversized content is rejected rather than truncated because a truncated body is not an immutable original. PDFs, office documents, media, authenticated sources, social APIs, and large binaries receive explicit unsupported/review states. A future R2 adapter should store bytes while D1 retains their searchable metadata and relationships.
@@ -268,6 +291,8 @@ Unit tests use injected fetch responses, clocks, and IDs; they do not make live 
 ## Current limitations
 
 - No scheduled trigger is configured by this repository.
+- ScrapingBee fallback configuration is deployment-specific; `.env.local` is
+  ignored and production must receive the two server-side variables separately.
 - No queue/workflow binding is configured; operations are durable but execution is request-owned.
 - Archived snapshot discovery is manual URL entry only; there is no archive-vendor integration.
 - D1 stores bounded text evidence; R2 is not configured for large originals.
