@@ -325,7 +325,114 @@ type DetailOptions = {
   telemetry?: boolean;
 };
 
-type Breakdown = { label: string; value: number };
+type Breakdown = {
+  id?: string;
+  label: string;
+  detail?: string;
+  value: number;
+};
+
+type WorkflowBreakdownRow = Row & {
+  workflow?: unknown;
+  companyName?: unknown;
+  operationAt?: unknown;
+  eventCount?: unknown;
+};
+
+function titleCase(value: string) {
+  return value
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (character) => character.toUpperCase());
+}
+
+function workflowAction(workflow: string) {
+  if (workflow.startsWith("ci-company-profile-")) return "Company profile analysis";
+  if (workflow.startsWith("ci-evidence-profile-proposal-")) return "Profile update proposal";
+  if (workflow.startsWith("ci-evidence-")) return "Evidence analysis";
+  if (workflow === "public-source-collection") return "Public source collection";
+  if (workflow === "company-profile-scan") return "Company profile scan";
+  return titleCase(workflow);
+}
+
+function workflowDate(value: unknown) {
+  if (value == null) return null;
+  const date = new Date(String(value));
+  if (!Number.isFinite(date.getTime())) return null;
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "UTC",
+  }).format(date);
+}
+
+function mapWorkflowBreakdown(row: WorkflowBreakdownRow, countLabel: "usage event" | "successful event"): Breakdown {
+  const workflow = String(row.workflow ?? row.label ?? "Unknown workflow");
+  const companyName = row.companyName == null ? null : String(row.companyName);
+  const action = workflowAction(workflow);
+  const date = workflowDate(row.operationAt);
+  const count = number(row.eventCount);
+  const context = [
+    companyName ? action : workflow === "public-source-collection" ? "Rendered webpage retrieval" : "AI workflow",
+    date,
+    count ? `${count} ${countLabel}${count === 1 ? "" : "s"}` : null,
+  ].filter(Boolean).join(" · ");
+  return {
+    id: workflow,
+    label: companyName ?? (workflow === "public-source-collection" ? "Public sources" : action),
+    detail: context,
+    value: money(row.valueMicros) ?? 0,
+  };
+}
+
+function workflowContextJoins() {
+  return `
+    LEFT JOIN ci_company_profile_scan_runs scan
+      ON u.workflow = 'ci-company-profile-' || scan.id
+    LEFT JOIN ci_companies scan_company ON scan_company.id = scan.company_id
+    LEFT JOIN ci_evidence evidence
+      ON u.workflow = 'ci-evidence-' || evidence.id
+    LEFT JOIN ci_companies evidence_company ON evidence_company.id = evidence.company_id
+    LEFT JOIN ci_profile_proposal_runs proposal
+      ON u.workflow = 'ci-evidence-profile-proposal-' || proposal.id
+    LEFT JOIN ci_companies proposal_company ON proposal_company.id = proposal.company_id
+  `;
+}
+
+async function getCostWorkflowBreakdown(
+  name: string,
+  start: string,
+  end: string,
+  successfulOnly: boolean,
+  limit = 10,
+) {
+  const successFilter = successfulOnly ? "AND u.status = 'success'" : "";
+  const valueExpression = successfulOnly
+    ? "SUM(u.estimated_cost_usd_micros) * 1.0 / COUNT(*)"
+    : "SUM(u.estimated_cost_usd_micros)";
+  const result = await measureDbQuery(`cost_lab.costs.${name}`, () => env.DB.prepare(`
+    SELECT u.workflow,
+      ${valueExpression} AS valueMicros,
+      COUNT(*) AS eventCount,
+      COALESCE(scan_company.name, evidence_company.name, proposal_company.name) AS companyName,
+      COALESCE(scan.started_at, evidence.retrieved_at, proposal.created_at) AS operationAt
+    FROM usage_events u
+    ${workflowContextJoins()}
+    WHERE u.timestamp >= ? AND u.timestamp < ?
+      ${successFilter}
+      AND u.estimated_cost_usd_micros IS NOT NULL
+    GROUP BY u.workflow
+    HAVING SUM(u.estimated_cost_usd_micros) > 0
+    ORDER BY valueMicros DESC
+    LIMIT ?
+  `).bind(start, end, limit).all<WorkflowBreakdownRow>());
+  return result.results.map((row) => mapWorkflowBreakdown(
+    row,
+    successfulOnly ? "successful event" : "usage event",
+  ));
+}
 
 function periodBounds(now: Date) {
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
@@ -552,15 +659,8 @@ export async function getCostLabCostOverview(now = new Date()) {
         SUM(CASE WHEN status = 'success' THEN COALESCE(estimated_cost_usd_micros, 0) ELSE 0 END) AS successfulMicros
       FROM usage_events WHERE timestamp >= ? AND timestamp < ?
     `).bind(start, end).first<Row>()),
-    getBreakdown("costs_workflow_spend", "u.workflow", "", start, end, 20),
-    measureDbQuery("cost_lab.costs.unit_economics", () => env.DB.prepare(`
-      SELECT workflow AS label,
-        SUM(estimated_cost_usd_micros) * 1.0 / COUNT(*) AS valueMicros
-      FROM usage_events
-      WHERE timestamp >= ? AND timestamp < ? AND status = 'success'
-        AND estimated_cost_usd_micros IS NOT NULL
-      GROUP BY workflow ORDER BY valueMicros DESC LIMIT 20
-    `).bind(start, end).all<Row>()),
+    getCostWorkflowBreakdown("workflow_spend", start, end, false),
+    getCostWorkflowBreakdown("unit_economics", start, end, true),
     measureDbQuery("cost_lab.costs.workflow_tasks", () => env.DB.prepare(`
       SELECT workflow, task, SUM(estimated_cost_usd_micros) AS valueMicros
       FROM usage_events
@@ -578,14 +678,30 @@ export async function getCostLabCostOverview(now = new Date()) {
   ]);
 
   const runs = new Map(runResult.results.map((row) => [String(row.workflow), Math.max(1, number(row.runs))]));
-  const workflowComposition: Record<string, Breakdown[]> = {};
+  const workflowComponents: Record<string, Breakdown[]> = {};
   for (const row of taskResult.results) {
     const workflow = String(row.workflow);
-    (workflowComposition[workflow] ??= []).push({
-      label: String(row.task),
+    (workflowComponents[workflow] ??= []).push({
+      label: titleCase(String(row.task)),
       value: (money(row.valueMicros) ?? 0) / (runs.get(workflow) ?? 1),
     });
   }
+  const workflowContext = new Map(unitEconomicsResult.map((item) => [item.id, item]));
+  const workflowComposition = Object.entries(workflowComponents)
+    .map(([id, components]) => {
+      const context = workflowContext.get(id);
+      return {
+        id,
+        label: context?.label ?? workflowAction(id),
+        detail: context?.detail,
+        components,
+      };
+    })
+    .sort((a, b) => {
+      const aTotal = a.components.reduce((sum, item) => sum + item.value, 0);
+      const bTotal = b.components.reduce((sum, item) => sum + item.value, 0);
+      return bTotal - aTotal;
+    });
 
   return {
     summary: {
@@ -599,10 +715,7 @@ export async function getCostLabCostOverview(now = new Date()) {
       successfulSpend: money(summary?.successfulMicros) ?? 0,
     },
     workflowSpend: workflowResult,
-    costPerSuccessfulOperation: unitEconomicsResult.results.map((row): Breakdown => ({
-      label: String(row.label),
-      value: money(row.valueMicros) ?? 0,
-    })),
+    costPerSuccessfulOperation: unitEconomicsResult,
     workflowComposition,
   };
 }

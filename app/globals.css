@@ -95,6 +95,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .info-tip div { position: absolute; z-index: 40; width: 250px; right: 0; top: 22px; padding: 10px 11px; color: #dce9e4; background: #142720; border-radius: 8px; font-size: 11px; line-height: 1.5; text-transform: none; letter-spacing: normal; box-shadow: 0 8px 28px rgba(0,0,0,.18); }
 
 .overview-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; }
+.costs-overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+.cost-breakdown-panel { height: 100%; }
+.cost-breakdown-panel .breakdown-bars.without-bars { gap: 0; }
+.cost-breakdown-panel .without-bars .breakdown-row { padding: 10px 0; border-bottom: 1px solid #edf0ee; }
+.cost-breakdown-panel .without-bars .breakdown-row:first-child { padding-top: 0; }
+.cost-breakdown-panel .without-bars .breakdown-row:last-child { padding-bottom: 0; border-bottom: 0; }
+.cost-breakdown-panel .without-bars .breakdown-label { margin-bottom: 0; }
 .span-2 { grid-column: span 2; }
 .panel { padding: 17px; min-width: 0; }
 .panel-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 17px; }
@@ -116,9 +123,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .bar-column span { height: 12px; color: var(--faint); font-size: 9px; }
 .chart-footer { display: flex; justify-content: space-between; margin-top: 7px; color: var(--faint); font-size: 9px; }
 .breakdown-bars { display: grid; gap: 14px; }
-.breakdown-label { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 6px; font-size: 11px; }
-.breakdown-label span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #44504c; }
-.breakdown-label strong { font-size: 11px; }
+.breakdown-label { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 7px; font-size: 11px; }
+.breakdown-copy { min-width: 0; }
+.breakdown-copy span { display: block; overflow: hidden; color: #34423d; font-weight: 700; white-space: nowrap; text-overflow: ellipsis; }
+.breakdown-copy small { display: block; margin-top: 3px; overflow: hidden; color: var(--faint); font-size: 9px; line-height: 1.35; white-space: nowrap; text-overflow: ellipsis; }
+.breakdown-label strong { flex: none; padding-top: 1px; font-size: 11px; font-variant-numeric: tabular-nums; }
 .track { height: 7px; border-radius: 99px; background: #eef1ef; overflow: hidden; }
 .track span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
 .donut-wrap { display: grid; place-items: center; }
