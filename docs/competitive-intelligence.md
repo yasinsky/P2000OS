@@ -71,6 +71,8 @@ A partial unique index prevents concurrent active profile scans for one company.
 
 Migration `drizzle/0006_competitive_intelligence_reliability.sql` adds safe AI-attempt diagnostics, archived-source preservation fields, the `ci_operations` ledger, current/occurrence/resolution issue tables, discovery manifests and URL aliases, archive-retrieval provenance, evidence workflow state, versioned evidence proposal runs, and field-level evidence provenance. It generalizes profile suggestions and revisions so a suggestion belongs to either a scan or an evidence proposal without creating a fake scan.
 
+Migration `drizzle/0010_company_knowledge_layer.sql` adds targeted research topics to profile scans, evidence-backed knowledge candidates, accepted company knowledge items, and explicit item-to-evidence/source relationships. A candidate never becomes knowledge until a user accepts or edits it.
+
 Database triggers still reject `UPDATE` and `DELETE` against `ci_evidence`. Workflow state, aliases, archive retrievals, and profile relationships live in separate records.
 
 ## Reliability, operations, and current issues
@@ -144,7 +146,7 @@ The profile collector is bounded and deterministic:
 - it extracts and ranks same-domain links containing `about`, `company`, `products`, `solutions`, `platform`, or `contact`;
 - it fetches no more than five ranked pages in addition to the homepage, with concurrency limited to two;
 - it rejects cross-domain candidate redirects and reuses the source collector’s SSRF, robots, redirect, timeout, byte, and content-type controls;
-- when robots or access controls block the homepage and OpenAI is configured, it runs four bounded company-specific web searches instead of bypassing the block;
+- when any safely classified homepage acquisition failure occurs and OpenAI is configured, it runs bounded company-specific web searches instead of aborting discovery or bypassing access controls;
 - it retains search citations in the scan manifest, retries at most four candidates through the normal collector, and marks inaccessible citations `indexed_only`;
 - it stores the cited model summary as a clearly labelled secondary search-grounded report, never as a copy of an original page;
 - it detects configured social-network links but does not crawl them;
@@ -155,7 +157,11 @@ Successful pages enter `ci_evidence` with `acquisition: company_profile_scan`. A
 
 After collection, one structured extraction task is sent to the AI Reasoning Router under module ID `competitor-intelligence`. The model receives the current stored profile and can propose only `name`, `websiteUrl`, `legalEntities`, `productUrls`, `socialUrls`, or `notes` (shown as **Context**). Deterministic validation rejects unknown fields or evidence, invented excerpts, out-of-scan source URLs, invalid URLs, invalid operations, out-of-range confidence, and values outside creation bounds. Search-grounded suggestions must use a retained citation URL and are capped at 70% confidence. Invalid or unavailable routing is stored as unresolved rather than generating fallback suggestions.
 
-Pending suggestions show current and proposed values side by side with confidence, rationale, evidence, and source links. Users must accept, edit, or reject each item before applying. Array additions normalize and deduplicate; scalar replacement is explicit. Application checks the company against the scan-start `updatedAt`, applies the complete decision set atomically, writes a profile revision, preserves edited/rejected outcomes, and submits one aggregate router feedback result when a feedback token exists.
+The company page also provides targeted fact discovery for pricing, products, partnerships, positioning, company moves, or a short custom topic. An explicit research request adds bounded topic-aware web queries even when the company site is directly collectable. Search reports and successfully collected cited pages enter immutable evidence through the same acquisition boundary.
+
+Extraction returns profile suggestions separately from up to twelve concise knowledge candidates. Each candidate uses the controlled PMM taxonomy and must cite an exact stored evidence span plus an allowed original source URL. Pending items are ranked by confidence. Reviewers can accept all candidates at 80% confidence or higher in one action, then handle lower-confidence exceptions individually. Accept, edit, and reject remain explicit decisions.
+
+Applying the complete review atomically preserves profile decisions and writes each accepted fact to `ci_company_knowledge_items`. `ci_company_knowledge_item_sources` connects that item to immutable evidence, the exact supporting excerpt and claim, and the original public URL. The company knowledge section exposes both the stored evidence route and original source link. Array profile additions still normalize and deduplicate; scalar replacement remains explicit. Profile application checks the company against the scan-start `updatedAt`, writes a revision when profile fields changed, preserves all review outcomes, and submits one aggregate router feedback result when a feedback token exists.
 
 The Companies page derives active, unscanned, website-configured candidates from stored records and invokes their existing per-company endpoint sequentially with visible progress. Archived companies are excluded.
 
@@ -175,23 +181,35 @@ The collector:
 - stores fetched markup as inert text and never renders or executes it;
 - logs safe codes and metadata, never evidence bodies or secrets.
 
-An optional ScrapingBee transport can be enabled with the server-only
+The current scanning experiment makes ScrapingBee the primary page transport
+when enabled with the server-only
 `SCRAPINGBEE_API_KEY` and
-`COMPETITIVE_INTELLIGENCE_SCRAPINGBEE_ENABLED=true`. It is a bounded fallback,
-not a general anti-bot bypass: direct collection runs first, and one rendered
-request is attempted only after a direct network/timeout failure or when the
-returned HTML strongly resembles an unrendered JavaScript application shell.
-The fallback requires a retrievable, allowing robots policy; it never retries
-robots denials, authentication/access blocks, HTTP errors such as 403 or 429,
-unsupported/private destinations, or sources classified for manual/adapted
-access. Premium proxies, stealth proxies, provider AI extraction, cookies, and
-login credentials are not enabled. The API key is sent in an authorization
-header rather than the request URL. Stored evidence metadata records `direct`
-or `scrapingbee` transport and the provider-reported credit cost when present.
+`COMPETITIVE_INTELLIGENCE_SCRAPINGBEE_ENABLED=true`. PMM OS first retrieves and
+evaluates `robots.txt`, then makes one bounded JavaScript-rendered HTML API
+request for the page body. The earlier direct body-fetch implementation remains
+in the collector behind the disabled branch for controlled tests and rollback;
+it is not used while ScrapingBee is configured.
+
+This transport is not a general anti-bot bypass. A missing/unretrievable robots
+policy blocks the provider call, robots denials remain terminal, final URLs are
+revalidated, and target authentication/access failures remain explicit.
+Unsupported/private destinations and sources classified for manual/adapted
+access are still rejected. Premium proxies, stealth proxies, provider AI
+extraction, cookies, and login credentials are not enabled. The API key is sent
+in an authorization header rather than the request URL. `ETag` and
+`Last-Modified` validators are forwarded through ScrapingBee when present.
+Stored evidence metadata records `direct` or `scrapingbee` transport and the
+provider-reported credit cost.
+
 Each provider attempt also writes a privacy-bounded Cost Lab usage event with
-one page unit and the reported credit count; target URLs, page bodies, and the
-credential are excluded. Monetary cost remains unresolved until a matching
-ScrapingBee rate is configured in Cost Lab.
+one page unit plus a distinct credit count; target URLs, page bodies, and the
+credential are excluded. ScrapingBee is registered as a `tool` provider with
+model `html-api-render-js`, keeping it out of Reasoning model selection while
+placing its pre-reasoning evidence-acquisition usage in the same Cost Lab
+ledger. The connected 1,000-credit free trial has a verified `$0` per-credit
+rate through its provider-reported August 14, 2026 renewal timestamp. The rate
+expires then so later usage remains unresolved until the next subscription is
+audited instead of being silently treated as free.
 
 ScrapingBee solves JavaScript rendering and transient transport failures, but
 does not grant permission to collect or reuse content. Source terms, copyright,
@@ -267,7 +285,7 @@ Monitoring is on-demand until a scheduler is configured:
 
 `GET /api/health` reports Competitive Intelligence database status, configured source count, last successful check, unresolved processing, active operation count, current issue counts, operation/issue endpoints, `execution_model: request_owned`, and current on-demand monitoring mode. Background jobs remain `not_configured`.
 
-When direct homepage collection is blocked, the bounded OpenAI Responses web-search fallback records its billable usage through the internal D1 Cost Lab sink. It preserves the actual response model, provider request ID, uncached/cached input, output, reasoning tokens, web-search call count, scan trace, and a stable scan event ID. The telemetry event is still written as `partial` when the provider response is billable but later citation/content validation fails. Search queries, response text, citations/evidence bodies, and credentials are not copied into Cost Lab.
+When direct homepage collection fails with a safe acquisition error, the bounded OpenAI Responses web-search fallback records its billable usage through the internal D1 Cost Lab sink. This includes HTTP errors, timeouts, unsupported responses, unavailable transports, and policy/access failures; unexpected internal errors still fail closed. The telemetry preserves the actual response model, provider request ID, uncached/cached input, output, reasoning tokens, web-search call count, scan trace, and a stable scan event ID. The telemetry event is still written as `partial` when the provider response is billable but later citation/content validation fails. Search queries, response text, citations/evidence bodies, and credentials are not copied into Cost Lab.
 
 Company-profile extraction uses a 240-second cumulative background budget split into at most two 120-second model attempts. A timeout moves directly to the planned distinct fallback, with time reserved before the primary starts. The extraction schema allows at most one suggestion for each of the six supported profile fields. Provider/model and actual attempt count are retained for unresolved work.
 
@@ -291,7 +309,7 @@ Unit tests use injected fetch responses, clocks, and IDs; they do not make live 
 ## Current limitations
 
 - No scheduled trigger is configured by this repository.
-- ScrapingBee fallback configuration is deployment-specific; `.env.local` is
+- ScrapingBee primary-transport configuration is deployment-specific; `.env.local` is
   ignored and production must receive the two server-side variables separately.
 - No queue/workflow binding is configured; operations are durable but execution is request-owned.
 - Archived snapshot discovery is manual URL entry only; there is no archive-vendor integration.

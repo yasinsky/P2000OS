@@ -21,6 +21,19 @@ test("calculates fixed-unit costs", () => {
   assert.equal(result.totalSek, 0.6594);
 });
 
+test("calculates provider credit costs without mislabeling them as pages", () => {
+  const scrapingBee = rates.find((rate) => rate.provider === "scrapingbee")!;
+  const result = calculateCost(
+    { pageCount: 1, creditCount: 5 },
+    { ...scrapingBee, unitRate: 0.0002, status: "active" },
+    9.42,
+  );
+  assert.equal(result.totalUsd, 0.001);
+  assert.equal(result.components.length, 1);
+  assert.equal(result.components[0].type, "credits");
+  assert.equal(result.components[0].quantity, 5);
+});
+
 test("stores USD even when SEK conversion is unavailable", () => {
   const result = calculateCost({ inputTokens: 1_000_000 }, rates[0], null);
   assert.equal(result.totalUsd, 0.25);

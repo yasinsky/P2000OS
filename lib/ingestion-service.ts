@@ -40,6 +40,7 @@ export async function ingestUsageEvent(
       toolCalls: payload.usage.tool_calls,
       pageCount: payload.usage.page_count,
       searchCount: payload.usage.search_count,
+      creditCount: payload.usage.credit_count,
       browserMinutes: payload.usage.browser_minutes,
     },
     rate,

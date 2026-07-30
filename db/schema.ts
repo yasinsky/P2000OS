@@ -90,6 +90,7 @@ export const usageEvents = sqliteTable("usage_events", {
   toolCalls: integer("tool_calls").notNull().default(0),
   pageCount: integer("page_count").notNull().default(0),
   searchCount: integer("search_count").notNull().default(0),
+  creditCount: integer("credit_count").notNull().default(0),
   browserMinutes: real("browser_minutes").notNull().default(0),
   latencyMs: integer("latency_ms"),
   retryCount: integer("retry_count").notNull().default(0),
@@ -486,12 +487,59 @@ export const ciCompanyProfileScanRuns = sqliteTable("ci_company_profile_scan_run
   reviewOutcome: text("review_outcome"),
   startedAt: text("started_at").notNull(),
   completedAt: text("completed_at"),
+  researchTopicsJson: text("research_topics_json").notNull().default("[]"),
 }, (table) => [
   index("ci_company_profile_scans_company_started_idx").on(
     table.companyId,
     table.startedAt,
   ),
   index("ci_company_profile_scans_status_idx").on(table.status, table.startedAt),
+]);
+
+export const ciCompanyKnowledgeCandidates = sqliteTable("ci_company_knowledge_candidates", {
+  id: text("id").primaryKey(),
+  scanId: text("scan_id").notNull().references(() => ciCompanyProfileScanRuns.id),
+  companyId: text("company_id").notNull().references(() => ciCompanies.id),
+  topic: text("topic").notNull(),
+  statement: text("statement").notNull(),
+  confidence: integer("confidence").notNull(),
+  rationale: text("rationale").notNull(),
+  evidenceReferencesJson: text("evidence_references_json").notNull(),
+  status: text("status").notNull().default("pending"),
+  reviewedAt: text("reviewed_at"),
+  appliedAt: text("applied_at"),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("ci_company_knowledge_candidates_scan_idx").on(table.scanId, table.status),
+  index("ci_company_knowledge_candidates_company_idx").on(table.companyId, table.status),
+]);
+
+export const ciCompanyKnowledgeItems = sqliteTable("ci_company_knowledge_items", {
+  id: text("id").primaryKey(),
+  companyId: text("company_id").notNull().references(() => ciCompanies.id),
+  topic: text("topic").notNull(),
+  statement: text("statement").notNull(),
+  confidence: integer("confidence").notNull(),
+  originScanId: text("origin_scan_id").notNull().references(() => ciCompanyProfileScanRuns.id),
+  originCandidateId: text("origin_candidate_id").notNull().references(() => ciCompanyKnowledgeCandidates.id),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("ci_company_knowledge_items_candidate_idx").on(table.originCandidateId),
+  index("ci_company_knowledge_items_company_idx").on(table.companyId, table.topic, table.createdAt),
+]);
+
+export const ciCompanyKnowledgeItemSources = sqliteTable("ci_company_knowledge_item_sources", {
+  id: text("id").primaryKey(),
+  knowledgeItemId: text("knowledge_item_id").notNull().references(() => ciCompanyKnowledgeItems.id),
+  evidenceId: text("evidence_id").notNull().references(() => ciEvidence.id),
+  sourceUrl: text("source_url").notNull(),
+  excerpt: text("excerpt").notNull(),
+  claim: text("claim").notNull(),
+  createdAt: text("created_at").notNull(),
+}, (table) => [
+  index("ci_company_knowledge_sources_item_idx").on(table.knowledgeItemId),
+  index("ci_company_knowledge_sources_evidence_idx").on(table.evidenceId),
 ]);
 
 export const ciCompanyProfileScanEvidence = sqliteTable("ci_company_profile_scan_evidence", {

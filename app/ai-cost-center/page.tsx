@@ -13,7 +13,7 @@ import { measureOperation } from "../../lib/monitoring";
 
 export const metadata: Metadata = {
   title: "AI Cost Lab",
-  description: "Track AI usage, understand every cost, and spot issues before they grow.",
+  description: "Track AI and supporting tool usage, understand every cost, and spot issues before they grow.",
 };
 export const revalidate = 30;
 
@@ -45,7 +45,7 @@ export default async function AiCostLabPage() {
 
   return <div className="page-stack">
     <PageHeader eyebrow={`PMM OS · ${period.label}`} title="AI spend, with every number explained" description="All totals below are calculated from connected Cost Lab records. Missing configuration is shown explicitly." actions={<Link className="button primary" href="/usage">Explore usage</Link>} />
-    {telemetry.total_router_attempts === 0 && telemetry.total_usage_events === 0 ? <div className="empty-state"><strong>No AI usage recorded yet</strong><p>The internal Cost Lab sink is ready. Billable AI operations will appear here after their first completed provider call.</p></div> : null}
+    {telemetry.total_router_attempts === 0 && telemetry.total_usage_events === 0 ? <div className="empty-state"><strong>No provider usage recorded yet</strong><p>The internal Cost Lab sink is ready. Billable AI and supporting tool operations will appear after their first completed provider call.</p></div> : null}
     {telemetry.unmapped_router_attempts > 0 ? <div className="alert-stack">
       <div className="alert-banner danger"><span className="alert-icon">!</span><div><strong>{telemetry.unmapped_router_attempts} durable router {telemetry.unmapped_router_attempts === 1 ? "attempt is" : "attempts are"} missing from Cost Lab</strong><p>Use the authenticated repair command <code>{telemetry.repair_endpoint}</code>. The ledger remains visibly degraded until every attempt is mapped or diagnosed.</p></div></div>
     </div> : null}
@@ -68,7 +68,7 @@ export default async function AiCostLabPage() {
       <Section title="Cost by billable unit" description="Aggregated from each event's linked rate"><BreakdownBars data={componentSpend} /></Section>
     </div>
     <div className="metrics-grid compact-metrics">
-      <MetricCard label="Total AI requests" value={summary.totalEvents.toLocaleString()} delta={<span>{summary.successfulEvents} successful</span>} explanation={`Every normalized usage event timestamped in ${period.label}.`} />
+      <MetricCard label="Provider operations" value={summary.totalEvents.toLocaleString()} delta={<span>{summary.successfulEvents} successful</span>} explanation={`Every normalized AI or supporting-tool usage event timestamped in ${period.label}.`} />
       <MetricCard label="Failed requests" value={String(summary.failedEvents)} delta={<Badge tone={summary.failedEvents ? "danger" : "positive"}>{summary.totalEvents ? `${(summary.failedEvents / summary.totalEvents * 100).toFixed(1)}% fail rate` : "No requests"}</Badge>} explanation="Events whose normalized status is failed." />
       <MetricCard label="Avg. cost / success" value={avgSuccess == null ? "Unavailable" : usd(avgSuccess)} delta={<span>{summary.successfulResolvedEvents} resolved successes</span>} explanation="Estimated cost of successful, resolved events divided by their count." />
       <MetricCard label="Most expensive workflow" value={mostExpensiveWorkflow?.label ?? "No data"} delta={<span>{mostExpensiveWorkflow ? `${usd(mostExpensiveWorkflow.value)} this month` : "No resolved events"}</span>} explanation="Workflow with the highest total resolved estimated cost this month." />

@@ -352,6 +352,7 @@ test("successful OpenAI search usage is recorded even when cited-output validati
       tool_calls: 0,
       page_count: 0,
       search_count: 1,
+      credit_count: 0,
       browser_minutes: 0,
     });
     assert.doesNotMatch(JSON.stringify(events[0]), /Uncited result|Acme/);

@@ -38,7 +38,7 @@ export default async function EvidencePage({ searchParams }: { searchParams: Pro
             {CI_TAXONOMY.map(([slug, label]) => <option key={slug} value={slug}>{label}</option>)}
           </select>
           <label className="ci-show-archived"><input type="checkbox" name="showArchived" value="1" defaultChecked={showArchived} />Show archived</label>
-          <button className="button secondary">Apply</button>
+          <button type="submit" className="button secondary">Apply</button>
         </form>
       </Section>
       <Section title="Evidence repository">

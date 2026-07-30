@@ -13,6 +13,7 @@ const BLOCKED_SEARCH_DOMAINS = [
 export interface CompanySearchDiscoveryInput {
   companyName: string;
   websiteUrl: string;
+  topics?: string[];
   telemetryContext?: {
     scanId: string;
     traceId: string;
@@ -190,7 +191,16 @@ export function createCompanyProfileWebSearchDiscoverer(options: {
       process.env.OPENAI_MODEL?.trim() ||
       "gpt-5-mini";
     const hostname = new URL(normalizePublicUrl(input.websiteUrl)).hostname;
-    const queries = [
+    const requestedTopics = (input.topics ?? [])
+      .map((topic) => topic.trim())
+      .filter(Boolean)
+      .slice(0, 6);
+    const queries = requestedTopics.length ? [
+      ...requestedTopics.map((topic) =>
+        `"${input.companyName}" ${topic}`
+      ),
+      `site:${hostname} ${requestedTopics.join(" OR ")}`,
+    ].slice(0, 6) : [
       `"${input.companyName}" company overview products legal entities`,
       `site:${hostname} about platform products`,
       `"${input.companyName}" annual report subsidiaries`,
@@ -227,12 +237,18 @@ export function createCompanyProfileWebSearchDiscoverer(options: {
             "Prefer the company's official site, filings, regulators, official registries, and reputable business sources.",
             "Do not use web archives, social discussions, or low-quality profile aggregators.",
             "Report only claims supported by visible URL citations.",
-            "Focus on company overview, products, legal entities, and official product or social URLs.",
+            requestedTopics.length
+              ? `Focus on these requested research topics: ${requestedTopics.join(", ")}.`
+              : "Focus on company overview, products, legal entities, and official product or social URLs.",
+            "Prefer current official pricing, product, newsroom, filing, regulator, G2, Capterra, Gartner Peer Insights, Crunchbase, and Companies House pages when relevant.",
             "Clearly label uncertainty and conflicting claims.",
           ].join(" "),
           input: [
             `Company: ${input.companyName}`,
             `Configured website: ${input.websiteUrl}`,
+            requestedTopics.length
+              ? `Requested topics: ${requestedTopics.join(", ")}`
+              : "Requested topics: general company profile",
             "Queries:",
             ...queries.map((query) => `- ${query}`),
           ].join("\n"),
@@ -322,6 +338,7 @@ export function createCompanyProfileWebSearchDiscoverer(options: {
           tool_calls: 0,
           page_count: 0,
           search_count: usage.webSearchCalls,
+          credit_count: 0,
           browser_minutes: 0,
         },
         latency_ms: Date.now() - startedAt,

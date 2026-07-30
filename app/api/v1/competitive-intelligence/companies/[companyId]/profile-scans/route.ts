@@ -39,6 +39,7 @@ export async function POST(
     const result = await getCompetitiveIntelligenceService().scanCompanyProfile(
       companyId,
       String(body.trigger ?? "manual") as CiProfileScanTrigger,
+      body,
     );
     return NextResponse.json(result, { status: result.idempotent ? 200 : 201 });
   } catch (error) {

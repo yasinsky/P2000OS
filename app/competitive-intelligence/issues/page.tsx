@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ApiActionButton } from "../../../components/competitive-intelligence-actions";
 import {
   ArchivedSnapshotForm,
   IssueResolutionAction,
@@ -135,9 +136,13 @@ export default async function CompetitiveIntelligenceIssuesPage({
                     ? <ProfileScanRetryAction issue={issue} />
                     : <Link className="button primary" href={issue.primaryActionRoute}>{issue.primaryAction}</Link>}
                   {issue.evidenceId && issue.safeErrorCode === "RETRY_LIMIT_REACHED" ? (
-                    <form action={`/api/v1/competitive-intelligence/evidence/${issue.evidenceId}/process`} method="post">
-                      <button className="button secondary">Retry analysis</button>
-                    </form>
+                    <ApiActionButton
+                      endpoint={`/api/v1/competitive-intelligence/evidence/${issue.evidenceId}/process`}
+                      pendingLabel="Retrying…"
+                      success="Evidence analysis retry finished."
+                    >
+                      Retry analysis
+                    </ApiActionButton>
                   ) : null}
                   {issue.status === "open" ? (
                     <IssueResolutionAction issueId={issue.id} action="acknowledge">Acknowledge</IssueResolutionAction>

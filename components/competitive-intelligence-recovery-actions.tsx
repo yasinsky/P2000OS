@@ -170,7 +170,7 @@ export function ArchivedSnapshotForm({ issue }: { issue: CiOperationalIssue }) {
           <span>Snapshot date, if known</span>
           <input name="snapshotAt" type="datetime-local" />
         </label>
-        <button className="button primary" disabled={pending}>
+        <button type="submit" className="button primary" disabled={pending}>
           {pending ? "Validating and collecting…" : "Use selected snapshot"}
         </button>
         {message ? <p role="status">{message}</p> : null}
@@ -241,7 +241,7 @@ export function EvidenceProfileProposalForm({
         <span>Optional proposal context</span>
         <textarea name="context" rows={3} maxLength={2000} />
       </label>
-      <button className="button primary" disabled={pending}>
+      <button type="submit" className="button primary" disabled={pending}>
         {pending ? "Proposing…" : "Propose profile update"}
       </button>
       {message ? <p role="status">{message}</p> : null}

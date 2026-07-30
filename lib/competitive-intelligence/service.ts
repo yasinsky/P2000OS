@@ -12,6 +12,7 @@ import {
 import { processEvidence } from "./analysis";
 import {
   analyzeCompanyProfileEvidence,
+  resolveCompanyKnowledgeReview,
   resolveCompanyProfileReview,
   runCompanyProfileScan,
 } from "./profile-scan";
@@ -228,6 +229,7 @@ export class CompetitiveIntelligenceService {
   async scanCompanyProfile(
     companyId: string,
     trigger: CiProfileScanTrigger,
+    input: Record<string, unknown> = {},
   ) {
     if (trigger !== "initial" && trigger !== "manual" && trigger !== "bulk") {
       throw new CiValidationError(
@@ -235,6 +237,14 @@ export class CompetitiveIntelligenceService {
         "INVALID_PROFILE_SCAN_TRIGGER",
       );
     }
+    const rawTopics = Array.isArray(input.topics)
+      ? input.topics
+      : typeof input.topics === "string"
+        ? input.topics.split(/[\n,]/)
+        : [];
+    const researchTopics = [...new Set(rawTopics.map((topic) =>
+      boundedText(topic, "Research topic", { max: 80 })
+    ).filter(Boolean))].slice(0, 6);
     const operation = await this.beginOperation({
       operationType: "company_profile_scan",
       companyId,
@@ -251,6 +261,7 @@ export class CompetitiveIntelligenceService {
         router: this.router,
         now: this.now,
         id: this.id,
+        researchTopics,
         onProgress: async (progress) => {
           await this.repository.updateOperation(operation.id, {
             state: "running",
@@ -342,7 +353,7 @@ export class CompetitiveIntelligenceService {
                 ? scan?.unresolvedReason ??
                   "Evidence remains safe, but analysis did not produce an acceptable result."
                 : result.status === "pending_review"
-                  ? "Profile suggestions await a user decision."
+                  ? "Profile and knowledge suggestions await a user decision."
                   : "Company discovery completed.",
         safeErrorCode: scan?.safeErrorCode ?? null,
         retryable:
@@ -717,24 +728,36 @@ export class CompetitiveIntelligenceService {
         409,
       );
     }
-    if (company.updatedAt !== scan.companyUpdatedAt) {
+    const profileSuggestions = scan.suggestions.filter(
+      (suggestion) => suggestion.status === "pending",
+    );
+    if (profileSuggestions.length && company.updatedAt !== scan.companyUpdatedAt) {
       throw new CiValidationError(
         "The company changed after this scan. Review the suggestions against the latest profile.",
         "COMPANY_SCAN_REVIEW_CONFLICT",
         409,
       );
     }
+    const profileReview = resolveCompanyProfileReview(
+      companyProfile(company),
+      scan.suggestions,
+      input.decisions ?? [],
+    );
+    const knowledgeReview = resolveCompanyKnowledgeReview(
+      scan.knowledgeCandidates ?? [],
+      input.knowledgeDecisions ?? [],
+    );
+    const accepted = profileReview.accepted + knowledgeReview.accepted;
+    const edited = profileReview.edited || knowledgeReview.edited;
+    const reviewOutcome = accepted === 0
+      ? "rejected" as const
+      : edited
+        ? "accepted_with_edits" as const
+        : "accepted" as const;
     const {
       after,
       decisions,
-      accepted,
-      edited,
-      reviewOutcome,
-    } = resolveCompanyProfileReview(
-      companyProfile(company),
-      scan.suggestions,
-      input.decisions,
-    );
+    } = profileReview;
     const updatedAt = nextUpdatedAt(this.now(), scan.companyUpdatedAt);
     await this.repository.applyCompanyProfileReview({
       companyId,
@@ -747,6 +770,13 @@ export class CompetitiveIntelligenceService {
       slug: slugifyCompany(after.name),
       reviewOutcome,
       decisions,
+      knowledgeDecisions: knowledgeReview.decisions.map((decision) => ({
+        ...decision,
+        itemId: decision.applied ? this.id() : null,
+        sourceIds: decision.applied
+          ? decision.candidate.evidenceReferences.map(() => this.id())
+          : [],
+      })),
     });
     let routerFeedback = "not_available";
     if (scan.taskId && scan.feedbackToken) {
@@ -763,7 +793,9 @@ export class CompetitiveIntelligenceService {
             company_id: companyId,
             scan_id: scanId,
             accepted_count: accepted,
-            rejected_count: decisions.length - accepted,
+            rejected_count:
+              decisions.length + knowledgeReview.decisions.length - accepted,
+            knowledge_item_count: knowledgeReview.accepted,
           },
         });
         routerFeedback = "submitted";
@@ -771,7 +803,12 @@ export class CompetitiveIntelligenceService {
         routerFeedback = "failed";
       }
     }
-    return { updated: true, reviewOutcome, routerFeedback };
+    return {
+      updated: true,
+      reviewOutcome,
+      knowledgeItemsCreated: knowledgeReview.accepted,
+      routerFeedback,
+    };
   }
 
   async proposeProfileUpdate(

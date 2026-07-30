@@ -85,6 +85,7 @@ function mapUsageEvent(row: Row): UsageEvent {
     toolCalls: number(row.toolCalls),
     pageCount: number(row.pageCount),
     searchCount: number(row.searchCount),
+    creditCount: number(row.creditCount),
     browserMinutes: number(row.browserMinutes),
     latencyMs: row.latencyMs == null ? null : number(row.latencyMs),
     retryCount: number(row.retryCount),
@@ -143,6 +144,7 @@ export async function getUsageEvents(): Promise<UsageEvent[]> {
       u.cached_input_tokens AS cachedInputTokens, u.output_tokens AS outputTokens,
       u.reasoning_tokens AS reasoningTokens, u.tool_calls AS toolCalls,
       u.page_count AS pageCount, u.search_count AS searchCount,
+      u.credit_count AS creditCount,
       u.browser_minutes AS browserMinutes, u.latency_ms AS latencyMs,
       u.retry_count AS retryCount, u.status, u.request_id AS requestId,
       u.trace_id AS traceId, u.prompt_version AS promptVersion,
@@ -441,13 +443,15 @@ export async function getCostLabOverview(now = new Date()) {
           THEN ROUND(u.output_tokens * r.output_rate_micros / 1000000.0) ELSE 0 END) AS outputTokensMicros,
         SUM(CASE WHEN u.reasoning_tokens > 0 AND r.reasoning_rate_micros > 0
           THEN ROUND(u.reasoning_tokens * r.reasoning_rate_micros / 1000000.0) ELSE 0 END) AS reasoningTokensMicros,
-        SUM(CASE WHEN u.tool_calls > 0 AND r.unit_rate_micros > 0
+        SUM(CASE WHEN r.billing_unit = 'per request' AND u.tool_calls > 0 AND r.unit_rate_micros > 0
           THEN ROUND(u.tool_calls * r.unit_rate_micros) ELSE 0 END) AS toolCallsMicros,
-        SUM(CASE WHEN u.page_count > 0 AND r.unit_rate_micros > 0
+        SUM(CASE WHEN r.billing_unit = 'per page' AND u.page_count > 0 AND r.unit_rate_micros > 0
           THEN ROUND(u.page_count * r.unit_rate_micros) ELSE 0 END) AS pagesMicros,
-        SUM(CASE WHEN u.search_count > 0 AND r.unit_rate_micros > 0
+        SUM(CASE WHEN r.billing_unit = 'per search' AND u.search_count > 0 AND r.unit_rate_micros > 0
           THEN ROUND(u.search_count * r.unit_rate_micros) ELSE 0 END) AS searchesMicros,
-        SUM(CASE WHEN u.browser_minutes > 0 AND r.unit_rate_micros > 0
+        SUM(CASE WHEN r.billing_unit = 'per credit' AND u.credit_count > 0 AND r.unit_rate_micros > 0
+          THEN ROUND(u.credit_count * r.unit_rate_micros) ELSE 0 END) AS creditsMicros,
+        SUM(CASE WHEN r.billing_unit = 'per browser minute' AND u.browser_minutes > 0 AND r.unit_rate_micros > 0
           THEN ROUND(u.browser_minutes * r.unit_rate_micros) ELSE 0 END) AS browserMinutesMicros
       FROM usage_events u
       JOIN rate_versions r ON r.id = u.rate_version_id
@@ -510,6 +514,7 @@ export async function getCostLabOverview(now = new Date()) {
       ["tool calls", componentResult?.toolCallsMicros],
       ["pages", componentResult?.pagesMicros],
       ["searches", componentResult?.searchesMicros],
+      ["credits", componentResult?.creditsMicros],
       ["browser minutes", componentResult?.browserMinutesMicros],
     ] as const)
       .map(([label, value]): Breakdown => ({ label, value: money(value) ?? 0 }))

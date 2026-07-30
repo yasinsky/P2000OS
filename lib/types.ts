@@ -21,6 +21,7 @@ export type UsageEvent = {
   toolCalls: number;
   pageCount: number;
   searchCount: number;
+  creditCount: number;
   browserMinutes: number;
   latencyMs: number | null;
   retryCount: number;

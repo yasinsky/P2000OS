@@ -31,7 +31,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
             {companies.map((company) => <option value={company.id} key={company.id}>{company.name}</option>)}
           </select>
           <label className="ci-show-archived"><input type="checkbox" name="showArchived" value="1" defaultChecked={showArchived} />Show archived</label>
-          <button className="button secondary">Apply</button>
+          <button type="submit" className="button secondary">Apply</button>
         </form>
       </Section>
       <Section title="Ranked intelligence" description="Transparent policy v1.0.0">

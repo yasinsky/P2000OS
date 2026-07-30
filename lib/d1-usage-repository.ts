@@ -174,14 +174,14 @@ export class D1UsageRepository implements UsageRepository {
           workflow, task, provider_id, model_id, model_name, environment,
           input_tokens, cached_input_tokens, output_tokens, reasoning_tokens,
           image_units, audio_units, tool_calls, page_count, search_count,
-          browser_minutes, latency_ms, retry_count, status, request_id, trace_id,
+          credit_count, browser_minutes, latency_ms, retry_count, status, request_id, trace_id,
           prompt_version, estimated_cost_usd_micros, estimated_cost_sek_micros,
           provider_reported_cost_usd_micros, provider_reported_cost_sek_micros,
           confirmed_cost_usd_micros, confirmed_cost_sek_micros, rate_version_id,
           calculation_status, error_code, error_message, metadata_json,
           raw_usage_json
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)`,
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         id,
@@ -205,6 +205,7 @@ export class D1UsageRepository implements UsageRepository {
         payload.usage.tool_calls,
         payload.usage.page_count,
         payload.usage.search_count,
+        payload.usage.credit_count,
         payload.usage.browser_minutes,
         payload.latency_ms,
         payload.retry_count,

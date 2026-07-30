@@ -87,6 +87,7 @@ export class RepositoryRoutingTelemetry implements AiRoutingTelemetry {
         tool_calls: 0,
         page_count: 0,
         search_count: 0,
+        credit_count: 0,
         browser_minutes: 0,
       },
       status:

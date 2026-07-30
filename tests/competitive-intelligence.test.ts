@@ -33,6 +33,7 @@ import {
   buildCompanyProfileScanInput,
   collectCompanyProfileDocuments,
   discoverCompanyProfileLinks,
+  resolveCompanyKnowledgeReview,
   resolveCompanyProfileReview,
   runCompanyProfileScan,
   validateCompanyProfileScanOutput,
@@ -45,6 +46,7 @@ import {
 import type {
   CiCompany,
   CiCompanyFieldSuggestion,
+  CiCompanyKnowledgeCandidate,
   CiCompanyProfileScan,
 } from "../lib/competitive-intelligence/types";
 import type { AiReasoningRouter } from "../lib/ai-routing/router";
@@ -171,16 +173,17 @@ test("source acquisition preserves a redirect-required directory slash", async (
   assert.equal(requested.includes("https://example.com/solutions/"), true);
 });
 
-test("source acquisition retries a JavaScript shell through the bounded renderer", async () => {
+test("source acquisition uses the bounded renderer as the primary page transport", async () => {
   let rendererCalls = 0;
+  let directPageCalls = 0;
   const document = await acquirePublicDocument("https://example.com/app", {
-    fetcher: async (input) =>
-      String(input).endsWith("/robots.txt")
-        ? new Response("User-agent: *\nAllow: /", { status: 200 })
-        : new Response(
-            '<html><title>App</title><div id="root"></div><script src="/app.js"></script></html>',
-            { headers: { "content-type": "text/html" } },
-          ),
+    fetcher: async (input) => {
+      if (String(input).endsWith("/robots.txt")) {
+        return new Response("User-agent: *\nAllow: /", { status: 200 });
+      }
+      directPageCalls += 1;
+      return new Response("<html><main>Direct page must remain disabled.</main></html>");
+    },
     renderer: async (targetUrl) => {
       rendererCalls += 1;
       return {
@@ -194,40 +197,44 @@ test("source acquisition retries a JavaScript shell through the bounded renderer
     },
   });
   assert.equal(rendererCalls, 1);
+  assert.equal(directPageCalls, 0);
   assert.equal(document.transport, "scrapingbee");
   assert.equal(document.providerCredits, 5);
   assert.match(document.normalizedContent, /Rendered product intelligence/);
 });
 
-test("source acquisition retries empty HTML through the bounded renderer", async () => {
+test("primary rendered acquisition forwards conditional source headers", async () => {
+  let request: import("../lib/competitive-intelligence/collection").RenderedPageRequest | undefined;
   const document = await acquirePublicDocument("https://example.com/empty", {
     fetcher: async (input) =>
       String(input).endsWith("/robots.txt")
         ? new Response("User-agent: *\nAllow: /", { status: 200 })
-        : new Response("<html><body></body></html>", {
-            headers: { "content-type": "text/html" },
-          }),
-    renderer: async (targetUrl) => ({
-      response: new Response(
-        "<html><title>Rendered</title><main>Public product details loaded after rendering.</main></html>",
-        { headers: { "content-type": "text/html" } },
-      ),
-      finalUrl: targetUrl,
-      providerCredits: 5,
-    }),
+        : new Response("direct page must not run"),
+    renderer: async (targetUrl, rendererRequest) => {
+      request = rendererRequest;
+      return {
+        response: new Response(null, { status: 304 }),
+        finalUrl: targetUrl,
+        providerCredits: 5,
+      };
+    },
+    etag: '"version-1"',
+    lastModified: "Wed, 29 Jul 2026 10:00:00 GMT",
   });
   assert.equal(document.transport, "scrapingbee");
-  assert.match(document.normalizedContent, /product details/);
+  assert.equal(document.status, "unchanged");
+  assert.equal(request?.etag, '"version-1"');
+  assert.equal(request?.lastModified, "Wed, 29 Jul 2026 10:00:00 GMT");
 });
 
-test("source acquisition retries a direct network failure only after robots allow it", async () => {
+test("primary rendered acquisition runs only after robots allow it", async () => {
   let rendererCalls = 0;
   const document = await acquirePublicDocument("https://example.com/news", {
     fetcher: async (input) => {
       if (String(input).endsWith("/robots.txt")) {
         return new Response("User-agent: *\nAllow: /");
       }
-      throw new TypeError("network unavailable");
+      throw new Error("Direct page transport must not run.");
     },
     renderer: async (targetUrl) => {
       rendererCalls += 1;
@@ -246,7 +253,7 @@ test("source acquisition retries a direct network failure only after robots allo
   assert.match(document.normalizedContent, /launch announcement/);
 });
 
-test("rendered fallback never runs when robots policy is unavailable", async () => {
+test("primary rendered acquisition never runs when robots policy is unavailable", async () => {
   let callCount = 0;
   let rendererCalls = 0;
   await assert.rejects(
@@ -275,18 +282,15 @@ test("rendered fallback never runs when robots policy is unavailable", async () 
   assert.equal(rendererCalls, 0);
 });
 
-test("rendered fallback never retries an explicit access block", async () => {
+test("primary rendered acquisition preserves an explicit target access block", async () => {
   let rendererCalls = 0;
   await assert.rejects(
     acquirePublicDocument("https://example.com/private", {
-      fetcher: async (input) =>
-        String(input).endsWith("/robots.txt")
-          ? new Response("User-agent: *\nAllow: /")
-          : new Response("Forbidden", { status: 403 }),
+      fetcher: async () => new Response("User-agent: *\nAllow: /"),
       renderer: async (targetUrl) => {
         rendererCalls += 1;
         return {
-          response: new Response("must not run"),
+          response: new Response("Forbidden", { status: 403 }),
           finalUrl: targetUrl,
           providerCredits: 5,
         };
@@ -296,12 +300,14 @@ test("rendered fallback never retries an explicit access block", async () => {
       error instanceof SourceAcquisitionError &&
       error.code === "AUTHENTICATION_REQUIRED",
   );
-  assert.equal(rendererCalls, 0);
+  assert.equal(rendererCalls, 1);
 });
 
 test("ScrapingBee renderer keeps credentials in authorization and disables escalation", async () => {
   let requestedUrl = "";
   let authorization = "";
+  let forwardedEtag = "";
+  let forwardedModified = "";
   const telemetryEvents: UsageEventPayload[] = [];
   const renderer = createScrapingBeeRenderer({
     apiKey: "test-secret",
@@ -316,7 +322,10 @@ test("ScrapingBee renderer keeps credentials in authorization and disables escal
     },
     fetcher: async (input, init) => {
       requestedUrl = String(input);
-      authorization = new Headers(init?.headers).get("authorization") ?? "";
+      const headers = new Headers(init?.headers);
+      authorization = headers.get("authorization") ?? "";
+      forwardedEtag = headers.get("spb-if-none-match") ?? "";
+      forwardedModified = headers.get("spb-if-modified-since") ?? "";
       return new Response("<html><main>Rendered</main></html>", {
         headers: {
           "content-type": "text/html",
@@ -326,18 +335,25 @@ test("ScrapingBee renderer keeps credentials in authorization and disables escal
       });
     },
   });
-  const result = await renderer("https://example.com/app");
+  const result = await renderer("https://example.com/app", {
+    etag: '"version-1"',
+    lastModified: "Wed, 29 Jul 2026 10:00:00 GMT",
+  });
   const apiUrl = new URL(requestedUrl);
   assert.equal(authorization, "Bearer test-secret");
   assert.equal(apiUrl.searchParams.has("api_key"), false);
   assert.equal(apiUrl.searchParams.get("render_js"), "true");
   assert.equal(apiUrl.searchParams.get("transparent_status_code"), "true");
+  assert.equal(apiUrl.searchParams.get("forward_headers"), "true");
   assert.equal(apiUrl.searchParams.has("premium_proxy"), false);
   assert.equal(apiUrl.searchParams.has("stealth_proxy"), false);
+  assert.equal(forwardedEtag, '"version-1"');
+  assert.equal(forwardedModified, "Wed, 29 Jul 2026 10:00:00 GMT");
   assert.equal(result.providerCredits, 5);
   assert.equal(telemetryEvents.length, 1);
   assert.equal(telemetryEvents[0].provider, "scrapingbee");
   assert.equal(telemetryEvents[0].usage.page_count, 1);
+  assert.equal(telemetryEvents[0].usage.credit_count, 5);
   assert.equal(telemetryEvents[0].metadata.provider_credits, 5);
 });
 
@@ -600,6 +616,80 @@ test("blocked profile collection stores a secondary search-grounded report", asy
   assert.equal(inserted[0].canonicalUrl, null);
   assert.equal(inserted[0].metadata.acquisition, "search_grounded_discovery");
   assert.equal(inserted[0].metadata.direct_source_capture, false);
+});
+
+test("homepage HTTP errors fall back to targeted search discovery", async () => {
+  const company = companyFixture();
+  const scans: CiCompanyProfileScan[] = [];
+  const associations: Array<{
+    canonicalUrl: string;
+    collectionStatus: string;
+    errorCode: string | null;
+  }> = [];
+  let searchCalls = 0;
+  const repository: CompanyProfileScanRepository = {
+    async getCompany() { return company; },
+    async getInitialCompanyProfileScan() { return null; },
+    async createCompanyProfileScanRun(scan) { scans.push(scan); },
+    async updateCompanyProfileScanRun(scanId, update) {
+      Object.assign(scans.find((scan) => scan.id === scanId)!, update);
+    },
+    async addCompanyProfileScanEvidence(input) { associations.push(input); },
+    async latestEvidenceForCanonicalUrl() { return null; },
+    async findEvidenceByHash() { return null; },
+    async insertEvidence() {},
+    async insertCompanyFieldSuggestions() {},
+  };
+  const router = {
+    async execute(request: { taskId: string; moduleId: string }) {
+      return {
+        taskId: request.taskId,
+        moduleId: request.moduleId,
+        status: "completed",
+        output: { suggestions: [] },
+        selectedProviderId: "mock",
+        selectedModelId: "mock-model",
+        attempts: [],
+        validation: { passed: true, checks: [] },
+        routing: { policyVersion: "test", reasonCode: "MOCK", explanation: "Mock" },
+        usage: { latencyMs: 1 },
+        feedbackToken: "token",
+      };
+    },
+  } as unknown as AiReasoningRouter;
+  let sequence = 0;
+  const result = await runCompanyProfileScan(company.id, "manual", {
+    repository,
+    router,
+    now: () => new Date("2026-07-30T00:00:00.000Z"),
+    id: () => `http-fallback-id-${++sequence}`,
+    fetcher: async () => new Response("upstream failure", { status: 500 }),
+    researchTopics: ["product line and flagship products"],
+    searchDiscoverer: async (input) => {
+      searchCalls += 1;
+      assert.deepEqual(input.topics, ["product line and flagship products"]);
+      return {
+        providerId: "openai",
+        modelId: "gpt-test",
+        queries: ["Acme product line and flagship products"],
+        reportText:
+          "Acme sells a planning platform.\n\nCited sources\n[1] About Acme — https://example.com/about",
+        citations: [{ url: "https://example.com/about", title: "About Acme" }],
+      };
+    },
+  });
+
+  assert.equal(result.status, "completed");
+  assert.equal(searchCalls, 1);
+  assert.equal(scans[0].safeErrorCode, null);
+  assert.ok(associations.some((item) =>
+    item.canonicalUrl === company.websiteUrl &&
+    item.collectionStatus === "failed" &&
+    item.errorCode === "SOURCE_HTTP_ERROR"
+  ));
+  assert.ok(associations.some((item) =>
+    item.collectionStatus === "captured" && item.errorCode === null
+  ));
 });
 
 test("profile scan AI input enforces per-document and total character limits", () => {
@@ -913,6 +1003,80 @@ test("profile output hydrates preserved verbatim excerpts from stable evidence s
   if (!invalid.passed) {
     assert.equal(invalid.code, "UNKNOWN_EVIDENCE_SPAN");
   }
+});
+
+test("company enrichment validates discrete knowledge facts against stored evidence", () => {
+  const company = companyFixture();
+  const evidence = [{
+    id: "evidence-pricing",
+    canonicalUrl: "https://example.com/pricing",
+    title: "Pricing",
+    normalizedContent: "Acme Pro starts at $49 per workspace each month.",
+  }];
+  const span = buildCompanyProfileEvidenceSpans(evidence)[0];
+  const result = validateCompanyProfileScanOutputDetailed(
+    {
+      suggestions: [],
+      knowledgeCandidates: [{
+        topic: "pricing",
+        statement: "Acme Pro starts at $49 per workspace each month.",
+        confidence: 94,
+        rationale: "The official pricing page states the current entry price.",
+        evidenceReferences: [{
+          evidenceId: evidence[0].id,
+          evidenceSpanId: span.evidenceSpanId,
+          claim: "Acme publishes a $49 monthly starting price for Pro.",
+          sourceUrl: evidence[0].canonicalUrl,
+        }],
+      }],
+    },
+    companyProfile(company),
+    evidence,
+    "scan-pricing",
+    company.id,
+    () => "knowledge-1",
+    "2026-07-30T00:00:00.000Z",
+  );
+  assert.equal(result.passed, true);
+  if (result.passed) {
+    assert.equal(result.knowledgeCandidates.length, 1);
+    assert.equal(result.knowledgeCandidates[0].topic, "pricing");
+    assert.equal(
+      result.knowledgeCandidates[0].evidenceReferences[0].excerpt,
+      evidence[0].normalizedContent,
+    );
+  }
+});
+
+test("knowledge review bulk decisions preserve edits and source provenance", () => {
+  const candidate: CiCompanyKnowledgeCandidate = {
+    id: "knowledge-candidate-1",
+    scanId: "scan-1",
+    companyId: "company-1",
+    topic: "partnership",
+    statement: "Acme partners with Northstar Cloud.",
+    confidence: 88,
+    rationale: "Supported by the announcement.",
+    evidenceReferences: [{
+      evidenceId: "evidence-1",
+      excerpt: "Acme and Northstar Cloud announced a strategic partnership.",
+      claim: "The companies announced a partnership.",
+      sourceUrl: "https://example.com/news/partnership",
+    }],
+    status: "pending",
+    reviewedAt: null,
+    appliedAt: null,
+    createdAt: "2026-07-30T00:00:00.000Z",
+  };
+  const result = resolveCompanyKnowledgeReview([candidate], [{
+    candidateId: candidate.id,
+    decision: "edit",
+    editedValue: "Acme has a strategic partnership with Northstar Cloud.",
+  }]);
+  assert.equal(result.accepted, 1);
+  assert.equal(result.edited, true);
+  assert.equal(result.decisions[0].status, "edited");
+  assert.equal(result.decisions[0].candidate.evidenceReferences[0].evidenceId, "evidence-1");
 });
 
 test("profile merge preserves manual scalar values and deduplicates array additions", () => {

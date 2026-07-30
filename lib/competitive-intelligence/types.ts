@@ -3,9 +3,9 @@ export const CI_PIPELINE_VERSION = "2.0.0";
 export const CI_ANALYSIS_VERSION = "2.0.0";
 export const CI_ANALYSIS_SCHEMA_VERSION = "1.0.0";
 export const CI_ANALYSIS_INSTRUCTION_VERSION = "1.0.0";
-export const CI_PROFILE_SCAN_VERSION = "2.1.0";
-export const CI_PROFILE_SCAN_SCHEMA_VERSION = "1.2.0";
-export const CI_PROFILE_SCAN_INSTRUCTION_VERSION = "1.0.0";
+export const CI_PROFILE_SCAN_VERSION = "2.2.0";
+export const CI_PROFILE_SCAN_SCHEMA_VERSION = "1.3.0";
+export const CI_PROFILE_SCAN_INSTRUCTION_VERSION = "1.1.0";
 export const CI_PROFILE_PROPOSAL_VERSION = "1.0.0";
 export const CI_PROFILE_PROPOSAL_SCHEMA_VERSION = "1.2.0";
 export const CI_PROFILE_PROPOSAL_INSTRUCTION_VERSION = "1.0.0";
@@ -195,6 +195,40 @@ export interface CiCompanyFieldSuggestion {
   createdAt: string;
 }
 
+export interface CiCompanyKnowledgeCandidate {
+  id: string;
+  scanId: string;
+  companyId: string;
+  topic: CiTaxonomySlug;
+  statement: string;
+  confidence: number;
+  rationale: string;
+  evidenceReferences: CiCompanySuggestionEvidence[];
+  status: CiSuggestionStatus;
+  reviewedAt: string | null;
+  appliedAt: string | null;
+  createdAt: string;
+}
+
+export interface CiCompanyKnowledgeSource extends CiCompanySuggestionEvidence {
+  id: string;
+  knowledgeItemId: string;
+  createdAt: string;
+}
+
+export interface CiCompanyKnowledgeItem {
+  id: string;
+  companyId: string;
+  topic: CiTaxonomySlug;
+  statement: string;
+  confidence: number;
+  originScanId: string;
+  originCandidateId: string;
+  createdAt: string;
+  updatedAt: string;
+  sources: CiCompanyKnowledgeSource[];
+}
+
 export interface CiCompanyProfileScan {
   id: string;
   companyId: string;
@@ -214,6 +248,7 @@ export interface CiCompanyProfileScan {
   reviewOutcome: string | null;
   startedAt: string;
   completedAt: string | null;
+  researchTopics?: string[];
   evidence: Array<{
     evidenceId: string | null;
     canonicalUrl: string;
@@ -221,6 +256,7 @@ export interface CiCompanyProfileScan {
     errorCode: string | null;
   }>;
   suggestions: CiCompanyFieldSuggestion[];
+  knowledgeCandidates?: CiCompanyKnowledgeCandidate[];
 }
 
 export interface CiCompanyProfileRevision {

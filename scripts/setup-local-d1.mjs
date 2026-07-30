@@ -12,7 +12,10 @@ const files = [
   resolve(root, "drizzle/0005_company_profile_enrichment.sql"),
   resolve(root, "drizzle/0006_competitive_intelligence_reliability.sql"),
   resolve(root, "drizzle/0007_cost_lab_internal_telemetry.sql"),
+  resolve(root, "drizzle/0008_scrapingbee_primary_collection.sql"),
   resolve(root, "db/seed.sql"),
+  resolve(root, "drizzle/0009_scrapingbee_trial_rate.sql"),
+  resolve(root, "drizzle/0010_company_knowledge_layer.sql"),
 ];
 
 for (const file of files) {
@@ -60,6 +63,64 @@ for (const file of files) {
         resolve(root, ".wrangler/state"),
         "--command",
         "SELECT COUNT(*) AS ready FROM pragma_table_info('usage_events') WHERE name = 'provider_reported_cost_usd_micros'",
+        "--json",
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          WRANGLER_LOG_PATH: resolve(root, ".wrangler/logs"),
+          WRANGLER_WRITE_LOGS: "false",
+        },
+      },
+    );
+    if (probe.status === 0 && /"ready"\s*:\s*1/.test(probe.stdout)) continue;
+  }
+  if (file.endsWith("0008_scrapingbee_primary_collection.sql")) {
+    const probe = spawnSync(
+      process.execPath,
+      [
+        wrangler,
+        "d1",
+        "execute",
+        database,
+        "--local",
+        "--config",
+        config,
+        "--persist-to",
+        resolve(root, ".wrangler/state"),
+        "--command",
+        "SELECT COUNT(*) AS ready FROM pragma_table_info('usage_events') WHERE name = 'credit_count'",
+        "--json",
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          WRANGLER_LOG_PATH: resolve(root, ".wrangler/logs"),
+          WRANGLER_WRITE_LOGS: "false",
+        },
+      },
+    );
+    if (probe.status === 0 && /"ready"\s*:\s*1/.test(probe.stdout)) continue;
+  }
+  if (file.endsWith("0010_company_knowledge_layer.sql")) {
+    const probe = spawnSync(
+      process.execPath,
+      [
+        wrangler,
+        "d1",
+        "execute",
+        database,
+        "--local",
+        "--config",
+        config,
+        "--persist-to",
+        resolve(root, ".wrangler/state"),
+        "--command",
+        "SELECT COUNT(*) AS ready FROM pragma_table_info('ci_company_profile_scan_runs') WHERE name = 'research_topics_json'",
         "--json",
       ],
       {

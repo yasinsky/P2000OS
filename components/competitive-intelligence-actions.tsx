@@ -4,13 +4,12 @@ import { useRouter } from "next/navigation";
 import {
   type FormEvent,
   type ReactNode,
-  useEffect,
-  useRef,
   useState,
   useTransition,
 } from "react";
 import type {
   CiCompany,
+  CiCompanyKnowledgeCandidate,
   CiCompanyProfileScan,
 } from "../lib/competitive-intelligence/types";
 import { CI_TAXONOMY } from "../lib/competitive-intelligence/types";
@@ -58,6 +57,19 @@ function useApiAction() {
         if (!response.ok) {
           throw new Error(actionFailureMessage(result));
         }
+        const failedResults = Array.isArray(result.results)
+          ? result.results.filter((item) => (
+              item &&
+              typeof item === "object" &&
+              "status" in item &&
+              (item.status === "failed" || item.status === "unresolved")
+            ))
+          : [];
+        if (failedResults.length) {
+          throw new Error(
+            `${failedResults.length} queued action${failedResults.length === 1 ? "" : "s"} failed. Open the Issue Center for details.`,
+          );
+        }
         if (result.status === "failed" || result.status === "unresolved") {
           throw new Error(actionFailureMessage(
             result,
@@ -96,16 +108,16 @@ export function CreateCompanyForm() {
     const form = new FormData(event.currentTarget);
     const submitter = (event.nativeEvent as SubmitEvent)
       .submitter as HTMLButtonElement | null;
-    const scan = submitter?.value === "scan";
+    const scan = submitter?.name === "intent" && submitter.value === "scan";
     void act(
       "/api/v1/competitive-intelligence/companies",
       { ...Object.fromEntries(form.entries()), scan },
       {
-        success: "Company added.",
+        success: scan ? "Company added and initial scan started." : "Company added.",
         redirect: (result) => {
           const company = result.company as { id?: string } | undefined;
           return company?.id
-            ? `/competitive-intelligence/companies/${company.id}${scan ? "?scan=initial" : ""}`
+            ? `/competitive-intelligence/companies/${company.id}`
             : null;
         },
       },
@@ -140,10 +152,22 @@ export function CreateCompanyForm() {
         <textarea name="notes" rows={3} maxLength={4000} placeholder="What matters about this competitor?" />
       </label>
       <div className="ci-form-footer">
-        <button className="button primary" value="scan" disabled={pending}>
-          {pending ? "Adding…" : "Add & scan"}
+        <button
+          type="submit"
+          name="intent"
+          className="button primary"
+          value="scan"
+          disabled={pending}
+        >
+          {pending ? "Adding & scanning…" : "Add & scan"}
         </button>
-        <button className="button secondary" value="without-scan" disabled={pending}>
+        <button
+          type="submit"
+          name="intent"
+          className="button secondary"
+          value="without-scan"
+          disabled={pending}
+        >
           Add without scan
         </button>
         <StatusMessage message={message} tone={tone} />
@@ -198,7 +222,7 @@ export function CompanyProfileForm({ company }: { company: CiCompany }) {
         <textarea name="notes" rows={4} maxLength={4000} defaultValue={company.notes ?? ""} />
       </label>
       <div className="ci-form-footer">
-        <button className="button primary" disabled={pending}>
+        <button type="submit" className="button primary" disabled={pending}>
           {pending ? "Saving…" : "Save profile"}
         </button>
         <StatusMessage message={message} tone={tone} />
@@ -210,28 +234,14 @@ export function CompanyProfileForm({ company }: { company: CiCompany }) {
 export function CompanyProfileScanAction({
   companyId,
   hasScans,
-  autoStartInitial = false,
   disabled = false,
 }: {
   companyId: string;
   hasScans: boolean;
-  autoStartInitial?: boolean;
   disabled?: boolean;
 }) {
   const { act, pending, message, tone } = useApiAction();
-  const autoStarted = useRef(false);
   const trigger = hasScans ? "manual" : "initial";
-  useEffect(() => {
-    if (!autoStartInitial || autoStarted.current) return;
-    autoStarted.current = true;
-    void act(
-      `/api/v1/competitive-intelligence/companies/${companyId}/profile-scans`,
-      { trigger: "initial" },
-      {
-        success: "Initial company scan completed. Review any supported suggestions below.",
-      },
-    );
-  });
   return (
     <div className="ci-inline-action">
       <button
@@ -256,6 +266,63 @@ export function CompanyProfileScanAction({
       </button>
       <StatusMessage message={message} tone={tone} />
     </div>
+  );
+}
+
+export function CompanyFactDiscoveryForm({
+  companyId,
+  disabled = false,
+}: {
+  companyId: string;
+  disabled?: boolean;
+}) {
+  const { act, pending, message, tone } = useApiAction();
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const topics = form.getAll("topics").map(String);
+    const query = String(form.get("query") ?? "").trim();
+    if (query) topics.push(query);
+    void act(
+      `/api/v1/competitive-intelligence/companies/${companyId}/profile-scans`,
+      { trigger: "manual", topics },
+      { success: "Targeted research completed. New facts are ready for review." },
+    );
+  }
+  return (
+    <form className="ci-form ci-fact-discovery" onSubmit={submit}>
+      <div className="ci-topic-options" aria-label="Suggested research topics">
+        {[
+          ["pricing and packaging", "Pricing"],
+          ["product line and flagship products", "Products"],
+          ["partnerships and alliances", "Partnerships"],
+          ["customer segments and positioning", "Positioning"],
+          ["funding, acquisitions, and leadership", "Company moves"],
+        ].map(([value, label]) => (
+          <label key={value}>
+            <input type="checkbox" name="topics" value={value} />
+            <span>{label}</span>
+          </label>
+        ))}
+      </div>
+      <label>
+        <span>What else should we find?</span>
+        <input
+          name="query"
+          maxLength={80}
+          placeholder="e.g. enterprise security certifications"
+        />
+      </label>
+      <div className="ci-form-footer">
+        <button type="submit" className="button primary" disabled={pending || disabled}>
+          {pending ? "Researching sources…" : "Discover facts"}
+        </button>
+        <span className="ci-form-help">
+          Cited pages are stored as evidence. Nothing enters the knowledge layer before review.
+        </span>
+        <StatusMessage message={message} tone={tone} />
+      </div>
+    </form>
   );
 }
 
@@ -356,11 +423,20 @@ export function CompanyProfileReview({
 }) {
   const { act, pending, message, tone } = useApiAction();
   const suggestions = scan.suggestions.filter((item) => item.status === "pending");
+  const knowledgeCandidates = (scan.knowledgeCandidates ?? []).filter(
+    (item) => item.status === "pending",
+  );
   const [decisions, setDecisions] = useState<Record<string, "accept" | "edit" | "reject">>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
-  if (!suggestions.length) return null;
+  const [knowledgeDecisions, setKnowledgeDecisions] = useState<
+    Record<string, "accept" | "edit" | "reject">
+  >({});
+  const [knowledgeEdits, setKnowledgeEdits] = useState<Record<string, string>>({});
+  if (!suggestions.length && !knowledgeCandidates.length) return null;
   const current = company as unknown as Record<string, unknown>;
-  const complete = suggestions.every((item) => decisions[item.id]);
+  const complete =
+    suggestions.every((item) => decisions[item.id]) &&
+    knowledgeCandidates.every((item) => knowledgeDecisions[item.id]);
   function submit() {
     void act(
       `/api/v1/competitive-intelligence/companies/${company.id}/profile-scans/${scan.id}/review`,
@@ -373,12 +449,93 @@ export function CompanyProfileReview({
               ? edits[item.id] ?? displayProfileValue(item.suggestedValue)
               : undefined,
         })),
+        knowledgeDecisions: knowledgeCandidates.map((item) => ({
+          candidateId: item.id,
+          decision: knowledgeDecisions[item.id],
+          editedValue:
+            knowledgeDecisions[item.id] === "edit"
+              ? knowledgeEdits[item.id] ?? item.statement
+              : undefined,
+        })),
       },
       { success: "Selected profile changes applied and review history preserved." },
     );
   }
   return (
     <div className="ci-review-list">
+      {knowledgeCandidates.length ? (
+        <div className="ci-review-toolbar">
+          <div>
+            <strong>Top facts</strong>
+            <span>{knowledgeCandidates.length} ranked by confidence</span>
+          </div>
+          <button
+            type="button"
+            className="button secondary"
+            disabled={pending}
+            onClick={() => setKnowledgeDecisions((state) => ({
+              ...state,
+              ...Object.fromEntries(
+                knowledgeCandidates
+                  .filter((item) => item.confidence >= 80)
+                  .map((item) => [item.id, "accept"]),
+              ),
+            }))}
+          >
+            Accept recommended (80%+)
+          </button>
+        </div>
+      ) : null}
+      {knowledgeCandidates.map((candidate: CiCompanyKnowledgeCandidate) => (
+        <article key={candidate.id} className="ci-review-card ci-fact-card">
+          <div className="ci-review-heading">
+            <div>
+              <span>{candidate.topic.replaceAll("-", " ")} · knowledge fact</span>
+              <strong>{candidate.confidence}% confidence</strong>
+            </div>
+            <p>{candidate.rationale}</p>
+          </div>
+          <div className="ci-fact-statement">
+            {knowledgeDecisions[candidate.id] === "edit" ? (
+              <textarea
+                value={knowledgeEdits[candidate.id] ?? candidate.statement}
+                onChange={(event) => setKnowledgeEdits((state) => ({
+                  ...state,
+                  [candidate.id]: event.target.value,
+                }))}
+              />
+            ) : <strong>{candidate.statement}</strong>}
+          </div>
+          <div className="ci-review-evidence">
+            {candidate.evidenceReferences.map((reference, index) => (
+              <div key={`${reference.evidenceId}-${index}`}>
+                <blockquote>“{reference.excerpt}”</blockquote>
+                <p>{reference.claim}</p>
+                <span>
+                  <a href={`/competitive-intelligence/evidence/${reference.evidenceId}`}>Stored evidence</a>
+                  {" · "}
+                  <a href={reference.sourceUrl} target="_blank" rel="noreferrer">Original source ↗</a>
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="ci-feedback-choice">
+            {(["accept", "edit", "reject"] as const).map((decision) => (
+              <button
+                type="button"
+                key={decision}
+                className={knowledgeDecisions[candidate.id] === decision ? "active" : ""}
+                onClick={() => setKnowledgeDecisions((state) => ({
+                  ...state,
+                  [candidate.id]: decision,
+                }))}
+              >
+                {decision[0].toUpperCase() + decision.slice(1)}
+              </button>
+            ))}
+          </div>
+        </article>
+      ))}
       {suggestions.map((suggestion) => (
         <article key={suggestion.id} className="ci-review-card">
           <div className="ci-review-heading">
@@ -462,7 +619,7 @@ export function AddSourceForm({ companyId }: { companyId: string }) {
     void act(
       "/api/v1/competitive-intelligence/sources",
       { companyId, ...Object.fromEntries(form.entries()) },
-      { success: "Source added and queued for capture." },
+      { success: "Source added. Use Capture now to collect it." },
     );
   }
   return (
@@ -497,7 +654,7 @@ export function AddSourceForm({ companyId }: { companyId: string }) {
         </select>
       </label>
       <div className="ci-form-footer">
-        <button className="button primary" disabled={pending}>
+        <button type="submit" className="button primary" disabled={pending}>
           {pending ? "Adding…" : "Add source"}
         </button>
         <StatusMessage message={message} tone={tone} />
@@ -562,7 +719,7 @@ export function AddEvidenceForm({ companies }: { companies: CiCompany[] }) {
         The original is stored append-only. Cleaning and classification create derived records without changing it.
       </p>
       <div className="ci-form-footer">
-        <button className="button primary" disabled={pending || companies.length === 0}>
+        <button type="submit" className="button primary" disabled={pending || companies.length === 0}>
           {pending ? "Capturing…" : "Capture evidence"}
         </button>
         <StatusMessage message={message} tone={tone} />
@@ -649,7 +806,7 @@ export function ClassificationForm({
         ))}
       </div>
       <div className="ci-form-footer">
-        <button className="button secondary" disabled={pending}>
+        <button type="submit" className="button secondary" disabled={pending}>
           {pending ? "Saving…" : "Save correction"}
         </button>
         <StatusMessage message={message} tone={tone} />
@@ -697,7 +854,7 @@ export function InsightFeedbackForm({ insightId }: { insightId: string }) {
         <textarea name="comment" rows={3} maxLength={1000} />
       </label>
       <div className="ci-form-footer">
-        <button className="button primary" disabled={pending || helpful == null}>
+        <button type="submit" className="button primary" disabled={pending || helpful == null}>
           {pending ? "Saving…" : "Save feedback"}
         </button>
         <StatusMessage message={message} tone={tone} />
@@ -730,7 +887,7 @@ export function AnnotationForm({
         <textarea name="body" required rows={3} maxLength={2000} />
       </label>
       <div className="ci-form-footer">
-        <button className="button secondary" disabled={pending}>
+        <button type="submit" className="button secondary" disabled={pending}>
           {pending ? "Adding…" : "Add annotation"}
         </button>
         <StatusMessage message={message} tone={tone} />

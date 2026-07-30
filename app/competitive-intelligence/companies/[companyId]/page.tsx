@@ -5,6 +5,7 @@ import {
   AddSourceForm,
   ApiActionButton,
   CompanyProfileForm,
+  CompanyFactDiscoveryForm,
   CompanyProfileReview,
   CompanyProfileScanAction,
 } from "../../../../components/competitive-intelligence-actions";
@@ -26,26 +27,32 @@ export default async function CompanyPage({
   searchParams,
 }: {
   params: Promise<{ companyId: string }>;
-  searchParams: Promise<{ scan?: string; proposal?: string }>;
+  searchParams: Promise<{ proposal?: string }>;
 }) {
   const { companyId } = await params;
   const query = await searchParams;
   const repository = getCiRepository();
   const company = await repository.getCompany(companyId);
   if (!company) notFound();
-  const [sources, evidence, insights, scans, revisions, proposals] = await Promise.all([
+  const [sources, evidence, insights, scans, revisions, proposals, knowledgeItems] = await Promise.all([
     repository.listSources(companyId),
     repository.listEvidence({ companyId, limit: 12 }),
     repository.listInsights({ companyId, limit: 8 }),
     repository.listCompanyProfileScans(companyId),
     repository.listCompanyProfileRevisions(companyId),
     repository.listProfileProposals({ companyId }),
+    repository.listCompanyKnowledgeItems(companyId),
   ]);
   const latestScan = scans[0] ?? null;
   const pendingSuggestions = scans.reduce(
     (count, scan) =>
       count + scan.suggestions.filter((suggestion) => suggestion.status === "pending").length,
-    0,
+      0,
+  ) + scans.reduce(
+    (count, scan) => count + (scan.knowledgeCandidates ?? []).filter(
+      (candidate) => candidate.status === "pending",
+    ).length,
+      0,
   ) + proposals.reduce(
     (count, proposal) =>
       count + proposal.suggestions.filter((suggestion) => suggestion.status === "pending").length,
@@ -69,7 +76,7 @@ export default async function CompanyPage({
         description={company.notes || "Evidence-backed competitor profile. Facts and interpretations remain traceable to immutable sources."}
         actions={
           <>
-            {company.status === "active" ? <ApiActionButton
+            <ApiActionButton
               endpoint={`/api/v1/competitive-intelligence/companies/${company.id}`}
               body={{ status: company.status === "active" ? "archived" : "active" }}
               pendingLabel="Updating…"
@@ -78,11 +85,10 @@ export default async function CompanyPage({
               method="PATCH"
             >
               {company.status === "active" ? "Archive company" : "Restore company"}
-            </ApiActionButton> : null}
+            </ApiActionButton>
             <CompanyProfileScanAction
               companyId={company.id}
               hasScans={scans.length > 0}
-              autoStartInitial={query.scan === "initial"}
               disabled={company.status === "archived"}
             />
             <ApiActionButton
@@ -157,14 +163,53 @@ export default async function CompanyPage({
           )}
         </Section>
       </div>
+      <Section
+        title="Discover additional facts"
+        description="Search by PMM topic across official and trusted sources, then turn cited findings into reusable company knowledge."
+      >
+        {company.status === "active" ? (
+          <CompanyFactDiscoveryForm companyId={company.id} />
+        ) : (
+          <div className="empty-state"><strong>Archived · read-only</strong><p>Restore the company before running targeted research.</p></div>
+        )}
+      </Section>
       {latestScan?.status === "pending_review" ? (
         <Section
-          title={`Review profile suggestions · ${latestScan.suggestions.filter((item) => item.status === "pending").length} pending`}
-          description="Current and proposed values stay separate until every decision is explicitly applied."
+          title={`Review enrichment · ${latestScan.suggestions.filter((item) => item.status === "pending").length + (latestScan.knowledgeCandidates ?? []).filter((item) => item.status === "pending").length} pending`}
+          description="Accept high-confidence facts in bulk, handle exceptions, and apply profile changes and knowledge items together."
         >
           <CompanyProfileReview company={company} scan={latestScan} />
         </Section>
       ) : null}
+      <Section
+        title={`Company knowledge · ${knowledgeItems.length}`}
+        description="Accepted facts remain connected to immutable evidence and their original public sources."
+      >
+        <div className="ci-knowledge-list">
+          {knowledgeItems.length ? knowledgeItems.map((item) => (
+            <article key={item.id}>
+              <div>
+                <Badge tone={item.confidence >= 80 ? "positive" : "neutral"}>
+                  {item.topic.replaceAll("-", " ")}
+                </Badge>
+                <strong>{item.statement}</strong>
+                <span>{item.confidence}% confidence · {item.sources.length} source{item.sources.length === 1 ? "" : "s"}</span>
+              </div>
+              <div className="ci-knowledge-sources">
+                {item.sources.map((source) => (
+                  <span key={source.id}>
+                    <Link href={`/competitive-intelligence/evidence/${source.evidenceId}`}>Evidence</Link>
+                    {" · "}
+                    <a href={source.sourceUrl} target="_blank" rel="noreferrer">Source ↗</a>
+                  </span>
+                ))}
+              </div>
+            </article>
+          )) : (
+            <div className="empty-state"><strong>No accepted facts yet</strong><p>Run targeted research, review the top findings, and accepted facts will appear here with their sources.</p></div>
+          )}
+        </div>
+      </Section>
       {orderedProposals.length ? (
         <Section
           title={`Evidence-backed profile review · ${pendingSuggestions} pending`}

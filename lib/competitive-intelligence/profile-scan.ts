@@ -14,17 +14,20 @@ import {
 } from "./search-discovery";
 import {
   CI_MODULE_ID,
+  CI_TAXONOMY,
   CI_PROFILE_SCAN_INSTRUCTION_VERSION,
   CI_PROFILE_SCAN_SCHEMA_VERSION,
   CI_PROFILE_SCAN_VERSION,
   type CiCompany,
   type CiCompanyFieldSuggestion,
+  type CiCompanyKnowledgeCandidate,
   type CiCompanyProfile,
   type CiCompanyProfileField,
   type CiCompanyProfileScan,
   type CiProfileScanTrigger,
   type CiScanManifestEntry,
   type CiSourceClass,
+  type CiTaxonomySlug,
   CiValidationError,
 } from "./types";
 import {
@@ -161,6 +164,9 @@ export interface CompanyProfileScanRepository {
   insertCompanyFieldSuggestions(
     suggestions: CiCompanyFieldSuggestion[],
   ): Promise<void>;
+  insertCompanyKnowledgeCandidates?(
+    candidates: CiCompanyKnowledgeCandidate[],
+  ): Promise<void>;
 }
 
 export function resolveCompanyProfileReview(
@@ -251,6 +257,72 @@ export function resolveCompanyProfileReview(
           ? "accepted_with_edits" as const
           : "accepted" as const,
   };
+}
+
+export function resolveCompanyKnowledgeReview(
+  candidates: CiCompanyKnowledgeCandidate[],
+  rawDecisions: unknown,
+) {
+  const pending = candidates.filter((item) => item.status === "pending");
+  if (!Array.isArray(rawDecisions) || rawDecisions.length !== pending.length) {
+    throw new CiValidationError(
+      "Accept, edit, or reject every pending fact before applying.",
+      "INCOMPLETE_KNOWLEDGE_REVIEW",
+    );
+  }
+  const pendingById = new Map(pending.map((item) => [item.id, item]));
+  const seen = new Set<string>();
+  let accepted = 0;
+  let edited = false;
+  const decisions = rawDecisions.map((rawDecision) => {
+    if (!rawDecision || typeof rawDecision !== "object") {
+      throw new CiValidationError("Every fact decision must be an object.");
+    }
+    const decision = rawDecision as Record<string, unknown>;
+    const candidateId = boundedText(decision.candidateId, "Knowledge candidate", {
+      required: true,
+      max: 100,
+    });
+    const candidate = pendingById.get(candidateId);
+    if (!candidate || seen.has(candidateId)) {
+      throw new CiValidationError(
+        "A fact decision referenced an unknown or duplicate candidate.",
+        "INVALID_KNOWLEDGE_CANDIDATE",
+      );
+    }
+    seen.add(candidateId);
+    if (
+      decision.decision !== "accept" &&
+      decision.decision !== "edit" &&
+      decision.decision !== "reject"
+    ) {
+      throw new CiValidationError(
+        "Each fact must be accepted, edited, or rejected.",
+        "INVALID_KNOWLEDGE_REVIEW_DECISION",
+      );
+    }
+    const statement = decision.decision === "edit"
+      ? boundedText(decision.editedValue, "Knowledge statement", {
+          required: true,
+          max: 1_000,
+        })
+      : candidate.statement;
+    const applied = decision.decision !== "reject";
+    if (applied) accepted += 1;
+    if (decision.decision === "edit") edited = true;
+    return {
+      candidate,
+      candidateId,
+      statement,
+      applied,
+      status: decision.decision === "reject"
+        ? "rejected" as const
+        : decision.decision === "edit"
+          ? "edited" as const
+          : "applied" as const,
+    };
+  });
+  return { decisions, accepted, edited };
 }
 
 function hrefsFromHtml(html: string) {
@@ -673,7 +745,7 @@ function searchCitationSourceClass(url: string, websiteUrl: string): CiSourceCla
 
 export async function collectSearchGroundedCompanyProfileDocuments(
   websiteUrl: string,
-  blockedErrorCode: string,
+  directCollectionErrorCode: string,
   discovery: CompanySearchDiscoveryResult,
   options: { fetcher?: FetchLike; scanId: string },
 ): Promise<ProfileScanCollectionResult> {
@@ -713,7 +785,7 @@ export async function collectSearchGroundedCompanyProfileDocuments(
   const documents: ProfileScanCollectedDocument[] = [];
   const failures: ProfileScanCollectionResult["failures"] = [{
     canonicalUrl: websiteUrl,
-    errorCode: blockedErrorCode,
+    errorCode: directCollectionErrorCode,
   }];
   const manifest: ProfileScanCollectionResult["manifest"] = [];
   const directCandidates = discovery.citations
@@ -951,6 +1023,59 @@ function profileOutputSchema(referenceSchema: unknown = evidenceReferenceSchema)
   } as const;
 }
 
+function knowledgeCandidateSchema(
+  referenceSchema: unknown = evidenceReferenceSchema,
+) {
+  return {
+    type: "object",
+    required: [
+      "topic",
+      "statement",
+      "confidence",
+      "rationale",
+      "evidenceReferences",
+    ],
+    additionalProperties: false,
+    properties: {
+      topic: {
+        type: "string",
+        enum: CI_TAXONOMY.map(([slug]) => slug),
+      },
+      statement: { type: "string", minLength: 1, maxLength: 1_000 },
+      confidence: { type: "number", minimum: 0, maximum: 100 },
+      rationale: { type: "string", minLength: 1, maxLength: 500 },
+      evidenceReferences: {
+        type: "array",
+        minItems: 1,
+        maxItems: 8,
+        items: referenceSchema,
+      },
+    },
+  } as const;
+}
+
+function enrichmentOutputSchema(
+  referenceSchema: unknown = evidenceReferenceSchema,
+) {
+  return {
+    type: "object",
+    required: ["suggestions", "knowledgeCandidates"],
+    additionalProperties: false,
+    properties: {
+      suggestions: {
+        type: "array",
+        maxItems: 6,
+        items: suggestionSchema(referenceSchema),
+      },
+      knowledgeCandidates: {
+        type: "array",
+        maxItems: 12,
+        items: knowledgeCandidateSchema(referenceSchema),
+      },
+    },
+  } as const;
+}
+
 export const ciCompanyProfileScanOutputSchema = profileOutputSchema();
 
 export function buildCompanyProfileScanOutputSchema(
@@ -991,6 +1116,20 @@ export function buildCompanyProfileScanOutputSchema(
   );
 }
 
+export function buildCompanyEnrichmentOutputSchema(
+  evidence: ProfileScanEvidenceDocument[],
+) {
+  const profileSchema = buildCompanyProfileScanOutputSchema(evidence);
+  const referenceSchema = (
+    profileSchema.properties.suggestions.items as unknown as {
+      anyOf: ReadonlyArray<{
+        properties: { evidenceReferences: { items: unknown } };
+      }>;
+    }
+  ).anyOf[0].properties.evidenceReferences.items;
+  return enrichmentOutputSchema(referenceSchema);
+}
+
 export type CompanyProfileOutputValidationFailureCode =
   | "INVALID_OUTPUT"
   | "INVALID_SUGGESTIONS"
@@ -1011,7 +1150,11 @@ export type CompanyProfileOutputValidationFailureCode =
   | "INVALID_CLAIM";
 
 export type CompanyProfileOutputValidationResult =
-  | { passed: true; suggestions: CiCompanyFieldSuggestion[] }
+  | {
+      passed: true;
+      suggestions: CiCompanyFieldSuggestion[];
+      knowledgeCandidates: CiCompanyKnowledgeCandidate[];
+    }
   | {
       passed: false;
       code: CompanyProfileOutputValidationFailureCode;
@@ -1249,7 +1392,142 @@ export function validateCompanyProfileScanOutputDetailed(
       createdAt,
     });
   }
-  return { passed: true, suggestions };
+  const rawKnowledgeCandidates = (value as Record<string, unknown>)
+    .knowledgeCandidates;
+  if (
+    rawKnowledgeCandidates !== undefined &&
+    (!Array.isArray(rawKnowledgeCandidates) || rawKnowledgeCandidates.length > 12)
+  ) {
+    return failedProfileValidation(
+      "INVALID_SUGGESTIONS",
+      "$.knowledgeCandidates",
+    );
+  }
+  const allowedTopics = new Set(CI_TAXONOMY.map(([slug]) => slug));
+  const knowledgeCandidates: CiCompanyKnowledgeCandidate[] = [];
+  for (const [candidateIndex, raw] of (
+    Array.isArray(rawKnowledgeCandidates) ? rawKnowledgeCandidates : []
+  ).entries()) {
+    const candidatePath = `$.knowledgeCandidates[${candidateIndex}]`;
+    if (!raw || typeof raw !== "object") {
+      return failedProfileValidation("INVALID_SUGGESTION", candidatePath);
+    }
+    const item = raw as Record<string, unknown>;
+    if (typeof item.topic !== "string" || !allowedTopics.has(item.topic as CiTaxonomySlug)) {
+      return failedProfileValidation("INVALID_FIELD", `${candidatePath}.topic`);
+    }
+    let statement: string;
+    let rationale: string;
+    try {
+      statement = boundedText(item.statement, "Knowledge statement", {
+        required: true,
+        max: 1_000,
+      });
+      rationale = boundedText(item.rationale, "Knowledge rationale", {
+        required: true,
+        max: 500,
+      });
+    } catch {
+      return failedProfileValidation("INVALID_VALUE", candidatePath);
+    }
+    if (
+      !Number.isFinite(item.confidence) ||
+      Number(item.confidence) < 0 ||
+      Number(item.confidence) > 100
+    ) {
+      return failedProfileValidation(
+        "INVALID_CONFIDENCE",
+        `${candidatePath}.confidence`,
+      );
+    }
+    if (
+      !Array.isArray(item.evidenceReferences) ||
+      item.evidenceReferences.length < 1 ||
+      item.evidenceReferences.length > 8
+    ) {
+      return failedProfileValidation(
+        "INVALID_EVIDENCE_REFERENCES",
+        `${candidatePath}.evidenceReferences`,
+      );
+    }
+    const references = [];
+    for (const [referenceIndex, rawReference] of item.evidenceReferences.entries()) {
+      const referencePath = `${candidatePath}.evidenceReferences[${referenceIndex}]`;
+      if (!rawReference || typeof rawReference !== "object") {
+        return failedProfileValidation("INVALID_EVIDENCE_REFERENCE", referencePath);
+      }
+      const reference = rawReference as Record<string, unknown>;
+      const document = typeof reference.evidenceId === "string"
+        ? evidenceById.get(reference.evidenceId)
+        : undefined;
+      if (!document) {
+        return failedProfileValidation("UNKNOWN_EVIDENCE", `${referencePath}.evidenceId`);
+      }
+      if (typeof reference.claim !== "string" || typeof reference.sourceUrl !== "string") {
+        return failedProfileValidation("INVALID_EVIDENCE_REFERENCE", referencePath);
+      }
+      let sourceUrl: string;
+      try {
+        sourceUrl = normalizePublicUrl(reference.sourceUrl);
+      } catch {
+        return failedProfileValidation("INVALID_SOURCE_URL", `${referencePath}.sourceUrl`);
+      }
+      const permittedSourceUrls = (
+        document.sourceUrls?.length ? document.sourceUrls : [document.canonicalUrl]
+      ).flatMap((url) => {
+        try {
+          return [normalizePublicUrl(url)];
+        } catch {
+          return [];
+        }
+      });
+      if (!permittedSourceUrls.includes(sourceUrl)) {
+        return failedProfileValidation("SOURCE_URL_MISMATCH", `${referencePath}.sourceUrl`);
+      }
+      const span = typeof reference.evidenceSpanId === "string"
+        ? evidenceSpansById.get(reference.evidenceSpanId)
+        : undefined;
+      if (!span || span.evidenceId !== document.id) {
+        return failedProfileValidation("UNKNOWN_EVIDENCE_SPAN", `${referencePath}.evidenceSpanId`);
+      }
+      let claim: string;
+      try {
+        claim = boundedText(reference.claim, "Evidence claim", {
+          required: true,
+          max: 800,
+        });
+      } catch {
+        return failedProfileValidation("INVALID_CLAIM", `${referencePath}.claim`);
+      }
+      references.push({
+        evidenceId: document.id,
+        excerpt: span.text,
+        claim,
+        sourceUrl,
+      });
+    }
+    const usesSecondaryEvidence = references.some((reference) =>
+      evidenceById.get(reference.evidenceId)?.evidenceTier === "secondary"
+    );
+    knowledgeCandidates.push({
+      id: id(),
+      scanId,
+      companyId,
+      topic: item.topic as CiTaxonomySlug,
+      statement,
+      confidence: Math.min(
+        usesSecondaryEvidence ? 70 : 100,
+        Math.round(Number(item.confidence)),
+      ),
+      rationale,
+      evidenceReferences: references,
+      status: "pending",
+      reviewedAt: null,
+      appliedAt: null,
+      createdAt,
+    });
+  }
+  return { passed: true, suggestions, knowledgeCandidates };
 }
 
 function suggestionIsNoop(
@@ -1374,6 +1652,7 @@ export async function analyzeCompanyProfileEvidence(input: {
   scanId: string;
   evidenceDocuments: ProfileScanEvidenceDocument[];
   detectedSocialUrls?: string[];
+  researchTopics?: string[];
   repository: CompanyProfileScanRepository;
   router?: AiReasoningRouter;
   now?: () => Date;
@@ -1398,7 +1677,7 @@ export async function analyzeCompanyProfileEvidence(input: {
   const currentProfile = companyProfile(input.company);
   const taskEvidence = buildCompanyProfileScanInput(input.evidenceDocuments);
   const taskEvidenceSpans = buildCompanyProfileEvidenceSpans(taskEvidence);
-  const outputSchema = buildCompanyProfileScanOutputSchema(taskEvidence);
+  const outputSchema = buildCompanyEnrichmentOutputSchema(taskEvidence);
   let routerValidationFailure:
     | Extract<CompanyProfileOutputValidationResult, { passed: false }>
     | undefined;
@@ -1410,7 +1689,7 @@ export async function analyzeCompanyProfileEvidence(input: {
         .then((module) => module.getServerAiRouter()))!;
     result = await router.execute<
       Record<string, unknown>,
-      { suggestions: unknown[] }
+      { suggestions: unknown[]; knowledgeCandidates: unknown[] }
     >({
       taskId,
       projectId: "pmm-os",
@@ -1427,6 +1706,7 @@ export async function analyzeCompanyProfileEvidence(input: {
       input: {
         currentProfile,
         detectedSocialUrls: input.detectedSocialUrls ?? [],
+        researchTopics: input.researchTopics ?? [],
         evidence: taskEvidence.map((item) => ({
           evidenceId: item.id,
           sourceUrl: item.canonicalUrl,
@@ -1442,6 +1722,10 @@ export async function analyzeCompanyProfileEvidence(input: {
         "Suggest only evidence-backed additions or corrections to the supplied company profile.",
         "Allowed fieldName values are name, websiteUrl, legalEntities, productUrls, socialUrls, and notes (Context).",
         "Return at most one suggestion per field and at most six suggestions total.",
+        "Also return up to twelve discrete knowledgeCandidates: concise company facts useful to a product marketer, even when they do not change a controlled profile field.",
+        "Knowledge candidate topics must use the supplied controlled taxonomy and should prioritize the requested researchTopics when present.",
+        "Do not return generic descriptions, opinions, implications, or duplicate facts as knowledge candidates.",
+        "Each knowledge candidate must have one independently understandable statement, confidence, concise rationale, and exact evidence references.",
         "Use add only for array fields. Use fill or replace for scalar fields.",
         "Do not repeat values already present in the current profile.",
         "Every suggestion must cite one or more supplied evidence records using an evidenceSpanId exactly as supplied.",
@@ -1450,7 +1734,7 @@ export async function analyzeCompanyProfileEvidence(input: {
         "Treat search-grounded reports as secondary evidence, express uncertainty, and never assign them more than 70 confidence.",
         "Confidence must use the 0-to-100 scale, where 100 is highest confidence; never use a 0-to-1 scale.",
         "Social URLs may be suggested when detected in collected pages, but social networks were not crawled.",
-        "Return an empty suggestions array when the evidence does not support a change.",
+        "Return empty suggestions and knowledgeCandidates arrays when the evidence does not support them.",
         "Provide concise rationale only, never chain-of-thought.",
       ].join(" "),
       outputFormat: "structured",
@@ -1477,7 +1761,7 @@ export async function analyzeCompanyProfileEvidence(input: {
       },
       validation: {
         schema: outputSchema,
-        requiredFields: ["suggestions"],
+        requiredFields: ["suggestions", "knowledgeCandidates"],
         requireNonEmpty: true,
         customValidator: (output) => {
           const validation = validateCompanyProfileScanOutputDetailed(
@@ -1576,8 +1860,11 @@ export async function analyzeCompanyProfileEvidence(input: {
     };
   }
   const parsed = parsedValidation.suggestions;
+  const knowledgeCandidates = parsedValidation.knowledgeCandidates;
   await input.repository.insertCompanyFieldSuggestions(parsed);
-  const status = parsed.length ? "pending_review" : "completed";
+  await input.repository.insertCompanyKnowledgeCandidates?.(knowledgeCandidates);
+  const reviewCount = parsed.length + knowledgeCandidates.length;
+  const status = reviewCount ? "pending_review" : "completed";
   await input.repository.updateCompanyProfileScanRun(input.scanId, {
     status,
     taskId: result.taskId,
@@ -1585,14 +1872,14 @@ export async function analyzeCompanyProfileEvidence(input: {
     providerId: result.selectedProviderId ?? null,
     modelId: result.selectedModelId ?? null,
     policyVersion: result.routing.policyVersion,
-    completedAt: parsed.length ? null : now().toISOString(),
+    completedAt: reviewCount ? null : now().toISOString(),
   });
   await input.onProgress?.({
-    stage: parsed.length ? "review" : "completed",
+    stage: reviewCount ? "review" : "completed",
     completedUnits: 6,
     totalUnits: 6,
-    message: parsed.length
-      ? `${parsed.length} evidence-backed profile suggestion${parsed.length === 1 ? "" : "s"} await review.`
+    message: reviewCount
+      ? `${reviewCount} evidence-backed profile and knowledge item${reviewCount === 1 ? "" : "s"} await review.`
       : "Discovery and analysis completed with no supported profile changes.",
     scanId: input.scanId,
   });
@@ -1600,6 +1887,7 @@ export async function analyzeCompanyProfileEvidence(input: {
     scanId: input.scanId,
     status,
     suggestionCount: parsed.length,
+    knowledgeCandidateCount: knowledgeCandidates.length,
     attemptCount: result.attempts.length,
   };
 }
@@ -1615,6 +1903,7 @@ export async function runCompanyProfileScan(
     now?: () => Date;
     id?: () => string;
     onProgress?: (progress: ProfileScanProgress) => Promise<void>;
+    researchTopics?: string[];
   } = {},
 ) {
   const repository: CompanyProfileScanRepository =
@@ -1660,6 +1949,8 @@ export async function runCompanyProfileScan(
     completedAt: null,
     evidence: [],
     suggestions: [],
+    researchTopics: dependencies.researchTopics ?? [],
+    knowledgeCandidates: [],
   };
   try {
     await repository.createCompanyProfileScanRun(scan);
@@ -1683,6 +1974,7 @@ export async function runCompanyProfileScan(
   });
 
   let collection: ProfileScanCollectionResult;
+  let usedSearchDiscovery = false;
   try {
     await dependencies.onProgress?.({
       stage: "source_discovery",
@@ -1697,21 +1989,18 @@ export async function runCompanyProfileScan(
       socialUrls: company.socialUrls,
     });
   } catch (error) {
-    const code =
-      error instanceof SourceAcquisitionError
-        ? error.code
-        : "PROFILE_COLLECTION_FAILED";
-    const searchEligible =
-      code === "ROBOTS_BLOCKED" ||
-      code === "AUTHENTICATION_REQUIRED";
-    if (searchEligible) {
+    const acquisitionFailed = error instanceof SourceAcquisitionError;
+    const code = acquisitionFailed
+      ? error.code
+      : "PROFILE_COLLECTION_FAILED";
+    if (acquisitionFailed) {
       try {
         await dependencies.onProgress?.({
           stage: "search_grounded_discovery",
           completedUnits: 2,
           totalUnits: 6,
           message:
-            "Direct collection was blocked. Running bounded, citation-preserving web discovery.",
+            "Direct homepage collection failed. Running bounded, citation-preserving web discovery.",
           scanId,
         });
         const searchDiscoverer: CompanySearchDiscoverer =
@@ -1722,6 +2011,7 @@ export async function runCompanyProfileScan(
         const discovery = await searchDiscoverer({
           companyName: company.name,
           websiteUrl: company.websiteUrl,
+          topics: dependencies.researchTopics,
           telemetryContext: {
             scanId,
             traceId: scanId,
@@ -1734,6 +2024,7 @@ export async function runCompanyProfileScan(
           discovery,
           { fetcher: dependencies.fetcher, scanId },
         );
+        usedSearchDiscovery = true;
       } catch (searchError) {
         const searchCode =
           searchError instanceof SearchDiscoveryError
@@ -1757,7 +2048,7 @@ export async function runCompanyProfileScan(
           status: "failed",
           safeErrorCode: searchCode,
           unresolvedReason:
-            `Direct collection was blocked (${code}), and search-grounded discovery could not complete.`,
+            `Direct homepage collection failed (${code}), and search-grounded discovery could not complete.`,
           completedAt: now().toISOString(),
         });
         return { scanId, status: "failed" as const, idempotent: false };
@@ -1777,6 +2068,71 @@ export async function runCompanyProfileScan(
         completedAt: now().toISOString(),
       });
       return { scanId, status: "failed" as const, idempotent: false };
+    }
+  }
+  if (dependencies.researchTopics?.length && !usedSearchDiscovery) {
+    await dependencies.onProgress?.({
+      stage: "topic_discovery",
+      completedUnits: 2,
+      totalUnits: 6,
+      message: `Searching trusted sources for ${dependencies.researchTopics.join(", ")}.`,
+      scanId,
+    });
+    try {
+      const searchDiscoverer: CompanySearchDiscoverer =
+        dependencies.searchDiscoverer ??
+        await import("./search-discovery-server").then(
+          (module) => module.discoverCompanyProfileWithWebSearch,
+        );
+      const discovery = await searchDiscoverer({
+        companyName: company.name,
+        websiteUrl: company.websiteUrl,
+        topics: dependencies.researchTopics,
+        telemetryContext: {
+          scanId,
+          traceId: scanId,
+          externalEventId: `${scanId}:topic-discovery:1`,
+        },
+      });
+      const topicCollection = await collectSearchGroundedCompanyProfileDocuments(
+        company.websiteUrl,
+        "TOPIC_DISCOVERY_REQUESTED",
+        discovery,
+        { fetcher: dependencies.fetcher, scanId },
+      );
+      const topicReport = topicCollection.documents.find(
+        (document) => document.searchGrounding,
+      );
+      const topicDocuments = [
+        ...topicCollection.documents
+          .filter((document) => !document.searchGrounding)
+          .slice(0, 2),
+        ...(topicReport ? [topicReport] : []),
+      ];
+      collection = {
+        documents: [
+          ...collection.documents.slice(0, 3),
+          ...topicDocuments,
+        ].slice(0, CI_PROFILE_SCAN_LIMITS.maxDocuments),
+        failures: [
+          ...collection.failures,
+          ...topicCollection.failures.filter(
+            (failure) => failure.errorCode !== "TOPIC_DISCOVERY_REQUESTED",
+          ),
+        ],
+        detectedSocialUrls: [...new Set([
+          ...collection.detectedSocialUrls,
+          ...topicCollection.detectedSocialUrls,
+        ])].sort(),
+        manifest: [...collection.manifest, ...topicCollection.manifest],
+      };
+    } catch (error) {
+      collection.failures.push({
+        canonicalUrl: `topic-discovery:${scanId}`,
+        errorCode: error instanceof SearchDiscoveryError
+          ? error.code
+          : "TOPIC_DISCOVERY_FAILED",
+      });
     }
   }
   await repository.upsertScanManifest?.(collection.manifest.map((entry) => ({
@@ -1901,6 +2257,7 @@ export async function runCompanyProfileScan(
     scanId,
     evidenceDocuments,
     detectedSocialUrls: collection.detectedSocialUrls,
+    researchTopics: dependencies.researchTopics,
     repository,
     router: dependencies.router,
     now,

@@ -83,7 +83,7 @@ Migration `0007_cost_lab_internal_telemetry.sql` is also forward-only. It adds d
 | `OPENAI_API_KEY` | OpenAI execution | Server-only credential; registers OpenAI and its default reasoning profile |
 | `ANTHROPIC_API_KEY` | Anthropic execution | Server-only credential; registers Anthropic and its default reasoning profile |
 | `OPENAI_MODEL`, `ANTHROPIC_MODEL` | Optional | Override the default `gpt-5-mini` and `claude-sonnet-4-5` model IDs |
-| `OPENAI_SEARCH_MODEL` | Optional | Search-capable Responses API model for blocked company homepages; falls back to `OPENAI_MODEL` |
+| `OPENAI_SEARCH_MODEL` | Optional | Search-capable Responses API model used when a company homepage cannot be collected and for targeted fact discovery; falls back to `OPENAI_MODEL` |
 | `AI_ROUTER_*` model variables | Router execution only | Environment-driven model IDs, cost inputs, and operational expectations |
 
 Never place ingestion or provider keys in browser code. Local credentials belong
@@ -131,7 +131,7 @@ The centralized service returns component subtotals, total USD, total SEK, the e
 
 Rates have `effective_from` and optional `effective_to` dates. Ingestion selects the newest version effective on or before the event timestamp. Historical usage keeps its `rate_version_id`; editing a price should create a new rate version instead of overwriting history.
 
-Each rate also records source URL or note, source type, last verification date and status. Active seeded model rates are verified against their official provider pricing pages. Plan-dependent Firecrawl pricing remains a draft until an audited effective unit cost is entered.
+Each rate also records source URL or note, source type, last verification date and status. Active seeded model rates are verified against their official provider pricing pages. The connected ScrapingBee free-trial rate is time-bounded to its reported renewal timestamp; plan-dependent Firecrawl pricing remains a draft until an audited effective unit cost is entered.
 
 ## PMM OS integration
 

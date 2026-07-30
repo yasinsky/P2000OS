@@ -88,6 +88,7 @@ export function componentCosts(events: UsageEvent[], rates: RateDefinition[]) {
       toolCalls: event.toolCalls,
       pageCount: event.pageCount,
       searchCount: event.searchCount,
+      creditCount: event.creditCount,
       browserMinutes: event.browserMinutes,
     }, rateById.get(event.rateVersionId) ?? null, null);
     for (const component of calculation.components) {

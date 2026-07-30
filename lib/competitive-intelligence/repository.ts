@@ -4,6 +4,8 @@ import type {
   CiBrief,
   CiCompany,
   CiCompanyFieldSuggestion,
+  CiCompanyKnowledgeCandidate,
+  CiCompanyKnowledgeItem,
   CiCompanyProfile,
   CiCompanyProfileRevision,
   CiCompanyProfileScan,
@@ -73,6 +75,23 @@ function mapCompanySuggestion(row: Row): CiCompanyFieldSuggestion {
   };
 }
 
+function mapKnowledgeCandidate(row: Row): CiCompanyKnowledgeCandidate {
+  return {
+    id: String(row.id),
+    scanId: String(row.scanId),
+    companyId: String(row.companyId),
+    topic: String(row.topic) as CiCompanyKnowledgeCandidate["topic"],
+    statement: String(row.statement),
+    confidence: number(row.confidence),
+    rationale: String(row.rationale),
+    evidenceReferences: json(row.evidenceReferencesJson, []),
+    status: String(row.status) as CiCompanyKnowledgeCandidate["status"],
+    reviewedAt: text(row.reviewedAt),
+    appliedAt: text(row.appliedAt),
+    createdAt: String(row.createdAt),
+  };
+}
+
 function mapCompanyProfileScan(row: Row): CiCompanyProfileScan {
   return {
     id: String(row.id),
@@ -93,8 +112,10 @@ function mapCompanyProfileScan(row: Row): CiCompanyProfileScan {
     reviewOutcome: text(row.reviewOutcome),
     startedAt: String(row.startedAt),
     completedAt: text(row.completedAt),
+    researchTopics: json<string[]>(row.researchTopicsJson, []),
     evidence: [],
     suggestions: [],
+    knowledgeCandidates: [],
   };
 }
 
@@ -106,7 +127,8 @@ const companyProfileScanSelect = `
     instruction_version AS instructionVersion, schema_version AS schemaVersion,
     scan_version AS scanVersion, safe_error_code AS safeErrorCode,
     unresolved_reason AS unresolvedReason, review_outcome AS reviewOutcome,
-    started_at AS startedAt, completed_at AS completedAt
+    started_at AS startedAt, completed_at AS completedAt,
+    research_topics_json AS researchTopicsJson
   FROM ci_company_profile_scan_runs
 `;
 
@@ -617,7 +639,8 @@ export class D1CompetitiveIntelligenceRepository {
           feedback_token, provider_id, model_id, policy_version,
           instruction_version, schema_version, scan_version, safe_error_code,
           unresolved_reason, review_outcome, started_at, completed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          , research_topics_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).bind(
         scan.id,
         scan.companyId,
@@ -637,6 +660,7 @@ export class D1CompetitiveIntelligenceRepository {
         scan.reviewOutcome,
         scan.startedAt,
         scan.completedAt,
+        JSON.stringify(scan.researchTopics ?? []),
       ).run();
     } catch (error) {
       if (error instanceof Error && /UNIQUE/i.test(error.message)) {
@@ -690,12 +714,21 @@ export class D1CompetitiveIntelligenceRepository {
 
   private async hydrateCompanyProfileScan(row: Row) {
     const scan = mapCompanyProfileScan(row);
-    const [evidence, suggestions] = await Promise.all([
+    const [evidence, knowledgeCandidates, suggestions] = await Promise.all([
       this.db.prepare(`
         SELECT evidence_id AS evidenceId, canonical_url AS canonicalUrl,
           collection_status AS collectionStatus, error_code AS errorCode
         FROM ci_company_profile_scan_evidence
         WHERE scan_id = ? ORDER BY canonical_url
+      `).bind(scan.id).all<Row>(),
+      this.db.prepare(`
+        SELECT id, scan_id AS scanId, company_id AS companyId, topic,
+          statement, confidence, rationale,
+          evidence_references_json AS evidenceReferencesJson, status,
+          reviewed_at AS reviewedAt, applied_at AS appliedAt,
+          created_at AS createdAt
+        FROM ci_company_knowledge_candidates
+        WHERE scan_id = ? ORDER BY confidence DESC, created_at, id
       `).bind(scan.id).all<Row>(),
       this.db.prepare(`
         SELECT id, scan_id AS scanId, proposal_run_id AS proposalRunId,
@@ -716,6 +749,7 @@ export class D1CompetitiveIntelligenceRepository {
       errorCode: text(item.errorCode),
     }));
     scan.suggestions = suggestions.results.map(mapCompanySuggestion);
+    scan.knowledgeCandidates = knowledgeCandidates.results.map(mapKnowledgeCandidate);
     return scan;
   }
 
@@ -794,6 +828,71 @@ export class D1CompetitiveIntelligenceRepository {
     )));
   }
 
+  async insertCompanyKnowledgeCandidates(
+    candidates: CiCompanyKnowledgeCandidate[],
+  ) {
+    if (!candidates.length) return;
+    await this.db.batch(candidates.map((candidate) => this.db.prepare(`
+      INSERT INTO ci_company_knowledge_candidates (
+        id, scan_id, company_id, topic, statement, confidence, rationale,
+        evidence_references_json, status, reviewed_at, applied_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      candidate.id,
+      candidate.scanId,
+      candidate.companyId,
+      candidate.topic,
+      candidate.statement,
+      candidate.confidence,
+      candidate.rationale,
+      JSON.stringify(candidate.evidenceReferences),
+      candidate.status,
+      candidate.reviewedAt,
+      candidate.appliedAt,
+      candidate.createdAt,
+    )));
+  }
+
+  async listCompanyKnowledgeItems(companyId: string) {
+    const result = await this.db.prepare(`
+      SELECT id, company_id AS companyId, topic, statement, confidence,
+        origin_scan_id AS originScanId,
+        origin_candidate_id AS originCandidateId,
+        created_at AS createdAt, updated_at AS updatedAt
+      FROM ci_company_knowledge_items
+      WHERE company_id = ? ORDER BY created_at DESC, id
+    `).bind(companyId).all<Row>();
+    return Promise.all(result.results.map(async (row): Promise<CiCompanyKnowledgeItem> => {
+      const sources = await this.db.prepare(`
+        SELECT id, knowledge_item_id AS knowledgeItemId,
+          evidence_id AS evidenceId, source_url AS sourceUrl,
+          excerpt, claim, created_at AS createdAt
+        FROM ci_company_knowledge_item_sources
+        WHERE knowledge_item_id = ? ORDER BY created_at, id
+      `).bind(String(row.id)).all<Row>();
+      return {
+        id: String(row.id),
+        companyId: String(row.companyId),
+        topic: String(row.topic) as CiCompanyKnowledgeItem["topic"],
+        statement: String(row.statement),
+        confidence: number(row.confidence),
+        originScanId: String(row.originScanId),
+        originCandidateId: String(row.originCandidateId),
+        createdAt: String(row.createdAt),
+        updatedAt: String(row.updatedAt),
+        sources: sources.results.map((source) => ({
+          id: String(source.id),
+          knowledgeItemId: String(source.knowledgeItemId),
+          evidenceId: String(source.evidenceId),
+          sourceUrl: String(source.sourceUrl),
+          excerpt: String(source.excerpt),
+          claim: String(source.claim),
+          createdAt: String(source.createdAt),
+        })),
+      };
+    }));
+  }
+
   async listCompanyProfileRevisions(companyId: string) {
     const result = await this.db.prepare(`
       SELECT id, company_id AS companyId, source, scan_id AS scanId,
@@ -831,9 +930,19 @@ export class D1CompetitiveIntelligenceRepository {
       suggestedValue: string | string[];
       applied: boolean;
     }>;
+    knowledgeDecisions?: Array<{
+      candidate: CiCompanyKnowledgeCandidate;
+      candidateId: string;
+      statement: string;
+      status: "applied" | "edited" | "rejected";
+      applied: boolean;
+      itemId: string | null;
+      sourceIds: string[];
+    }>;
   }) {
-    const statements: D1PreparedStatement[] = [
-      this.db.prepare(`
+    const statements: D1PreparedStatement[] = [];
+    if (input.decisions.length) {
+      statements.push(this.db.prepare(`
         INSERT INTO ci_company_profile_revisions (
           id, company_id, source, scan_id, proposal_run_id, before_profile_json,
           after_profile_json, created_at
@@ -849,8 +958,8 @@ export class D1CompetitiveIntelligenceRepository {
         profileJson(input.before),
         profileJson(input.after),
         input.updatedAt,
-      ),
-      this.db.prepare(`
+      ));
+      statements.push(this.db.prepare(`
         UPDATE ci_companies SET name = ?, slug = ?, legal_entities_json = ?,
           website_url = ?, product_urls_json = ?, social_urls_json = ?,
           notes = ?, updated_at = ?
@@ -866,8 +975,8 @@ export class D1CompetitiveIntelligenceRepository {
         input.updatedAt,
         input.companyId,
         input.expectedUpdatedAt,
-      ),
-    ];
+      ));
+    }
     for (const decision of input.decisions) {
       statements.push(this.db.prepare(`
         UPDATE ci_company_field_suggestions
@@ -884,6 +993,54 @@ export class D1CompetitiveIntelligenceRepository {
         input.companyId,
       ));
     }
+    for (const decision of input.knowledgeDecisions ?? []) {
+      statements.push(this.db.prepare(`
+        UPDATE ci_company_knowledge_candidates
+        SET status = ?, statement = ?, reviewed_at = ?, applied_at = ?
+        WHERE id = ? AND scan_id = ? AND company_id = ? AND status = 'pending'
+      `).bind(
+        decision.status,
+        decision.statement,
+        input.updatedAt,
+        decision.applied ? input.updatedAt : null,
+        decision.candidateId,
+        input.scanId,
+        input.companyId,
+      ));
+      if (!decision.applied || !decision.itemId) continue;
+      statements.push(this.db.prepare(`
+        INSERT INTO ci_company_knowledge_items (
+          id, company_id, topic, statement, confidence, origin_scan_id,
+          origin_candidate_id, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        decision.itemId,
+        input.companyId,
+        decision.candidate.topic,
+        decision.statement,
+        decision.candidate.confidence,
+        input.scanId,
+        decision.candidateId,
+        input.updatedAt,
+        input.updatedAt,
+      ));
+      decision.candidate.evidenceReferences.forEach((reference, index) => {
+        statements.push(this.db.prepare(`
+          INSERT INTO ci_company_knowledge_item_sources (
+            id, knowledge_item_id, evidence_id, source_url, excerpt, claim,
+            created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        `).bind(
+          decision.sourceIds[index],
+          decision.itemId,
+          reference.evidenceId,
+          reference.sourceUrl,
+          reference.excerpt,
+          reference.claim,
+          input.updatedAt,
+        ));
+      });
+    }
     statements.push(this.db.prepare(`
       UPDATE ci_company_profile_scan_runs
       SET status = 'completed', review_outcome = ?, completed_at = ?
@@ -896,7 +1053,7 @@ export class D1CompetitiveIntelligenceRepository {
     ));
     statements.push(this.db.prepare(`
       UPDATE ci_operations SET state = 'succeeded', stage = 'review_completed',
-        message = 'Profile scan suggestions were reviewed and applied atomically.',
+        message = 'Profile and knowledge suggestions were reviewed and applied atomically.',
         completed_units = COALESCE(total_units, completed_units),
         completed_at = ?, heartbeat_at = ?,
         result_route = ?

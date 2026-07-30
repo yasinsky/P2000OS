@@ -22,6 +22,7 @@ export const usageEventPayloadSchema = z.object({
     tool_calls: nonNegativeInteger,
     page_count: nonNegativeInteger,
     search_count: nonNegativeInteger,
+    credit_count: nonNegativeInteger,
     browser_minutes: z.number().nonnegative().optional().default(0),
   }),
   latency_ms: nonNegativeInteger,
