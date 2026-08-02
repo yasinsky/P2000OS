@@ -3,6 +3,44 @@ export function BarChart({ data, highlightLast = false }: { data: { label: strin
   return <div className="bar-chart" role="img" aria-label="Daily spend bar chart">{data.map((item, index) => <div className="bar-column" key={item.label}><div className={`bar${highlightLast && index === data.length - 1 ? " highlighted" : ""}`} style={{ height: `${Math.max(5, (item.value / max) * 100)}%` }} title={`${item.label}: $${item.value.toFixed(2)}`} /><span>{index % 3 === 0 || index === data.length - 1 ? item.label.replace(" Jul", "") : ""}</span></div>)}</div>;
 }
 
+export function ComparisonBarChart({
+  current,
+  comparison,
+  currentLabel,
+  comparisonLabel,
+}: {
+  current: { label: string; value: number }[];
+  comparison: { label: string; value: number }[];
+  currentLabel: string;
+  comparisonLabel: string;
+}) {
+  const length = Math.max(current.length, comparison.length);
+  const values = [...current, ...comparison].map((item) => item.value);
+  const max = Math.max(...values, 1);
+  const rows = Array.from({ length }, (_, index) => ({
+    current: current[index],
+    comparison: comparison[index],
+  }));
+  return <div>
+    <div className="comparison-legend"><span className="current">{currentLabel}</span><span className="comparison">{comparisonLabel}</span></div>
+    <div className="comparison-chart" role="img" aria-label={`Daily cost comparison for ${currentLabel} and ${comparisonLabel}`}>
+      {rows.map((row, index) => {
+        const currentValue = row.current?.value ?? 0;
+        const comparisonValue = row.comparison?.value ?? 0;
+        const direction = currentValue > comparisonValue ? "higher" : currentValue < comparisonValue ? "lower" : "equal";
+        return <div className="comparison-bar-column" key={`${row.current?.label ?? "current"}-${row.comparison?.label ?? "comparison"}-${index}`}>
+          <div className="comparison-bar-pair">
+            <span className={`comparison-bar current ${direction}`} style={{ height: `${Math.max(currentValue ? 4 : 0, (currentValue / max) * 100)}%` }} title={`${row.current?.label ?? `Day ${index + 1}`}: $${currentValue.toFixed(2)}`} />
+            <span className="comparison-bar baseline" style={{ height: `${Math.max(comparisonValue ? 4 : 0, (comparisonValue / max) * 100)}%` }} title={`${row.comparison?.label ?? `Day ${index + 1}`}: $${comparisonValue.toFixed(2)}`} />
+          </div>
+          <small>{index === 0 || index === length - 1 || index % 6 === 0 ? index + 1 : ""}</small>
+        </div>;
+      })}
+    </div>
+    <div className="chart-footer"><span>First day of each interval</span><span>Latest day</span></div>
+  </div>;
+}
+
 type BreakdownItem = {
   id?: string;
   label: string;
