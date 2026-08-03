@@ -796,3 +796,130 @@ export const ciProfileFieldProvenance = sqliteTable("ci_profile_field_provenance
 }, (table) => [
   index("ci_profile_field_provenance_evidence_idx").on(table.evidenceId, table.fieldName),
 ]);
+
+export const emailIntakeIngestions = sqliteTable("ei_ingestions", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  sourceType: text("source_type").notNull(),
+  sourceChecksum: text("source_checksum").notNull(),
+  sourceBytes: integer("source_bytes").notNull(),
+  rawSourceText: text("raw_source_text").notNull(),
+  forwardingSenderRaw: text("forwarding_sender_raw").notNull(),
+  forwardingSenderNormalized: text("forwarding_sender_normalized").notNull(),
+  inboundRecipient: text("inbound_recipient").notNull(),
+  receivedAt: text("received_at").notNull(),
+  status: text("status").notNull(),
+  quarantineReason: text("quarantine_reason"),
+  failureCode: text("failure_code"),
+  failureMessageSafe: text("failure_message_safe"),
+  processingAttempts: integer("processing_attempts").notNull().default(0),
+  lastProcessingAt: text("last_processing_at"),
+  ...timestamps,
+}, (table) => [
+  uniqueIndex("ei_ingestions_user_source_idx").on(table.userId, table.sourceChecksum),
+  index("ei_ingestions_status_idx").on(table.userId, table.status, table.receivedAt),
+]);
+
+export const emailIntakeEmails = sqliteTable("ei_emails", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  ingestionId: text("ingestion_id").notNull().references(() => emailIntakeIngestions.id),
+  originalMessageId: text("original_message_id"),
+  subjectRaw: text("subject_raw"),
+  subjectNormalized: text("subject_normalized"),
+  sentAt: text("sent_at"),
+  receivedAt: text("received_at").notNull(),
+  originalSenderName: text("original_sender_name"),
+  originalSenderEmailRaw: text("original_sender_email_raw"),
+  originalSenderEmailNormalized: text("original_sender_email_normalized"),
+  bodyText: text("body_text"),
+  bodyContentHash: text("body_content_hash").notNull(),
+  deduplicationFingerprint: text("deduplication_fingerprint").notNull(),
+  parsingStatus: text("parsing_status").notNull(),
+  overallConfidence: real("overall_confidence").notNull(),
+  duplicateOfEmailId: text("duplicate_of_email_id"),
+  hasAttachments: integer("has_attachments", { mode: "boolean" }).notNull().default(false),
+  ...timestamps,
+}, (table) => [
+  uniqueIndex("ei_emails_ingestion_idx").on(table.ingestionId),
+  index("ei_emails_fingerprint_idx").on(table.userId, table.deduplicationFingerprint),
+  index("ei_emails_status_idx").on(table.userId, table.parsingStatus, table.receivedAt),
+]);
+
+export const emailIntakeParticipants = sqliteTable("ei_participants", {
+  id: text("id").primaryKey(),
+  emailId: text("email_id").notNull().references(() => emailIntakeEmails.id),
+  userId: text("user_id").notNull(),
+  role: text("role").notNull(),
+  displayName: text("display_name"),
+  emailRaw: text("email_raw").notNull(),
+  emailNormalized: text("email_normalized").notNull(),
+  position: integer("position").notNull(),
+  confidence: real("confidence").notNull(),
+  source: text("source").notNull(),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [index("ei_participants_email_idx").on(table.emailId, table.role, table.position)]);
+
+export const emailIntakeAnnotations = sqliteTable("ei_annotations", {
+  id: text("id").primaryKey(),
+  emailId: text("email_id").notNull().references(() => emailIntakeEmails.id),
+  userId: text("user_id").notNull(),
+  noteText: text("note_text").notNull(),
+  noteContentHash: text("note_content_hash").notNull(),
+  source: text("source").notNull(),
+  ...timestamps,
+}, (table) => [index("ei_annotations_email_idx").on(table.emailId, table.createdAt)]);
+
+export const emailIntakeFieldCandidates = sqliteTable("ei_field_candidates", {
+  id: text("id").primaryKey(),
+  emailId: text("email_id").notNull().references(() => emailIntakeEmails.id),
+  fieldName: text("field_name").notNull(),
+  candidateValueJson: text("candidate_value_json").notNull(),
+  confidence: real("confidence").notNull(),
+  source: text("source").notNull(),
+  isSelected: integer("is_selected", { mode: "boolean" }).notNull().default(false),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [index("ei_candidates_email_idx").on(table.emailId, table.fieldName, table.isSelected)]);
+
+export const emailIntakeCorrections = sqliteTable("ei_corrections", {
+  id: text("id").primaryKey(),
+  emailId: text("email_id").notNull().references(() => emailIntakeEmails.id),
+  userId: text("user_id").notNull(),
+  fieldName: text("field_name").notNull(),
+  oldValueJson: text("old_value_json").notNull(),
+  newValueJson: text("new_value_json").notNull(),
+  reason: text("reason"),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [index("ei_corrections_email_idx").on(table.emailId, table.createdAt)]);
+
+export const emailIntakeProcessingJobs = sqliteTable("ei_processing_jobs", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  emailId: text("email_id").references(() => emailIntakeEmails.id),
+  ingestionId: text("ingestion_id").notNull().references(() => emailIntakeIngestions.id),
+  jobType: text("job_type").notNull(),
+  status: text("status").notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  maxAttempts: integer("max_attempts").notNull().default(3),
+  availableAt: text("available_at").notNull(),
+  startedAt: text("started_at"),
+  completedAt: text("completed_at"),
+  failureCode: text("failure_code"),
+  failureMessageSafe: text("failure_message_safe"),
+  ...timestamps,
+}, (table) => [index("ei_jobs_status_idx").on(table.status, table.availableAt)]);
+
+export const emailIntakeCollections = sqliteTable("ei_collections", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  name: text("name").notNull(),
+  description: text("description"),
+  ...timestamps,
+}, (table) => [uniqueIndex("ei_collections_user_name_idx").on(table.userId, table.name)]);
+
+export const emailIntakeCollectionEmails = sqliteTable("ei_collection_emails", {
+  collectionId: text("collection_id").notNull().references(() => emailIntakeCollections.id),
+  emailId: text("email_id").notNull().references(() => emailIntakeEmails.id),
+  addedBy: text("added_by").notNull(),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+});

@@ -1,0 +1,57 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { EmailCorrectionForm } from "../../../../components/email-intake-actions";
+import { Confidence, EmailStatus, formatEmailDate } from "../../../../components/email-intake-ui";
+import { Badge, PageHeader, Section } from "../../../../components/ui";
+import { getEmailIntakeRepository } from "../../../../lib/email-intake/repository";
+
+export const metadata: Metadata = { title: "Email Detail · Email Intake" };
+export const dynamic = "force-dynamic";
+
+function displayValue(value: unknown) {
+  if (value == null || value === "") return "Missing";
+  if (typeof value === "string") return value;
+  return JSON.stringify(value);
+}
+
+export default async function EmailDetailPage({ params }: { params: Promise<{ emailId: string }> }) {
+  const { emailId } = await params;
+  const email = await getEmailIntakeRepository().getEmail(emailId);
+  if (!email) notFound();
+  return (
+    <div className="page-stack email-intake-page">
+      <div className="back-row"><Link href="/email-intake">← Email Intake</Link></div>
+      <PageHeader
+        eyebrow="Preserved email"
+        title={email.subject || "Untitled forwarded email"}
+        description={`${email.originalSenderName || email.originalSenderEmail || "Sender not identified"} · ${formatEmailDate(email.sentAt)}`}
+        actions={<><a className="button secondary" href={`/api/v1/email-intake/emails/${email.id}/source`} target="_blank" rel="noreferrer">Download .eml</a><Link className="button primary" href="#correct">Correct fields</Link></>}
+      />
+      <div className="email-detail-status"><EmailStatus status={email.parsingStatus} /><Confidence value={email.overallConfidence} />{email.duplicateOfEmailId ? <Link href={`/email-intake/emails/${email.duplicateOfEmailId}`}>Exact duplicate source →</Link> : null}</div>
+      <div className="email-source-grid">
+        <Section title="Your note" description="User commentary · stored separately" className="email-note-panel"><p className={email.noteText ? "email-prose" : "muted"}>{email.noteText || "No forwarding note was identified."}</p></Section>
+        <Section title="Original email" description="Derived, safe text preview · no remote assets"><div className="email-preview"><div><span>From</span><strong>{email.originalSenderName || email.originalSenderEmail || "Missing"}</strong></div><div><span>Sent</span><strong>{formatEmailDate(email.sentAt)}</strong></div><div><span>Subject</span><strong>{email.subject || "Missing"}</strong></div><pre>{email.bodyText || "Original body not identified."}</pre></div></Section>
+      </div>
+      <div className="email-detail-grid">
+        <Section title="Field provenance" description="Selected parser candidates and confidence">
+          <div className="email-candidate-list">
+            {email.candidates.map((candidate) => <div key={candidate.id}><span><strong>{candidate.fieldName.replaceAll("_", " ")}</strong><small>{candidate.source.replaceAll("_", " ")}</small></span><span className="email-candidate-value">{displayValue(candidate.value)}</span><Badge tone={candidate.confidence >= .9 ? "positive" : candidate.confidence >= .7 ? "info" : "warning"}>{Math.round(candidate.confidence * 100)}%</Badge></div>)}
+          </div>
+        </Section>
+        <Section title="Source traceability" description="Every derivative points to its preserved input">
+          <dl className="email-trace-list"><div><dt>Email ID</dt><dd>{email.id}</dd></div><div><dt>Ingestion ID</dt><dd>{email.ingestionId}</dd></div><div><dt>Capture path</dt><dd>{email.sourceType.replaceAll("_", " ")}</dd></div><div><dt>Forwarded by</dt><dd>{email.forwardingSender}</dd></div><div><dt>Source checksum</dt><dd><code>{email.sourceChecksum}</code></dd></div><div><dt>Source bytes</dt><dd>{email.sourceBytes.toLocaleString()}</dd></div></dl>
+        </Section>
+      </div>
+      <Section title="Processing history" description="Durable ledger for completed and failed derived work">
+        <div className="email-job-list">{email.jobs.map((job) => <div key={job.id}><span className={job.status === "completed" ? "email-job-dot" : "email-job-dot email-job-dot--warning"} /><span><strong>{job.jobType.replaceAll("_", " ")}</strong><small>{job.failureMessage || `${job.attempts} attempt${job.attempts === 1 ? "" : "s"}`}</small></span><Badge tone={job.status === "completed" ? "positive" : "warning"}>{job.status}</Badge></div>)}</div>
+      </Section>
+      <Section title="Manual correction" description="Creates a new immutable correction record; the preserved source never changes" className="email-correction-panel">
+        <div id="correct"><EmailCorrectionForm emailId={email.id} defaults={{ subject: email.subject ?? "", sender: email.originalSenderEmail ?? "", sentAt: email.sentAt ?? "" }} /></div>
+      </Section>
+      <Section title="Correction history" description="Parser results remain recoverable after edits">
+        {email.corrections.length ? <div className="email-correction-history">{email.corrections.map((correction) => <div key={correction.id}><span><strong>{correction.fieldName.replaceAll("_", " ")}</strong><time>{formatEmailDate(correction.createdAt)}</time></span><p><del>{displayValue(correction.oldValue)}</del><span aria-hidden="true">→</span><ins>{displayValue(correction.newValue)}</ins></p>{correction.reason ? <small>{correction.reason}</small> : null}</div>)}</div> : <div className="empty-state"><strong>No corrections</strong><p>The parser output is still the selected derived value.</p></div>}
+      </Section>
+    </div>
+  );
+}

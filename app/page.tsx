@@ -2,17 +2,17 @@ import Link from "next/link";
 
 const plannedModules = [
   {
-    number: "03 / 05",
+    number: "04 / 06",
     title: "Pricing Intelligence",
     description: "Track market pricing, packaging, and positioning shifts.",
   },
   {
-    number: "04 / 05",
+    number: "05 / 06",
     title: "Changelog Intelligence",
     description: "Turn product updates into a reliable stream of market signals.",
   },
   {
-    number: "05 / 05",
+    number: "06 / 06",
     title: "Battlecards",
     description: "Equip teams with concise, current competitive guidance.",
   },
@@ -46,7 +46,7 @@ export default function Home() {
       <section className="os-module-section" aria-labelledby="os-modules-title">
         <div className="os-section-bar">
           <h2 id="os-modules-title">Modules</h2>
-          <p>02 available / 03 planned</p>
+          <p>03 available / 03 planned</p>
         </div>
 
         <div className="os-primary-grid">
@@ -56,7 +56,7 @@ export default function Home() {
             aria-label="Open Competitor Intelligence"
           >
             <div className="os-module-topline">
-              <span className="os-module-id">01 / 05</span>
+              <span className="os-module-id">01 / 06</span>
               <span className="os-status os-status--available">Available</span>
             </div>
 
@@ -87,7 +87,7 @@ export default function Home() {
             aria-label="Open AI Cost Lab"
           >
             <div className="os-module-topline">
-              <span className="os-module-id">02 / 05</span>
+              <span className="os-module-id">02 / 06</span>
               <span className="os-status os-status--available">Available</span>
             </div>
 
@@ -107,6 +107,37 @@ export default function Home() {
               <span>Usage ledger</span>
               <span>Model router</span>
               <span>Cost dashboard</span>
+            </div>
+
+            <div className="os-module-footer">
+              <span className="os-open-module">Open module</span>
+              <span className="os-arrow-button" aria-hidden="true">↗</span>
+            </div>
+          </Link>
+
+          <Link
+            className="os-module-card os-module-card--available os-module-card--email"
+            href="/email-intake"
+            aria-label="Open Email Intake"
+          >
+            <div className="os-module-topline">
+              <span className="os-module-id">03 / 06</span>
+              <span className="os-status os-status--available">Available</span>
+            </div>
+
+            <div className="os-module-copy">
+              <p className="os-module-kicker">Source into evidence</p>
+              <h3>Email Intake</h3>
+              <p>
+                Preserve forwarded emails, separate commentary from source
+                language, review uncertain fields, and retrieve trusted evidence.
+              </p>
+            </div>
+
+            <div className="os-capabilities" aria-label="Email Intake capabilities">
+              <span>Source preservation</span>
+              <span>Review queue</span>
+              <span>Traceable search</span>
             </div>
 
             <div className="os-module-footer">

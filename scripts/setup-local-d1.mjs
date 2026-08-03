@@ -16,6 +16,7 @@ const files = [
   resolve(root, "db/seed.sql"),
   resolve(root, "drizzle/0009_scrapingbee_trial_rate.sql"),
   resolve(root, "drizzle/0010_company_knowledge_layer.sql"),
+  resolve(root, "drizzle/0011_email_intake_foundation.sql"),
 ];
 
 for (const file of files) {

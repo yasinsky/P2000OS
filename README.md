@@ -1,11 +1,26 @@
 # PMM OS
 
-PMM OS is a modular product marketing operating system. The current workspace includes two available modules:
+PMM OS is a modular product marketing operating system. The current workspace includes three available modules:
 
 - **Competitive Intelligence** — capture immutable public competitor evidence, detect changes, generate evidence-backed insights, and produce versioned competitive briefs.
 - **AI Cost Lab** — track the usage, cost, rates, reliability, and routing of AI-powered product experiences.
+- **Email Intake** — preserve forwarded email source, separate user commentary, review uncertain parsing, and retrieve traceable email evidence.
 
-The modules share the application shell, Cloudflare D1, and the server-side AI Reasoning Router while keeping their workflows and data boundaries explicit.
+The modules share the application shell and Cloudflare D1 while keeping their workflows and data boundaries explicit. AI workflows additionally use the server-side AI Reasoning Router.
+
+## Email Intake
+
+Email Intake is available at `/email-intake`. Release 0.1 includes:
+
+- source-first manual capture inside the private PMM OS boundary;
+- SHA-256 source preservation, size/checksum traceability, and protected `.eml` download;
+- deterministic forwarded-boundary/header parsing with candidates, confidence, and warnings;
+- separate original email, user note, participants, duplicate link, processing ledger, and immutable corrections;
+- Inbox, Search, Review Queue, Detail, Settings, and in-product Release Notes;
+- keyword retrieval that identifies subject, original-email, and user-note matches;
+- an explicit enablement plan for Postmark, Supabase tenancy, queues, previews, embeddings, organization, and grounded questions.
+
+The release does not claim that Postmark, Supabase Auth/Storage/Queues, RLS, attachment extraction, generated preview artifacts, or semantic retrieval are enabled. See [Email Intake architecture](docs/email-intake.md) and [release notes](docs/email-intake-release-notes.md).
 
 ## Competitive Intelligence
 
