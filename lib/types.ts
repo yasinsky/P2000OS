@@ -93,6 +93,7 @@ export type Subscription = {
   monthlyCost: number;
   currency: string;
   billingFrequency: string;
+  startDate: string;
   renewalDate: string | null;
   status: string;
   environment: string;

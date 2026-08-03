@@ -136,8 +136,9 @@ function mapRate(row: Row): RateDefinition {
   };
 }
 
-export async function getUsageEvents(): Promise<UsageEvent[]> {
-  const result = await env.DB.prepare(`
+export async function getUsageEvents(reportingPeriod?: CostPeriod): Promise<UsageEvent[]> {
+  const periodFilter = reportingPeriod ? "WHERE u.timestamp >= ? AND u.timestamp < ?" : "";
+  const statement = env.DB.prepare(`
     SELECT u.id, u.external_event_id AS externalEventId, u.timestamp,
       u.received_at AS receivedAt, p.slug AS project, p.name AS projectName,
       u.module, u.workflow, u.task, pr.slug AS provider, pr.name AS providerName,
@@ -162,13 +163,98 @@ export async function getUsageEvents(): Promise<UsageEvent[]> {
     JOIN projects p ON p.id = u.project_id
     JOIN providers pr ON pr.id = u.provider_id
     LEFT JOIN rate_versions r ON r.id = u.rate_version_id
+    ${periodFilter}
     ORDER BY u.timestamp DESC
-  `).all<Row>();
+  `);
+  const result = await (reportingPeriod
+    ? statement.bind(reportingPeriod.start.toISOString(), reportingPeriod.endExclusive.toISOString())
+    : statement).all<Row>();
   return result.results.map(mapUsageEvent);
 }
 
-export async function getRates(): Promise<RateDefinition[]> {
-  const result = await env.DB.prepare(`
+export type UsageEventPageOptions = {
+  page: number;
+  pageSize: 20 | 40 | 60 | 100;
+  search?: string;
+  provider?: string;
+  status?: EventStatus;
+  source?: "estimated" | "provider-reported" | "confirmed";
+};
+
+/** Server-paginated usage rows and period-scoped filter facets. */
+export async function getUsageEventsPage(reportingPeriod: CostPeriod, options: UsageEventPageOptions) {
+  const conditions = ["u.timestamp >= ?", "u.timestamp < ?"];
+  const bindings: Array<string | number> = [reportingPeriod.start.toISOString(), reportingPeriod.endExclusive.toISOString()];
+  if (options.search) {
+    conditions.push("LOWER(u.workflow || ' ' || u.task || ' ' || u.model_name || ' ' || COALESCE(u.trace_id, '')) LIKE ?");
+    bindings.push(`%${options.search.toLowerCase()}%`);
+  }
+  if (options.provider) {
+    conditions.push("pr.slug = ?");
+    bindings.push(options.provider);
+  }
+  if (options.status) {
+    conditions.push("u.status = ?");
+    bindings.push(options.status);
+  }
+  if (options.source) {
+    const sourceExpression = "CASE WHEN u.confirmed_cost_usd_micros IS NOT NULL THEN 'confirmed' WHEN u.provider_reported_cost_usd_micros IS NOT NULL THEN 'provider-reported' ELSE 'estimated' END";
+    conditions.push(`${sourceExpression} = ?`);
+    bindings.push(options.source);
+  }
+  const where = conditions.join(" AND ");
+  const offset = (options.page - 1) * options.pageSize;
+  const [rows, countRow, providerRows] = await Promise.all([
+    env.DB.prepare(`
+      SELECT u.id, u.external_event_id AS externalEventId, u.timestamp,
+        u.received_at AS receivedAt, p.slug AS project, p.name AS projectName,
+        u.module, u.workflow, u.task, pr.slug AS provider, pr.name AS providerName,
+        u.model_name AS model, u.environment, u.input_tokens AS inputTokens,
+        u.cached_input_tokens AS cachedInputTokens, u.output_tokens AS outputTokens,
+        u.reasoning_tokens AS reasoningTokens, u.tool_calls AS toolCalls,
+        u.page_count AS pageCount, u.search_count AS searchCount,
+        u.credit_count AS creditCount, u.browser_minutes AS browserMinutes,
+        u.latency_ms AS latencyMs, u.retry_count AS retryCount, u.status,
+        u.request_id AS requestId, u.trace_id AS traceId, u.prompt_version AS promptVersion,
+        u.estimated_cost_usd_micros AS estimatedCostUsdMicros,
+        u.estimated_cost_sek_micros AS estimatedCostSekMicros,
+        u.confirmed_cost_usd_micros AS confirmedCostUsdMicros,
+        u.provider_reported_cost_usd_micros AS providerReportedCostUsdMicros,
+        u.calculation_status AS calculationStatus, u.rate_version_id AS rateVersionId,
+        u.error_message AS errorMessage, u.metadata_json AS metadataJson,
+        u.raw_usage_json AS rawUsageJson, r.product_name AS rateLabel,
+        r.effective_from AS rateEffectiveDate, r.source_note AS rateSource
+      FROM usage_events u
+      JOIN projects p ON p.id = u.project_id
+      JOIN providers pr ON pr.id = u.provider_id
+      LEFT JOIN rate_versions r ON r.id = u.rate_version_id
+      WHERE ${where}
+      ORDER BY u.timestamp DESC LIMIT ? OFFSET ?
+    `).bind(...bindings, options.pageSize, offset).all<Row>(),
+    env.DB.prepare(`
+      SELECT COUNT(*) AS total
+      FROM usage_events u JOIN providers pr ON pr.id = u.provider_id
+      WHERE ${where}
+    `).bind(...bindings).first<Row>(),
+    env.DB.prepare(`
+      SELECT DISTINCT pr.slug, pr.name
+      FROM usage_events u JOIN providers pr ON pr.id = u.provider_id
+      WHERE u.timestamp >= ? AND u.timestamp < ?
+      ORDER BY pr.name
+    `).bind(reportingPeriod.start.toISOString(), reportingPeriod.endExclusive.toISOString()).all<Row>(),
+  ]);
+  return {
+    events: rows.results.map(mapUsageEvent),
+    total: number(countRow?.total),
+    providers: providerRows.results.map((row) => ({ value: String(row.slug), label: String(row.name) })),
+  };
+}
+
+export async function getRates(reportingPeriod?: CostPeriod): Promise<RateDefinition[]> {
+  const periodFilter = reportingPeriod
+    ? "WHERE r.effective_from < ? AND (r.effective_to IS NULL OR r.effective_to >= ?)"
+    : "";
+  const statement = env.DB.prepare(`
     SELECT r.id, p.slug AS provider, p.name AS providerName,
       m.provider_model_id AS model, r.product_name AS name,
       r.billing_unit AS billingUnit, r.currency,
@@ -184,13 +270,18 @@ export async function getRates(): Promise<RateDefinition[]> {
     FROM rate_versions r
     JOIN providers p ON p.id = r.provider_id
     LEFT JOIN models m ON m.id = r.model_id
+    ${periodFilter}
     ORDER BY p.name, r.product_name, r.effective_from DESC
-  `).all<Row>();
+  `);
+  const result = await (reportingPeriod
+    ? statement.bind(reportingPeriod.endExclusive.toISOString().slice(0, 10), reportingPeriod.startInput)
+    : statement).all<Row>();
   return result.results.map(mapRate);
 }
 
-export async function getIssues(): Promise<Issue[]> {
-  const result = await env.DB.prepare(`
+export async function getIssues(reportingPeriod?: CostPeriod): Promise<Issue[]> {
+  const periodFilter = reportingPeriod ? "WHERE i.detected_at >= ? AND i.detected_at < ?" : "";
+  const statement = env.DB.prepare(`
     SELECT i.id, i.severity, i.type, i.title, i.description,
       COALESCE(p.name, 'Not provider-specific') AS provider,
       COALESCE(i.workflow, 'Not workflow-specific') AS workflow,
@@ -200,8 +291,12 @@ export async function getIssues(): Promise<Issue[]> {
     FROM issues i
     LEFT JOIN providers p ON p.id = i.provider_id
     LEFT JOIN usage_events u ON u.id = i.usage_event_id
+    ${periodFilter}
     ORDER BY i.detected_at DESC
-  `).all<Row>();
+  `);
+  const result = await (reportingPeriod
+    ? statement.bind(reportingPeriod.start.toISOString(), reportingPeriod.endExclusive.toISOString())
+    : statement).all<Row>();
   return result.results.map((row) => ({
     id: String(row.id),
     severity: String(row.severity) as Issue["severity"],
@@ -218,16 +313,21 @@ export async function getIssues(): Promise<Issue[]> {
   }));
 }
 
-export async function getSubscriptions(): Promise<Subscription[]> {
-  const result = await env.DB.prepare(`
+export async function getSubscriptions(reportingPeriod?: CostPeriod): Promise<Subscription[]> {
+  const periodFilter = reportingPeriod ? "WHERE s.start_date < ?" : "";
+  const statement = env.DB.prepare(`
     SELECT s.id, s.name, p.name AS provider, s.purpose, s.category,
-      s.amount_micros AS amountMicros, s.currency,
+      s.amount_micros AS amountMicros, s.currency, s.start_date AS startDate,
       s.billing_frequency AS billingFrequency, s.renewal_date AS renewalDate,
       s.status, s.environment, s.cost_classification AS classification
     FROM subscriptions s
     LEFT JOIN providers p ON p.id = s.provider_id
+    ${periodFilter}
     ORDER BY s.name
-  `).all<Row>();
+  `);
+  const result = await (reportingPeriod
+    ? statement.bind(reportingPeriod.endExclusive.toISOString().slice(0, 10))
+    : statement).all<Row>();
   return result.results.map((row) => {
     const amount = money(row.amountMicros) ?? 0;
     const frequency = String(row.billingFrequency);
@@ -247,6 +347,7 @@ export async function getSubscriptions(): Promise<Subscription[]> {
       monthlyCost: amount * (monthlyFactor[frequency] ?? 1),
       currency: String(row.currency),
       billingFrequency: frequency,
+      startDate: String(row.startDate),
       renewalDate: row.renewalDate == null ? null : String(row.renewalDate),
       status: String(row.status),
       environment: String(row.environment),
@@ -324,6 +425,7 @@ type DetailOptions = {
   budget?: boolean;
   exchangeRate?: boolean;
   telemetry?: boolean;
+  reportingPeriod?: CostPeriod;
 };
 
 type Breakdown = {
@@ -473,15 +575,20 @@ async function getBreakdown(
   }));
 }
 
-async function getLatestActivity(status: EventStatus) {
-  const row = await measureDbQuery(`cost_lab.overview.latest_${status}`, () => env.DB.prepare(`
+async function getLatestActivity(status: EventStatus, reportingPeriod?: CostPeriod) {
+  const periodFilter = reportingPeriod ? "AND received_at >= ? AND received_at < ?" : "";
+  const statement = env.DB.prepare(`
     SELECT id, workflow, model_name AS model, received_at AS receivedAt,
       error_message AS errorMessage
     FROM usage_events
     WHERE status = ?
+      ${periodFilter}
     ORDER BY received_at DESC
     LIMIT 1
-  `).bind(status).first<Row>());
+  `);
+  const row = await measureDbQuery(`cost_lab.overview.latest_${status}`, () => (reportingPeriod
+    ? statement.bind(status, reportingPeriod.start.toISOString(), reportingPeriod.endExclusive.toISOString())
+    : statement.bind(status)).first<Row>());
   return row ? {
     id: String(row.id),
     workflow: String(row.workflow),
@@ -492,8 +599,18 @@ async function getLatestActivity(status: EventStatus) {
 }
 
 /** Aggregated, bounded data for the AI Cost Lab dashboard. */
-export async function getCostLabOverview(now = new Date()) {
-  const bounds = periodBounds(now);
+export async function getCostLabOverview(input: Date | CostPeriod = new Date(), now = new Date()) {
+  const defaultBounds = input instanceof Date ? periodBounds(input) : null;
+  const start = input instanceof Date ? defaultBounds!.start : input.start.toISOString();
+  const end = input instanceof Date ? defaultBounds!.end : input.endExclusive.toISOString();
+  const finalDayStart = new Date(new Date(end).getTime() - 86_400_000).toISOString();
+  const bounds = {
+    start,
+    end,
+    today: input instanceof Date ? defaultBounds!.today : finalDayStart,
+    tomorrow: input instanceof Date ? defaultBounds!.tomorrow : end,
+  };
+  const reportingPeriod = input instanceof Date ? undefined : input;
   const [
     summary,
     issueSummary,
@@ -528,8 +645,8 @@ export async function getCostLabOverview(now = new Date()) {
     measureDbQuery("cost_lab.overview.issues", () => env.DB.prepare(`
       SELECT COUNT(*) AS openIssues,
         SUM(CASE WHEN severity IN ('high', 'critical') THEN 1 ELSE 0 END) AS highIssues
-      FROM issues WHERE status = 'open'
-    `).first<Row>()),
+      FROM issues WHERE status = 'open' AND detected_at >= ? AND detected_at < ?
+    `).bind(bounds.start, bounds.end).first<Row>()),
     measureDbQuery("cost_lab.overview.daily_spend", () => env.DB.prepare(`
       SELECT substr(timestamp, 1, 10) AS day,
         SUM(COALESCE(estimated_cost_usd_micros, 0)) AS valueMicros
@@ -565,8 +682,8 @@ export async function getCostLabOverview(now = new Date()) {
       JOIN rate_versions r ON r.id = u.rate_version_id
       WHERE u.timestamp >= ? AND u.timestamp < ?
     `).bind(bounds.start, bounds.end).first<Row>()),
-    getLatestActivity("success"),
-    getLatestActivity("failed"),
+    getLatestActivity("success", reportingPeriod),
+    getLatestActivity("failed", reportingPeriod),
     measureDbQuery("cost_lab.overview.rate_freshness", () => env.DB.prepare(`
       SELECT COUNT(*) AS activeRates,
         MAX(last_verified_at) AS latestVerification,
@@ -576,18 +693,18 @@ export async function getCostLabOverview(now = new Date()) {
           ORDER BY last_verified_at ASC LIMIT 1) AS stalestRateVerification
       FROM rate_versions WHERE status = 'active'
     `).first<Row>()),
-    getBudget(now),
-    getExchangeRate(now),
+    getBudget(new Date(new Date(bounds.end).getTime() - 1)),
+    getExchangeRate(new Date(new Date(bounds.end).getTime() - 1)),
     measureDbQuery("cost_lab.telemetry.status", () => getCostLabTelemetryStatus(env.DB, now)),
   ]);
 
   const dailyByDate = new Map(dailyResult.results.map((row) => [String(row.day), money(row.valueMicros) ?? 0]));
-  const elapsedDays = Math.min(now.getUTCDate(), new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate());
-  const dailySpend = Array.from({ length: elapsedDays }, (_, index) => {
-    const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), index + 1));
+  const firstDay = new Date(bounds.start);
+  const dayCount = Math.max(0, Math.round((new Date(bounds.end).getTime() - firstDay.getTime()) / 86_400_000));
+  const dailySpend = Array.from({ length: dayCount }, (_, index) => {
+    const date = new Date(firstDay.getTime() + index * 86_400_000);
     const key = date.toISOString().slice(0, 10);
-    const month = new Intl.DateTimeFormat("en", { month: "short", timeZone: "UTC" }).format(date);
-    const label = `${index + 1} ${month}`;
+    const label = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(date);
     return { label, value: dailyByDate.get(key) ?? 0 };
   });
 
@@ -747,26 +864,29 @@ export async function getCostLabCostOverview(input: Date | CostPeriod = new Date
 }
 
 /** Full issue rows plus bounded diagnostics aggregates; no usage/rate tables are loaded. */
-export async function getCostLabIssueOverview(now = new Date()) {
-  const cutoff = new Date(now.getTime() - 86_400_000).toISOString();
+export async function getCostLabIssueOverview(input: Date | CostPeriod = new Date(), now = new Date()) {
+  const reportingPeriod = input instanceof Date ? undefined : input;
+  const defaultCutoff = new Date((input instanceof Date ? input : now).getTime() - 86_400_000).toISOString();
+  const start = reportingPeriod?.start.toISOString() ?? defaultCutoff;
+  const end = reportingPeriod?.endExclusive.toISOString() ?? (input instanceof Date ? input.toISOString() : now.toISOString());
   const [issueRows, eventSummary, rateSummary, exchangeRate] = await Promise.all([
-    getIssues(),
+    getIssues(reportingPeriod),
     measureDbQuery("cost_lab.issues.event_summary", () => env.DB.prepare(`
       SELECT
-        SUM(CASE WHEN timestamp >= ? THEN 1 ELSE 0 END) AS recentEvents,
-        SUM(CASE WHEN timestamp >= ? AND status = 'failed' THEN 1 ELSE 0 END) AS recentFailed,
+        COUNT(*) AS recentEvents,
+        SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS recentFailed,
         SUM(CASE WHEN calculation_status = 'unresolved' THEN 1 ELSE 0 END) AS unresolved,
         COUNT(DISTINCT CASE WHEN calculation_status = 'unresolved' THEN model_name END) AS unresolvedModels,
         MAX(CASE WHEN status = 'success' THEN received_at END) AS latestSuccess
-      FROM usage_events
-    `).bind(cutoff, cutoff).first<Row>()),
+      FROM usage_events WHERE timestamp >= ? AND timestamp < ?
+    `).bind(start, end).first<Row>()),
     measureDbQuery("cost_lab.issues.rate_summary", () => env.DB.prepare(`
       SELECT
         SUM(CASE WHEN status = 'active' AND julianday(?) - julianday(last_verified_at) > 7 THEN 1 ELSE 0 END) AS staleRates,
         SUM(CASE WHEN status = 'active' AND source_type = 'manual' THEN 1 ELSE 0 END) AS manualRates
       FROM rate_versions
     `).bind(now.toISOString()).first<Row>()),
-    getExchangeRate(now),
+    getExchangeRate(new Date(new Date(end).getTime() - 1)),
   ]);
   return {
     issues: issueRows,
@@ -786,10 +906,10 @@ export async function getCostLabIssueOverview(now = new Date()) {
 /** Detailed table data is opt-in so pages cannot accidentally load every table. */
 export async function getCostLabDetail(options: DetailOptions, now = new Date()) {
   const [events, rates, issues, subscriptions, budget, exchangeRate, telemetry] = await Promise.all([
-    options.events ? getUsageEvents() : Promise.resolve([]),
-    options.rates ? getRates() : Promise.resolve([]),
-    options.issues ? getIssues() : Promise.resolve([]),
-    options.subscriptions ? getSubscriptions() : Promise.resolve([]),
+    options.events ? getUsageEvents(options.reportingPeriod) : Promise.resolve([]),
+    options.rates ? getRates(options.reportingPeriod) : Promise.resolve([]),
+    options.issues ? getIssues(options.reportingPeriod) : Promise.resolve([]),
+    options.subscriptions ? getSubscriptions(options.reportingPeriod) : Promise.resolve([]),
     options.budget ? getBudget(now) : Promise.resolve(null),
     options.exchangeRate ? getExchangeRate(now) : Promise.resolve(null),
     options.telemetry

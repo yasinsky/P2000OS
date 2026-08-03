@@ -1,64 +1,66 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import type { FormEvent } from "react";
 import type { UsageEvent } from "../lib/types";
 import { Badge, Money } from "./ui";
 
 function usageUnits(event: UsageEvent) {
-  if (event.creditCount) {
-    return {
-      primary: `${event.creditCount.toLocaleString()} credits`,
-      detail: `${event.pageCount.toLocaleString()} rendered page${event.pageCount === 1 ? "" : "s"}`,
-    };
-  }
-  if (event.searchCount) {
-    return {
-      primary: `${event.searchCount.toLocaleString()} searches`,
-      detail: `${event.toolCalls.toLocaleString()} tool calls`,
-    };
-  }
-  return {
-    primary: (event.inputTokens + event.cachedInputTokens + event.outputTokens + event.reasoningTokens).toLocaleString(),
-    detail: `${event.outputTokens.toLocaleString()} output tokens`,
-  };
+  if (event.creditCount) return { primary: `${event.creditCount.toLocaleString()} credits`, detail: `${event.pageCount.toLocaleString()} rendered page${event.pageCount === 1 ? "" : "s"}` };
+  if (event.searchCount) return { primary: `${event.searchCount.toLocaleString()} searches`, detail: `${event.toolCalls.toLocaleString()} tool calls` };
+  return { primary: (event.inputTokens + event.cachedInputTokens + event.outputTokens + event.reasoningTokens).toLocaleString(), detail: `${event.outputTokens.toLocaleString()} output tokens` };
 }
 
-export function UsageTable({ initialEvents }: { initialEvents: UsageEvent[] }) {
-  const events = initialEvents;
-  const [search, setSearch] = useState("");
-  const [provider, setProvider] = useState("all");
-  const [status, setStatus] = useState("all");
-  const [source, setSource] = useState("all");
+export function UsageTable({ events, total, page, pageSize, filters, providers }: {
+  events: UsageEvent[];
+  total: number;
+  page: number;
+  pageSize: 20 | 40 | 60 | 100;
+  filters: { search: string; provider: string; status: string; source: string };
+  providers: Array<{ value: string; label: string }>;
+}) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const firstEvent = total ? (currentPage - 1) * pageSize + 1 : 0;
+  const lastEvent = Math.min(currentPage * pageSize, total);
 
-  const filtered = useMemo(() => events.filter((event) => {
-    const haystack = `${event.workflow} ${event.task} ${event.model} ${event.traceId}`.toLowerCase();
-    return haystack.includes(search.toLowerCase()) && (provider === "all" || event.provider === provider) && (status === "all" || event.status === status) && (source === "all" || event.sourceType === source);
-  }), [events, search, provider, status, source]);
+  function href(changes: Record<string, string | number | null>) {
+    const next = new URLSearchParams(searchParams.toString());
+    for (const [key, value] of Object.entries(changes)) {
+      if (value == null || value === "" || value === "all") next.delete(key);
+      else next.set(key, String(value));
+    }
+    return `${pathname}?${next.toString()}`;
+  }
+
+  function changeFilter(key: string, value: string) {
+    router.push(href({ [key]: value, page: null }));
+  }
+
+  function submitSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = String(new FormData(event.currentTarget).get("search") ?? "").trim();
+    changeFilter("search", value);
+  }
 
   return <>
-    <div className="filter-bar">
-      <label className="search-field"><span>⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search workflow, task, model or trace…" /></label>
-      <select aria-label="Provider" value={provider} onChange={(event) => setProvider(event.target.value)}><option value="all">All providers</option>{[...new Map(events.map((event) => [event.provider, event.providerName]))].map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select>
-      <select aria-label="Status" value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">All statuses</option>{[...new Set(events.map((event) => event.status))].map((value) => <option value={value} key={value}>{value}</option>)}</select>
-      <select aria-label="Source type" value={source} onChange={(event) => setSource(event.target.value)}><option value="all">All sources</option>{[...new Set(events.map((event) => event.sourceType))].map((value) => <option value={value} key={value}>{value}</option>)}</select>
-    </div>
-    <div className="table-meta"><span>{filtered.length} events</span><span>{events.length} records loaded from Cost Lab</span></div>
-    <div className="table-scroll">
-      <table className="data-table usage-table"><thead><tr><th>Timestamp</th><th>Workflow / task</th><th>Provider / model</th><th>Usage</th><th>Latency</th><th>USD cost</th><th>SEK cost</th><th>Status</th><th>Source</th><th /></tr></thead>
-      <tbody>{filtered.map((event) => { const units = usageUnits(event); return <tr key={event.id} className={event.calculationStatus === "unresolved" ? "unresolved-row" : ""}>
-        <td><span className="primary-cell">{new Date(event.timestamp).toLocaleDateString("en-GB", { day: "2-digit", month: "short" })}</span><small>{new Date(event.timestamp).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</small></td>
-        <td><span className="primary-cell">{event.workflow}</span><small>{event.task}</small></td>
-        <td><span className="primary-cell">{event.providerName}</span><small>{event.model}</small></td>
-        <td><span className="primary-cell">{units.primary}</span><small>{units.detail}</small></td>
-        <td>{event.latencyMs ? `${(event.latencyMs / 1000).toFixed(1)}s` : "—"}</td>
-        <td className="money-cell"><Money value={event.estimatedCostUsd} /></td>
-        <td className="money-cell"><Money value={event.estimatedCostSek} currency="SEK" /></td>
-        <td><Badge tone={event.status === "success" ? "positive" : event.status === "partial" ? "warning" : "danger"}>{event.status}</Badge></td>
-        <td><Badge tone={event.sourceType === "provider-reported" || event.sourceType === "confirmed" ? "info" : "neutral"}>{event.sourceType}</Badge></td>
-        <td><Link className="row-link" href={`/usage/${event.id}`} aria-label={`Inspect ${event.id}`}>→</Link></td>
-      </tr>; })}</tbody></table>
-    </div>
-    {filtered.length === 0 ? <div className="empty-state"><strong>No matching events</strong><p>Adjust or clear the filters to see usage.</p></div> : null}
+    <form className="filter-bar" onSubmit={submitSearch}>
+      <label className="search-field"><span>⌕</span><input name="search" defaultValue={filters.search} placeholder="Search workflow, task, model or trace…" /></label>
+      <select aria-label="Provider" value={filters.provider} onChange={(event) => changeFilter("provider", event.target.value)}><option value="all">All providers</option>{providers.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select>
+      <select aria-label="Status" value={filters.status} onChange={(event) => changeFilter("status", event.target.value)}><option value="all">All statuses</option>{["success", "failed", "partial"].map((value) => <option value={value} key={value}>{value}</option>)}</select>
+      <select aria-label="Source type" value={filters.source} onChange={(event) => changeFilter("source", event.target.value)}><option value="all">All sources</option>{["estimated", "provider-reported", "confirmed"].map((value) => <option value={value} key={value}>{value}</option>)}</select>
+      <button className="button secondary" type="submit">Search</button>
+    </form>
+    <div className="table-meta"><span>{firstEvent}–{lastEvent} of {total} events</span><span>Loaded from Cost Lab on demand</span></div>
+    <div className="table-scroll"><table className="data-table usage-table"><thead><tr><th>Timestamp</th><th>Workflow / task</th><th>Provider / model</th><th>Usage</th><th>Latency</th><th>USD cost</th><th>SEK cost</th><th>Status</th><th>Source</th><th /></tr></thead><tbody>{events.map((event) => { const units = usageUnits(event); return <tr key={event.id} className={event.calculationStatus === "unresolved" ? "unresolved-row" : ""}>
+      <td><span className="primary-cell">{new Date(event.timestamp).toLocaleDateString("en-GB", { day: "2-digit", month: "short" })}</span><small>{new Date(event.timestamp).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</small></td>
+      <td><span className="primary-cell">{event.workflow}</span><small>{event.task}</small></td><td><span className="primary-cell">{event.providerName}</span><small>{event.model}</small></td><td><span className="primary-cell">{units.primary}</span><small>{units.detail}</small></td><td>{event.latencyMs ? `${(event.latencyMs / 1000).toFixed(1)}s` : "—"}</td><td className="money-cell"><Money value={event.estimatedCostUsd} /></td><td className="money-cell"><Money value={event.estimatedCostSek} currency="SEK" /></td><td><Badge tone={event.status === "success" ? "positive" : event.status === "partial" ? "warning" : "danger"}>{event.status}</Badge></td><td><Badge tone={event.sourceType === "provider-reported" || event.sourceType === "confirmed" ? "info" : "neutral"}>{event.sourceType}</Badge></td><td><Link className="row-link" href={`/usage/${event.id}`} aria-label={`Inspect ${event.id}`}>→</Link></td>
+    </tr>; })}</tbody></table></div>
+    {!events.length ? <div className="empty-state"><strong>No matching events</strong><p>Adjust or clear the filters to see usage.</p></div> : null}
+    {total ? <nav className="table-pagination" aria-label="Usage event pages"><label>Events per page<select value={pageSize} onChange={(event) => router.push(href({ pageSize: event.target.value, page: null }))}>{[20, 40, 60, 100].map((size) => <option key={size} value={size}>{size}</option>)}</select></label><span>Page {currentPage} of {pageCount}</span><div><Link className={currentPage === 1 ? "disabled" : ""} href={href({ page: Math.max(1, currentPage - 1) })} aria-disabled={currentPage === 1}>← Previous</Link><Link className={currentPage === pageCount ? "disabled" : ""} href={href({ page: Math.min(pageCount, currentPage + 1) })} aria-disabled={currentPage === pageCount}>Next →</Link></div></nav> : null}
   </>;
 }

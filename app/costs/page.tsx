@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { ComparisonBarChart, BarChart, BreakdownBars } from "../../components/charts";
-import { CostDateFilters } from "../../components/cost-date-filters";
 import { CostExplorer } from "../../components/cost-explorer";
 import { Badge, MetricCard, PageHeader, Section } from "../../components/ui";
 import { getCostLabCostOverview } from "../../lib/cost-lab-data";
@@ -45,7 +44,6 @@ export default async function CostsPage({ searchParams }: { searchParams: Search
       title="Cost breakdowns"
       description="Filter connected usage by date, compare periods, and trace every value back to linked historical rates."
     />
-    <CostDateFilters selection={selection} />
     <div className="metrics-grid">
       <MetricCard
         label="Usage-based cost"

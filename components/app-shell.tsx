@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
 import { CompetitiveIntelligenceTaskBar } from "./competitive-intelligence-task-bar";
+import { CostDateFilters } from "./cost-date-filters";
 
 const costNavigation = [
   { href: "/ai-cost-center", label: "Overview", mark: "⌂" },
@@ -25,6 +26,8 @@ const competitiveNavigation = [
   { href: "/competitive-intelligence/issues", label: "Issue Center", mark: "!" },
 ];
 
+const costTopLevelPaths = new Set(costNavigation.map((item) => item.href));
+
 export function AppShell({
   children,
   status,
@@ -42,6 +45,7 @@ export function AppShell({
   competitiveStatus: { connected: boolean; companies: number; freshness: string; unresolved: number };
 }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   if (pathname === "/") return <>{children}</>;
   const competitive = pathname.startsWith("/competitive-intelligence");
   const navigation = competitive ? competitiveNavigation : costNavigation;
@@ -65,7 +69,8 @@ export function AppShell({
         <nav className="primary-nav" aria-label="Primary navigation">
           {navigation.map((item) => {
             const active = "exact" in item && item.exact ? pathname === item.href : pathname.startsWith(item.href);
-            return <Link key={item.href} href={item.href} className={active ? "nav-link active" : "nav-link"}><span aria-hidden="true">{item.mark}</span>{item.label}</Link>;
+            const query = !competitive && searchParams.size ? `?${searchParams.toString()}` : "";
+            return <Link key={item.href} href={`${item.href}${query}`} className={active ? "nav-link active" : "nav-link"}><span aria-hidden="true">{item.mark}</span>{item.label}</Link>;
           })}
         </nav>
         <div className="sidebar-foot">
@@ -80,7 +85,10 @@ export function AppShell({
           <div className="topbar-status"><span className={competitive ? (moduleStatus.connected ? "status-dot" : "status-dot status-dot-warning") : (costTelemetryCurrent ? "status-dot" : "status-dot status-dot-warning")} />{competitive ? (moduleStatus.connected ? "Evidence repository connected" : "Evidence repository unavailable") : !moduleStatus.connected ? "Cost database unavailable" : status.telemetryStatus === "degraded" ? "Cost telemetry gap detected" : status.telemetryStatus === "no_data" ? "Cost database connected · no usage" : "Cost telemetry current"}</div>
         </header>
         {competitive ? <CompetitiveIntelligenceTaskBar /> : null}
-        <main className="main-content">{children}</main>
+        <main className="main-content">
+          {!competitive && costTopLevelPaths.has(pathname) ? <CostDateFilters /> : null}
+          {children}
+        </main>
       </div>
     </div>
   );
