@@ -8,6 +8,7 @@
 import { createClient } from "npm:@supabase/supabase-js@^2";
 import { z } from "npm:zod@^4.0.0";
 import { extractCaptureHandle } from "../_shared/capture-address.ts";
+import { canProcessForwardingSender } from "../_shared/temporary-forwarder-allowlist.ts";
 
 const EmailAddressFull = z.object({
   Email: z.string(),
@@ -197,16 +198,19 @@ Deno.serve(async (req) => {
   const senderRaw = extractSenderEmail(payload);
   const senderNormalized = normalizeEmail(senderRaw);
 
-  const { data: verifiedAddress } = await supabase
+  const { data: enabledAddress } = await supabase
     .from("ei_verified_email_addresses")
-    .select("id")
+    .select("id, is_verified")
     .eq("user_id", userId)
     .eq("email_normalized", senderNormalized)
-    .eq("is_verified", true)
     .is("disabled_at", null)
     .maybeSingle();
 
-  const isVerifiedSender = Boolean(verifiedAddress);
+  const canProcessSender = canProcessForwardingSender({
+    normalizedEmail: senderNormalized,
+    hasEnabledAddress: Boolean(enabledAddress),
+    isVerified: Boolean(enabledAddress?.is_verified),
+  });
 
   if (!payload.RawEmail) {
     console.error("postmark-inbound: RawEmail missing from payload", {
@@ -245,8 +249,8 @@ Deno.serve(async (req) => {
     .from("processing-artifacts")
     .upload(payloadPath, payloadText, { contentType: "application/json", upsert: false });
 
-  const status = isVerifiedSender ? "preserved" : "quarantined";
-  const quarantineReason = isVerifiedSender ? null : "UNVERIFIED_FORWARDER";
+  const status = canProcessSender ? "preserved" : "quarantined";
+  const quarantineReason = canProcessSender ? null : "UNVERIFIED_FORWARDER";
 
   const { error: insertError } = await supabase.from("ei_ingestions").insert({
     id: ingestionId,
@@ -290,7 +294,7 @@ Deno.serve(async (req) => {
     return new Response("Ingestion persistence failed", { status: 500 });
   }
 
-  if (isVerifiedSender) {
+  if (canProcessSender) {
     await enqueueProcessingJob(supabase, ingestionId, userId);
   }
 

@@ -2,12 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge, PageHeader, Section } from "../../../components/ui";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import {
-  AddVerifiedAddressForm,
-  CaptureAddressManager,
-  VerifiedAddressRowActions,
-} from "@/components/email-intake-settings-actions";
+import { CaptureAddressManager } from "@/components/email-intake-settings-actions";
 import { formatCaptureAddress } from "@/supabase/functions/_shared/capture-address";
+import { TEMPORARY_ALLOWED_FORWARDERS } from "@/supabase/functions/_shared/temporary-forwarder-allowlist";
 
 export const metadata: Metadata = { title: "Settings · Email Intake" };
 
@@ -51,18 +48,11 @@ export default async function EmailIntakeSettingsPage({ searchParams }: { search
     );
   }
 
-  const [{ data: activeHandle }, { data: addresses }] = await Promise.all([
-    supabase
-      .from("ei_capture_handles")
-      .select("id, handle, created_at")
-      .eq("status", "active")
-      .maybeSingle(),
-    supabase
-      .from("ei_verified_email_addresses")
-      .select("id, email_raw, is_verified, disabled_at, created_at")
-      .is("disabled_at", null)
-      .order("created_at", { ascending: false }),
-  ]);
+  const { data: activeHandle } = await supabase
+    .from("ei_capture_handles")
+    .select("id, handle, created_at")
+    .eq("status", "active")
+    .maybeSingle();
 
   return (
     <div className="page-stack email-intake-page">
@@ -94,41 +84,22 @@ export default async function EmailIntakeSettingsPage({ searchParams }: { search
           <div className="email-setting-state">
             <Badge tone="positive">Private to your account</Badge>
             <ul className="email-privacy-list">
-              <li>Only people you explicitly verify below can forward mail that gets kept — anyone else&apos;s mail is quarantined and never processed.</li>
+              <li>Only the addresses listed below can forward mail that gets kept — anyone else&apos;s mail is quarantined and never processed.</li>
               <li>Everything you send is visible only to your own account. No other PMM OS user, and no one outside your organization, can read it.</li>
               <li>Attachments are checked by file type before they&apos;re stored — PDFs, plain text, and common images are accepted; executable or script-bearing files are rejected automatically.</li>
             </ul>
           </div>
         </Section>
       </div>
-      <Section title="Verified forwarding addresses" description="Only mail from these addresses is preserved instead of quarantined">
-        {addresses && addresses.length > 0 ? (
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Address</th>
-                <th>Status</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {addresses.map((address) => (
-                <tr key={address.id}>
-                  <td>{address.email_raw}</td>
-                  <td>
-                    {address.is_verified ? <Badge tone="positive">Verified</Badge> : <Badge tone="warning">Pending verification</Badge>}
-                  </td>
-                  <td>
-                    <VerifiedAddressRowActions addressId={address.id} isVerified={address.is_verified} isDisabled={Boolean(address.disabled_at)} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : (
-          <p>No verified addresses yet.</p>
-        )}
-        <AddVerifiedAddressForm />
+      <Section title="Allowed forwarding addresses" description="These are temporarily fixed while sender verification is pending">
+        {/*
+          Temporary branch-only replacement for the verified-address table,
+          row actions, and add-address form. Restore those components when the
+          sender verification flow is ready to test.
+        */}
+        <p>
+          Content from these addresses is processed: {TEMPORARY_ALLOWED_FORWARDERS.join(", ")}
+        </p>
       </Section>
       <div className="email-settings-callout">
         <div>
