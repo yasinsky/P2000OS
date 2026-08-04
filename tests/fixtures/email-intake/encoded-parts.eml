@@ -1,0 +1,25 @@
+From: Forwarder <owner@example.com>
+To: capture+token@inbound.example.com
+Subject: Fwd: Encoded
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="encoded-boundary"
+
+--encoded-boundary
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Encoded=20note.
+
+----------=20Forwarded=20message=20---------
+From:=20Encoded=20Sender=20<encoded@example.com>
+Date:=20Mon,=203=20Aug=2026=2012:00:00=20+0000
+Subject:=20Encoded=20request
+To:=20pmm@example.com
+
+Quoted-printable=20body=20decoded.
+--encoded-boundary
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: base64
+
+PHA+RW5jb2RlZCBIVE1MIGFsdGVybmF0aXZlLjwvcD4=
+--encoded-boundary--

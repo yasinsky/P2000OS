@@ -1,0 +1,8 @@
+From: Forwarder <owner@example.com>
+To: capture+token@inbound.example.com
+Subject: Fwd: HTML customer request
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+<!doctype html><html><body><p>HTML-only note.</p><p>---------- Forwarded message ---------<br>From: Jane Smith &lt;jane@customer.com&gt;<br>Date: Mon, 3 Aug 2026 14:32:00 +0000<br>Subject: HTML proposal<br>To: Alex &lt;alex@example.com&gt;</p><p>Quarterly pricing is required.</p><script>window.evil = true</script></body></html>

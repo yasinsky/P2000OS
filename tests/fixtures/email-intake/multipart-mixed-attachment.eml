@@ -1,0 +1,26 @@
+From: Forwarder <owner@example.com>
+To: capture+token@inbound.example.com
+Subject: Fwd: Attachment
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="mixed-boundary"
+
+--mixed-boundary
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+Attachment note.
+
+---------- Forwarded message ---------
+From: Buyer <buyer@example.com>
+Date: Mon, 3 Aug 2026 11:00:00 +0000
+Subject: Pricing PDF
+To: pmm@example.com
+
+The pricing requirements are attached.
+--mixed-boundary
+Content-Type: application/pdf; name="../../Q3 plan<script>.pdf"
+Content-Disposition: attachment; filename="../../Q3 plan<script>.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJXRlc3QK
+--mixed-boundary--

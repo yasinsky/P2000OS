@@ -1,0 +1,10 @@
+From: Forwarder <owner@example.com>
+To: capture+token@inbound.example.com
+Subject: Truncated MIME
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="never-closed"
+
+--never-closed
+Content-Type: text/plain; charset=utf-8
+
+This multipart message is missing its closing boundary.

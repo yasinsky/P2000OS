@@ -1,0 +1,21 @@
+From: Forwarder <owner@example.com>
+To: capture+token@inbound.example.com
+Subject: Fwd: Oversized fixture
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="oversized-boundary"
+
+--oversized-boundary
+Content-Type: text/plain; charset=utf-8
+
+---------- Forwarded message ---------
+From: Buyer <buyer@example.com>
+Subject: Oversized
+
+Attachment limit fixture.
+--oversized-boundary
+Content-Type: application/octet-stream; name="large.bin"
+Content-Disposition: attachment; filename="large.bin"
+Content-Transfer-Encoding: base64
+
+dG9vLWxhcmdl
+--oversized-boundary--

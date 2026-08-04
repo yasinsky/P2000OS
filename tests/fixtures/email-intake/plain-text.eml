@@ -1,0 +1,18 @@
+From: Forwarder <owner@example.com>
+To: capture+token@inbound.example.com
+Subject: Fwd: Customer request
+Date: Tue, 4 Aug 2026 09:00:00 +0000
+Message-ID: <forward-plain@example.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+Packaging note for the PMM team.
+
+---------- Forwarded message ---------
+From: Jane Smith <jane@customer.com>
+Date: Mon, 3 Aug 2026 14:32:00 +0000
+Subject: Enterprise proposal
+To: Alex <alex@example.com>
+
+We need a quarterly commitment option.

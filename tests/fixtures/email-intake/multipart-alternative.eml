@@ -1,0 +1,25 @@
+From: Forwarder <owner@example.com>
+To: capture+token@inbound.example.com
+Subject: Fwd: Alternative
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="alternative-boundary"
+
+--alternative-boundary
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+Plain alternative note.
+
+---------- Forwarded message ---------
+From: Plain Sender <plain@example.com>
+Date: Mon, 3 Aug 2026 10:00:00 +0000
+Subject: Plain alternative wins
+To: recipient@example.com
+
+This is the authoritative plain body.
+--alternative-boundary
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+<p>HTML alternative should not replace the plain part.</p>
+--alternative-boundary--
