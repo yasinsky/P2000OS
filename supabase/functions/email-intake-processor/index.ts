@@ -14,6 +14,7 @@ import {
   preserveCorrectedColumns,
   protectedParserFields,
 } from "../_shared/processor-logic.ts";
+import { computeEmailPreviewSourceChecksum } from "../_shared/email-preview.ts";
 
 type SupabaseClient = ReturnType<typeof createClient>;
 
@@ -46,6 +47,15 @@ type ExistingEmail = {
   original_sender_name: string | null;
   original_sender_email_raw: string | null;
   original_sender_email_normalized: string | null;
+};
+
+type PersistedEmailSource = {
+  id: string;
+  subject_raw: string | null;
+  sent_at: string | null;
+  original_sender_name: string | null;
+  original_sender_email_raw: string | null;
+  body_text: string | null;
 };
 
 type FailureCode =
@@ -358,7 +368,9 @@ async function processClaimedJob(
     duplicate_of_email_id: null,
     has_attachments: mime.attachments.length > 0,
     updated_at: now,
-  }, { onConflict: "ingestion_id" }).select("id").single();
+  }, { onConflict: "ingestion_id" })
+    .select("id,subject_raw,sent_at,original_sender_name,original_sender_email_raw,body_text")
+    .single<PersistedEmailSource>();
   if (emailError || !persistedEmail) {
     throw new ProcessorFailure("PERSISTENCE_FAILED", "The parsed email record could not be persisted.", { cause: emailError ?? undefined });
   }
@@ -422,7 +434,38 @@ async function processClaimedJob(
   }).eq("id", job.id).eq("status", "processing");
   requireNoError(jobCompleteError, "PERSISTENCE_FAILED", "The processing job could not be completed.");
 
-  return { emailId, status: terminalStatus, attachmentCount: mime.attachments.length };
+  // Preview generation is a separate derivative pipeline. A dispatch/enqueue
+  // failure is logged for recovery but must never downgrade successful parsing.
+  const previewSourceChecksum = await computeEmailPreviewSourceChecksum({
+    sourceChecksum: ingestion.source_checksum,
+    senderName: persistedEmail.original_sender_name,
+    senderAddress: persistedEmail.original_sender_email_raw,
+    subject: persistedEmail.subject_raw,
+    sentAt: persistedEmail.sent_at,
+    bodyText: persistedEmail.body_text,
+  });
+  const { data: previewJobId, error: previewEnqueueError } = await supabase.rpc("enqueue_ei_preview_job", {
+    target_email_id: emailId,
+    target_source_checksum: previewSourceChecksum,
+    allow_failed_retry: false,
+  });
+  if (previewEnqueueError) {
+    logEvent("error", "email_intake_preview_enqueue_failed", {
+      job_id: job.id,
+      ingestion_id: ingestion.id,
+      email_id: emailId,
+      generation_version: "safe-preview-v1",
+      source_content_checksum: previewSourceChecksum,
+      failure_code: "PREVIEW_PERSISTENCE_FAILED",
+    });
+  }
+
+  return {
+    emailId,
+    status: terminalStatus,
+    attachmentCount: mime.attachments.length,
+    previewJobEnqueued: typeof previewJobId === "string",
+  };
 }
 
 async function markFailed(
@@ -508,6 +551,7 @@ Deno.serve(async (req: Request) => {
       email_id: result.emailId,
       ingestion_status: result.status,
       attachment_count: result.attachmentCount,
+      preview_job_enqueued: result.previewJobEnqueued,
     });
     return jsonResponse({ status: "completed", ingestion_status: result.status });
   } catch (error) {

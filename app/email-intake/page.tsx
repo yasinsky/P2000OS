@@ -12,17 +12,16 @@ export default async function EmailIntakePage() {
   const dashboard = await getEmailIntakeRepository().getDashboard();
   return (
     <div className="page-stack email-intake-page">
+      <div className="email-roadmap-banner">
+        <p><strong>Raw source is authoritative.</strong> Manual capture writes the complete submitted source and checksum before parsing starts; corrections never overwrite it.</p>
+        <Link href="/email-intake/release-notes">Release notes &amp; roadmap →</Link>
+      </div>
       <PageHeader
         eyebrow="PMM OS · Email Intake"
         title="Turn forwarded emails into traceable evidence"
         description="Preserve the source first, separate your context from sender language, and review every uncertain field before it becomes trusted data."
         actions={<><Link className="button secondary" href="/email-intake/search">Search email</Link><Link className="button primary" href="#capture">Capture forward</Link></>}
       />
-      <div className="email-source-principle">
-        <span aria-hidden="true">01</span>
-        <div><strong>Raw source is authoritative</strong><p>Manual capture writes the complete submitted source and checksum before parsing starts. Corrections never overwrite that preserved input.</p></div>
-        <Link href="/email-intake/release-notes">Release boundary →</Link>
-      </div>
       <div className="metrics-grid email-metrics">
         <MetricCard label="Preserved emails" value={String(dashboard.total)} delta={<span>{dashboard.processed} ready to use</span>} explanation="Normalized emails linked to a preserved source record. No demonstration records are inserted in production." />
         <MetricCard label="Needs review" value={String(dashboard.needsReview)} delta={<Link href="/email-intake/review">Open review queue</Link>} tone={dashboard.needsReview ? "warning" : undefined} explanation="Emails whose deterministic parser confidence is below the automatic-selection threshold." />

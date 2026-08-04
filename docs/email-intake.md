@@ -1,6 +1,6 @@
 # Email Intake
 
-Email Intake is the source-first email evidence module in PMM OS. Release 0.1 provides a private-workspace path for manually preserving forwarded source, deterministically separating a forwarding note from the original email, reviewing uncertain fields, retaining corrections, and searching the result without treating commentary as source language. The Supabase backend now also accepts preserved Postmark MIME through a deployed structured-parsing processor; that backend data is not wired into the D1-backed UI yet.
+Email Intake is the source-first email evidence module in PMM OS. Release 0.1 provides a private-workspace path for manually preserving forwarded source, deterministically separating a forwarding note from the original email, reviewing uncertain fields, retaining corrections, and searching the result without treating commentary as source language. The linked non-production Supabase backend accepts preserved Postmark MIME through deployed structured-parsing and Phase 4 safe-preview processors. The isolated Cloudflare Browser Run renderer and linked Supabase changes passed the live drill on 4 August 2026. The owner-authorized signed-link route is included in the private Sites release, but Supabase data is still not wired into the D1-backed UI.
 
 ## Product boundary
 
@@ -13,7 +13,7 @@ The released module owns:
 - Inbox, Search, Review Queue, Email Detail, Settings, and Release Notes screens;
 - transparent keyword retrieval across subject, sender, source body, and user note.
 
-The deployed backend now owns Postmark preservation, Supabase Auth/PostgreSQL/private Storage, RLS, immediate `pg_net` processor dispatch, stalled-job recovery, MIME decoding, attachment preservation, parser candidates, and exact-duplicate links. It does not yet claim a D1-to-Supabase UI cutover, generated/sanitized HTML or PNG artifacts, embeddings, pgvector search, possible-duplicate review UI, organization/theme views, or grounded questions. Those remain ordered follow-up phases.
+The deployed Phase 2/3/4 backend owns Postmark preservation, Supabase Auth/PostgreSQL/private Storage, RLS, immediate `pg_net` parse/preview dispatch, stalled-job recovery, MIME decoding, attachment preservation, parser candidates, exact-duplicate links, versioned sanitized HTML, and exact 1200 × 1600 PNG artifacts through an isolated renderer. The private Sites release includes the application route that enforces 60-second owner-authorized access. This does not claim a D1-to-Supabase UI cutover: the visible D1 Detail page does not call that route, and embeddings, pgvector search, possible-duplicate review UI, organization/theme views, and grounded questions remain out of scope.
 
 ## Repository tree
 
@@ -39,17 +39,26 @@ lib/email-intake/
   types.ts
 supabase/functions/
   _shared/forwarded-parser.ts
+  _shared/email-preview.ts
   _shared/mime-parser.ts
   email-intake-processor/index.ts
+  email-intake-preview-processor/index.ts
   email-intake-recovery/index.ts
   postmark-inbound/index.ts
 supabase/migrations/
   20260804120000_email_intake_phase_3_structured_parsing.sql
   20260804121000_configure_email_intake_processor_url.sql
+  20260804130000_email_intake_phase_4_safe_previews.sql
+  20260804133000_email_intake_phase_4_preview_job_uniqueness.sql
+workers/email-preview-renderer/
+  src/index.ts
+  wrangler.jsonc
 drizzle/0011_email_intake_foundation.sql
 tests/email-intake.test.ts
 tests/email-intake-mime.test.ts
+tests/email-intake-preview.test.ts
 scripts/verify-email-intake-phase-3.mjs
+scripts/verify-email-intake-phase-4.mjs
 ```
 
 ## Processing state
@@ -74,9 +83,15 @@ Postmark inbound
   -> the same deterministic forwarded-header parser used by manual capture
   -> email, participant, note, candidate, duplicate, and attachment records
   -> completed + processed | needs_review | duplicate, or a stable failure code
+  -> separate durable generate_email_preview job
+  -> strict canonical-field HTML sanitization + post-policy invariant scan
+  -> immutable private HTML artifact with version, checksum, and byte size
+  -> authenticated isolated Cloudflare Browser Run render with all requests blocked
+  -> validated exact 1200 × 1600 PNG artifact with checksum and byte size
+  -> completed preview generation, or preview-only retry/failure/dead-letter state
 ```
 
-Preservation is a separate database write before parsing. A parser failure updates the preserved ingestion with a safe error and does not erase source text. Repeated submissions of the same source checksum resolve to the existing normalized email.
+Preservation is a separate database write before parsing. A parser failure updates the preserved ingestion with a safe error and does not erase source text. Repeated submissions of the same source checksum resolve to the existing normalized email. Preview generation begins only after normalized parsing data and attachments are persisted. Preview failure never changes a successful ingestion or `ei_emails.parsing_status`.
 
 ## Database schema
 
@@ -93,6 +108,8 @@ Migration `0011_email_intake_foundation.sql` adds:
 
 The Supabase Phase 3 migration additionally adds `ei_attachments`, parser-run provenance on field candidates, database-enforced attachment limits, a service-role-only atomic claim RPC, Vault-authenticated `pg_net` dispatch, and an update trigger that redispatches recovery requeues. `ei_attachments` has RLS enabled and inherits tenant visibility through its parent `ei_emails.user_id`.
 
+The Phase 4 migration adds `ei_preview_generations` and `ei_preview_artifacts`. A generation is unique by email, generation version, and stable source snapshot checksum. Artifact rows are immutable after insertion and record exact content type, tenant-scoped content-addressed Storage path, lowercase SHA-256 checksum, byte size, and PNG dimensions. Database constraints and triggers enforce parent/email/user consistency, HTML/PNG size/type rules, 1200 × 1600 PNG dimensions, and tenant path ownership. Both tables have owner-only select RLS and no client write policies. An active-job partial unique index permits at most one queued/processing preview job per email.
+
 Release 0.1's visible application still uses the existing private Sites application and Cloudflare D1. Supabase-normalized Postmark emails are deliberately not visible in Inbox, Search, Review, or Detail until a separate data-source cutover/dual-read decision is implemented.
 
 ## Manual capture and correction
@@ -106,14 +123,16 @@ Manual corrections currently cover subject, original sender email, and sent date
 - Source and derivative routes inherit the existing private Sites access policy.
 - Source download queries by both email ID and the fixed private-workspace tenant ID.
 - Download responses use `private, no-store` and `nosniff` headers.
-- Email HTML is never rendered; the release uses escaped React text and loads no remote email assets.
+- The D1-backed released UI still uses escaped React text and loads no remote email assets.
 - Capture input is schema validated and bounded to 250 KB.
 - Server logs include only a safe event and error message, never source content.
 - No provider credentials or service-role secrets reach browser code.
 - The processor is authenticated by a random Vault-held dispatch secret checked through service-role-only RPC; the project URL is configured through `configure_ei_processor_project_url` and is not hardcoded in migrations.
 - Attachment bytes are limited to 25 MiB per file and 50 MiB total per email in both parser preflight and a database trigger. Limit violations leave the immutable raw MIME intact and move the ingestion to `needs_review` with `ATTACHMENT_LIMIT_EXCEEDED`.
-- Raw email HTML is never stored as a rendered derivative. HTML-only mail is reduced to plain text with active/hidden elements removed; sanitized HTML rendering remains Phase 4.
-- Signed preview URLs, rate limits, and complete authenticated cross-tenant browser tests remain launch requirements.
+- Unsanitized MIME HTML is never persisted, uploaded, rendered, returned, or logged. Phase 4 composes the preview from escaped canonical sender/subject/date/body fields after forwarding-note separation, then runs a pinned maintained sanitizer and an independent parsed-DOM invariant scan.
+- The stored document has one application-owned stylesheet bound by an exact CSP SHA-256 and denies scripts, images, media, fonts, connections, objects, frames, forms, and base URLs. Email-provided links remain visible text only; all image/tracking/remote/CID/data surfaces are omitted.
+- The dedicated renderer accepts HTML bytes rather than a URL, requires a separately rotated secret, disables JavaScript/cache, uses a fresh context, aborts every request, and captures only a fixed 1200 × 1600 viewport at device scale 1.
+- The signed-link route authenticates with the request-scoped Supabase session, rechecks current source freshness and object checksum/size, relies on both table and Storage RLS, and mints a non-cacheable 60-second capability only after authorization.
 
 ## Local setup and commands
 
@@ -125,11 +144,24 @@ npm run dev
 npm run lint
 npx tsc --noEmit
 npm test
+npm run test:email-preview-renderer
 npm run test:integration
 node scripts/verify-email-intake-phase-3.mjs
+node scripts/verify-email-intake-phase-4.mjs
 ```
 
-The live verification script requires the existing Supabase/Postmark/recovery values in `.env.local`. It creates a temporary inbound token and fixture ingestions, verifies immediate dispatch, MIME/attachment persistence, exact duplicates, atomic claiming, recovery redispatch, correction preservation, and anonymous RLS denial, then removes all temporary rows and objects. The existing project does not define a Playwright script; add Playwright only when the external inbound/authenticated browser path is ready.
+The Phase 3 live script verifies immediate parsing dispatch, MIME/attachment persistence, exact duplicates, atomic claiming, recovery redispatch, correction preservation, and anonymous RLS denial. The Phase 4 live script additionally creates temporary tenant users/data, verifies paired artifact rows and bytes, checks the stored CSP/policy and exact PNG dimensions, proves changed source creates a second immutable generation, races the preview claim, exercises partial/stalled preview recovery without changing parsing status, proves direct renderer request interception with a remote canary, checks owner/anonymous/second-tenant Storage and table access, verifies short-lived signed URLs including expiry, and removes temporary users, rows, objects, and tokens. The existing project does not define a Playwright script; the route contract is unit-tested while a future Supabase UI cutover remains a separate browser-flow decision.
+
+## Phase 4 deployment
+
+1. Apply `20260804130000_email_intake_phase_4_safe_previews.sql` and `20260804133000_email_intake_phase_4_preview_job_uniqueness.sql` to the linked non-production Supabase project. They create the preview Vault dispatch secret, reuse the existing Vault project URL, and retain parse-job uniqueness while allowing new preview jobs for changed sources.
+2. Deploy `email-intake-processor`, `email-intake-preview-processor`, and `email-intake-recovery` with JWT verification disabled only for the internally authenticated function endpoints. Their application-level secrets remain mandatory.
+3. Deploy `workers/email-preview-renderer/wrangler.jsonc` as its own Cloudflare Worker with the Browser Run binding. Do not add that binding to the main PMM OS/Sites Worker.
+4. Generate one random renderer secret. Store it as Cloudflare `RENDERER_SHARED_SECRET` and Supabase `EI_PREVIEW_RENDERER_SECRET`; store the Worker URL as Supabase `EMAIL_PREVIEW_RENDERER_URL`.
+5. Supply the renderer URL/secret through the verification process environment, or ignored `.env.local`, only when running the Phase 4 live verification script. Never commit or expose them to browser code.
+6. Run the full local checks, renderer tests, Phase 2/3 live regressions, and `node scripts/verify-email-intake-phase-4.mjs`. Do not mark the phase deployed if the Browser Run binding or live drill is unavailable.
+
+**Linked non-production status:** steps 1–6 are complete. The renderer is deployed at `https://pmm-email-preview-renderer.p2000os-yasinsky.workers.dev` with preview URLs disabled and a separately rotated secret. Both migrations and all three functions are deployed. The Phase 3 regression and extended Phase 4 drill passed with zero temporary rows remaining. The private Sites application now includes the signed-link route, while the visible D1-backed UI intentionally remains unchanged and does not call it.
 
 ## Postmark and Supabase enablement
 
@@ -141,11 +173,12 @@ Do not point a production inbound domain at release 0.1. To enable the next phas
 4. Create a Postmark Server, Inbound Message Stream, inbound domain, and required DNS records.
 5. Enable Postmark `RawEmail` inclusion and store a webhook secret only in the Supabase function environment.
 6. **Done.** `supabase/functions/postmark-inbound` validates the official payload, requires `RawEmail`, resolves the token plus verified sender, preserves raw MIME and the webhook payload artifact in private Storage with a checksum on each object, enforces idempotency (including self-healing a missing job on a retried delivery), quarantines unverified senders, enqueues a bounded `ei_processing_jobs` row, and only then acknowledges Postmark.
-7. **Partially done.** `supabase/functions/email-intake-processor` atomically claims `parse_forwarded_email` jobs, downloads and checksum-verifies preserved MIME, decodes MIME with `postal-mime`, reduces HTML-only mail to safe plain text, calls the same forwarded-header parser as manual capture, persists emails/participants/notes/parser-run candidates, preserves corrections, links exact duplicates, and stores bounded attachments plus metadata. Safe preview HTML, PNG preview, search documents, embeddings, and later derived entities remain separate consumers/phases. Postmark-derived `ei_emails` are not yet read by the UI.
-8. **Done.** `supabase/functions/email-intake-recovery` requeues stalled `processing` jobs (or moves them to `dead_letter` once their attempt budget is spent) and gap-heals `preserved` ingestions missing a job, both bounded per invocation. Schedule it with pg_cron + pg_net calling the function URL with the `x-recovery-secret` header (`EI_RECOVERY_SECRET`); it is a recovery net, not the primary processing trigger.
-9. Test saved official Postmark fixtures, retries, unknown/disabled tokens, unverified senders, storage failures, malicious HTML, dangerous filenames, file limits, and tenant isolation.
+7. **Done for deployed Phase 3.** `email-intake-processor` atomically claims parse jobs, checksum-verifies preserved MIME, decodes MIME with `postal-mime`, calls the same forwarded parser, preserves corrections/attachments, and links exact duplicates. Postmark-derived `ei_emails` are not yet read by the UI.
+8. **Done and live-verified for the linked non-production Phase 4 backend.** The parser enqueues a separate preview job after success. The preview processor generates strict versioned HTML, calls the isolated renderer, validates exact PNG bytes, persists paired immutable artifacts, and records preview-only failure/retry state. Changed sources produce new generations, and recovery redispatches partial/stalled/due work and gap-heals eligible missing generations without doing preview work itself.
+9. **Done for deployed Phase 3 and extended for Phase 4.** `email-intake-recovery` remains bounded and is a recovery net, not a worker. Schedule it with pg_cron + pg_net and `EI_RECOVERY_SECRET`.
+10. **Phase 4 backend rollout/live drill and private Sites publish complete.** Continue Postmark storage-failure and authenticated browser acceptance coverage before accepting production email; a D1-to-Supabase Detail UI cutover remains a separate product decision.
 
-Phase 3 was verified against the linked live project on 4 August 2026 with a fixture-equivalent official Postmark payload. The insert trigger started processing in under one second (468 ms in the final run), created the expected email/participant/candidate/attachment rows, linked an exact duplicate, allowed exactly one winner across concurrent claims, recovered and redispatched a simulated stalled job, preserved a correction during reparse, denied anonymous attachment-row access, and cleaned all temporary verification rows afterward. `email-intake-recovery` itself remains unchanged.
+Phase 3 was regression-verified against the linked live project after the Phase 4 rollout on 4 August 2026. The insert trigger started parsing in 455 ms, created the expected email/participant/candidate/attachment rows, linked an exact duplicate, allowed exactly one winner across concurrent claims, recovered and redispatched a simulated stalled job, preserved a correction during reparse, denied anonymous attachment-row access, and cleaned all temporary rows. The Phase 4 drill then measured 687 ms preview dispatch, verified two checksum/size-bound artifacts, exact 1200 × 1600 output, zero allowed renderer network requests, changed-source regeneration, one atomic claim winner, partial/stalled recovery, owner-only expiring links, cross-tenant/anonymous denial, preserved parsing success, and zero temporary rows.
 
 ## Known limitations
 
@@ -155,7 +188,7 @@ Phase 3 was verified against the linked live project on 4 August 2026 with a fix
 - Search is transparent substring retrieval, not PostgreSQL FTS plus pgvector hybrid search.
 - MIME structure and transfer encodings are decoded by `postal-mime`; forwarded boundary/header recognition remains deterministic and intentionally supports only explicit variants.
 - Attachments are preserved but not previewed, rendered, scanned for text, or analyzed.
-- Preview is safe plain text; stored sanitized HTML and generated PNG are not enabled.
+- The visible preview remains escaped D1 plain text. The new stored sanitized HTML and PNG artifacts are Supabase-only backend derivatives and are intentionally not wired into Detail.
 - Jobs use a durable PostgreSQL ledger with immediate `pg_net` dispatch and scheduled recovery, not `pgmq`; UI retry/dead-letter controls remain Phase 5.
 
 See [Email Intake release notes](email-intake-release-notes.md) for implemented scope, enablement actions, and the complete ordered roadmap.

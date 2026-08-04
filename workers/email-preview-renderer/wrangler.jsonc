@@ -1,0 +1,15 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "pmm-email-preview-renderer",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-04",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "browser": {
+    "binding": "BROWSER"
+  },
+  "vars": {
+    "RENDERER_VERSION": "email-preview-renderer-1.0.0"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "imports": {
+    "htmlparser2": "npm:htmlparser2@12.0.0",
+    "sanitize-html": "npm:sanitize-html@2.17.6"
+  }
+}

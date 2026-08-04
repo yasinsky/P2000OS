@@ -18,9 +18,10 @@ Email Intake is available at `/email-intake`. Release 0.1 includes:
 - separate original email, user note, participants, duplicate link, processing ledger, and immutable corrections;
 - Inbox, Search, Review Queue, Detail, Settings, and in-product Release Notes;
 - keyword retrieval that identifies subject, original-email, and user-note matches;
-- an explicit enablement plan for Postmark, Supabase tenancy, queues, previews, embeddings, organization, and grounded questions.
+- a deployed and live-verified Supabase/Postmark preservation, structured-parsing, and Phase 4 safe-preview backend;
+- an explicit enablement plan for the separate D1/Supabase UI cutover, embeddings, organization, and grounded questions.
 
-The release does not claim that Postmark, Supabase Auth/Storage/Queues, RLS, attachment extraction, generated preview artifacts, or semantic retrieval are enabled. See [Email Intake architecture](docs/email-intake.md) and [release notes](docs/email-intake-release-notes.md).
+Postmark preservation, Supabase Auth/PostgreSQL/private Storage/RLS, structured parsing, attachment preservation, recovery, and the Phase 4 preview pipeline are deployed in the linked non-production backend. The isolated Cloudflare renderer and Supabase migrations/functions passed the live tenant/isolation drill with strict sanitized HTML, exact 1200 × 1600 PNG records, immutable versioned artifacts, source-change regeneration, and 60-second owner-only Storage links. The owner-authorized signed-link route is included in the private Sites release; the visible Inbox, Search, Review, and Detail routes remain D1-backed and do not call that route or read or display Supabase preview artifacts. See [Email Intake architecture](docs/email-intake.md) and [release notes](docs/email-intake-release-notes.md).
 
 ## Competitive Intelligence
 

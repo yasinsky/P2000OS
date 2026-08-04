@@ -71,12 +71,16 @@ async function loadRun(messageId) {
   if (ingestionError) throw ingestionError;
   if (!ingestion) return null;
   const [{ data: jobs, error: jobsError }, { data: emails, error: emailsError }] = await Promise.all([
-    service.from("ei_processing_jobs").select("id,status,attempts,max_attempts,created_at,started_at,completed_at,failure_code").eq("ingestion_id", ingestion.id),
+    service.from("ei_processing_jobs").select("id,job_type,status,attempts,max_attempts,created_at,started_at,completed_at,failure_code").eq("ingestion_id", ingestion.id),
     service.from("ei_emails").select("id,subject_raw,parsing_status,deduplication_fingerprint,duplicate_of_email_id").eq("ingestion_id", ingestion.id),
   ]);
   if (jobsError) throw jobsError;
   if (emailsError) throw emailsError;
-  return { ingestion, job: jobs?.[0] ?? null, email: emails?.[0] ?? null };
+  return {
+    ingestion,
+    job: jobs?.find((job) => job.job_type === "parse_forwarded_email") ?? null,
+    email: emails?.[0] ?? null,
+  };
 }
 
 async function invokeInbound(payload) {
@@ -101,6 +105,9 @@ async function cleanup() {
     const emailIds = (emails ?? []).map((row) => row.id);
     await service.from("ei_processing_jobs").delete().in("ingestion_id", ingestionIds);
     if (emailIds.length) {
+      const { data: previewArtifacts } = await service.from("ei_preview_artifacts").select("storage_path").in("email_id", emailIds);
+      const previewPaths = (previewArtifacts ?? []).map((row) => row.storage_path);
+      if (previewPaths.length) await service.storage.from("email-previews").remove(previewPaths);
       const { data: attachments } = await service.from("ei_attachments").select("storage_path").in("email_id", emailIds);
       const attachmentPaths = (attachments ?? []).map((row) => row.storage_path);
       if (attachmentPaths.length) await service.storage.from("attachments").remove(attachmentPaths);
