@@ -118,7 +118,6 @@ const messageId = marker;
 const createdUserIds = [];
 let ownerClient;
 let secondClient;
-let tokenId = null;
 let ingestionId = null;
 let emailId = null;
 const objectPaths = new Set();
@@ -172,7 +171,6 @@ async function cleanup() {
     await service.from("ei_processing_jobs").delete().eq("ingestion_id", ingestionId);
     await service.from("ei_ingestions").delete().eq("id", ingestionId);
   }
-  if (tokenId) await service.from("ei_inbound_tokens").delete().eq("id", tokenId);
   await service.from("ei_verified_email_addresses").delete().in("email_normalized", [ownerEmail, secondEmail]);
   for (const userId of createdUserIds) await service.auth.admin.deleteUser(userId);
 }
@@ -190,19 +188,17 @@ try {
     is_verified: true, verified_at: new Date().toISOString(),
   });
   assert.ifError(ownerAddressError);
-  const inboundToken = randomBytes(24).toString("hex");
-  tokenId = randomUUID();
-  const { error: tokenError } = await service.from("ei_inbound_tokens").insert({
-    id: tokenId,
-    user_id: ownerId,
-    token_hash: sha256(Buffer.from(inboundToken)),
-    token_hint: inboundToken.slice(-4),
-    status: "active",
-  });
-  assert.ifError(tokenError);
+  const { data: activeHandle, error: handleError } = await service
+    .from("ei_capture_handles")
+    .select("handle")
+    .eq("user_id", ownerId)
+    .eq("status", "active")
+    .single();
+  assert.ifError(handleError);
+  const inboundHandle = activeHandle.handle;
 
   const fixture = await readFile("tests/fixtures/email-intake/plain-text.eml", "utf8");
-  const recipient = `capture+${inboundToken}@inbound.example.com`;
+  const recipient = `${inboundHandle}.hi@inbound.example.com`;
   const rawEmail = fixture
     .replace(/^From:.*$/m, `From: Phase 4 Owner <${ownerEmail}>`)
     .replace(/^To:.*$/m, `To: ${recipient}`)
@@ -223,7 +219,7 @@ try {
       HtmlBody: "",
       RawEmail: rawEmail,
       Attachments: [],
-      MailboxHash: inboundToken,
+      MailboxHash: inboundHandle,
     }),
   });
   assert.ok(response.ok, `postmark-inbound returned ${response.status}: ${await response.text()}`);

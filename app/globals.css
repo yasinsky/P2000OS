@@ -1274,8 +1274,22 @@ body:has(.os-shell) {
 .email-correction-history del { color: #9a5c55; }
 .email-correction-history ins { color: var(--accent); text-decoration: none; font-weight: 700; }
 .email-setting-state { display: grid; justify-items: start; gap: 10px; }
-.email-setting-state code { width: 100%; padding: 10px; border-radius: 7px; color: #cce7df; background: var(--sidebar); font-size: 10px; }
+.email-setting-state code { font-size: 10px; }
 .email-setting-state p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.55; }
+.email-address-chip { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; padding: 10px; border-radius: 8px; background: var(--sidebar); }
+.email-address-chip code { min-width: 0; overflow-wrap: anywhere; color: #cce7df; font-size: 13px; font-weight: 750; }
+.email-address-chip .button { flex: none; }
+.email-privacy-list { display: grid; gap: 11px; margin: 0; padding: 0; list-style: none; }
+.email-privacy-list li { position: relative; padding-left: 17px; color: var(--muted); font-size: 10px; line-height: 1.55; }
+.email-privacy-list li::before { position: absolute; left: 0; color: var(--accent); content: "✓"; font-weight: 850; }
+.email-change-address-form { display: grid; width: 100%; gap: 10px; padding-top: 2px; }
+.email-change-address-form label { display: grid; gap: 6px; color: var(--muted); font-size: 9px; font-weight: 750; text-transform: uppercase; letter-spacing: .04em; }
+.email-address-input-row { display: flex; align-items: stretch; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 8px; background: white; }
+.email-address-input-row:focus-within { border-color: #72aab5; box-shadow: 0 0 0 3px rgb(35 108 131 / 10%); }
+.email-address-input-row input { min-width: 90px; width: 38%; height: 38px; border: 0; padding: 0 10px; color: var(--ink); background: transparent; font-size: 11px; outline: none; }
+.email-address-input-row span { display: flex; min-width: 0; align-items: center; overflow: hidden; padding: 0 10px 0 0; color: var(--muted); font-size: 10px; text-transform: none; text-overflow: ellipsis; white-space: nowrap; letter-spacing: 0; }
+.email-setting-state .email-address-warning { color: #895c13; font-weight: 750; }
+.email-change-address-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .email-enable-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; counter-reset: enable; }
 .email-enable-list li { counter-increment: enable; display: grid; grid-template-columns: 30px 200px 1fr; align-items: baseline; gap: 10px; padding: 11px 0; border-top: 1px solid var(--border); }
 .email-enable-list li:first-child { padding-top: 0; border-top: 0; }
@@ -1323,6 +1337,11 @@ body:has(.os-shell) {
   .email-capture-grid, .email-search-form, .email-review-summary, .email-correction-values, .email-release-list, .email-boundary-grid, .email-acceptance-grid { grid-template-columns: 1fr; }
   .email-search-form .search-field { grid-column: auto; }
   .email-review-summary > div { border-top: 1px solid var(--border); border-left: 0; }
+  .email-address-chip { align-items: stretch; flex-direction: column; }
+  .email-address-chip .button { width: 100%; }
+  .email-address-input-row { align-items: stretch; flex-direction: column; }
+  .email-address-input-row input { width: 100%; }
+  .email-address-input-row span { min-height: 30px; padding: 0 10px 8px; white-space: normal; }
   .email-review-summary > div:first-child { border-top: 0; }
   .email-row-topline { display: grid; gap: 4px; }
   .email-row-topline time { display: none; }

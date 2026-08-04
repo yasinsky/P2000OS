@@ -7,6 +7,17 @@ export const ATTACHMENT_LIMITS = {
   totalBytes: 50 * 1024 * 1024,
 } as const;
 
+export const ALLOWED_ATTACHMENT_CONTENT_TYPES = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "text/plain",
+]);
+
+export const ATTACHMENT_REJECTION_REASON = "ATTACHMENT_TYPE_NOT_ALLOWED";
+
 export type MimeFailureCode =
   | "MIME_PARSE_FAILED"
   | "ATTACHMENT_LIMIT_EXCEEDED"
@@ -32,9 +43,18 @@ export type ParsedMimeAttachment = {
   bytes: Uint8Array;
 };
 
+export type RejectedMimeAttachment = {
+  filename: string;
+  declaredContentType: string;
+  detectedContentType: string;
+  byteSize: number;
+  reason: typeof ATTACHMENT_REJECTION_REASON;
+};
+
 export type ParsedMimeMessage = {
   plainText: string;
   attachments: ParsedMimeAttachment[];
+  rejectedAttachments: RejectedMimeAttachment[];
 };
 
 type MimeLimits = {
@@ -85,10 +105,61 @@ export function detectContentType(bytes: Uint8Array): string {
     const prefix = new TextDecoder().decode(bytes.subarray(0, 6));
     if (prefix === "GIF87a" || prefix === "GIF89a") return "image/gif";
   }
+  if (
+    bytes.length >= 12
+    && new TextDecoder().decode(bytes.subarray(0, 4)) === "RIFF"
+    && new TextDecoder().decode(bytes.subarray(8, 12)) === "WEBP"
+  ) {
+    return "image/webp";
+  }
   if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && [0x03, 0x05, 0x07].includes(bytes[2])) {
     return "application/zip";
   }
+  // Plain text is sampled and decoded strictly. A shebang is deliberately not
+  // treated as plain text because script-bearing attachments are out of policy.
+  if (bytes.length >= 2 && bytes[0] === 0x23 && bytes[1] === 0x21) {
+    return "text/x-script";
+  }
+  if (isProbablyPlainText(bytes)) return "text/plain";
   return "application/octet-stream";
+}
+
+const TEXT_SNIFF_BYTES = 64 * 1024;
+
+export function isProbablyPlainText(bytes: Uint8Array): boolean {
+  if (bytes.length === 0) return false;
+  const sample = bytes.subarray(0, Math.min(bytes.length, TEXT_SNIFF_BYTES));
+  if (sample.includes(0)) return false;
+
+  let decoded: string;
+  try {
+    decoded = new TextDecoder("utf-8", { fatal: true }).decode(sample);
+  } catch {
+    return false;
+  }
+  if (!decoded.length) return false;
+
+  let printable = 0;
+  for (const character of decoded) {
+    const codePoint = character.codePointAt(0)!;
+    if (
+      character === "\n"
+      || character === "\r"
+      || character === "\t"
+      || (codePoint >= 0x20 && codePoint !== 0x7f)
+    ) {
+      printable += 1;
+    }
+  }
+  return printable / Array.from(decoded).length >= 0.9;
+}
+
+export function isAllowedAttachmentType(
+  detectedContentType: string,
+  bytes: Uint8Array,
+): boolean {
+  if (!ALLOWED_ATTACHMENT_CONTENT_TYPES.has(detectedContentType)) return false;
+  return detectedContentType !== "text/plain" || isProbablyPlainText(bytes);
 }
 
 export async function sha256Bytes(bytes: Uint8Array) {
@@ -184,9 +255,26 @@ export async function parseMimeMessage(
   }
 
   const attachments: ParsedMimeAttachment[] = [];
+  const rejectedAttachments: RejectedMimeAttachment[] = [];
   let totalBytes = 0;
   for (const [index, attachment] of parsed.attachments.entries()) {
     const bytes = asBytes(attachment.content);
+    const filename = sanitizeFilename(attachment.filename ?? `attachment-${index + 1}`);
+    const declaredContentType = safeDeclaredContentType(attachment.mimeType);
+    const detectedContentType = detectContentType(bytes);
+    if (!isAllowedAttachmentType(detectedContentType, bytes)) {
+      // Office/OOXML remains deliberately unsupported: accepting ZIP containers
+      // safely needs macro and embedded-object inspection. This is a type
+      // allowlist, not malware/antivirus scanning within an allowed file type.
+      rejectedAttachments.push({
+        filename,
+        declaredContentType,
+        detectedContentType,
+        byteSize: bytes.byteLength,
+        reason: ATTACHMENT_REJECTION_REASON,
+      });
+      continue;
+    }
     totalBytes += bytes.byteLength;
     if (bytes.byteLength > limits.perFileBytes || totalBytes > limits.totalBytes) {
       throw new MimeProcessingError(
@@ -195,9 +283,9 @@ export async function parseMimeMessage(
       );
     }
     attachments.push({
-      filename: sanitizeFilename(attachment.filename ?? `attachment-${index + 1}`),
-      declaredContentType: safeDeclaredContentType(attachment.mimeType),
-      detectedContentType: detectContentType(bytes),
+      filename,
+      declaredContentType,
+      detectedContentType,
       byteSize: bytes.byteLength,
       checksum: await sha256Bytes(bytes),
       bytes,
@@ -210,5 +298,6 @@ export async function parseMimeMessage(
     plainText: parsed.text?.replace(/\r\n?/g, "\n").trim()
       || (parsed.html ? htmlToSafePlainText(parsed.html) : ""),
     attachments,
+    rejectedAttachments,
   };
 }

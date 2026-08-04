@@ -4,13 +4,17 @@ import { Badge, PageHeader, Section } from "../../../components/ui";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import {
   AddVerifiedAddressForm,
-  GenerateInboundTokenButton,
+  CaptureAddressManager,
   VerifiedAddressRowActions,
 } from "@/components/email-intake-settings-actions";
+import { formatCaptureAddress } from "@/supabase/functions/_shared/capture-address";
 
 export const metadata: Metadata = { title: "Settings · Email Intake" };
 
-const INBOUND_DOMAIN = process.env.POSTMARK_INBOUND_DOMAIN ?? "inbound.pmm.zone";
+const CAPTURE_DOMAIN = process.env.POSTMARK_CAPTURE_DOMAIN
+  ?? process.env.POSTMARK_INBOUND_DOMAIN
+  ?? "inbound.pmm.zone";
+const CAPTURE_SUFFIX = process.env.POSTMARK_CAPTURE_SUFFIX ?? "hi";
 
 const VERIFICATION_MESSAGES: Record<string, { tone: "positive" | "warning" | "danger"; text: string }> = {
   success: { tone: "positive", text: "Address verified — it can now forward email into Email Intake." },
@@ -36,7 +40,7 @@ export default async function EmailIntakeSettingsPage({ searchParams }: { search
         <PageHeader
           eyebrow="Email Intake · Settings"
           title="Sign in to manage your inbound address"
-          description="Tokens and verified forwarding addresses are scoped to your account."
+          description="Your personal capture address and approved senders are private to your account."
         />
         <Section title="Sign in required" description="No settings are visible until you're authenticated">
           <Link className="button primary" href="/email-intake/sign-in">
@@ -47,10 +51,10 @@ export default async function EmailIntakeSettingsPage({ searchParams }: { search
     );
   }
 
-  const [{ data: activeToken }, { data: addresses }] = await Promise.all([
+  const [{ data: activeHandle }, { data: addresses }] = await Promise.all([
     supabase
-      .from("ei_inbound_tokens")
-      .select("id, token_hint, created_at")
+      .from("ei_capture_handles")
+      .select("id, handle, created_at")
       .eq("status", "active")
       .maybeSingle(),
     supabase
@@ -64,8 +68,8 @@ export default async function EmailIntakeSettingsPage({ searchParams }: { search
     <div className="page-stack email-intake-page">
       <PageHeader
         eyebrow="Email Intake · Settings"
-        title="Manage your inbound address and verified senders"
-        description="Generate the token used in your forwarding address, then verify each sender allowed to forward mail into Email Intake."
+        title="Choose what lands in your content inbox"
+        description="Use your personal capture address, then approve the people who are allowed to forward content into your account."
       />
       {verification ? (
         <div className={`email-settings-callout tone-${verification.tone}`}>
@@ -73,25 +77,27 @@ export default async function EmailIntakeSettingsPage({ searchParams }: { search
         </div>
       ) : null}
       <div className="email-settings-grid">
-        <Section title="Inbound token" description="Used as capture+TOKEN@... in your forwarding address">
-          {activeToken ? (
-            <div className="email-setting-state">
-              <Badge tone="positive">Active</Badge>
-              <p>
-                Current token ends in <code>{activeToken.token_hint}</code>
-              </p>
-            </div>
-          ) : (
-            <div className="email-setting-state">
-              <Badge tone="warning">No active token</Badge>
-            </div>
-          )}
-          <GenerateInboundTokenButton hasToken={Boolean(activeToken)} inboundDomain={INBOUND_DOMAIN} />
+        <Section
+          title="Your personal inbox for content"
+          description="Give this address to yourself or teammates. Anything forwarded here becomes searchable, traceable evidence — nothing is shared outside your account."
+        >
+          <CaptureAddressManager
+            initialHandle={activeHandle?.handle ?? null}
+            initialAddress={activeHandle
+              ? formatCaptureAddress(activeHandle.handle, CAPTURE_SUFFIX, CAPTURE_DOMAIN)
+              : null}
+            captureDomain={CAPTURE_DOMAIN}
+            captureSuffix={CAPTURE_SUFFIX}
+          />
         </Section>
-        <Section title="Workspace boundary" description="Current release security model">
+        <Section title="Who can see what you send here" description="A quick summary of what's private and what isn't.">
           <div className="email-setting-state">
-            <Badge tone="positive">Supabase Auth + row-level security</Badge>
-            <p>Your tokens, addresses, and captured email are scoped to your account only.</p>
+            <Badge tone="positive">Private to your account</Badge>
+            <ul className="email-privacy-list">
+              <li>Only people you explicitly verify below can forward mail that gets kept — anyone else&apos;s mail is quarantined and never processed.</li>
+              <li>Everything you send is visible only to your own account. No other PMM OS user, and no one outside your organization, can read it.</li>
+              <li>Attachments are checked by file type before they&apos;re stored — PDFs, plain text, and common images are accepted; executable or script-bearing files are rejected automatically.</li>
+            </ul>
           </div>
         </Section>
       </div>

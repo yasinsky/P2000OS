@@ -1,12 +1,13 @@
 // Postmark inbound webhook receiver.
 //
 // Ingestion order (per the source-first principle): validate request, resolve
-// the inbound token + sender, preserve the raw MIME to Storage, write the
+// the capture handle + sender, preserve the raw MIME to Storage, write the
 // ei_ingestions row, only then acknowledge. Parsing, previews, and embeddings
 // are deliberately not done here - they are separate durable-queue consumers
 // added in a later phase.
 import { createClient } from "npm:@supabase/supabase-js@^2";
 import { z } from "npm:zod@^4.0.0";
+import { extractCaptureHandle } from "../_shared/capture-address.ts";
 
 const EmailAddressFull = z.object({
   Email: z.string(),
@@ -46,18 +47,12 @@ const PostmarkInboundPayload = z.object({
 
 type PostmarkPayload = z.infer<typeof PostmarkInboundPayload>;
 
-// Supports both capture+TOKEN@domain and TOKEN@domain recipient formats.
-function extractInboundToken(payload: PostmarkPayload): string | null {
-  if (payload.MailboxHash) return payload.MailboxHash;
-
+export function extractInboundCaptureHandle(
+  payload: Pick<PostmarkPayload, "OriginalRecipient" | "To">,
+  suffix = "hi",
+): string | null {
   const recipient = payload.OriginalRecipient ?? payload.To;
-  const localPart = recipient?.split("@")[0];
-  if (!localPart) return null;
-
-  const plusMatch = localPart.match(/^capture\+(.+)$/);
-  if (plusMatch) return plusMatch[1];
-
-  return localPart || null;
+  return extractCaptureHandle(recipient, suffix);
 }
 
 // Lowercase the domain only; local-part case and provider-specific quirks
@@ -167,11 +162,12 @@ Deno.serve(async (req) => {
     });
   }
 
-  const inboundToken = extractInboundToken(payload);
-  if (!inboundToken) {
-    console.error("postmark-inbound: no inbound token in recipient", {
+  const captureSuffix = Deno.env.get("POSTMARK_CAPTURE_SUFFIX") ?? "hi";
+  const captureHandle = extractInboundCaptureHandle(payload, captureSuffix);
+  if (!captureHandle) {
+    console.error("postmark-inbound: no capture handle in recipient", {
       message_id: payload.MessageID,
-      failure_code: "UNKNOWN_INBOUND_TOKEN",
+      failure_code: "UNKNOWN_CAPTURE_HANDLE",
     });
     return new Response(JSON.stringify({ status: "rejected" }), {
       status: 200,
@@ -179,17 +175,17 @@ Deno.serve(async (req) => {
     });
   }
 
-  const tokenHash = await sha256Hex(inboundToken);
-  const { data: tokenRow } = await supabase
-    .from("ei_inbound_tokens")
+  const { data: handleRow } = await supabase
+    .from("ei_capture_handles")
     .select("user_id, status")
-    .eq("token_hash", tokenHash)
+    .eq("handle", captureHandle)
+    .eq("status", "active")
     .maybeSingle();
 
-  if (!tokenRow) {
-    console.error("postmark-inbound: unknown inbound token", {
+  if (!handleRow) {
+    console.error("postmark-inbound: unknown or inactive capture handle", {
       message_id: payload.MessageID,
-      failure_code: "UNKNOWN_INBOUND_TOKEN",
+      failure_code: "UNKNOWN_CAPTURE_HANDLE",
     });
     return new Response(JSON.stringify({ status: "rejected" }), {
       status: 200,
@@ -197,19 +193,7 @@ Deno.serve(async (req) => {
     });
   }
 
-  if (tokenRow.status !== "active") {
-    console.error("postmark-inbound: inbound token is not active", {
-      message_id: payload.MessageID,
-      token_status: tokenRow.status,
-      failure_code: "TOKEN_NOT_ACTIVE",
-    });
-    return new Response(JSON.stringify({ status: "rejected" }), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
-  }
-
-  const userId = tokenRow.user_id as string;
+  const userId = handleRow.user_id as string;
   const senderRaw = extractSenderEmail(payload);
   const senderNormalized = normalizeEmail(senderRaw);
 

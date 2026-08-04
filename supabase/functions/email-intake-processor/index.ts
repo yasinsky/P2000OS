@@ -233,17 +233,36 @@ async function preserveAttachments(
     emailId: string;
     userId: string;
     attachments: Awaited<ReturnType<typeof parseMimeMessage>>["attachments"];
+    rejectedAttachments: Awaited<ReturnType<typeof parseMimeMessage>>["rejectedAttachments"];
   },
 ) {
+  const { error: blockedDeleteError } = await supabase
+    .from("ei_blocked_attachments")
+    .delete()
+    .eq("email_id", input.emailId);
+  requireNoError(blockedDeleteError, "PERSISTENCE_FAILED", "Blocked attachment audit metadata could not be refreshed.");
+
+  if (input.rejectedAttachments.length) {
+    const { error: blockedInsertError } = await supabase.from("ei_blocked_attachments").insert(
+      input.rejectedAttachments.map((attachment) => ({
+        email_id: input.emailId,
+        user_id: input.userId,
+        filename: attachment.filename,
+        declared_content_type: attachment.declaredContentType,
+        detected_content_type: attachment.detectedContentType,
+        byte_size: attachment.byteSize,
+        reason: attachment.reason,
+      })),
+    );
+    requireNoError(blockedInsertError, "PERSISTENCE_FAILED", "Blocked attachment audit metadata could not be persisted.");
+  }
+
   for (const [index, attachment] of input.attachments.entries()) {
     const path = `${input.userId}/${input.emailId}/${String(index).padStart(3, "0")}-${attachment.checksum.slice(0, 16)}-${attachment.filename}`;
-    const uploadContentType = attachment.detectedContentType === "application/octet-stream"
-      ? attachment.declaredContentType
-      : attachment.detectedContentType;
     const { error: uploadError } = await supabase.storage
       .from("attachments")
       .upload(path, attachment.bytes, {
-        contentType: uploadContentType,
+        contentType: attachment.detectedContentType,
         upsert: true,
       });
     requireNoError(uploadError, "STORAGE_UPLOAD_FAILED", "An attachment could not be preserved in private Storage.");
@@ -411,7 +430,12 @@ async function processClaimedJob(
     parsed,
     protectedFields,
   });
-  await preserveAttachments(supabase, { emailId, userId, attachments: mime.attachments });
+  await preserveAttachments(supabase, {
+    emailId,
+    userId,
+    attachments: mime.attachments,
+    rejectedAttachments: mime.rejectedAttachments,
+  });
 
   const completedAt = new Date().toISOString();
   const { error: ingestionCompleteError } = await supabase.from("ei_ingestions").update({
@@ -464,6 +488,7 @@ async function processClaimedJob(
     emailId,
     status: terminalStatus,
     attachmentCount: mime.attachments.length,
+    blockedAttachmentCount: mime.rejectedAttachments.length,
     previewJobEnqueued: typeof previewJobId === "string",
   };
 }

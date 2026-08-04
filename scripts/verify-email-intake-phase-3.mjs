@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createClient } from "@supabase/supabase-js";
 
@@ -59,7 +59,6 @@ const anon = createClient(supabaseUrl, env.NEXT_PUBLIC_SUPABASE_ANON_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 const messageIds = [`phase3-${randomUUID()}`, `phase3-${randomUUID()}`];
-let temporaryTokenId = null;
 let verificationEvidence = null;
 
 async function loadRun(messageId) {
@@ -125,7 +124,6 @@ async function cleanup() {
     if (rawPaths.length) await service.storage.from("raw-emails").remove(rawPaths);
     if (artifactPaths.length) await service.storage.from("processing-artifacts").remove(artifactPaths);
   }
-  if (temporaryTokenId) await service.from("ei_inbound_tokens").delete().eq("id", temporaryTokenId);
 }
 
 try {
@@ -145,19 +143,17 @@ try {
   if (addressError) throw addressError;
   assert.ok(address, "A live verified forwarding address is required for the Postmark fixture drill.");
 
-  const inboundToken = randomBytes(24).toString("hex");
-  temporaryTokenId = randomUUID();
-  const { error: tokenError } = await service.from("ei_inbound_tokens").insert({
-    id: temporaryTokenId,
-    user_id: address.user_id,
-    token_hash: createHash("sha256").update(inboundToken).digest("hex"),
-    token_hint: inboundToken.slice(-4),
-    status: "active",
-  });
-  if (tokenError) throw tokenError;
+  const { data: activeHandle, error: handleError } = await service
+    .from("ei_capture_handles")
+    .select("handle")
+    .eq("user_id", address.user_id)
+    .eq("status", "active")
+    .single();
+  if (handleError) throw handleError;
+  const inboundHandle = activeHandle.handle;
 
   const fixture = await readFile("tests/fixtures/email-intake/multipart-mixed-attachment.eml", "utf8");
-  const recipient = `capture+${inboundToken}@inbound.example.com`;
+  const recipient = `${inboundHandle}.hi@inbound.example.com`;
   const rawBase = fixture
     .replace(/^From:.*$/m, `From: Verified Forwarder <${address.email_raw}>`)
     .replace(/^To:.*$/m, `To: ${recipient}`);
@@ -172,7 +168,7 @@ try {
     TextBody: "",
     HtmlBody: "",
     Attachments: [],
-    MailboxHash: inboundToken,
+    MailboxHash: inboundHandle,
   };
 
   const firstResponse = await invokeInbound({ ...payloadBase, MessageID: messageIds[0], RawEmail: rawBase });
@@ -324,12 +320,4 @@ const { count: remainingVerificationRows, error: cleanupVerificationError } = aw
   .like("postmark_message_id", "phase3-%");
 assert.ifError(cleanupVerificationError);
 assert.equal(remainingVerificationRows, 0);
-if (temporaryTokenId) {
-  const { count: remainingTokenRows, error: tokenCleanupError } = await service
-    .from("ei_inbound_tokens")
-    .select("id", { count: "exact", head: true })
-    .eq("id", temporaryTokenId);
-  assert.ifError(tokenCleanupError);
-  assert.equal(remainingTokenRows, 0);
-}
 console.log(JSON.stringify({ ...verificationEvidence, temporary_rows_remaining: 0 }));
