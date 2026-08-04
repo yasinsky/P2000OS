@@ -82,6 +82,34 @@ async function sha256Hex(input: string): Promise<string> {
     .join("");
 }
 
+// Ensures exactly one parse job exists per ingestion. Safe to call again on a
+// retried delivery: the unique (ingestion_id, job_type) index makes the insert
+// a no-op if a job was already enqueued.
+async function enqueueProcessingJob(
+  supabase: ReturnType<typeof createClient>,
+  ingestionId: string,
+  userId: string,
+) {
+  const { error } = await supabase.from("ei_processing_jobs").insert({
+    id: crypto.randomUUID(),
+    user_id: userId,
+    ingestion_id: ingestionId,
+    job_type: "parse_forwarded_email",
+    status: "queued",
+    attempts: 0,
+    max_attempts: 3,
+    available_at: new Date().toISOString(),
+  });
+  // 23505 = unique violation on (ingestion_id, job_type): already enqueued.
+  if (error && error.code !== "23505") {
+    console.error("postmark-inbound: processing job enqueue failed", {
+      ingestion_id: ingestionId,
+      failure_code: "JOB_ENQUEUE_FAILED",
+      error: error.message,
+    });
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") {
     return new Response("Method not allowed", { status: 405 });
@@ -118,11 +146,17 @@ Deno.serve(async (req) => {
   // acknowledge without redoing any work.
   const { data: existingIngestion } = await supabase
     .from("ei_ingestions")
-    .select("id, status")
+    .select("id, user_id, status")
     .eq("postmark_message_id", payload.MessageID)
     .maybeSingle();
 
   if (existingIngestion) {
+    // Bounded recovery entry point: a prior delivery may have preserved the
+    // source but crashed before the job was enqueued. Retrying self-heals
+    // that gap instead of silently dropping the mail from processing.
+    if (existingIngestion.status === "preserved") {
+      await enqueueProcessingJob(supabase, existingIngestion.id, existingIngestion.user_id);
+    }
     console.log("postmark-inbound: duplicate webhook delivery, already ingested", {
       message_id: payload.MessageID,
       ingestion_id: existingIngestion.id,
@@ -220,10 +254,12 @@ Deno.serve(async (req) => {
   }
 
   // Best-effort debugging artifact; never blocks preservation of the raw source.
+  const payloadText = JSON.stringify(body);
+  const payloadChecksum = await sha256Hex(payloadText);
   const payloadPath = `${userId}/${ingestionId}/postmark-payload.json`;
   const { error: payloadUploadError } = await supabase.storage
     .from("processing-artifacts")
-    .upload(payloadPath, JSON.stringify(body), { contentType: "application/json", upsert: false });
+    .upload(payloadPath, payloadText, { contentType: "application/json", upsert: false });
 
   const status = isVerifiedSender ? "preserved" : "quarantined";
   const quarantineReason = isVerifiedSender ? null : "UNVERIFIED_FORWARDER";
@@ -243,6 +279,7 @@ Deno.serve(async (req) => {
     raw_eml_path: rawEmlPath,
     postmark_payload_bucket: payloadUploadError ? null : "processing-artifacts",
     postmark_payload_path: payloadUploadError ? null : payloadPath,
+    postmark_payload_checksum: payloadUploadError ? null : payloadChecksum,
     received_at: payload.Date ? new Date(payload.Date).toISOString() : new Date().toISOString(),
     status,
     quarantine_reason: quarantineReason,
@@ -267,6 +304,10 @@ Deno.serve(async (req) => {
       error: insertError.message,
     });
     return new Response("Ingestion persistence failed", { status: 500 });
+  }
+
+  if (isVerifiedSender) {
+    await enqueueProcessingJob(supabase, ingestionId, userId);
   }
 
   console.log("postmark-inbound: preserved", {

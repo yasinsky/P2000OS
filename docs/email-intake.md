@@ -113,9 +113,9 @@ Do not point a production inbound domain at release 0.1. To enable the next phas
 3. Create verified forwarding-address and hashed inbound-token issuance/rotation flows.
 4. Create a Postmark Server, Inbound Message Stream, inbound domain, and required DNS records.
 5. Enable Postmark `RawEmail` inclusion and store a webhook secret only in the Supabase function environment.
-6. Deploy a source-first inbound Edge Function that validates the official payload, identifies token plus verified sender, saves raw MIME and the restricted payload artifact, commits preservation, enqueues work, and only then acknowledges Postmark.
+6. **Done.** `supabase/functions/postmark-inbound` validates the official payload, requires `RawEmail`, resolves the token plus verified sender, preserves raw MIME and the webhook payload artifact in private Storage with a checksum on each object, enforces idempotency (including self-healing a missing job on a retried delivery), quarantines unverified senders, enqueues a bounded `ei_processing_jobs` row, and only then acknowledges Postmark.
 7. Deploy idempotent queue consumers for parse, attachments, safe preview HTML, PNG preview, search documents, embeddings, and derived entities.
-8. Add Cron only for stalled-job recovery, not as the primary trigger.
+8. **Done.** `supabase/functions/email-intake-recovery` requeues stalled `processing` jobs (or moves them to `dead_letter` once their attempt budget is spent) and gap-heals `preserved` ingestions missing a job, both bounded per invocation. Schedule it with pg_cron + pg_net calling the function URL with the `x-recovery-secret` header (`EI_RECOVERY_SECRET`); it is a recovery net, not the primary processing trigger.
 9. Test saved official Postmark fixtures, retries, unknown/disabled tokens, unverified senders, storage failures, malicious HTML, dangerous filenames, file limits, and tenant isolation.
 
 ## Known limitations
