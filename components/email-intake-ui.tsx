@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { EmailIntakeListItem, EmailIntakeStatus } from "../lib/email-intake/types";
+import type { EmailIntakeIngestionIssue, EmailIntakeListItem, EmailIntakeStatus } from "../lib/email-intake/types";
 import { Badge } from "./ui";
 
 export function formatEmailDate(value: string | null) {
@@ -59,6 +59,27 @@ export function EmailList({ emails, emptyTitle = "No captured emails yet", empty
           <span className="email-row-status"><EmailStatus status={email.parsingStatus} /><Confidence value={email.overallConfidence} /></span>
           <span className="row-link" aria-hidden="true">→</span>
         </Link>
+      ))}
+    </div>
+  );
+}
+
+export function EmailIngestionIssueList({ issues, emptyTitle }: {
+  issues: EmailIntakeIngestionIssue[];
+  emptyTitle: string;
+}) {
+  if (!issues.length) return <div className="empty-state"><strong>{emptyTitle}</strong></div>;
+  return (
+    <div className="email-list">
+      {issues.map((issue) => (
+        <div className="email-row" key={issue.id}>
+          <span className={`email-row-mark email-row-mark--${issue.status}`} aria-hidden="true">!</span>
+          <span className="email-row-copy">
+            <span className="email-row-topline"><strong>{issue.forwardingSender}</strong><time>{formatEmailDate(issue.receivedAt)}</time></span>
+            <span className="email-row-subline"><span>{issue.reason || issue.failureCode || "Inbound processing did not complete."}</span><span>{issue.inboundRecipient}</span></span>
+          </span>
+          <span className="email-row-status"><EmailStatus status={issue.status} /></span>
+        </div>
       ))}
     </div>
   );

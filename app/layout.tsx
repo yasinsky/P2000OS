@@ -4,7 +4,7 @@ import { AppShell } from "../components/app-shell";
 import { getShellStatus } from "../lib/cost-lab-data";
 import { relativeTime } from "../lib/cost-lab-metrics";
 import { getCiRepository } from "../lib/competitive-intelligence/repository";
-import { getEmailIntakeRepository } from "../lib/email-intake/repository";
+import { getSupabaseEmailIntakeRepository } from "../lib/email-intake/supabase-repository";
 import { createTtlCache, measureOperation } from "../lib/monitoring";
 import "./globals.css";
 
@@ -12,7 +12,6 @@ const getCachedShellStatuses = createTtlCache(
   () => measureOperation("page", "app_shell.status", () => Promise.all([
     getShellStatus(),
     getCiRepository().getShellStatus(),
-    getEmailIntakeRepository().getShellStatus(),
   ])),
   30_000,
 );
@@ -47,7 +46,10 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const [shellStatus, competitiveStatus, emailIntakeStatus] = await getCachedShellStatuses();
+  const [[shellStatus, competitiveStatus], emailIntakeStatus] = await Promise.all([
+    getCachedShellStatuses(),
+    getSupabaseEmailIntakeRepository().then((repository) => repository.getShellStatus()),
+  ]);
   return (
     <html lang="en">
       <body><AppShell status={{

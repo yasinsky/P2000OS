@@ -86,3 +86,13 @@ export type EmailIntakeDashboard = {
   withNotes: number;
   latest: EmailIntakeListItem[];
 };
+
+export type EmailIntakeIngestionIssue = {
+  id: string;
+  forwardingSender: string;
+  inboundRecipient: string;
+  receivedAt: string;
+  status: "quarantined" | "failed";
+  reason: string | null;
+  failureCode: string | null;
+};

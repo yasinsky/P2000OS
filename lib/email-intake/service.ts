@@ -6,6 +6,7 @@ import {
   sha256,
 } from "./parser";
 import { getEmailIntakeRepository } from "./repository";
+import { getSupabaseEmailIntakeRepository } from "./supabase-repository";
 
 const manualCaptureSchema = z.object({
   forwardingSender: z.string().trim().email().max(320),
@@ -106,7 +107,9 @@ export async function correctEmailField(emailId: string, value: unknown) {
   if (parsed.data.fieldName === "sent_at" && !Number.isFinite(Date.parse(parsed.data.value))) {
     throw new EmailIntakeValidationError("Enter a valid sent date.");
   }
-  const result = await getEmailIntakeRepository().applyCorrection({ emailId, ...parsed.data });
+  const repository = await getSupabaseEmailIntakeRepository();
+  if (!repository.authenticated) throw new EmailIntakeValidationError("Sign in before correcting an email.");
+  const result = await repository.applyCorrection({ emailId, ...parsed.data });
   if (!result) throw new EmailIntakeValidationError("Email not found.");
   return result;
 }

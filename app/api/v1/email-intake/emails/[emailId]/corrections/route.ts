@@ -9,7 +9,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ ema
     return NextResponse.json(await correctEmailField(emailId, await request.json()));
   } catch (error) {
     if (error instanceof EmailIntakeValidationError) {
-      return NextResponse.json({ error: error.message }, { status: error.message === "Email not found." ? 404 : 400 });
+      const status = error.message === "Email not found."
+        ? 404
+        : error.message === "Sign in before correcting an email." ? 401 : 400;
+      return NextResponse.json({ error: error.message }, { status });
     }
     return NextResponse.json({ error: "The correction could not be saved." }, { status: 500 });
   }

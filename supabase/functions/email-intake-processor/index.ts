@@ -218,7 +218,7 @@ async function persistCandidates(
     id: crypto.randomUUID(),
     email_id: input.emailId,
     field_name: row.fieldName,
-    ...(row.value == null ? {} : { candidate_value_json: row.value }),
+    candidate_value_json: row.value,
     confidence: row.confidence,
     source: row.source,
     is_selected: row.isSelected,

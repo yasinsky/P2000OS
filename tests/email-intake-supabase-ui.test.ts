@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { mapSupabaseEmailListItems } from "../lib/email-intake/supabase-repository";
+
+type EmailRows = Parameters<typeof mapSupabaseEmailListItems>[0];
+type AnnotationRows = Parameters<typeof mapSupabaseEmailListItems>[1];
+
+const emails = [
+  {
+    id: "email-review",
+    ingestion_id: "ingestion-review",
+    subject_raw: null,
+    original_sender_name: null,
+    original_sender_email_raw: null,
+    sent_at: null,
+    received_at: "2026-08-04T21:01:07.000Z",
+    parsing_status: "needs_review",
+    overall_confidence: 0.18,
+    duplicate_of_email_id: null,
+    has_attachments: false,
+    created_at: "2026-08-04T21:01:08.000Z",
+    body_text: "Direct message without a forwarded boundary",
+  },
+  {
+    id: "email-duplicate",
+    ingestion_id: "ingestion-duplicate",
+    subject_raw: "Webinar invitation",
+    original_sender_name: "Wistia",
+    original_sender_email_raw: "events@example.com",
+    sent_at: "2026-08-04T20:55:06.000Z",
+    received_at: "2026-08-04T20:55:06.000Z",
+    parsing_status: "duplicate",
+    overall_confidence: 0.96,
+    duplicate_of_email_id: "email-canonical",
+    has_attachments: false,
+    created_at: "2026-08-04T20:55:07.000Z",
+    body_text: "Join the webinar",
+  },
+] satisfies EmailRows;
+
+const annotations = [{
+  email_id: "email-review",
+  note_text: "Needs product review",
+  created_at: "2026-08-04T21:01:09.000Z",
+}] satisfies AnnotationRows;
+
+test("Supabase email rows map to the existing Inbox and Review UI contract", () => {
+  const rows = mapSupabaseEmailListItems(emails, annotations);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].parsingStatus, "needs_review");
+  assert.equal(rows[0].noteText, "Needs product review");
+  assert.equal(rows[1].parsingStatus, "duplicate");
+  assert.equal(rows[1].duplicateOfEmailId, "email-canonical");
+});
+
+test("Supabase search reports whether the match came from note, subject, or source", () => {
+  const noteMatch = mapSupabaseEmailListItems(emails, annotations, { query: "product review" });
+  const subjectMatch = mapSupabaseEmailListItems(emails, annotations, { query: "webinar invitation" });
+  const sourceMatch = mapSupabaseEmailListItems(emails, annotations, { query: "forwarded boundary" });
+  assert.deepEqual(noteMatch.map((row) => row.matchedDocumentType), ["user_note"]);
+  assert.deepEqual(subjectMatch.map((row) => row.matchedDocumentType), ["subject"]);
+  assert.deepEqual(sourceMatch.map((row) => row.matchedDocumentType), ["original_email"]);
+});
+
+test("visible Email Intake routes use the Supabase repository instead of D1", async () => {
+  const paths = [
+    "app/email-intake/page.tsx",
+    "app/email-intake/review/page.tsx",
+    "app/email-intake/search/page.tsx",
+    "app/email-intake/emails/[emailId]/page.tsx",
+    "app/api/v1/email-intake/emails/[emailId]/source/route.ts",
+  ];
+  const sources = await Promise.all(paths.map((path) => readFile(path, "utf8")));
+  for (const source of sources) {
+    assert.match(source, /getSupabaseEmailIntakeRepository/);
+    assert.doesNotMatch(source, /getEmailIntakeRepository/);
+  }
+});
+
+test("correction RPC is tenant-scoped and preserves null old values", async () => {
+  const migration = await readFile("supabase/migrations/20260804212000_email_intake_owner_corrections.sql", "utf8");
+  assert.match(migration, /user_id = auth\.uid\(\)/);
+  assert.match(migration, /coalesce\(to_jsonb\(old_value\), 'null'::jsonb\)/);
+  assert.match(migration, /security definer/);
+  assert.match(migration, /grant execute[\s\S]*to authenticated/);
+});

@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { EmailList } from "../../../components/email-intake-ui";
 import { PageHeader, Section } from "../../../components/ui";
-import { getEmailIntakeRepository } from "../../../lib/email-intake/repository";
+import { getSupabaseEmailIntakeRepository } from "../../../lib/email-intake/supabase-repository";
 import type { EmailIntakeStatus } from "../../../lib/email-intake/types";
 
 export const metadata: Metadata = { title: "Search · Email Intake" };
@@ -18,7 +19,9 @@ export default async function EmailSearchPage({ searchParams }: { searchParams: 
     ? Math.max(0, Math.min(1, Number(params.minConfidence)))
     : undefined;
   const notePresent = params.note === "1";
-  const emails = await getEmailIntakeRepository().listEmails({ query, status, minConfidence, notePresent });
+  const repository = await getSupabaseEmailIntakeRepository();
+  if (!repository.authenticated) redirect("/email-intake/sign-in");
+  const emails = await repository.listEmails({ query, status, minConfidence, notePresent });
   return (
     <div className="page-stack email-intake-page">
       <PageHeader eyebrow="Email Intake · Retrieval" title="Search source and commentary separately" description="Keyword retrieval identifies whether a match came from the original email, subject, or your forwarding note." />

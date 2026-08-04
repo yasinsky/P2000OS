@@ -1,19 +1,21 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ManualEmailCaptureForm } from "../../components/email-intake-actions";
+import { redirect } from "next/navigation";
 import { EmailList } from "../../components/email-intake-ui";
 import { MetricCard, PageHeader, Section } from "../../components/ui";
-import { getEmailIntakeRepository } from "../../lib/email-intake/repository";
+import { getSupabaseEmailIntakeRepository } from "../../lib/email-intake/supabase-repository";
 
 export const metadata: Metadata = { title: "Email Intake", description: "Source-first forwarded email capture and retrieval." };
 export const dynamic = "force-dynamic";
 
 export default async function EmailIntakePage() {
-  const dashboard = await getEmailIntakeRepository().getDashboard();
+  const repository = await getSupabaseEmailIntakeRepository();
+  if (!repository.authenticated) redirect("/email-intake/sign-in");
+  const dashboard = await repository.getDashboard();
   return (
     <div className="page-stack email-intake-page">
       <div className="email-roadmap-banner">
-        <p><strong>Raw source is authoritative.</strong> Manual capture writes the complete submitted source and checksum before parsing starts; corrections never overwrite it.</p>
+        <p><strong>Raw source is authoritative.</strong> Postmark preserves the complete MIME source and checksum before parsing starts; corrections never overwrite it.</p>
         <Link href="/email-intake/release-notes">Release notes &amp; roadmap →</Link>
       </div>
       <PageHeader
@@ -31,8 +33,11 @@ export default async function EmailIntakePage() {
       <Section title="Inbox" description="Newest preserved forwards and their current parsing state" action={<Link className="text-link" href="/email-intake/search">Search all →</Link>}>
         <EmailList emails={dashboard.latest} />
       </Section>
-      <Section title="Manual secure capture" description="First-release ingestion path for validating preservation, parsing, correction, and retrieval" className="email-capture-panel">
-        <div id="capture"><ManualEmailCaptureForm /></div>
+      <Section title="Forward into Email Intake" description="Postmark preserves the original source before the parsing and preview jobs begin" className="email-capture-panel">
+        <div id="capture" className="email-settings-callout">
+          <div><strong>Use your personal capture address</strong><p>Forward or CC an email from an allowed address. New records appear here as soon as processing completes.</p></div>
+          <Link className="button primary" href="/email-intake/settings">View capture address</Link>
+        </div>
       </Section>
     </div>
   );

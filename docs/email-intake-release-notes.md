@@ -2,7 +2,7 @@
 
 Released 3 August 2026.
 
-Backend Phase 2 reliable ingestion and Phase 3 structured parsing were deployed and live-verified on 4 August 2026. The visible application remains on the original D1 data source; this backend update does not claim an Inbox/Search/Review cutover.
+Backend Phase 2 reliable ingestion, Phase 3 structured parsing, the candidate nullability hotfix, and the owner-scoped Supabase UI cutover were deployed or locally accepted on 4 August 2026. The local authenticated application now shows the records written by the live Postmark pipeline.
 
 ## Release-note rule
 
@@ -12,7 +12,33 @@ Every new release-note entry must keep three explicit dimensions together:
 2. **Why it was done** — the problem, risk, ambiguity, or operating constraint the change addresses.
 3. **Goal and user value** — the product goal advanced and the concrete value delivered to a PMM OS user.
 
-Verification and release boundaries remain separate: locally verified work is not described as deployed, and a backend capability is not described as visible in the D1-backed UI until that data-source boundary actually changes.
+Verification and release boundaries remain separate: locally verified work is not described as hosted, and a backend capability is not described as visible until its authenticated browser flow is accepted.
+
+## Released 4 August 2026 · Supabase UI cutover and parser hotfix
+
+### What changed
+
+- Changed Inbox, Search, Review Queue, Email Detail, source download, corrections, and navigation counts from the legacy D1 repository to the request-scoped Supabase session and owner RLS.
+- Added distinct failed-ingestion and quarantined-source presentation so preserved failures without a normalized email remain visible.
+- Made parser candidate JSON nullable for genuinely missing fields and deployed `email-intake-processor` version 10.
+- Added an authenticated owner-scoped correction RPC that atomically records immutable correction history, selects the new manual candidate, and updates only the chosen derived field.
+- Removed the manual D1 capture form from the visible Inbox and replaced it with instructions for the live personalized Postmark address.
+
+### Why it was done
+
+Postmark was correctly preserving and processing live mail in Supabase, while the local application still queried D1. That split made successful Gmail and CtrlPrint deliveries look absent and prevented the visible Review workflow from demonstrating the functioning pipeline.
+
+### Goal and user value
+
+The Email Intake screens now show the same owner-owned evidence ledger that receives production-like inbound mail. A user can forward an email, see it in Review or duplicate-filtered Search, inspect source provenance and processing history, download the preserved MIME, and make an auditable correction without changing the source.
+
+### Verification and boundary
+
+- 158 repository tests, lint, strict TypeScript, the Vinext production build, and `git diff --check` pass.
+- The correction migration is applied to the linked Supabase project; the parser hotfix and inbound function are deployed.
+- Authenticated local browser acceptance at port 3002 shows 9 preserved emails and 7 records needing review: four recent real Gmail forwards plus three earlier processing failures.
+- The real CtrlPrint forward is visible as an exact duplicate with `Forwarded by dmitriy@ctrlprint.se`; the Gmail Detail record shows `Forwarded by yasinsky.dv@gmail.com`.
+- This is a local application cutover. No Sites application publish, DNS, capture-domain, feature-flag, or Inbox cutover outside this local code change is claimed.
 
 ## Released 4 August 2026 · Phase 4 safe previews
 
@@ -40,8 +66,8 @@ This advances Email Intake's goal of turning forwarded email into trustworthy ev
 - 146 repository tests, strict TypeScript, lint, the Vinext production build, and all five renderer tests pass; the fifth test is a real Browser Run network-blocking canary.
 - The isolated renderer, both Phase 4 migrations, and the parser/preview/recovery functions are deployed to linked non-production infrastructure. The Phase 3 regression and extended Phase 4 live drill pass with zero temporary rows remaining.
 - Live evidence includes 687 ms preview dispatch, paired checksum/size-verified artifacts, exact 1200 × 1600 PNG output, zero allowed renderer requests, changed-source regeneration, atomic claim convergence, partial/stalled recovery, preserved parsing status, owner-only expiring links, and anonymous/second-tenant denial.
-- Inbox, Search, Review, corrections, source download, and Detail remain D1-backed. The new signed-link route is not called by the D1 detail page, and no fake preview button or metadata is exposed.
-- The owner-authorized signed-link route is published in the private Sites release. The release still exposes no preview control because the D1 Detail page does not read Supabase preview records.
+- At the time of the Phase 4 backend release, Inbox, Search, Review, corrections, source download, and Detail remained D1-backed. The later Supabase UI cutover above supersedes that application boundary.
+- The owner-authorized signed-link route was published in the private Sites release. The current Supabase Detail still exposes no preview control because wiring the stored preview artifacts remains separate.
 
 ## Implemented
 
@@ -68,17 +94,17 @@ This advances Email Intake's goal of turning forwarded email into trustworthy ev
 
 1. **Done for the linked non-production backend.** Provision Supabase Auth, PostgreSQL, and private Storage. `pgvector` and `pgmq` remain later-phase choices; the current durable ledger intentionally uses PostgreSQL rows, `pg_net`, and scheduled recovery.
 2. **Done through the linked Phase 4 backend.** Apply the tenant schema, RLS, Storage policies, protected routes, and isolation tests.
-3. **Partially done.** Configure the Postmark Server, Inbound Message Stream, RawEmail, webhook URL, and secret; production inbound-domain DNS remains an explicit enablement step.
+3. **Done for the existing inbound domain.** Postmark Server, Inbound Message Stream, RawEmail, webhook URL, and secret are configured without a DNS or domain change.
 4. **Done.** Implement verified forwarding addresses and hashed, rotatable inbound tokens.
 5. **Done for parse/attachments.** Source-first inbound, structured parsing, immediate dispatch, and stalled-job recovery are deployed.
 6. **Done for linked non-production and the private Sites release.** The isolated Browser Run Worker, Phase 4 migrations/functions, Phase 3 regression, extended Phase 4 live drill, committed source snapshot, and application signed-link route are published.
-7. Continue Postmark storage-failure and authenticated browser acceptance tests before accepting production email.
+7. **Done for the Supabase cutover.** Authenticated browser acceptance covers Gmail review items, the CtrlPrint duplicate, Detail provenance, Search filtering, and Review counts. Storage-failure drills remain separate resilience coverage.
 
 ## Complete ordered roadmap
 
 1. **Done.** Reliable Postmark ingestion, raw MIME/payload Storage, idempotency, quarantine, durable job insertion, and stalled-job recovery.
-2. **Structured parsing done; review UI remains.** MIME parsing, attachment preservation, candidate persistence, exact duplicate linkage, and correction-safe parser re-runs are deployed. Possible-duplicate review and the D1-to-Supabase UI cutover remain later product decisions.
-3. **Backend and protected route deployed and live-verified; UI cutover remains separate.** Sanitized HTML artifacts, remote-content controls, protected preview links, isolated PNG rendering, object checksums/versioning, source-change regeneration, and preview-only recovery.
+2. **Structured parsing and Supabase Review UI done.** MIME parsing, attachment preservation, nullable candidate persistence, exact duplicate linkage, correction-safe parser re-runs, and the D1-to-Supabase UI cutover are complete. Possible-duplicate decisions remain later work.
+3. **Backend and protected route deployed and live-verified.** Sanitized HTML artifacts, remote-content controls, protected preview links, isolated PNG rendering, object checksums/versioning, source-change regeneration, and preview-only recovery are complete; visible artifact controls remain separate.
 4. Full review operations: boundary/recipient edits, duplicate decisions, explicit sender verification, retry/dead-letter controls, and stable issue codes.
 5. Separate search documents, deterministic chunks, fake test embeddings, production provider abstraction, pgvector, PostgreSQL FTS, reciprocal-rank fusion, filters, and similar-email provenance.
 6. Senders, organizations, generic-domain safeguards, collections/export, themes/suggestions, and filtered timelines.

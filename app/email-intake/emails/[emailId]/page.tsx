@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { EmailCorrectionForm } from "../../../../components/email-intake-actions";
 import { Confidence, EmailStatus, formatEmailDate } from "../../../../components/email-intake-ui";
 import { Badge, PageHeader, Section } from "../../../../components/ui";
-import { getEmailIntakeRepository } from "../../../../lib/email-intake/repository";
+import { getSupabaseEmailIntakeRepository } from "../../../../lib/email-intake/supabase-repository";
 
 export const metadata: Metadata = { title: "Email Detail · Email Intake" };
 export const dynamic = "force-dynamic";
@@ -17,7 +17,9 @@ function displayValue(value: unknown) {
 
 export default async function EmailDetailPage({ params }: { params: Promise<{ emailId: string }> }) {
   const { emailId } = await params;
-  const email = await getEmailIntakeRepository().getEmail(emailId);
+  const repository = await getSupabaseEmailIntakeRepository();
+  if (!repository.authenticated) redirect("/email-intake/sign-in");
+  const email = await repository.getEmail(emailId);
   if (!email) notFound();
   return (
     <div className="page-stack email-intake-page">

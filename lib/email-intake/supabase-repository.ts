@@ -1,0 +1,424 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { normalizeEmailAddress } from "./parser";
+import type {
+  CandidateSource,
+  EmailIntakeCandidate,
+  EmailIntakeCorrection,
+  EmailIntakeDashboard,
+  EmailIntakeDetail,
+  EmailIntakeIngestionIssue,
+  EmailIntakeJob,
+  EmailIntakeListItem,
+  EmailIntakeStatus,
+} from "./types";
+
+type EmailRow = {
+  id: string;
+  ingestion_id: string;
+  subject_raw: string | null;
+  original_sender_name: string | null;
+  original_sender_email_raw: string | null;
+  sent_at: string | null;
+  received_at: string;
+  parsing_status: EmailIntakeStatus;
+  overall_confidence: number;
+  duplicate_of_email_id: string | null;
+  has_attachments: boolean;
+  created_at: string;
+  body_text: string | null;
+};
+
+type AnnotationRow = {
+  email_id: string;
+  note_text: string;
+  created_at: string;
+};
+
+type IngestionRow = {
+  id: string;
+  user_id: string | null;
+  source_type: string;
+  inbound_recipient: string;
+  forwarding_sender_raw: string;
+  source_checksum: string;
+  source_bytes: number;
+  raw_eml_bucket: string | null;
+  raw_eml_path: string | null;
+  received_at: string;
+  status: string;
+  quarantine_reason: string | null;
+  failure_code: string | null;
+  failure_message_safe: string | null;
+};
+
+const EMAIL_SELECT = [
+  "id",
+  "ingestion_id",
+  "subject_raw",
+  "original_sender_name",
+  "original_sender_email_raw",
+  "sent_at",
+  "received_at",
+  "parsing_status",
+  "overall_confidence",
+  "duplicate_of_email_id",
+  "has_attachments",
+  "created_at",
+  "body_text",
+].join(",");
+
+function requireNoError(error: { message: string } | null, message: string) {
+  if (error) throw new Error(message, { cause: error });
+}
+
+function latestNotesByEmail(annotations: AnnotationRow[]) {
+  const notes = new Map<string, string>();
+  for (const annotation of annotations) {
+    if (!notes.has(annotation.email_id)) notes.set(annotation.email_id, annotation.note_text);
+  }
+  return notes;
+}
+
+export function mapSupabaseEmailListItems(
+  emails: EmailRow[],
+  annotations: AnnotationRow[],
+  filters: {
+    query?: string;
+    notePresent?: boolean;
+    limit?: number;
+  } = {},
+) {
+  const notes = latestNotesByEmail(annotations);
+  const sourceByEmail = new Map(emails.map((email) => [email.id, email]));
+  const query = filters.query?.trim().toLowerCase();
+  return emails
+    .map((email): EmailIntakeListItem => {
+      const noteText = notes.get(email.id) ?? null;
+      let matchedDocumentType: EmailIntakeListItem["matchedDocumentType"] = null;
+      if (query) {
+        if (noteText?.toLowerCase().includes(query)) matchedDocumentType = "user_note";
+        else if (email.subject_raw?.toLowerCase().includes(query)) matchedDocumentType = "subject";
+        else matchedDocumentType = "original_email";
+      }
+      return {
+        id: email.id,
+        ingestionId: email.ingestion_id,
+        subject: email.subject_raw,
+        originalSenderName: email.original_sender_name,
+        originalSenderEmail: email.original_sender_email_raw,
+        sentAt: email.sent_at,
+        receivedAt: email.received_at,
+        noteText,
+        parsingStatus: email.parsing_status,
+        overallConfidence: email.overall_confidence,
+        duplicateOfEmailId: email.duplicate_of_email_id,
+        hasAttachments: email.has_attachments,
+        createdAt: email.created_at,
+        matchedDocumentType,
+      };
+    })
+    .filter((email) => {
+      if (filters.notePresent && !email.noteText) return false;
+      if (!query) return true;
+      const source = sourceByEmail.get(email.id);
+      return [
+        email.subject,
+        email.originalSenderName,
+        email.originalSenderEmail,
+        source?.body_text,
+        email.noteText,
+      ].some((value) => value?.toLowerCase().includes(query));
+    })
+    .slice(0, Math.max(1, Math.min(filters.limit ?? 100, 100)));
+}
+
+export class SupabaseEmailIntakeRepository {
+  constructor(
+    private readonly supabase: SupabaseClient,
+    readonly userId: string | null,
+  ) {}
+
+  get authenticated() {
+    return this.userId != null;
+  }
+
+  async listEmails(filters: {
+    query?: string;
+    status?: EmailIntakeStatus;
+    minConfidence?: number;
+    notePresent?: boolean;
+    limit?: number;
+  } = {}) {
+    if (!this.userId) return [];
+    let request = this.supabase.from("ei_emails")
+      .select(EMAIL_SELECT)
+      .eq("user_id", this.userId)
+      .order("received_at", { ascending: false })
+      .limit(100);
+    if (filters.status) request = request.eq("parsing_status", filters.status);
+    if (filters.minConfidence != null) request = request.gte("overall_confidence", filters.minConfidence);
+    const { data, error } = await request;
+    requireNoError(error, "Email Intake records could not be loaded.");
+    const emails = (data ?? []) as unknown as EmailRow[];
+    if (!emails.length) return [];
+    const { data: annotationData, error: annotationError } = await this.supabase.from("ei_annotations")
+      .select("email_id,note_text,created_at")
+      .in("email_id", emails.map((email) => email.id))
+      .eq("source", "forwarding_note")
+      .order("created_at", { ascending: false });
+    requireNoError(annotationError, "Email Intake notes could not be loaded.");
+    return mapSupabaseEmailListItems(
+      emails,
+      (annotationData ?? []) as unknown as AnnotationRow[],
+      filters,
+    );
+  }
+
+  async getDashboard(): Promise<EmailIntakeDashboard> {
+    if (!this.userId) return { total: 0, processed: 0, needsReview: 0, duplicates: 0, failed: 0, withNotes: 0, latest: [] };
+    const countStatus = (status?: EmailIntakeStatus) => {
+      let request = this.supabase.from("ei_emails")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", this.userId!);
+      if (status) request = request.eq("parsing_status", status);
+      return request;
+    };
+    const [total, processed, needsReview, duplicates, failed, notes, latest] = await Promise.all([
+      countStatus(),
+      countStatus("processed"),
+      countStatus("needs_review"),
+      countStatus("duplicate"),
+      countStatus("failed"),
+      this.supabase.from("ei_annotations").select("email_id").eq("user_id", this.userId).eq("source", "forwarding_note"),
+      this.listEmails({ limit: 12 }),
+    ]);
+    for (const result of [total, processed, needsReview, duplicates, failed, notes]) {
+      requireNoError(result.error, "Email Intake dashboard metrics could not be loaded.");
+    }
+    const noteEmailIds = new Set(((notes.data ?? []) as Array<{ email_id: string }>).map((row) => row.email_id));
+    return {
+      total: total.count ?? 0,
+      processed: processed.count ?? 0,
+      needsReview: needsReview.count ?? 0,
+      duplicates: duplicates.count ?? 0,
+      failed: failed.count ?? 0,
+      withNotes: noteEmailIds.size,
+      latest,
+    };
+  }
+
+  async getEmail(emailId: string): Promise<EmailIntakeDetail | null> {
+    if (!this.userId) return null;
+    const { data: emailData, error: emailError } = await this.supabase.from("ei_emails")
+      .select(EMAIL_SELECT)
+      .eq("id", emailId)
+      .eq("user_id", this.userId)
+      .maybeSingle();
+    requireNoError(emailError, "The email could not be loaded.");
+    if (!emailData) return null;
+    const email = emailData as unknown as EmailRow;
+    const [ingestionResult, annotationsResult, participantsResult, candidatesResult, correctionsResult, jobsResult] = await Promise.all([
+      this.supabase.from("ei_ingestions")
+        .select("id,user_id,source_type,inbound_recipient,forwarding_sender_raw,source_checksum,source_bytes,raw_eml_bucket,raw_eml_path,received_at,status,quarantine_reason,failure_code,failure_message_safe")
+        .eq("id", email.ingestion_id)
+        .eq("user_id", this.userId)
+        .single(),
+      this.supabase.from("ei_annotations")
+        .select("email_id,note_text,created_at")
+        .eq("email_id", emailId)
+        .eq("source", "forwarding_note")
+        .order("created_at", { ascending: false })
+        .limit(1),
+      this.supabase.from("ei_participants")
+        .select("role,display_name,email_raw,email_normalized,confidence,source,position")
+        .eq("email_id", emailId)
+        .order("role")
+        .order("position"),
+      this.supabase.from("ei_field_candidates")
+        .select("id,field_name,candidate_value_json,confidence,source,is_selected,created_at")
+        .eq("email_id", emailId)
+        .order("field_name")
+        .order("created_at"),
+      this.supabase.from("ei_corrections")
+        .select("id,field_name,old_value_json,new_value_json,reason,created_at")
+        .eq("email_id", emailId)
+        .order("created_at", { ascending: false }),
+      this.supabase.from("ei_processing_jobs")
+        .select("id,job_type,status,attempts,failure_code,failure_message_safe,created_at,completed_at")
+        .eq("email_id", emailId)
+        .order("created_at"),
+    ]);
+    for (const result of [ingestionResult, annotationsResult, participantsResult, candidatesResult, correctionsResult, jobsResult]) {
+      requireNoError(result.error, "Email Intake detail metadata could not be loaded.");
+    }
+    const ingestion = ingestionResult.data as unknown as IngestionRow;
+    const annotation = ((annotationsResult.data ?? []) as unknown as AnnotationRow[])[0];
+    const candidates = (candidatesResult.data ?? []) as Array<Record<string, unknown>>;
+    const corrections = (correctionsResult.data ?? []) as Array<Record<string, unknown>>;
+    const jobs = (jobsResult.data ?? []) as Array<Record<string, unknown>>;
+    return {
+      id: email.id,
+      ingestionId: email.ingestion_id,
+      subject: email.subject_raw,
+      originalSenderName: email.original_sender_name,
+      originalSenderEmail: email.original_sender_email_raw,
+      sentAt: email.sent_at,
+      receivedAt: email.received_at,
+      noteText: annotation?.note_text ?? null,
+      parsingStatus: email.parsing_status,
+      overallConfidence: email.overall_confidence,
+      duplicateOfEmailId: email.duplicate_of_email_id,
+      hasAttachments: email.has_attachments,
+      createdAt: email.created_at,
+      matchedDocumentType: null,
+      forwardingSender: ingestion.forwarding_sender_raw,
+      inboundRecipient: ingestion.inbound_recipient,
+      sourceType: ingestion.source_type,
+      sourceChecksum: ingestion.source_checksum,
+      sourceBytes: ingestion.source_bytes,
+      bodyText: email.body_text,
+      participants: ((participantsResult.data ?? []) as Array<Record<string, unknown>>).map((participant) => ({
+        displayName: participant.display_name == null ? null : String(participant.display_name),
+        emailRaw: String(participant.email_raw),
+        emailNormalized: String(participant.email_normalized),
+        role: String(participant.role),
+        confidence: Number(participant.confidence),
+        source: String(participant.source) as CandidateSource,
+      })),
+      candidates: candidates.map((candidate): EmailIntakeCandidate => ({
+        id: String(candidate.id),
+        fieldName: String(candidate.field_name),
+        value: candidate.candidate_value_json,
+        confidence: Number(candidate.confidence),
+        source: String(candidate.source) as CandidateSource,
+        isSelected: Boolean(candidate.is_selected),
+      })),
+      corrections: corrections.map((correction): EmailIntakeCorrection => ({
+        id: String(correction.id),
+        fieldName: String(correction.field_name),
+        oldValue: correction.old_value_json,
+        newValue: correction.new_value_json,
+        reason: correction.reason == null ? null : String(correction.reason),
+        createdAt: String(correction.created_at),
+      })),
+      jobs: jobs.map((job): EmailIntakeJob => ({
+        id: String(job.id),
+        jobType: String(job.job_type),
+        status: String(job.status),
+        attempts: Number(job.attempts),
+        failureCode: job.failure_code == null ? null : String(job.failure_code),
+        failureMessage: job.failure_message_safe == null ? null : String(job.failure_message_safe),
+        createdAt: String(job.created_at),
+        completedAt: job.completed_at == null ? null : String(job.completed_at),
+      })),
+    };
+  }
+
+  async getRawSource(emailId: string) {
+    if (!this.userId) return null;
+    const { data: email, error: emailError } = await this.supabase.from("ei_emails")
+      .select("ingestion_id")
+      .eq("id", emailId)
+      .eq("user_id", this.userId)
+      .maybeSingle();
+    requireNoError(emailError, "The source owner could not be verified.");
+    if (!email) return null;
+    const { data: ingestion, error: ingestionError } = await this.supabase.from("ei_ingestions")
+      .select("raw_eml_bucket,raw_eml_path,source_checksum")
+      .eq("id", email.ingestion_id)
+      .eq("user_id", this.userId)
+      .maybeSingle();
+    requireNoError(ingestionError, "The preserved source could not be located.");
+    if (!ingestion?.raw_eml_bucket || !ingestion.raw_eml_path) return null;
+    const { data: source, error: storageError } = await this.supabase.storage
+      .from(ingestion.raw_eml_bucket)
+      .download(ingestion.raw_eml_path);
+    requireNoError(storageError, "The preserved source could not be downloaded.");
+    if (!source) return null;
+    return { bytes: await source.arrayBuffer(), checksum: ingestion.source_checksum };
+  }
+
+  async listIngestionIssues(status: "quarantined" | "failed") {
+    if (!this.userId) return [];
+    const { data, error } = await this.supabase.from("ei_ingestions")
+      .select("id,forwarding_sender_raw,inbound_recipient,received_at,status,quarantine_reason,failure_code,failure_message_safe")
+      .eq("user_id", this.userId)
+      .eq("status", status)
+      .order("received_at", { ascending: false })
+      .limit(100);
+    requireNoError(error, "Ingestion issues could not be loaded.");
+    const rows = (data ?? []) as Array<Record<string, unknown>>;
+    if (!rows.length || status === "quarantined") return rows.map((row) => this.mapIngestionIssue(row));
+    const { data: normalized, error: normalizedError } = await this.supabase.from("ei_emails")
+      .select("ingestion_id")
+      .in("ingestion_id", rows.map((row) => String(row.id)));
+    requireNoError(normalizedError, "Normalized ingestion links could not be loaded.");
+    const normalizedIds = new Set(((normalized ?? []) as Array<{ ingestion_id: string }>).map((row) => row.ingestion_id));
+    return rows.filter((row) => !normalizedIds.has(String(row.id))).map((row) => this.mapIngestionIssue(row));
+  }
+
+  private mapIngestionIssue(row: Record<string, unknown>): EmailIntakeIngestionIssue {
+    return {
+      id: String(row.id),
+      forwardingSender: String(row.forwarding_sender_raw),
+      inboundRecipient: String(row.inbound_recipient),
+      receivedAt: String(row.received_at),
+      status: String(row.status) as "quarantined" | "failed",
+      reason: row.quarantine_reason == null
+        ? row.failure_message_safe == null ? null : String(row.failure_message_safe)
+        : String(row.quarantine_reason),
+      failureCode: row.failure_code == null ? null : String(row.failure_code),
+    };
+  }
+
+  async applyCorrection(input: {
+    emailId: string;
+    fieldName: "subject" | "original_sender_email" | "sent_at";
+    value: string;
+    reason?: string;
+  }) {
+    if (!this.userId) return null;
+    const { data, error } = await this.supabase.rpc("apply_ei_email_correction", {
+      target_email_id: input.emailId,
+      target_field_name: input.fieldName,
+      target_value: input.value,
+      target_normalized_value: input.fieldName === "original_sender_email"
+        ? normalizeEmailAddress(input.value)
+        : input.fieldName === "subject" ? input.value.trim().toLowerCase() : null,
+      target_reason: input.reason?.trim() || null,
+    });
+    requireNoError(error, "The correction could not be saved.");
+    return typeof data === "string" ? { emailId: data } : null;
+  }
+
+  async getShellStatus() {
+    if (!this.userId) return { connected: false, emails: 0, unresolved: 0 };
+    try {
+      const [emails, quarantined] = await Promise.all([
+        this.supabase.from("ei_emails").select("parsing_status").eq("user_id", this.userId),
+        this.supabase.from("ei_ingestions")
+          .select("id", { count: "exact", head: true })
+          .eq("user_id", this.userId)
+          .eq("status", "quarantined"),
+      ]);
+      requireNoError(emails.error, "Email status could not be loaded.");
+      requireNoError(quarantined.error, "Quarantine status could not be loaded.");
+      const statuses = (emails.data ?? []) as Array<{ parsing_status: EmailIntakeStatus }>;
+      return {
+        connected: true,
+        emails: statuses.length,
+        unresolved: statuses.filter((row) => ["needs_review", "failed"].includes(row.parsing_status)).length
+          + (quarantined.count ?? 0),
+      };
+    } catch {
+      return { connected: false, emails: 0, unresolved: 0 };
+    }
+  }
+}
+
+export async function getSupabaseEmailIntakeRepository() {
+  const supabase = await createSupabaseServerClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  return new SupabaseEmailIntakeRepository(supabase, user?.id ?? null);
+}

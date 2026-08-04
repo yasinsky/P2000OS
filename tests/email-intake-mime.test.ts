@@ -166,3 +166,13 @@ test("re-parsing protects correction-derived columns and candidate selection", (
   assert.equal(columns.senderEmailRaw, "corrected@example.com");
   assert.equal(columns.sentAt, "2026-08-03T10:00:00.000Z");
 });
+
+test("missing parser values remain explicit unselected candidates", () => {
+  const parsed = parseForwardedEmail(`---------- Forwarded message ---------\nFrom: Parser <parser@example.com>\nSubject: Sparse forward\n\nBody`);
+  const rows = parserCandidateRows(parsed, new Set());
+  const missingSentAt = rows.find((row) => row.fieldName === "original_sent_at");
+
+  assert.equal(rows.length, 6);
+  assert.equal(missingSentAt?.value, null);
+  assert.equal(missingSentAt?.isSelected, false);
+});
