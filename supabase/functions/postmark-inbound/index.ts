@@ -1,0 +1,283 @@
+// Postmark inbound webhook receiver.
+//
+// Ingestion order (per the source-first principle): validate request, resolve
+// the inbound token + sender, preserve the raw MIME to Storage, write the
+// ei_ingestions row, only then acknowledge. Parsing, previews, and embeddings
+// are deliberately not done here - they are separate durable-queue consumers
+// added in a later phase.
+import { createClient } from "npm:@supabase/supabase-js@^2";
+import { z } from "npm:zod@^4.0.0";
+
+const EmailAddressFull = z.object({
+  Email: z.string(),
+  Name: z.string().optional(),
+  MailboxHash: z.string().optional(),
+});
+
+const Attachment = z.object({
+  Name: z.string(),
+  Content: z.string(),
+  ContentType: z.string(),
+  ContentLength: z.number(),
+  ContentID: z.string().optional(),
+});
+
+// Only the fields the pipeline currently depends on are required; Postmark's own
+// docs note optional fields are not always present.
+const PostmarkInboundPayload = z.object({
+  MessageID: z.string(),
+  From: z.string(),
+  FromFull: EmailAddressFull.optional(),
+  To: z.string(),
+  ToFull: z.array(EmailAddressFull).optional(),
+  Cc: z.string().optional(),
+  CcFull: z.array(EmailAddressFull).optional(),
+  OriginalRecipient: z.string().optional(),
+  Subject: z.string().optional(),
+  Date: z.string().optional(),
+  TextBody: z.string().optional(),
+  HtmlBody: z.string().optional(),
+  StrippedTextReply: z.string().optional(),
+  Headers: z.array(z.object({ Name: z.string(), Value: z.string() })).optional(),
+  Attachments: z.array(Attachment).optional(),
+  RawEmail: z.string().optional(),
+  MailboxHash: z.string().optional(),
+});
+
+type PostmarkPayload = z.infer<typeof PostmarkInboundPayload>;
+
+// Supports both capture+TOKEN@domain and TOKEN@domain recipient formats.
+function extractInboundToken(payload: PostmarkPayload): string | null {
+  if (payload.MailboxHash) return payload.MailboxHash;
+
+  const recipient = payload.OriginalRecipient ?? payload.To;
+  const localPart = recipient?.split("@")[0];
+  if (!localPart) return null;
+
+  const plusMatch = localPart.match(/^capture\+(.+)$/);
+  if (plusMatch) return plusMatch[1];
+
+  return localPart || null;
+}
+
+// Lowercase the domain only; local-part case and provider-specific quirks
+// (e.g. Gmail dots) are preserved deliberately, per the normalization spec.
+function normalizeEmail(raw: string): string {
+  const trimmed = raw.trim();
+  const at = trimmed.lastIndexOf("@");
+  if (at === -1) return trimmed.toLowerCase();
+  return `${trimmed.slice(0, at)}@${trimmed.slice(at + 1).toLowerCase()}`;
+}
+
+function extractSenderEmail(payload: PostmarkPayload): string {
+  if (payload.FromFull?.Email) return payload.FromFull.Email;
+  const angleMatch = payload.From.match(/<([^>]+)>/);
+  return (angleMatch ? angleMatch[1] : payload.From).trim();
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+Deno.serve(async (req) => {
+  if (req.method !== "POST") {
+    return new Response("Method not allowed", { status: 405 });
+  }
+
+  const expectedSecret = Deno.env.get("POSTMARK_WEBHOOK_SECRET");
+  const providedSecret = new URL(req.url).searchParams.get("secret");
+  if (!expectedSecret || providedSecret !== expectedSecret) {
+    return new Response("Unauthorized", { status: 401 });
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return new Response("Invalid JSON", { status: 400 });
+  }
+
+  const parsed = PostmarkInboundPayload.safeParse(body);
+  if (!parsed.success) {
+    console.error("postmark-inbound: payload validation failed", {
+      issues: parsed.error.issues.map((i) => ({ path: i.path, message: i.message })),
+    });
+    return new Response("Invalid payload", { status: 422 });
+  }
+
+  const payload = parsed.data;
+  const supabase = createClient(
+    Deno.env.get("SUPABASE_URL")!,
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+  );
+
+  // Idempotency: Postmark may retry. If this message was already ingested,
+  // acknowledge without redoing any work.
+  const { data: existingIngestion } = await supabase
+    .from("ei_ingestions")
+    .select("id, status")
+    .eq("postmark_message_id", payload.MessageID)
+    .maybeSingle();
+
+  if (existingIngestion) {
+    console.log("postmark-inbound: duplicate webhook delivery, already ingested", {
+      message_id: payload.MessageID,
+      ingestion_id: existingIngestion.id,
+    });
+    return new Response(JSON.stringify({ status: "already_ingested" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  const inboundToken = extractInboundToken(payload);
+  if (!inboundToken) {
+    console.error("postmark-inbound: no inbound token in recipient", {
+      message_id: payload.MessageID,
+      failure_code: "UNKNOWN_INBOUND_TOKEN",
+    });
+    return new Response(JSON.stringify({ status: "rejected" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  const tokenHash = await sha256Hex(inboundToken);
+  const { data: tokenRow } = await supabase
+    .from("ei_inbound_tokens")
+    .select("user_id, status")
+    .eq("token_hash", tokenHash)
+    .maybeSingle();
+
+  if (!tokenRow) {
+    console.error("postmark-inbound: unknown inbound token", {
+      message_id: payload.MessageID,
+      failure_code: "UNKNOWN_INBOUND_TOKEN",
+    });
+    return new Response(JSON.stringify({ status: "rejected" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  if (tokenRow.status !== "active") {
+    console.error("postmark-inbound: inbound token is not active", {
+      message_id: payload.MessageID,
+      token_status: tokenRow.status,
+      failure_code: "TOKEN_NOT_ACTIVE",
+    });
+    return new Response(JSON.stringify({ status: "rejected" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  const userId = tokenRow.user_id as string;
+  const senderRaw = extractSenderEmail(payload);
+  const senderNormalized = normalizeEmail(senderRaw);
+
+  const { data: verifiedAddress } = await supabase
+    .from("ei_verified_email_addresses")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("email_normalized", senderNormalized)
+    .eq("is_verified", true)
+    .is("disabled_at", null)
+    .maybeSingle();
+
+  const isVerifiedSender = Boolean(verifiedAddress);
+
+  if (!payload.RawEmail) {
+    console.error("postmark-inbound: RawEmail missing from payload", {
+      message_id: payload.MessageID,
+      failure_code: "RAW_EMAIL_MISSING",
+    });
+    // Retryable: fix is enabling "Include raw email content" in Postmark, not a
+    // transient error, but we still signal failure so retries surface loudly
+    // instead of silently dropping mail.
+    return new Response("Raw email content missing", { status: 500 });
+  }
+
+  const rawBytes = new TextEncoder().encode(payload.RawEmail);
+  const sourceChecksum = await sha256Hex(payload.RawEmail);
+  const ingestionId = crypto.randomUUID();
+  const rawEmlPath = `${userId}/${ingestionId}/source.eml`;
+
+  const { error: uploadError } = await supabase.storage
+    .from("raw-emails")
+    .upload(rawEmlPath, rawBytes, { contentType: "message/rfc822", upsert: false });
+
+  if (uploadError) {
+    console.error("postmark-inbound: raw email storage upload failed", {
+      message_id: payload.MessageID,
+      failure_code: "RAW_EMAIL_STORAGE_FAILED",
+      error: uploadError.message,
+    });
+    return new Response("Raw email storage failed", { status: 500 });
+  }
+
+  // Best-effort debugging artifact; never blocks preservation of the raw source.
+  const payloadPath = `${userId}/${ingestionId}/postmark-payload.json`;
+  const { error: payloadUploadError } = await supabase.storage
+    .from("processing-artifacts")
+    .upload(payloadPath, JSON.stringify(body), { contentType: "application/json", upsert: false });
+
+  const status = isVerifiedSender ? "preserved" : "quarantined";
+  const quarantineReason = isVerifiedSender ? null : "UNVERIFIED_FORWARDER";
+
+  const { error: insertError } = await supabase.from("ei_ingestions").insert({
+    id: ingestionId,
+    user_id: userId,
+    source_type: "postmark",
+    postmark_message_id: payload.MessageID,
+    postmark_mailbox_hash: payload.MailboxHash ?? null,
+    inbound_recipient: payload.OriginalRecipient ?? payload.To,
+    forwarding_sender_raw: senderRaw,
+    forwarding_sender_normalized: senderNormalized,
+    source_checksum: sourceChecksum,
+    source_bytes: rawBytes.byteLength,
+    raw_eml_bucket: "raw-emails",
+    raw_eml_path: rawEmlPath,
+    postmark_payload_bucket: payloadUploadError ? null : "processing-artifacts",
+    postmark_payload_path: payloadUploadError ? null : payloadPath,
+    received_at: payload.Date ? new Date(payload.Date).toISOString() : new Date().toISOString(),
+    status,
+    quarantine_reason: quarantineReason,
+  });
+
+  if (insertError) {
+    // Unique violation on postmark_message_id means a concurrent retry won the
+    // race and already created the row - treat as a successful duplicate ack.
+    if (insertError.code === "23505") {
+      console.log("postmark-inbound: concurrent duplicate insert, already ingested", {
+        message_id: payload.MessageID,
+      });
+      return new Response(JSON.stringify({ status: "already_ingested" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    console.error("postmark-inbound: ingestion row insert failed", {
+      message_id: payload.MessageID,
+      failure_code: "INGESTION_WRITE_FAILED",
+      error: insertError.message,
+    });
+    return new Response("Ingestion persistence failed", { status: 500 });
+  }
+
+  console.log("postmark-inbound: preserved", {
+    message_id: payload.MessageID,
+    ingestion_id: ingestionId,
+    status,
+    attachment_count: payload.Attachments?.length ?? 0,
+  });
+
+  return new Response(JSON.stringify({ status: "accepted", ingestion_status: status }), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+});

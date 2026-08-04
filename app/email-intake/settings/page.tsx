@@ -1,21 +1,138 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge, PageHeader, Section } from "../../../components/ui";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  AddVerifiedAddressForm,
+  GenerateInboundTokenButton,
+  VerifiedAddressRowActions,
+} from "@/components/email-intake-settings-actions";
 
 export const metadata: Metadata = { title: "Settings · Email Intake" };
 
-export default function EmailIntakeSettingsPage() {
+const INBOUND_DOMAIN = process.env.POSTMARK_INBOUND_DOMAIN ?? "inbound.pmm.zone";
+
+const VERIFICATION_MESSAGES: Record<string, { tone: "positive" | "warning" | "danger"; text: string }> = {
+  success: { tone: "positive", text: "Address verified — it can now forward email into Email Intake." },
+  invalid: { tone: "danger", text: "That verification link is invalid." },
+  expired: { tone: "warning", text: "That verification link expired. Request a new one below." },
+  already_used: { tone: "warning", text: "That verification link was already used." },
+};
+
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+export default async function EmailIntakeSettingsPage({ searchParams }: { searchParams: SearchParams }) {
+  const params = await searchParams;
+  const verification = typeof params.verification === "string" ? VERIFICATION_MESSAGES[params.verification] : undefined;
+
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return (
+      <div className="page-stack email-intake-page">
+        <PageHeader
+          eyebrow="Email Intake · Settings"
+          title="Sign in to manage your inbound address"
+          description="Tokens and verified forwarding addresses are scoped to your account."
+        />
+        <Section title="Sign in required" description="No settings are visible until you're authenticated">
+          <Link className="button primary" href="/email-intake/sign-in">
+            Sign in
+          </Link>
+        </Section>
+      </div>
+    );
+  }
+
+  const [{ data: activeToken }, { data: addresses }] = await Promise.all([
+    supabase
+      .from("ei_inbound_tokens")
+      .select("id, token_hint, created_at")
+      .eq("status", "active")
+      .maybeSingle(),
+    supabase
+      .from("ei_verified_email_addresses")
+      .select("id, email_raw, is_verified, disabled_at, created_at")
+      .is("disabled_at", null)
+      .order("created_at", { ascending: false }),
+  ]);
+
   return (
     <div className="page-stack email-intake-page">
-      <PageHeader eyebrow="Email Intake · Settings" title="Enable automated inbound in controlled phases" description="The private manual path is available now. External delivery remains visibly disabled until identity, storage, queue, and webhook controls are configured together." />
+      <PageHeader
+        eyebrow="Email Intake · Settings"
+        title="Manage your inbound address and verified senders"
+        description="Generate the token used in your forwarding address, then verify each sender allowed to forward mail into Email Intake."
+      />
+      {verification ? (
+        <div className={`email-settings-callout tone-${verification.tone}`}>
+          <p>{verification.text}</p>
+        </div>
+      ) : null}
       <div className="email-settings-grid">
-        <Section title="Capture address" description="Postmark inbound is not enabled in this release"><div className="email-setting-state"><Badge tone="warning">Manual only</Badge><code>capture+USER_TOKEN@inbound.example.com</code><p>Do not forward production email to this placeholder. Use manual capture while the Supabase/Postmark path is configured.</p></div></Section>
-        <Section title="Workspace boundary" description="Current release security model"><div className="email-setting-state"><Badge tone="positive">Private Sites access</Badge><p>UI, source downloads, and mutations inherit the private PMM OS access policy. App-owned Supabase Auth and row-level tenant isolation are a required gate before external inbound.</p></div></Section>
+        <Section title="Inbound token" description="Used as capture+TOKEN@... in your forwarding address">
+          {activeToken ? (
+            <div className="email-setting-state">
+              <Badge tone="positive">Active</Badge>
+              <p>
+                Current token ends in <code>{activeToken.token_hint}</code>
+              </p>
+            </div>
+          ) : (
+            <div className="email-setting-state">
+              <Badge tone="warning">No active token</Badge>
+            </div>
+          )}
+          <GenerateInboundTokenButton hasToken={Boolean(activeToken)} inboundDomain={INBOUND_DOMAIN} />
+        </Section>
+        <Section title="Workspace boundary" description="Current release security model">
+          <div className="email-setting-state">
+            <Badge tone="positive">Supabase Auth + row-level security</Badge>
+            <p>Your tokens, addresses, and captured email are scoped to your account only.</p>
+          </div>
+        </Section>
       </div>
-      <Section title="Actions required to enable the next phase" description="Complete these as one security and reliability milestone">
-        <ol className="email-enable-list"><li><strong>Create the Supabase project and environments.</strong><span>Enable Auth, PostgreSQL, pgvector, Queues/pgmq, and private Storage buckets.</span></li><li><strong>Apply the tenant-owned PostgreSQL schema and RLS policies.</strong><span>Prove cross-user isolation for records and every source object before accepting mail.</span></li><li><strong>Configure Postmark Inbound.</strong><span>Create the inbound stream/domain, enable RawEmail, add DNS, and store the webhook secret only in server runtime configuration.</span></li><li><strong>Deploy source-first Edge Functions.</strong><span>Persist raw MIME and payload artifacts before acknowledging Postmark, then enqueue bounded background processing.</span></li><li><strong>Connect PMM OS to Supabase Auth.</strong><span>Issue hashed inbound tokens, verify forwarding addresses, and quarantine unverified senders.</span></li><li><strong>Run fixture and retry acceptance tests.</strong><span>Verify Gmail, Apple Mail, Outlook, malicious HTML, duplicates, retries, signed links, and tenant isolation.</span></li></ol>
+      <Section title="Verified forwarding addresses" description="Only mail from these addresses is preserved instead of quarantined">
+        {addresses && addresses.length > 0 ? (
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Address</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {addresses.map((address) => (
+                <tr key={address.id}>
+                  <td>{address.email_raw}</td>
+                  <td>
+                    {address.is_verified ? <Badge tone="positive">Verified</Badge> : <Badge tone="warning">Pending verification</Badge>}
+                  </td>
+                  <td>
+                    <VerifiedAddressRowActions addressId={address.id} isVerified={address.is_verified} isDisabled={Boolean(address.disabled_at)} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p>No verified addresses yet.</p>
+        )}
+        <AddVerifiedAddressForm />
       </Section>
-      <div className="email-settings-callout"><div><strong>Full implementation roadmap</strong><p>Release notes include every remaining product, platform, privacy, search, and launch step.</p></div><Link className="button primary" href="/email-intake/release-notes">Open release notes</Link></div>
+      <div className="email-settings-callout">
+        <div>
+          <strong>Full implementation roadmap</strong>
+          <p>Release notes include every remaining product, platform, privacy, search, and launch step.</p>
+        </div>
+        <Link className="button primary" href="/email-intake/release-notes">
+          Open release notes
+        </Link>
+      </div>
     </div>
   );
 }

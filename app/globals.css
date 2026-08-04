@@ -1286,6 +1286,10 @@ body:has(.os-shell) {
 .email-settings-callout { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 17px; border-radius: 11px; color: white; background: var(--email-navy); }
 .email-settings-callout strong { display: block; font-size: 12px; }
 .email-settings-callout p { margin: 5px 0 0; color: #a9c1c7; font-size: 10px; }
+.email-settings-callout.tone-positive { background: #12604f; }
+.email-settings-callout.tone-warning { background: #895c13; }
+.email-settings-callout.tone-danger { background: #a23931; }
+.email-settings-callout.tone-positive p, .email-settings-callout.tone-warning p, .email-settings-callout.tone-danger p { color: rgba(255, 255, 255, 0.85); }
 .email-release-banner { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid #c9e1d9; border-radius: 10px; background: #eef8f4; }
 .email-release-banner strong { font-size: 11px; }
 .email-release-list { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 26px; margin: 0; padding: 0; list-style: none; }
