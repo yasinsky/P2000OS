@@ -1,15 +1,19 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { normalizeEmailAddress } from "./parser";
+import { normalizeEmailAddress, sha256 } from "./parser";
 import type {
   CandidateSource,
+  EmailIntakeAnalysis,
+  EmailIntakeBodyComment,
   EmailIntakeCandidate,
+  EmailIntakeChatMessage,
   EmailIntakeCorrection,
   EmailIntakeDashboard,
   EmailIntakeDetail,
   EmailIntakeIngestionIssue,
   EmailIntakeJob,
   EmailIntakeListItem,
+  EmailIntakeNoteEntry,
   EmailIntakeStatus,
 } from "./types";
 
@@ -390,6 +394,214 @@ export class SupabaseEmailIntakeRepository {
     });
     requireNoError(error, "The correction could not be saved.");
     return typeof data === "string" ? { emailId: data } : null;
+  }
+
+  async listNoteEntries(emailId: string): Promise<EmailIntakeNoteEntry[]> {
+    if (!this.userId) return [];
+    const { data, error } = await this.supabase.from("ei_annotations")
+      .select("id,note_text,source,created_at")
+      .eq("email_id", emailId)
+      .eq("user_id", this.userId)
+      .order("created_at", { ascending: true });
+    requireNoError(error, "Notes could not be loaded.");
+    return ((data ?? []) as Array<{ id: string; note_text: string; source: string; created_at: string }>).map((row) => ({
+      id: row.id,
+      noteText: row.note_text,
+      source: row.source,
+      createdAt: row.created_at,
+    }));
+  }
+
+  async listBodyComments(emailId: string): Promise<EmailIntakeBodyComment[]> {
+    if (!this.userId) return [];
+    const { data, error } = await this.supabase.from("ei_email_body_comments")
+      .select("id,quoted_text,start_offset,end_offset,comment_text,is_hidden,created_at,updated_at")
+      .eq("email_id", emailId)
+      .eq("user_id", this.userId)
+      .is("deleted_at", null)
+      .order("created_at", { ascending: true });
+    requireNoError(error, "Comments could not be loaded.");
+    return ((data ?? []) as Array<Record<string, unknown>>).map((row) => ({
+      id: String(row.id),
+      quotedText: String(row.quoted_text),
+      startOffset: row.start_offset == null ? null : Number(row.start_offset),
+      endOffset: row.end_offset == null ? null : Number(row.end_offset),
+      commentText: String(row.comment_text),
+      isHidden: Boolean(row.is_hidden),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    }));
+  }
+
+  async listAnalyses(emailId: string): Promise<EmailIntakeAnalysis[]> {
+    if (!this.userId) return [];
+    const { data, error } = await this.supabase.from("ei_email_analyses")
+      .select("id,version,status,output,confidence,unresolved_reason,supersedes_id,generated_at")
+      .eq("email_id", emailId)
+      .eq("user_id", this.userId)
+      .order("version", { ascending: false })
+      .limit(5);
+    requireNoError(error, "AI summaries could not be loaded.");
+    return ((data ?? []) as Array<Record<string, unknown>>).map((row) => ({
+      id: String(row.id),
+      version: Number(row.version),
+      status: row.status as "completed" | "unresolved",
+      output: row.status === "completed" ? (row.output as EmailIntakeAnalysis["output"]) : null,
+      confidence: row.confidence == null ? null : Number(row.confidence),
+      unresolvedReason: row.unresolved_reason == null ? null : String(row.unresolved_reason),
+      supersedesId: row.supersedes_id == null ? null : String(row.supersedes_id),
+      generatedAt: String(row.generated_at),
+    }));
+  }
+
+  async listChatMessages(emailId: string): Promise<EmailIntakeChatMessage[]> {
+    if (!this.userId) return [];
+    const { data, error } = await this.supabase.from("ei_email_chat_messages")
+      .select("id,role,content,suggested_comment_text,suggested_quoted_text,created_at")
+      .eq("email_id", emailId)
+      .eq("user_id", this.userId)
+      .order("created_at", { ascending: true })
+      .limit(50);
+    requireNoError(error, "Chat history could not be loaded.");
+    return ((data ?? []) as Array<Record<string, unknown>>).map((row) => ({
+      id: String(row.id),
+      role: row.role as "user" | "assistant",
+      content: String(row.content),
+      suggestedCommentText: row.suggested_comment_text == null ? null : String(row.suggested_comment_text),
+      suggestedQuotedText: row.suggested_quoted_text == null ? null : String(row.suggested_quoted_text),
+      createdAt: String(row.created_at),
+    }));
+  }
+
+  async insertNoteSupplement(emailId: string, noteText: string) {
+    if (!this.userId) return null;
+    const noteContentHash = await sha256(noteText);
+    const { data, error } = await this.supabase.from("ei_annotations").insert({
+      email_id: emailId,
+      user_id: this.userId,
+      note_text: noteText,
+      note_content_hash: noteContentHash,
+      source: "user_supplement",
+    }).select("id,note_text,source,created_at").single();
+    requireNoError(error, "The note could not be saved.");
+    return data ? { id: data.id as string, noteText: data.note_text as string, source: data.source as string, createdAt: data.created_at as string } : null;
+  }
+
+  async insertBodyComment(input: { emailId: string; quotedText: string; startOffset: number | null; endOffset: number | null; commentText: string }) {
+    if (!this.userId) return null;
+    const { data, error } = await this.supabase.from("ei_email_body_comments").insert({
+      email_id: input.emailId,
+      user_id: this.userId,
+      quoted_text: input.quotedText,
+      start_offset: input.startOffset,
+      end_offset: input.endOffset,
+      comment_text: input.commentText,
+    }).select("id,quoted_text,start_offset,end_offset,comment_text,is_hidden,created_at,updated_at").single();
+    requireNoError(error, "The comment could not be saved.");
+    if (!data) return null;
+    return {
+      id: data.id as string,
+      quotedText: data.quoted_text as string,
+      startOffset: data.start_offset as number | null,
+      endOffset: data.end_offset as number | null,
+      commentText: data.comment_text as string,
+      isHidden: Boolean(data.is_hidden),
+      createdAt: data.created_at as string,
+      updatedAt: data.updated_at as string,
+    };
+  }
+
+  async updateBodyComment(emailId: string, commentId: string, changes: { commentText?: string; isHidden?: boolean; deleted?: boolean }) {
+    if (!this.userId) return false;
+    const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (changes.commentText !== undefined) patch.comment_text = changes.commentText;
+    if (changes.isHidden !== undefined) patch.is_hidden = changes.isHidden;
+    if (changes.deleted) patch.deleted_at = new Date().toISOString();
+    const { data, error } = await this.supabase.from("ei_email_body_comments")
+      .update(patch)
+      .eq("id", commentId)
+      .eq("email_id", emailId)
+      .eq("user_id", this.userId)
+      .select("id")
+      .maybeSingle();
+    requireNoError(error, "The comment could not be updated.");
+    return Boolean(data);
+  }
+
+  async nextAnalysisVersion(emailId: string): Promise<number> {
+    if (!this.userId) return 1;
+    const { data, error } = await this.supabase.from("ei_email_analyses")
+      .select("version")
+      .eq("email_id", emailId)
+      .eq("user_id", this.userId)
+      .order("version", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    requireNoError(error, "The prior summary version could not be checked.");
+    return ((data?.version as number | undefined) ?? 0) + 1;
+  }
+
+  async insertAnalysis(input: {
+    emailId: string;
+    version: number;
+    status: "completed" | "unresolved";
+    output: Record<string, unknown>;
+    confidence: number | null;
+    instructionVersion: string;
+    schemaVersion: string;
+    taskId: string | null;
+    feedbackToken: string | null;
+    providerId: string | null;
+    modelId: string | null;
+    policyVersion: string | null;
+    unresolvedReason: string | null;
+    supersedesId: string | null;
+    generatedAt: string;
+  }) {
+    if (!this.userId) return null;
+    const { data, error } = await this.supabase.from("ei_email_analyses").insert({
+      email_id: input.emailId,
+      user_id: this.userId,
+      version: input.version,
+      status: input.status,
+      output: input.output,
+      confidence: input.confidence,
+      instruction_version: input.instructionVersion,
+      schema_version: input.schemaVersion,
+      task_id: input.taskId,
+      feedback_token: input.feedbackToken,
+      provider_id: input.providerId,
+      model_id: input.modelId,
+      policy_version: input.policyVersion,
+      unresolved_reason: input.unresolvedReason,
+      supersedes_id: input.supersedesId,
+      generated_at: input.generatedAt,
+    }).select("id").single();
+    requireNoError(error, "The summary could not be saved.");
+    return data ? (data.id as string) : null;
+  }
+
+  async insertChatMessage(input: { emailId: string; role: "user" | "assistant"; content: string; suggestedCommentText: string | null; suggestedQuotedText: string | null; aiTaskId: string | null }) {
+    if (!this.userId) return null;
+    const { data, error } = await this.supabase.from("ei_email_chat_messages").insert({
+      email_id: input.emailId,
+      user_id: this.userId,
+      role: input.role,
+      content: input.content,
+      suggested_comment_text: input.suggestedCommentText,
+      suggested_quoted_text: input.suggestedQuotedText,
+      ai_task_id: input.aiTaskId,
+    }).select("id,role,content,suggested_comment_text,suggested_quoted_text,created_at").single();
+    requireNoError(error, "The message could not be saved.");
+    if (!data) return null;
+    return {
+      id: data.id as string,
+      role: data.role as "user" | "assistant",
+      content: data.content as string,
+      suggestedCommentText: data.suggested_comment_text as string | null,
+      suggestedQuotedText: data.suggested_quoted_text as string | null,
+      createdAt: data.created_at as string,
+    };
   }
 
   async getShellStatus() {

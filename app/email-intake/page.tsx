@@ -22,7 +22,6 @@ export default async function EmailIntakePage() {
         eyebrow="PMM OS · Email Intake"
         title="Turn forwarded emails into traceable evidence"
         description="Preserve the source first, separate your context from sender language, and review every uncertain field before it becomes trusted data."
-        actions={<><Link className="button secondary" href="/email-intake/search">Search email</Link><Link className="button primary" href="#capture">Capture forward</Link></>}
       />
       <div className="metrics-grid email-metrics">
         <MetricCard label="Preserved emails" value={String(dashboard.total)} delta={<span>{dashboard.processed} ready to use</span>} explanation="Normalized emails linked to a preserved source record. No demonstration records are inserted in production." />
@@ -33,12 +32,13 @@ export default async function EmailIntakePage() {
       <Section title="Inbox" description="Newest preserved forwards and their current parsing state" action={<Link className="text-link" href="/email-intake/search">Search all →</Link>}>
         <EmailList emails={dashboard.latest} />
       </Section>
-      <Section title="Forward into Email Intake" description="Postmark preserves the original source before the parsing and preview jobs begin" className="email-capture-panel">
-        <div id="capture" className="email-settings-callout">
-          <div><strong>Use your personal capture address</strong><p>Forward or CC an email from an allowed address. New records appear here as soon as processing completes.</p></div>
-          <Link className="button primary" href="/email-intake/settings">View capture address</Link>
+      <div className="email-settings-callout">
+        <div>
+          <strong>Writing to your AI assistant</strong>
+          <p>Add a short note above the forwarded message: why it matters, and what it relates to (a campaign, persona, or product). The more context you give it, the better it recognizes patterns over time.</p>
         </div>
-      </Section>
+        <Link className="button primary" href="/email-intake/settings">View capture address</Link>
+      </div>
     </div>
   );
 }

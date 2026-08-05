@@ -14,6 +14,31 @@ Every new release-note entry must keep three explicit dimensions together:
 
 Verification and release boundaries remain separate: locally verified work is not described as hosted, and a backend capability is not described as visible until its authenticated browser flow is accepted.
 
+## Released 5 August 2026 · Onboarding, sender verification, and lifecycle emails
+
+### What changed
+
+- Restored the real verified-address list, add-address form, and resend/disable actions onto live `ei_verified_email_addresses` rows in `/email-intake/settings`, replacing the temporary hardcoded forwarder list.
+- Backfilled genuine verification for the two addresses the temporary bypass previously allowed, then removed `supabase/functions/_shared/temporary-forwarder-allowlist.ts` and inlined the sender-authorization check in `postmark-inbound` to require an enabled, verified address for every sender.
+- Restructured Settings into four visually separated steps: verify an address, get your alias, optionally allow-list more senders, and done — the last step adds a one-time "email me a short guide" action and a "save to address book" `.vcf` download.
+- Added `ei_lifecycle_emails` plus two atomic claim RPCs (`claim_ei_lifecycle_email_once`, `claim_ei_lifecycle_nudge`) and wired three triggered outbound emails: a post-verification guide, a first-successful-upload confirmation, and a half-needs-review nudge that can re-fire on a later crossing.
+- Removed the Inbox "Search email" / "Capture forward" header actions and the "Forward into Email Intake" section, and added forwarding-note guidance copy encouraging users to say why a forward matters and what it relates to.
+
+### Why it was done
+
+Sender verification, the personalized alias, and the manual capture form were previously three inconsistent surfaces — a stubbed allowlist in the UI, fully built but unused verification components, and dead capture affordances left over from the pre-Postmark release. None of the lifecycle moments (verification, first upload, sustained low-quality intake) had any user-facing acknowledgment.
+
+### Goal and user value
+
+A user can now complete onboarding as one coherent sequence, understand exactly which addresses are trusted, and receive timely nudges that explain what to do next — without a hardcoded bypass standing in for real security.
+
+### Verification and boundary
+
+- Lint, strict TypeScript, the full 156-test suite, and the Vinext production build pass.
+- The lifecycle-emails migration, RPCs, and edge-function changes are deployed to the linked non-production Supabase project; both `claim_ei_lifecycle_email_once` and `claim_ei_lifecycle_nudge` were live-exercised directly (one-time claim, first/second crossing, reset-below-threshold, re-crossing) with all temporary rows cleaned up afterward.
+- The backfill script verified both previously-bypassed senders now have real `is_verified = true` rows before the bypass was removed.
+- Not yet manually exercised: clicking "Email me a short guide" and "Save to address book" in the running UI, and observing a real Postmark delivery for any of the four lifecycle email types. The send path reuses the already-verified `lib/postmark/send.ts` client, but end-to-end delivery through the UI is still a recommended manual check before calling this fully accepted.
+
 ## Released 4 August 2026 · Supabase UI cutover and parser hotfix
 
 ### What changed
@@ -105,8 +130,10 @@ This advances Email Intake's goal of turning forwarded email into trustworthy ev
 1. **Done.** Reliable Postmark ingestion, raw MIME/payload Storage, idempotency, quarantine, durable job insertion, and stalled-job recovery.
 2. **Structured parsing and Supabase Review UI done.** MIME parsing, attachment preservation, nullable candidate persistence, exact duplicate linkage, correction-safe parser re-runs, and the D1-to-Supabase UI cutover are complete. Possible-duplicate decisions remain later work.
 3. **Backend and protected route deployed and live-verified.** Sanitized HTML artifacts, remote-content controls, protected preview links, isolated PNG rendering, object checksums/versioning, source-change regeneration, and preview-only recovery are complete; visible artifact controls remain separate.
-4. Full review operations: boundary/recipient edits, duplicate decisions, explicit sender verification, retry/dead-letter controls, and stable issue codes.
-5. Separate search documents, deterministic chunks, fake test embeddings, production provider abstraction, pgvector, PostgreSQL FTS, reciprocal-rank fusion, filters, and similar-email provenance.
-6. Senders, organizations, generic-domain safeguards, collections/export, themes/suggestions, and filtered timelines.
-7. Feature-flagged grounded questions with authorized chunks, claim-level email/chunk citations, note/source separation, and insufficient-evidence handling.
-8. Retention and account deletion automation, observability, rate/content limits, secret redaction, complete fixture/unit/integration/e2e coverage, accessibility, recovery drills, and launch privacy/security review.
+4. **Done, pending a manual UI delivery check.** Onboarding, sender verification, and lifecycle emails: the verified-address list/add/resend/disable UI is restored onto real `ei_verified_email_addresses` rows, the temporary forwarder bypass is retired (with a backfill for the addresses it covered), Settings presents an explicit verify → alias → optional allow-list → done sequence, a capture-address vCard download and a one-time "email me the guide" action are added, three triggered lifecycle emails (post-verification guide, first-upload confirmation, half-needs-review nudge) are wired through atomic claim RPCs, Inbox is simplified, and forwarding-note guidance copy is added. See [onboarding and lifecycle emails prompt](email-intake-onboarding-and-lifecycle-prompt.md).
+5. **Next.** Review intelligence: wire the already-deployed Phase 4 sanitized-HTML/PNG artifacts into Email Detail as a "screenshot", add selectable-text inline comments on the original email with a hide/show/edit/delete state, and add a versioned, evidence-cited AI summary/context/next-steps generator plus a human-in-the-loop chatbot, both through the existing AI Reasoning Router. See [review intelligence prompt](email-intake-review-intelligence-prompt.md).
+6. Full review operations: boundary/recipient edits, duplicate decisions, retry/dead-letter controls, and stable issue codes.
+7. Separate search documents, deterministic chunks, fake test embeddings, production provider abstraction, pgvector, PostgreSQL FTS, reciprocal-rank fusion, filters, and similar-email provenance.
+8. Senders, organizations, generic-domain safeguards, collections/export, themes/suggestions, and filtered timelines.
+9. Feature-flagged grounded questions with authorized chunks, claim-level email/chunk citations, note/source separation, and insufficient-evidence handling.
+10. Retention and account deletion automation, observability, rate/content limits, secret redaction, complete fixture/unit/integration/e2e coverage, accessibility, recovery drills, and launch privacy/security review.

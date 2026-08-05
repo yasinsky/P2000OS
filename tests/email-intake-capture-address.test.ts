@@ -6,11 +6,6 @@ import {
   extractCaptureHandle,
   formatCaptureAddress,
 } from "../supabase/functions/_shared/capture-address";
-import {
-  canProcessForwardingSender,
-  isTemporarilyAllowedForwarder,
-  TEMPORARY_ALLOWED_FORWARDERS,
-} from "../supabase/functions/_shared/temporary-forwarder-allowlist";
 
 test("capture handles enforce the approved lowercase slug format", () => {
   for (const handle of ["ada", "dimitriy", "sales-2", "a1b"]) {
@@ -45,34 +40,4 @@ test("reserved-handle rejection has one authoritative database source", async ()
   assert.doesNotMatch(rpcBlock, /'admin'|'support'|'postmaster'/);
 });
 
-test("temporary forwarding bypass is limited to the two pending addresses", () => {
-  assert.deepEqual([...TEMPORARY_ALLOWED_FORWARDERS], [
-    "yasinsky.dv@gmail.com",
-    "dmitriy@ctrlprint.se",
-  ]);
-  assert.equal(isTemporarilyAllowedForwarder("YASINSKY.DV@GMAIL.COM"), true);
-  assert.equal(isTemporarilyAllowedForwarder("unknown@example.com"), false);
-});
 
-test("temporary forwarding bypass still requires an enabled address owned by the capture account", () => {
-  assert.equal(canProcessForwardingSender({
-    normalizedEmail: "yasinsky.dv@gmail.com",
-    hasEnabledAddress: true,
-    isVerified: false,
-  }), true);
-  assert.equal(canProcessForwardingSender({
-    normalizedEmail: "dmitriy@ctrlprint.se",
-    hasEnabledAddress: false,
-    isVerified: false,
-  }), false);
-  assert.equal(canProcessForwardingSender({
-    normalizedEmail: "unknown@example.com",
-    hasEnabledAddress: true,
-    isVerified: false,
-  }), false);
-  assert.equal(canProcessForwardingSender({
-    normalizedEmail: "existing-verified@example.com",
-    hasEnabledAddress: true,
-    isVerified: true,
-  }), true);
-});

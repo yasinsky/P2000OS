@@ -77,6 +77,62 @@ export type EmailIntakeDetail = EmailIntakeListItem & {
   jobs: EmailIntakeJob[];
 };
 
+export type EmailIntakeNoteEntry = {
+  id: string;
+  noteText: string;
+  source: string;
+  createdAt: string;
+};
+
+export type EmailIntakeBodyComment = {
+  id: string;
+  quotedText: string;
+  startOffset: number | null;
+  endOffset: number | null;
+  commentText: string;
+  isHidden: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type EmailIntakeAnalysisKeyFact = {
+  text: string;
+  source: "body" | "note" | "comment";
+  quote: string;
+};
+
+export type EmailIntakeAnalysisNextStep = {
+  text: string;
+  basis: string | null;
+};
+
+export type EmailIntakeAnalysisOutput = {
+  summary: string;
+  context: string;
+  keyFacts: EmailIntakeAnalysisKeyFact[];
+  nextSteps: EmailIntakeAnalysisNextStep[];
+};
+
+export type EmailIntakeAnalysis = {
+  id: string;
+  version: number;
+  status: "completed" | "unresolved";
+  output: EmailIntakeAnalysisOutput | null;
+  confidence: number | null;
+  unresolvedReason: string | null;
+  supersedesId: string | null;
+  generatedAt: string;
+};
+
+export type EmailIntakeChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  suggestedCommentText: string | null;
+  suggestedQuotedText: string | null;
+  createdAt: string;
+};
+
 export type EmailIntakeDashboard = {
   total: number;
   processed: number;

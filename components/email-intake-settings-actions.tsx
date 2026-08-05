@@ -233,3 +233,33 @@ export function VerifiedAddressRowActions({ addressId, isVerified, isDisabled }:
     </div>
   );
 }
+
+export function GuideEmailButton({ alreadySent }: { alreadySent: boolean }) {
+  const [pending, startTransition] = useTransition();
+  const [sent, setSent] = useState(alreadySent);
+  const [message, setMessage] = useState<string | null>(null);
+
+  function send() {
+    setMessage(null);
+    startTransition(async () => {
+      try {
+        const response = await fetch("/api/v1/email-intake/settings/guide-email", { method: "POST" });
+        const result = (await response.json()) as { sent?: boolean; message?: string; error?: string };
+        if (!response.ok) throw new Error(result.error ?? "Could not send the guide.");
+        setSent(true);
+        setMessage(result.message ?? "Sent.");
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : "Could not send the guide.");
+      }
+    });
+  }
+
+  return (
+    <div className="email-setting-state">
+      <button type="button" className="button secondary" onClick={send} disabled={pending || sent}>
+        {sent ? "Guide sent" : pending ? "Sending…" : "Email me a short guide"}
+      </button>
+      {message ? <p role="status">{message}</p> : null}
+    </div>
+  );
+}

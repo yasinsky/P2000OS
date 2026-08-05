@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { EmailCorrectionForm } from "../../../../components/email-intake-actions";
+import { EmailIntakeReviewTools } from "../../../../components/email-intake-review-tools";
 import { Confidence, EmailStatus, formatEmailDate } from "../../../../components/email-intake-ui";
 import { Badge, PageHeader, Section } from "../../../../components/ui";
 import { getSupabaseEmailIntakeRepository } from "../../../../lib/email-intake/supabase-repository";
@@ -21,6 +22,12 @@ export default async function EmailDetailPage({ params }: { params: Promise<{ em
   if (!repository.authenticated) redirect("/email-intake/sign-in");
   const email = await repository.getEmail(emailId);
   if (!email) notFound();
+  const [notes, comments, analyses, chat] = await Promise.all([
+    repository.listNoteEntries(emailId),
+    repository.listBodyComments(emailId),
+    repository.listAnalyses(emailId),
+    repository.listChatMessages(emailId),
+  ]);
   return (
     <div className="page-stack email-intake-page">
       <div className="back-row"><Link href="/email-intake">← Email Intake</Link></div>
@@ -31,10 +38,17 @@ export default async function EmailDetailPage({ params }: { params: Promise<{ em
         actions={<><a className="button secondary" href={`/api/v1/email-intake/emails/${email.id}/source`} target="_blank" rel="noreferrer">Download .eml</a><Link className="button primary" href="#correct">Correct fields</Link></>}
       />
       <div className="email-detail-status"><EmailStatus status={email.parsingStatus} /><Confidence value={email.overallConfidence} />{email.duplicateOfEmailId ? <Link href={`/email-intake/emails/${email.duplicateOfEmailId}`}>Exact duplicate source →</Link> : null}</div>
-      <div className="email-source-grid">
-        <Section title="Your note" description="User commentary · stored separately" className="email-note-panel"><p className={email.noteText ? "email-prose" : "muted"}>{email.noteText || "No forwarding note was identified."}</p></Section>
-        <Section title="Original email" description="Derived, safe text preview · no remote assets"><div className="email-preview"><div><span>From</span><strong>{email.originalSenderName || email.originalSenderEmail || "Missing"}</strong></div><div><span>Sent</span><strong>{formatEmailDate(email.sentAt)}</strong></div><div><span>Subject</span><strong>{email.subject || "Missing"}</strong></div><pre>{email.bodyText || "Original body not identified."}</pre></div></Section>
-      </div>
+      <EmailIntakeReviewTools
+        emailId={email.id}
+        subject={email.subject || "Missing"}
+        sender={email.originalSenderName || email.originalSenderEmail || "Missing"}
+        sentDisplay={formatEmailDate(email.sentAt)}
+        bodyText={email.bodyText || "Original body not identified."}
+        initialNotes={notes}
+        initialComments={comments}
+        initialAnalyses={analyses}
+        initialChat={chat}
+      />
       <div className="email-detail-grid">
         <Section title="Field provenance" description="Selected parser candidates and confidence">
           <div className="email-candidate-list">

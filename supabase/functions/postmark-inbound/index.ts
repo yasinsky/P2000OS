@@ -8,7 +8,6 @@
 import { createClient } from "npm:@supabase/supabase-js@^2";
 import { z } from "npm:zod@^4.0.0";
 import { extractCaptureHandle } from "../_shared/capture-address.ts";
-import { canProcessForwardingSender } from "../_shared/temporary-forwarder-allowlist.ts";
 
 const EmailAddressFull = z.object({
   Email: z.string(),
@@ -206,11 +205,9 @@ Deno.serve(async (req) => {
     .is("disabled_at", null)
     .maybeSingle();
 
-  const canProcessSender = canProcessForwardingSender({
-    normalizedEmail: senderNormalized,
-    hasEnabledAddress: Boolean(enabledAddress),
-    isVerified: Boolean(enabledAddress?.is_verified),
-  });
+  // The security boundary is explicit sender verification: a row must both
+  // exist (be enabled) and be verified through the secret-link email flow.
+  const canProcessSender = Boolean(enabledAddress?.is_verified);
 
   if (!payload.RawEmail) {
     console.error("postmark-inbound: RawEmail missing from payload", {

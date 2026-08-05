@@ -1,4 +1,4 @@
-import { createClient } from "npm:@supabase/supabase-js@^2";
+import { createClient } from "@supabase/supabase-js";
 import {
   createDeduplicationFingerprint,
   parseForwardedEmail,
@@ -15,6 +15,7 @@ import {
   protectedParserFields,
 } from "../_shared/processor-logic.ts";
 import { computeEmailPreviewSourceChecksum } from "../_shared/email-preview.ts";
+import { maybeSendFirstUploadConfirmation, maybeSendHalfNeedsReviewNudge } from "../_shared/lifecycle-emails.ts";
 
 type SupabaseClient = ReturnType<typeof createClient>;
 
@@ -481,6 +482,23 @@ async function processClaimedJob(
       generation_version: "safe-preview-v1",
       source_content_checksum: previewSourceChecksum,
       failure_code: "PREVIEW_PERSISTENCE_FAILED",
+    });
+  }
+
+  // Lifecycle emails are best-effort account nudges, never a parsing gate.
+  const lifecycleConfig = {
+    serverToken: Deno.env.get("POSTMARK_SERVER_TOKEN") ?? "",
+    fromEmail: Deno.env.get("POSTMARK_VERIFICATION_FROM_EMAIL") ?? "",
+  };
+  try {
+    await maybeSendFirstUploadConfirmation(supabase, userId, lifecycleConfig);
+    await maybeSendHalfNeedsReviewNudge(supabase, userId, lifecycleConfig);
+  } catch (lifecycleError) {
+    logEvent("error", "email_intake_lifecycle_dispatch_failed", {
+      job_id: job.id,
+      ingestion_id: ingestion.id,
+      email_id: emailId,
+      error: lifecycleError instanceof Error ? lifecycleError.message : String(lifecycleError),
     });
   }
 

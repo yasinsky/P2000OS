@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendPostmarkEmail } from "../postmark/send";
+import { sendPostVerificationGuideEmail } from "../email-intake/lifecycle-emails";
 
 const VERIFICATION_TTL_MS = 1000 * 60 * 60 * 24; // 24 hours
 
@@ -60,7 +61,7 @@ export async function consumeAddressVerificationToken(
 
   const { data: verification } = await serviceRoleClient
     .from("ei_email_verifications")
-    .select("id, verified_address_id, expires_at, consumed_at")
+    .select("id, user_id, verified_address_id, expires_at, consumed_at")
     .eq("token_hash", tokenHash)
     .maybeSingle();
 
@@ -79,6 +80,16 @@ export async function consumeAddressVerificationToken(
     .update({ is_verified: true, verified_at: new Date().toISOString() })
     .eq("id", verification.verified_address_id);
   if (addressError) return { ok: false, reason: "invalid" };
+
+  // Best-effort and idempotent across every address a user verifies - the
+  // claim RPC ensures only the first verification of any kind sends it.
+  const { data: accountUser } = await serviceRoleClient.auth.admin.getUserById(verification.user_id);
+  if (accountUser?.user?.email) {
+    await sendPostVerificationGuideEmail(serviceRoleClient, {
+      userId: verification.user_id,
+      email: accountUser.user.email,
+    });
+  }
 
   return { ok: true };
 }
