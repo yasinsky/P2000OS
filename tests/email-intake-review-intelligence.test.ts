@@ -210,3 +210,27 @@ test("migration enforces soft delete, tenant consistency, grants, and preview re
   assert.match(component, /onClick=\{loadScreenshot\}/);
   assert.doesNotMatch(component, /useEffect\([^)]*loadScreenshot/);
 });
+
+test("release notes publish factual readiness work without operational details", async () => {
+  const page = await readFile("app/email-intake/release-notes/page.tsx", "utf8");
+  for (const expected of [
+    "Private AI approval and controlled enablement",
+    "Data lifecycle",
+    "Access and release assurance",
+    "Integration operations",
+    "Backup and recovery",
+    "Configuration and product acceptance",
+  ]) {
+    assert.match(page, new RegExp(expected));
+  }
+  for (const operationalDetail of [
+    "OPENAI_CONFIDENTIAL_DATA_APPROVED",
+    "ANTHROPIC_API_KEY",
+    "POSTMARK_WEBHOOK_SECRET",
+    "CONFIDENTIAL_DATA_PROVIDER_NOT_APPROVED",
+    "zero_data_retention",
+    "query-string",
+  ]) {
+    assert.doesNotMatch(page, new RegExp(operationalDetail));
+  }
+});

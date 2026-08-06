@@ -270,5 +270,39 @@ test("configured provider credentials add both providers to reasoning", () => {
     assert.equal(profile.supportedTaskKinds.includes("reasoning"), true);
     assert.equal(profile.capabilities.jsonSchema, true);
     assert.equal(profile.tags?.includes("production-provider"), true);
+    assert.equal(profile.dataPolicy.confidentialDataApproval, undefined);
   }
+});
+
+test("confidential provider approval requires a complete explicit attestation", () => {
+  const incomplete = createProviderModelProfiles({
+    OPENAI_API_KEY: "openai-test-key",
+    OPENAI_CONFIDENTIAL_DATA_APPROVED: "true",
+    OPENAI_DATA_RETENTION_MODE: "zero_data_retention",
+  });
+  assert.equal(incomplete[0]?.dataPolicy.confidentialDataApproval, undefined);
+
+  const invalidMode = createProviderModelProfiles({
+    OPENAI_API_KEY: "openai-test-key",
+    OPENAI_CONFIDENTIAL_DATA_APPROVED: "true",
+    OPENAI_DATA_RETENTION_MODE: "not-a-real-mode",
+    OPENAI_CONFIDENTIAL_DATA_APPROVAL_REF: "ADR-EMAIL-AI-001",
+  });
+  assert.equal(invalidMode[0]?.dataPolicy.confidentialDataApproval, undefined);
+
+  const approved = createProviderModelProfiles({
+    OPENAI_API_KEY: "openai-test-key",
+    OPENAI_CONFIDENTIAL_DATA_APPROVED: "true",
+    OPENAI_DATA_RETENTION_MODE: "zero_data_retention",
+    OPENAI_CONFIDENTIAL_DATA_APPROVAL_REF: "ADR-EMAIL-AI-001",
+    OPENAI_DATA_REGION: "approved-project-region",
+  });
+  assert.deepEqual(approved[0]?.dataPolicy, {
+    allowedSensitivityLevels: ["public", "internal", "confidential"],
+    region: "approved-project-region",
+    confidentialDataApproval: {
+      retentionMode: "zero_data_retention",
+      approvalReference: "ADR-EMAIL-AI-001",
+    },
+  });
 });

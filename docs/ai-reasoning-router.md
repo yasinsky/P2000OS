@@ -67,6 +67,48 @@ supplies a schema, and return errors through the router's bounded retry/fallback
 path. OpenAI requests use `store: false`. Provider health checks use model
 metadata endpoints and do not generate billable model output.
 
+`store: false` prevents Responses API application-state storage, but it is not
+an assertion that the organization or project has Zero Data Retention. OpenAI's
+[data-controls documentation](https://developers.openai.com/api/docs/guides/your-data#data-retention-controls-for-abuse-monitoring)
+documents the separate account-level approval and configuration required for
+Zero Data Retention or Modified Abuse Monitoring.
+
+## Confidential-provider approval
+
+Every `confidential` or `restricted` task requires each provider candidate to
+carry a complete confidential-data approval. This global hard rule prevents a
+future module from bypassing the boundary. Email Intake additionally has an
+explicit module policy limiting it to `summarization` and `reasoning`. Approval
+is evaluated before scoring and execution, so an unapproved provider cannot
+become either the primary model or a fallback.
+
+Provider profiles fail closed. An API key or `store: false` does not approve a
+provider. All of the following server-only values are required before the
+corresponding provider profile is eligible for confidential data:
+
+```text
+OPENAI_CONFIDENTIAL_DATA_APPROVED=true
+OPENAI_DATA_RETENTION_MODE=<provider_default|modified_abuse_monitoring|zero_data_retention|contractual>
+OPENAI_CONFIDENTIAL_DATA_APPROVAL_REF=<reviewed ADR, ticket, or vendor-record ID>
+OPENAI_DATA_REGION=<approved project/account region, when applicable>
+```
+
+Anthropic uses the same suffixes with `ANTHROPIC_`; environment-driven custom
+profiles use `AI_ROUTER_<PROFILE>_`. Approval is created only when the boolean is
+exactly `true`, the retention mode is recognized, and the reference is non-empty.
+Partial or misspelled configuration remains unapproved.
+
+The referenced decision record is the human-controlled evidence. It must name
+the exact provider account/project and model scope, accepted retention mode and
+region, DPA or equivalent contractual basis, user disclosure/consent basis, data
+owner, approver, approval date, and review trigger. Do not place contract text or
+secrets in environment variables. Selecting `provider_default` means its known
+retention has been explicitly accepted; it is not equivalent to zero retention.
+
+When no profile is approved, Email Intake summaries and chat return an unresolved
+result without invoking a provider. Public Competitive Intelligence and other
+module tasks retain their existing routing behavior.
+
 Provider-specific API behavior belongs in a class implementing
 `ModelProviderAdapter`. To add another provider:
 
@@ -82,9 +124,9 @@ calls when `AI_ROUTER_ENABLE_MOCK_PROVIDER=true`.
 
 ## Policy, filtering, and scoring
 
-New runs store policy version `2.1.0`. Historical records retain their original version when policy changes later.
+New runs store policy version `2.2.0`. Historical records retain their original version when policy changes later.
 
-Hard rules run before scoring and cannot be overridden. They cover disabled or ineffective models, global/module/task exclusions, missing adapters, task/capability mismatch, tools, vision, JSON Schema, citations, context and output limits, sensitivity policy, missing or excessive cost estimates, workflow budget, latency, and unavailable providers.
+Hard rules run before scoring and cannot be overridden. They cover disabled or ineffective models, global/module/task exclusions, missing adapters, task/capability mismatch, tools, vision, JSON Schema, citations, context and output limits, sensitivity policy, required confidential-provider approval, missing or excessive cost estimates, workflow budget, latency, and unavailable providers.
 
 Eligible candidates receive normalized component scores for capability, expected quality, historical success, structured output, cost, latency, operational reliability, preferences, and optional exploration. The weighted calculation is deterministic; ties resolve by estimated cost and stable provider/model ID. Exploration is off by default and disabled for critical, private, or tight-latency tasks.
 

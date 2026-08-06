@@ -145,6 +145,7 @@ test("eligibility excludes missing vision, context, sensitivity, blocked models,
   const cases: Array<[Partial<AiTaskRequest>, string, string]> = [
     [{ requiresVision: true, requiresJsonSchema: false, outputFormat: "text" }, "fast", "VISION_UNSUPPORTED"],
     [{ estimatedInputTokens: 40_000, requiresJsonSchema: false, outputFormat: "text" }, "fast", "CONTEXT_LIMIT_EXCEEDED"],
+    [{ dataSensitivity: "confidential" }, "structured", "CONFIDENTIAL_DATA_PROVIDER_NOT_APPROVED"],
     [{ dataSensitivity: "restricted" }, "structured", "DATA_POLICY_RESTRICTION"],
     [{ excludedModels: ["structured"] }, "structured", "MODEL_EXCLUDED_BY_TASK_OR_MODULE"],
     [{ maxCostUsd: 0.00001 }, "structured", "TASK_BUDGET_EXCEEDED"],
@@ -170,6 +171,65 @@ test("no eligible model returns a stored, explainable unresolved result", async 
   const evidence = await repository.explainRouting(result.taskId);
   assert.ok(evidence);
   assert.ok(evidence.candidates.every((candidate) => !candidate.eligible));
+});
+
+test("Email Intake confidential tasks fail closed unless a provider profile is approved", async (t) => {
+  await t.test("unapproved providers are never invoked", async () => {
+    const { router, repository, adapter } = makeRouter();
+    const result = await router.execute(task({
+      taskId: "email-confidential-unapproved",
+      moduleId: "email-intake",
+      taskKind: "summarization",
+      dataSensitivity: "confidential",
+    }));
+
+    assert.equal(result.status, "unresolved");
+    assert.equal(result.routing.reasonCode, "NO_ELIGIBLE_MODEL");
+    assert.equal(adapter.invocations.length, 0);
+    const evidence = await repository.explainRouting(result.taskId);
+    assert.ok(evidence);
+    assert.ok(evidence.candidates.every((candidate) =>
+      candidate.exclusionReasons.includes("CONFIDENTIAL_DATA_PROVIDER_NOT_APPROVED")
+    ));
+  });
+
+  await t.test("fallback candidates remain limited to approved profiles", async () => {
+    const modelProfiles = profiles().map((profile) =>
+      profile.modelId === "structured"
+        ? {
+            ...profile,
+            dataPolicy: {
+              ...profile.dataPolicy,
+              confidentialDataApproval: {
+                retentionMode: "contractual" as const,
+                approvalReference: "ADR-EMAIL-AI-001",
+              },
+            },
+          }
+        : profile
+    );
+    const { router, repository } = makeRouter({ modelProfiles });
+    const result = await router.execute(task({
+      taskId: "email-confidential-approved",
+      moduleId: "email-intake",
+      taskKind: "summarization",
+      dataSensitivity: "confidential",
+    }));
+
+    assert.equal(result.status, "completed");
+    assert.equal(result.selectedModelId, "structured");
+    const evidence = await repository.explainRouting(result.taskId);
+    assert.ok(evidence);
+    assert.deepEqual(
+      evidence.candidates.filter((candidate) => candidate.eligible).map((candidate) => candidate.modelId),
+      ["structured"],
+    );
+    assert.ok(evidence.candidates
+      .filter((candidate) => candidate.modelId !== "structured")
+      .every((candidate) =>
+        candidate.exclusionReasons.includes("CONFIDENTIAL_DATA_PROVIDER_NOT_APPROVED")
+      ));
+  });
 });
 
 test("hard eligibility respects a reached model concurrency limit", async () => {

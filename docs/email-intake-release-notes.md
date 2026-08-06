@@ -14,6 +14,38 @@ Every new release-note entry must keep three explicit dimensions together:
 
 Verification and release boundaries remain separate: locally verified work is not described as hosted, and a backend capability is not described as visible until its authenticated browser flow is accepted.
 
+## Implemented 6 August 2026 · Confidential AI provider gate
+
+### What changed
+
+- Added an explicit Email Intake module policy that requires a complete provider approval for confidential summaries and chat.
+- Added fail-closed provider attestations covering retention mode, an approval-record reference, and optional region. Incomplete or misspelled configuration leaves the provider unapproved.
+- Excluded unapproved providers before scoring, preventing them from serving as either the primary model or a fallback, and advanced the routing policy version to `2.2.0`.
+
+### Why it was done
+
+Email content was correctly labelled confidential, but provider metadata did not enforce account-level retention or contractual approval. OpenAI `store: false` controls application-state storage and does not by itself establish Zero Data Retention.
+
+### Goal and user value
+
+Private email content now leaves PMM OS only through an explicitly reviewed provider boundary. When no provider has been approved, the AI feature fails safely without making a provider call.
+
+### Verification and boundary
+
+- Focused router/provider tests prove unapproved providers receive zero invocations, approved candidates work, and fallbacks remain restricted to approved profiles.
+- No provider account has been asserted as approved and no environment has been enabled. Publishing application changes does not enable Email Intake AI; a human-owned approval record, controlled configuration, and separate acceptance are still required.
+
+## Public-safe work remaining
+
+This is the factual roadmap suitable for the application release-notes page. Operational configuration, credentials, approval records, and detailed security findings remain in private engineering and governance records.
+
+1. **Private AI approval and controlled enablement.** Complete the service and data-handling review, record the approved operating scope, validate with synthetic content in a controlled environment, and enable the feature only after acceptance. Until then, private email content remains outside external AI processing.
+2. **Data lifecycle.** Set retention periods and complete account deletion across original messages, attachments, and derived files, then verify that the cleanup leaves a consistent audit result.
+3. **Access and release assurance.** Repeat private-access and record-ownership checks, confirm anonymous access is denied, and retire unused legacy paths before access is broadened.
+4. **Integration operations.** Complete planned authentication maintenance and credential rotation for external integrations, add bounded timeout and rate behavior, and finish monitoring and response runbooks.
+5. **Backup and recovery.** Define recovery objectives, confirm coverage for records and stored files, and complete a non-production restore and reconciliation exercise.
+6. **Configuration and product acceptance.** Keep deployment configuration and documentation aligned, prove setup from a clean environment, and complete accessibility, browser, and end-to-end acceptance before production reliance.
+
 ## Released 5 August 2026 · Onboarding, sender verification, and lifecycle emails
 
 ### What changed
@@ -92,7 +124,7 @@ This advances Email Intake's goal of turning forwarded email into trustworthy ev
 - The isolated renderer, both Phase 4 migrations, and the parser/preview/recovery functions are deployed to linked non-production infrastructure. The Phase 3 regression and extended Phase 4 live drill pass with zero temporary rows remaining.
 - Live evidence includes 687 ms preview dispatch, paired checksum/size-verified artifacts, exact 1200 × 1600 PNG output, zero allowed renderer requests, changed-source regeneration, atomic claim convergence, partial/stalled recovery, preserved parsing status, owner-only expiring links, and anonymous/second-tenant denial.
 - At the time of the Phase 4 backend release, Inbox, Search, Review, corrections, source download, and Detail remained D1-backed. The later Supabase UI cutover above supersedes that application boundary.
-- The owner-authorized signed-link route was published in the private Sites release. The current Supabase Detail still exposes no preview control because wiring the stored preview artifacts remains separate.
+- The owner-authorized signed-link route was published in the private Sites release. The current local Supabase Detail now includes a click-to-load preview control; hosted acceptance remains separate.
 
 ## Implemented
 
@@ -129,9 +161,9 @@ This advances Email Intake's goal of turning forwarded email into trustworthy ev
 
 1. **Done.** Reliable Postmark ingestion, raw MIME/payload Storage, idempotency, quarantine, durable job insertion, and stalled-job recovery.
 2. **Structured parsing and Supabase Review UI done.** MIME parsing, attachment preservation, nullable candidate persistence, exact duplicate linkage, correction-safe parser re-runs, and the D1-to-Supabase UI cutover are complete. Possible-duplicate decisions remain later work.
-3. **Backend and protected route deployed and live-verified.** Sanitized HTML artifacts, remote-content controls, protected preview links, isolated PNG rendering, object checksums/versioning, source-change regeneration, and preview-only recovery are complete; visible artifact controls remain separate.
+3. **Backend and protected route deployed and live-verified.** Sanitized HTML artifacts, remote-content controls, protected preview links, isolated PNG rendering, object checksums/versioning, source-change regeneration, and preview-only recovery are complete. The visible click-to-load control is implemented locally and awaits hosted acceptance.
 4. **Done, pending a manual UI delivery check.** Onboarding, sender verification, and lifecycle emails: the verified-address list/add/resend/disable UI is restored onto real `ei_verified_email_addresses` rows, the temporary forwarder bypass is retired (with a backfill for the addresses it covered), Settings presents an explicit verify → alias → optional allow-list → done sequence, a capture-address vCard download and a one-time "email me the guide" action are added, three triggered lifecycle emails (post-verification guide, first-upload confirmation, half-needs-review nudge) are wired through atomic claim RPCs, Inbox is simplified, and forwarding-note guidance copy is added. See [onboarding and lifecycle emails prompt](email-intake-onboarding-and-lifecycle-prompt.md).
-5. **Next.** Review intelligence: wire the already-deployed Phase 4 sanitized-HTML/PNG artifacts into Email Detail as a "screenshot", add selectable-text inline comments on the original email with a hide/show/edit/delete state, and add a versioned, evidence-cited AI summary/context/next-steps generator plus a human-in-the-loop chatbot, both through the existing AI Reasoning Router. See [review intelligence prompt](email-intake-review-intelligence-prompt.md).
+5. **Implemented locally; hosted acceptance remains.** Review intelligence now includes the click-to-load sanitized screenshot, selectable-text inline comments with hide/show/edit/delete state, versioned evidence-cited summaries, and a human-in-the-loop question flow through the existing AI Reasoning Router. External AI processing remains disabled until its separate approval and controlled-enablement work is complete. See [review intelligence prompt](email-intake-review-intelligence-prompt.md).
 6. Full review operations: boundary/recipient edits, duplicate decisions, retry/dead-letter controls, and stable issue codes.
 7. Separate search documents, deterministic chunks, fake test embeddings, production provider abstraction, pgvector, PostgreSQL FTS, reciprocal-rank fusion, filters, and similar-email provenance.
 8. Senders, organizations, generic-domain safeguards, collections/export, themes/suggestions, and filtered timelines.

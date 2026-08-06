@@ -117,6 +117,16 @@ function exclusionReasons(
   if (!model.dataPolicy.allowedSensitivityLevels.includes(task.dataSensitivity)) {
     reasons.push("DATA_POLICY_RESTRICTION");
   }
+  const providerApprovalRequired =
+    task.dataSensitivity === "confidential"
+    || task.dataSensitivity === "restricted"
+    || dependencies.modulePolicy?.providerApprovalRequiredFor?.includes(task.dataSensitivity);
+  if (providerApprovalRequired) {
+    const approval = model.dataPolicy.confidentialDataApproval;
+    if (!approval?.retentionMode || !approval.approvalReference.trim()) {
+      reasons.push("CONFIDENTIAL_DATA_PROVIDER_NOT_APPROVED");
+    }
+  }
   if (estimatedCostUsd != null && estimatedCostUsd > task.maxCostUsd) {
     reasons.push("TASK_BUDGET_EXCEEDED");
   }

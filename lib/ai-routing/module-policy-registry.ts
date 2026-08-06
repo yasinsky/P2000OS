@@ -27,6 +27,14 @@ export const defaultModulePolicies: ModuleAiPolicy[] = [
       costEfficiency: 0.22,
     },
   },
+  {
+    moduleId: "email-intake",
+    allowedTaskKinds: ["summarization", "reasoning"],
+    defaultQualityTier: "standard",
+    defaultMaxCostUsd: 0.1,
+    providerApprovalRequiredFor: ["confidential", "restricted"],
+    policyTags: ["confidential-email", "evidence-grounded", "provider-approval-required"],
+  },
 ];
 
 export class ModulePolicyRegistry {

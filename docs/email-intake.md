@@ -143,6 +143,12 @@ Manual corrections currently cover subject, original sender email, and sent date
 - Postmark capture enforces the configured raw-message and attachment limits before acknowledgement.
 - Server logs include only a safe event and error message, never source content.
 - No provider credentials or service-role secrets reach browser code.
+- Email summaries and chat are always marked `confidential`. The AI router's
+  `email-intake` module policy permits them only on provider profiles backed by
+  an explicit retention-mode attestation and approval reference. Unapproved and
+  partially configured providers are excluded from both primary and fallback
+  execution; if none remain, the feature returns unresolved without transmitting
+  email content. See [AI Reasoning Router](ai-reasoning-router.md#confidential-provider-approval).
 - Capture handles are identifiers, not secrets. The security boundary is the unchanged verified-sender check: unverified senders are quarantined and never enqueue parsing work.
 - The displayed address uses `POSTMARK_CAPTURE_DOMAIN` (falling back to `POSTMARK_INBOUND_DOMAIN` and then `inbound.pmm.zone`) plus `POSTMARK_CAPTURE_SUFFIX` (default `hi`). Using `pmm.zone` at the root is not enabled by this migration and requires a separately verified Postmark Inbound Message Stream, webhook/raw-email setting, and DNS/MX change.
 - The processor is authenticated by a random Vault-held dispatch secret checked through service-role-only RPC; the project URL is configured through `configure_ei_processor_project_url` and is not hardcoded in migrations.

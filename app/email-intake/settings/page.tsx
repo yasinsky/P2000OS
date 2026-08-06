@@ -99,8 +99,8 @@ export default async function EmailIntakeSettingsPage({ searchParams }: { search
   ]);
 
   const enabledAddresses = addresses ?? [];
-  const [firstAddress, ...additionalAddresses] = enabledAddresses;
   const hasAnyVerified = enabledAddresses.some((address) => address.is_verified);
+  const verifiedEmails = enabledAddresses.filter((address) => address.is_verified).map((address) => address.email_raw);
 
   return (
     <div className="page-stack email-intake-page">
@@ -118,15 +118,15 @@ export default async function EmailIntakeSettingsPage({ searchParams }: { search
       <div className="email-onboarding-steps">
         <Section
           className="email-onboarding-step"
-          title="1 · Verify an address"
-          description="Prove you own the address you'll forward from. We'll email a secret link to confirm it."
+          title="1 · Verify your senders"
+          description="Prove you own the addresses you'll forward from. We'll email a secret link to confirm each one — its status updates here the moment it's approved."
         >
-          {firstAddress ? (
-            <AddressTable addresses={[firstAddress]} />
+          {enabledAddresses.length ? (
+            <AddressTable addresses={enabledAddresses} />
           ) : (
             <p>Add the address you&apos;ll forward evidence from most often.</p>
           )}
-          {!firstAddress ? <AddVerifiedAddressForm /> : null}
+          {!enabledAddresses.length ? <AddVerifiedAddressForm /> : null}
         </Section>
 
         <Section
@@ -148,20 +148,19 @@ export default async function EmailIntakeSettingsPage({ searchParams }: { search
 
         <Section
           className="email-onboarding-step optional"
-          title="3 · Allow-list more senders (optional)"
-          description="Add a work email, or any other inbox you use to forward competitor newsletters undercover. Each one is verified the same way."
+          title="3 · Add more addresses (optional)"
+          description="Add a work email, or any other inbox you use to forward competitor newsletters undercover. Each one shows its verification status in step 1 above."
         >
-          <AddressTable addresses={additionalAddresses} />
           <AddVerifiedAddressForm />
         </Section>
 
         <Section
           className="email-onboarding-step"
           title="4 · Done"
-          description="Optional: get a short guide by email, or save your address to your contacts."
+          description="Get a short guide emailed to every verified address, or save your address to your contacts."
         >
           <div className="email-settings-grid">
-            <GuideEmailButton alreadySent={Boolean(guideSent)} />
+            <GuideEmailButton alreadySent={Boolean(guideSent)} verifiedEmails={verifiedEmails} />
             <a className="button secondary" href="/api/v1/email-intake/settings/vcard" download>
               Save to address book
             </a>

@@ -18,6 +18,11 @@ export type TaskKind = (typeof taskKinds)[number];
 export type QualityTier = "economy" | "standard" | "high" | "critical";
 export type LatencyPreference = "interactive" | "normal" | "background";
 export type DataSensitivity = "public" | "internal" | "confidential" | "restricted";
+export type ProviderRetentionMode =
+  | "provider_default"
+  | "modified_abuse_monitoring"
+  | "zero_data_retention"
+  | "contractual";
 export type OutputFormat = "text" | "json" | "structured";
 export type AttemptType =
   | "primary"
@@ -194,7 +199,10 @@ export interface ModelProfile {
   dataPolicy: {
     allowedSensitivityLevels: DataSensitivity[];
     region?: string;
-    zeroRetentionEligible?: boolean;
+    confidentialDataApproval?: {
+      retentionMode: ProviderRetentionMode;
+      approvalReference: string;
+    };
   };
   operationalProfile: {
     expectedLatencyMs?: number;
@@ -241,6 +249,7 @@ export interface ModuleAiPolicy {
   excludedProviders?: string[];
   preferredModels?: string[];
   excludedModels?: string[];
+  providerApprovalRequiredFor?: DataSensitivity[];
   policyTags?: string[];
   retryPolicy?: Partial<RetryPolicy>;
   scoreWeightOverrides?: Partial<RoutingScoreWeights>;

@@ -1,4 +1,8 @@
-import type { ModelProfile, TaskKind } from "./contracts";
+import type {
+  ModelProfile,
+  ProviderRetentionMode,
+  TaskKind,
+} from "./contracts";
 
 const generativeTaskKinds: TaskKind[] = [
   "classification",
@@ -50,7 +54,6 @@ export function createModelProfile(seed: ProfileSeed): ModelProfile {
     maxOutputTokens: isFast ? 4_096 : isEmbedding ? 0 : 16_384,
     dataPolicy: {
       allowedSensitivityLevels: ["public", "internal", "confidential"],
-      zeroRetentionEligible: false,
     },
     operationalProfile: {
       expectedLatencyMs: isFast ? 700 : isReasoning ? 4_000 : 1_800,
@@ -115,6 +118,33 @@ export function createSampleModelProfiles(enabled = false): ModelProfile[] {
 }
 
 type EnvironmentLike = Record<string, string | undefined>;
+
+const providerRetentionModes = new Set<ProviderRetentionMode>([
+  "provider_default",
+  "modified_abuse_monitoring",
+  "zero_data_retention",
+  "contractual",
+]);
+
+function configuredConfidentialDataApproval(
+  environment: EnvironmentLike,
+  prefix: string,
+): ModelProfile["dataPolicy"]["confidentialDataApproval"] {
+  if (environment[`${prefix}_CONFIDENTIAL_DATA_APPROVED`] !== "true") return undefined;
+  const retentionMode = environment[`${prefix}_DATA_RETENTION_MODE`]?.trim();
+  const approvalReference = environment[`${prefix}_CONFIDENTIAL_DATA_APPROVAL_REF`]?.trim();
+  if (
+    !retentionMode
+    || !providerRetentionModes.has(retentionMode as ProviderRetentionMode)
+    || !approvalReference
+  ) {
+    return undefined;
+  }
+  return {
+    retentionMode: retentionMode as ProviderRetentionMode,
+    approvalReference,
+  };
+}
 
 function configuredNumber(
   environment: EnvironmentLike,
@@ -191,6 +221,14 @@ function providerProfile(input: {
       input.environment,
       `${prefix}_OUTPUT_USD_PER_MILLION`,
       modelId === input.defaultModel ? input.defaultOutputRate : undefined,
+    ),
+  };
+  profile.dataPolicy = {
+    ...profile.dataPolicy,
+    region: input.environment[`${prefix}_DATA_REGION`]?.trim() || undefined,
+    confidentialDataApproval: configuredConfidentialDataApproval(
+      input.environment,
+      prefix,
     ),
   };
   profile.tags = ["production-provider", input.providerId, "reasoning"];
@@ -284,6 +322,14 @@ export function createConfiguredModelProfiles(
       optionalNumber("CONTEXT_WINDOW_TOKENS") ?? profile.contextWindowTokens;
     profile.maxOutputTokens =
       optionalNumber("MAX_OUTPUT_TOKENS") ?? profile.maxOutputTokens;
+    profile.dataPolicy = {
+      ...profile.dataPolicy,
+      region: environment[`AI_ROUTER_${prefix}_DATA_REGION`]?.trim() || undefined,
+      confidentialDataApproval: configuredConfidentialDataApproval(
+        environment,
+        `AI_ROUTER_${prefix}`,
+      ),
+    };
     return [profile];
   });
 }

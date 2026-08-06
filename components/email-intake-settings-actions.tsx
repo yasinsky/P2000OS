@@ -234,10 +234,11 @@ export function VerifiedAddressRowActions({ addressId, isVerified, isDisabled }:
   );
 }
 
-export function GuideEmailButton({ alreadySent }: { alreadySent: boolean }) {
+export function GuideEmailButton({ alreadySent, verifiedEmails }: { alreadySent: boolean; verifiedEmails: string[] }) {
   const [pending, startTransition] = useTransition();
   const [sent, setSent] = useState(alreadySent);
   const [message, setMessage] = useState<string | null>(null);
+  const hasVerifiedAddress = verifiedEmails.length > 0;
 
   function send() {
     setMessage(null);
@@ -256,9 +257,10 @@ export function GuideEmailButton({ alreadySent }: { alreadySent: boolean }) {
 
   return (
     <div className="email-setting-state">
-      <button type="button" className="button secondary" onClick={send} disabled={pending || sent}>
+      <button type="button" className="button secondary" onClick={send} disabled={pending || sent || !hasVerifiedAddress}>
         {sent ? "Guide sent" : pending ? "Sending…" : "Email me a short guide"}
       </button>
+      {!hasVerifiedAddress && !sent ? <p className="muted">Verify an address in step 1 first.</p> : null}
       {message ? <p role="status">{message}</p> : null}
     </div>
   );
