@@ -7,8 +7,8 @@ const MIN_SEARCH_TIMEOUT_MS = 10_000;
 const MAX_SEARCH_TIMEOUT_MS = 300_000;
 const MAX_SEARCH_TOOL_CALLS = 6;
 const MAX_SEARCH_OUTPUT_TOKENS = 6_000;
-const MAX_CITATIONS = 12;
-const BLOCKED_SEARCH_DOMAINS = [
+export const MAX_SEARCH_CITATIONS = 12;
+export const BLOCKED_SEARCH_DOMAINS = [
   "reddit.com",
   "quora.com",
   "wikipedia.org",
@@ -31,7 +31,7 @@ export interface CompanySearchCitation {
 }
 
 export interface CompanySearchDiscoveryResult {
-  providerId: "openai";
+  providerId: "openai" | "tavily";
   modelId: string;
   queries: string[];
   reportText: string;
@@ -193,7 +193,7 @@ export function parseSearchDiscoveryResponse(
   const unique = [...new Map(citations.map((citation) => [
     citation.url,
     citation,
-  ])).values()].slice(0, MAX_CITATIONS);
+  ])).values()].slice(0, MAX_SEARCH_CITATIONS);
   if (!report || !unique.length) {
     const diagnostics = responseDiagnostics(payload);
     throw new SearchDiscoveryError(

@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import {
   AddSourceForm,
   ApiActionButton,
+  CompanyEditGate,
   CompanyProfileForm,
   CompanyFactDiscoveryForm,
   CompanyProfileReview,
@@ -19,7 +20,7 @@ import {
 import { Badge, PageHeader, Section } from "../../../../components/ui";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
 
-export const metadata: Metadata = { title: "Company · Competitive Intelligence" };
+export const metadata: Metadata = { title: "Company · ComPete" };
 export const revalidate = 30;
 
 export default async function CompanyPage({
@@ -71,7 +72,7 @@ export default async function CompanyPage({
     <div className="page-stack ci-page">
       <div className="back-row"><Link href="/competitive-intelligence/companies">← Companies</Link></div>
       <PageHeader
-        eyebrow={`Competitive Intelligence · ${company.status}`}
+        eyebrow={`ComPete · ${company.status}`}
         title={company.name}
         description={company.notes || "Evidence-backed competitor profile. Facts and interpretations remain traceable to immutable sources."}
         actions={
@@ -118,7 +119,14 @@ export default async function CompanyPage({
           description="Manual values are versioned and never overwritten by a scan."
         >
           {company.status === "active"
-            ? <CompanyProfileForm company={company} />
+            ? (
+              <CompanyEditGate
+                companyId={company.id}
+                lockedMessage="Manual edits are disabled until the running scan or analysis finishes, so it can't be overwritten mid-update."
+              >
+                <CompanyProfileForm company={company} />
+              </CompanyEditGate>
+            )
             : <div className="empty-state"><strong>Archived · read-only</strong><p>Configuration and history are retained. Restore the company to edit its profile.</p></div>}
         </Section>
         <Section

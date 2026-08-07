@@ -955,7 +955,7 @@ test("profile and knowledge extraction run as separate bounded provider tasks", 
   );
   assert.deepEqual(
     requests.map((request) => request.expectedOutputTokens),
-    [1_600, 2_400],
+    [1_600, 4_800],
   );
   assert.equal(finalStatus, "completed");
   assert.equal(result.status, "completed");
@@ -972,6 +972,7 @@ function companyFixture(): CiCompany {
     socialUrls: [],
     notes: "Manual context",
     status: "active",
+    validatedFields: [],
     createdAt: "2026-07-28T00:00:00.000Z",
     updatedAt: "2026-07-28T00:00:00.000Z",
   };
@@ -1216,6 +1217,7 @@ test("knowledge review bulk decisions preserve edits and source provenance", () 
       sourceUrl: "https://example.com/news/partnership",
     }],
     status: "pending",
+    rejectionReason: null,
     reviewedAt: null,
     appliedAt: null,
     createdAt: "2026-07-30T00:00:00.000Z",
@@ -1248,6 +1250,80 @@ test("profile merge preserves manual scalar values and deduplicates array additi
   );
   assert.deepEqual(merged.legalEntities, ["Acme AB", "Acme Holdings AB"]);
   assert.equal(profile.legalEntities.length, 1);
+});
+
+test("reviewer mergeMode overrides the AI-decided operation for add vs overwrite", () => {
+  const profile = companyProfile(companyFixture());
+  const appended = mergeCompanyProfileSuggestion(
+    profile,
+    "notes",
+    "replace",
+    "New research finding",
+    "add",
+  );
+  assert.equal(appended.notes, "Manual context\n\nNew research finding");
+  const overwritten = mergeCompanyProfileSuggestion(
+    profile,
+    "legalEntities",
+    "add",
+    ["Acme Holdings AB"],
+    "overwrite",
+  );
+  assert.deepEqual(overwritten.legalEntities, ["Acme Holdings AB"]);
+  assert.throws(
+    () => mergeCompanyProfileSuggestion(profile, "websiteUrl", "replace", "https://new.example.com/", "add"),
+    (error: unknown) => error instanceof Error && "code" in error && error.code === "INVALID_MERGE_MODE",
+  );
+});
+
+test("a validated field only accepts an overwrite suggestion marked as a correction", () => {
+  const company = companyFixture();
+  const evidence = [{
+    id: "evidence-1",
+    canonicalUrl: "https://example.com/about",
+    title: "About",
+    normalizedContent: "Acme Holdings AB is now named Acme Group AB.",
+  }];
+  const buildOutput = (isCorrection: boolean) => ({
+    suggestions: [{
+      fieldName: "name",
+      operation: "replace",
+      suggestedValue: "Acme Group AB",
+      confidence: 90,
+      rationale: "Renamed per the about page.",
+      isCorrection,
+      evidenceReferences: [{
+        evidenceId: "evidence-1",
+        evidenceSpanId: "evidence-1:span-001",
+        claim: "The company renamed itself.",
+        sourceUrl: "https://example.com/about",
+      }],
+    }],
+  });
+  const dropped = validateCompanyProfileScanOutputDetailed(
+    buildOutput(false),
+    companyProfile(company),
+    evidence,
+    "scan-1",
+    company.id,
+    () => "id",
+    "2026-08-01T00:00:00.000Z",
+    { validatedFields: ["name"] },
+  );
+  assert.equal(dropped.passed, true);
+  if (dropped.passed) assert.equal(dropped.suggestions.length, 0);
+  const kept = validateCompanyProfileScanOutputDetailed(
+    buildOutput(true),
+    companyProfile(company),
+    evidence,
+    "scan-1",
+    company.id,
+    () => "id",
+    "2026-08-01T00:00:00.000Z",
+    { validatedFields: ["name"] },
+  );
+  assert.equal(kept.passed, true);
+  if (kept.passed) assert.equal(kept.suggestions.length, 1);
 });
 
 test("profile scans reuse unchanged evidence and version changed canonical content", async () => {
@@ -1425,6 +1501,7 @@ test("scan review applies accepted and edited values, rejects others, and preser
       rationale: "Supported",
       evidenceReferences: [],
       status: "pending",
+      rejectionReason: null,
       reviewedAt: null,
       appliedAt: null,
       createdAt: company.updatedAt,
@@ -1441,6 +1518,7 @@ test("scan review applies accepted and edited values, rejects others, and preser
       rationale: "Supported",
       evidenceReferences: [],
       status: "pending",
+      rejectionReason: null,
       reviewedAt: null,
       appliedAt: null,
       createdAt: company.updatedAt,
@@ -1457,6 +1535,7 @@ test("scan review applies accepted and edited values, rejects others, and preser
       rationale: "Supported",
       evidenceReferences: [],
       status: "pending",
+      rejectionReason: null,
       reviewedAt: null,
       appliedAt: null,
       createdAt: company.updatedAt,
@@ -1472,7 +1551,7 @@ test("scan review applies accepted and edited values, rejects others, and preser
         decision: "edit",
         editedValue: "User-edited scan Context",
       },
-      { suggestionId: "suggestion-website", decision: "reject" },
+      { suggestionId: "suggestion-website", decision: "reject", reasonCode: "irrelevant" },
     ],
   );
   assert.equal(result.reviewOutcome, "accepted_with_edits");
@@ -1486,6 +1565,7 @@ test("scan review applies accepted and edited values, rejects others, and preser
     result.decisions.map((item) => item.status),
     ["applied", "edited", "rejected"],
   );
+  assert.equal(result.decisions[2].rejectionReason, "irrelevant");
 });
 
 test("ranking is clamped, reproducible for an injected clock, and tie-broken stably", () => {

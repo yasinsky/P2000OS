@@ -86,7 +86,7 @@ export function CompetitiveIntelligenceTaskBar() {
   const lead = operations[0];
 
   return (
-    <section className={`ci-task-bar${expanded ? " expanded" : ""}`} aria-label="Competitive Intelligence tasks">
+    <section className={`ci-task-bar${expanded ? " expanded" : ""}`} aria-label="ComPete tasks">
       <div className="ci-task-summary">
         <span className={operations.length ? "ci-task-spinner" : "ci-task-dot"} aria-hidden="true" />
         <div>
@@ -97,8 +97,8 @@ export function CompetitiveIntelligenceTaskBar() {
           </strong>
           <span>
             {lead
-              ? `${lead.companyName ?? "Competitive Intelligence"} · ${label(lead.stage)} · ${elapsed(lead.startedAt ?? lead.createdAt, now)}`
-              : "Durable status will remain visible across Competitive Intelligence screens."}
+              ? `${lead.companyName ?? "ComPete"} · ${label(lead.stage)} · ${elapsed(lead.startedAt ?? lead.createdAt, now)}`
+              : "Durable status will remain visible across ComPete screens."}
           </span>
         </div>
         {operations.length ? (

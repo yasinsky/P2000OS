@@ -173,6 +173,7 @@ export class CompetitiveIntelligenceService {
       ...profile,
       slug: slugifyCompany(profile.name),
       status: "active",
+      validatedFields: [],
       createdAt: now,
       updatedAt: now,
     };
@@ -770,6 +771,12 @@ export class CompetitiveIntelligenceService {
       after,
       decisions,
     } = profileReview;
+    const validatedFields = [
+      ...new Set([
+        ...company.validatedFields,
+        ...decisions.filter((decision) => decision.applied).map((decision) => decision.fieldName),
+      ]),
+    ];
     const updatedAt = nextUpdatedAt(this.now(), scan.companyUpdatedAt);
     await this.repository.applyCompanyProfileReview({
       companyId,
@@ -781,6 +788,7 @@ export class CompetitiveIntelligenceService {
       after,
       slug: slugifyCompany(after.name),
       reviewOutcome,
+      validatedFields,
       decisions,
       knowledgeDecisions: knowledgeReview.decisions.map((decision) => ({
         ...decision,
@@ -942,6 +950,12 @@ export class CompetitiveIntelligenceService {
       ...decision,
       fieldName: suggestionById.get(decision.suggestionId)?.fieldName ?? "notes",
     }));
+    const validatedFields = [
+      ...new Set([
+        ...company.validatedFields,
+        ...decisions.filter((decision) => decision.applied).map((decision) => decision.fieldName),
+      ]),
+    ];
     await this.repository.applyEvidenceProfileProposalReview({
       companyId,
       proposalId,
@@ -955,6 +969,7 @@ export class CompetitiveIntelligenceService {
       slug: slugifyCompany(resolved.after.name),
       reviewOutcome: resolved.reviewOutcome,
       reviewedBy: "user",
+      validatedFields,
       decisions,
       provenanceIds: decisions.filter((decision) => decision.applied).map(() => this.id()),
     });

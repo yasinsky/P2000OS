@@ -146,9 +146,26 @@ export interface CiCompany {
   socialUrls: string[];
   notes: string | null;
   status: "active" | "archived";
+  // Profile fields a user has explicitly accepted/edited at least once; future scans
+  // may only propose an overwrite here when the evidence is a correction/contradiction.
+  validatedFields: CiCompanyProfileField[];
   createdAt: string;
   updatedAt: string;
 }
+
+export const CI_REJECTION_REASONS = [
+  ["factually_wrong", "Factually wrong"],
+  ["contradicted_by_new_evidence", "Contradicted by new evidence"],
+  ["irrelevant", "Irrelevant"],
+  ["insignificant", "Insignificant"],
+  ["duplicate", "Duplicate of existing information"],
+  ["outdated", "Outdated"],
+  ["other", "Other"],
+] as const;
+
+export type CiRejectionReason = (typeof CI_REJECTION_REASONS)[number][0];
+
+export type CiSuggestionMergeMode = "add" | "overwrite";
 
 export type CiCompanyProfile = Pick<
   CiCompany,
@@ -190,6 +207,7 @@ export interface CiCompanyFieldSuggestion {
   rationale: string;
   evidenceReferences: CiCompanySuggestionEvidence[];
   status: CiSuggestionStatus;
+  rejectionReason: CiRejectionReason | null;
   reviewedAt: string | null;
   appliedAt: string | null;
   createdAt: string;
@@ -205,6 +223,7 @@ export interface CiCompanyKnowledgeCandidate {
   rationale: string;
   evidenceReferences: CiCompanySuggestionEvidence[];
   status: CiSuggestionStatus;
+  rejectionReason: CiRejectionReason | null;
   reviewedAt: string | null;
   appliedAt: string | null;
   createdAt: string;

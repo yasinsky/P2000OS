@@ -9,7 +9,7 @@ import {
 import { Badge, PageHeader, Section } from "../../../components/ui";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 
-export const metadata: Metadata = { title: "Issue Center · Competitive Intelligence" };
+export const metadata: Metadata = { title: "Issue Center · ComPete" };
 export const revalidate = 30;
 
 const categories = [
@@ -63,7 +63,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
   return (
     <div className="page-stack ci-page">
       <PageHeader
-        eyebrow="Competitive Intelligence · Recovery"
+        eyebrow="ComPete · Recovery"
         title="Issue Center"
         description="Current distinct malfunctions and external blocks are separate from user decisions. Historical occurrences remain immutable."
       />
@@ -92,7 +92,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
             {reviews.length ? reviews.map((operation) => (
               <article className="ci-operational-issue review" key={operation.id}>
                 <div className="badge-row"><Badge tone="info">Awaiting review</Badge><Badge tone="neutral">{operation.operationType.replaceAll("_", " ")}</Badge></div>
-                <h2>{operation.companyName ?? "Competitive Intelligence review"}</h2>
+                <h2>{operation.companyName ?? "ComPete review"}</h2>
                 <p>{operation.message}</p>
                 {operation.resultRoute ? <Link className="button primary" href={operation.resultRoute}>Review now</Link> : null}
                 <details><summary>Technical IDs</summary><code>{operation.id}</code></details>
@@ -119,7 +119,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
                   </div>
                   <time>{date(issue.lastSeenAt)}</time>
                 </div>
-                <h2>{issue.companyName ?? "Competitive Intelligence"} · {issue.stage.replaceAll("_", " ")}</h2>
+                <h2>{issue.companyName ?? "ComPete"} · {issue.stage.replaceAll("_", " ")}</h2>
                 <div className="ci-preserved-grid">
                   <div><strong>Preserved and safe</strong><p>{issue.preservedWork}</p></div>
                   <div><strong>Did not complete</strong><p>{issue.failedWork}</p></div>

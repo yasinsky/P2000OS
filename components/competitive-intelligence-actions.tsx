@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import {
   type FormEvent,
   type ReactNode,
+  useEffect,
   useState,
   useTransition,
 } from "react";
@@ -12,7 +13,7 @@ import type {
   CiCompanyKnowledgeCandidate,
   CiCompanyProfileScan,
 } from "../lib/competitive-intelligence/types";
-import { CI_TAXONOMY } from "../lib/competitive-intelligence/types";
+import { CI_REJECTION_REASONS, CI_TAXONOMY } from "../lib/competitive-intelligence/types";
 
 type ActionResult = {
   error?: string;
@@ -182,6 +183,64 @@ export function CreateCompanyForm() {
       </div>
     </form>
   );
+}
+
+// Locks manual edits to a single company while its own scan/analysis operation is
+// running, without blocking navigation or interaction with any other company or page.
+export function CompanyEditGate({
+  companyId,
+  lockedMessage,
+  children,
+}: {
+  companyId: string;
+  lockedMessage: string;
+  children: ReactNode;
+}) {
+  const [locked, setLocked] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    async function poll() {
+      try {
+        const response = await fetch(
+          `/api/v1/competitive-intelligence/operations?state=active&companyId=${companyId}`,
+          { cache: "no-store" },
+        );
+        if (response.ok) {
+          const result = await response.json() as { operations?: unknown[] };
+          if (!cancelled) setLocked(Boolean(result.operations?.length));
+        }
+      } catch {
+        // Leave the current lock state unchanged on a transient poll failure.
+      }
+      if (!cancelled) timer = setTimeout(poll, locked ? 4_000 : 15_000);
+    }
+
+    function refresh() {
+      if (timer) clearTimeout(timer);
+      void poll();
+    }
+    void poll();
+    window.addEventListener("ci-operations-refresh", refresh);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      window.removeEventListener("ci-operations-refresh", refresh);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId]);
+
+  if (locked) {
+    return (
+      <div className="empty-state">
+        <strong>A task is running for this company</strong>
+        <p>{lockedMessage} Other companies and pages remain fully available.</p>
+      </div>
+    );
+  }
+  return <>{children}</>;
 }
 
 export function CompanyProfileForm({ company }: { company: CiCompany }) {
@@ -422,6 +481,33 @@ function displayProfileValue(value: unknown) {
   return Array.isArray(value) ? value.join("\n") : String(value ?? "");
 }
 
+const mergeModeEligibleFields = new Set([
+  "legalEntities",
+  "productUrls",
+  "socialUrls",
+  "notes",
+]);
+
+function RejectionReasonSelect({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="ci-reject-reason">
+      <span>Why reject?</span>
+      <select value={value} onChange={(event) => onChange(event.target.value)} required>
+        <option value="" disabled>Select a reason</option>
+        {CI_REJECTION_REASONS.map(([slug, label]) => (
+          <option key={slug} value={slug}>{label}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 export function CompanyProfileReview({
   company,
   scan,
@@ -436,15 +522,24 @@ export function CompanyProfileReview({
   );
   const [decisions, setDecisions] = useState<Record<string, "accept" | "edit" | "reject">>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
+  const [mergeModes, setMergeModes] = useState<Record<string, "add" | "overwrite">>({});
+  const [reasons, setReasons] = useState<Record<string, string>>({});
   const [knowledgeDecisions, setKnowledgeDecisions] = useState<
     Record<string, "accept" | "edit" | "reject">
   >({});
   const [knowledgeEdits, setKnowledgeEdits] = useState<Record<string, string>>({});
+  const [knowledgeReasons, setKnowledgeReasons] = useState<Record<string, string>>({});
   if (!suggestions.length && !knowledgeCandidates.length) return null;
   const current = company as unknown as Record<string, unknown>;
   const complete =
-    suggestions.every((item) => decisions[item.id]) &&
-    knowledgeCandidates.every((item) => knowledgeDecisions[item.id]);
+    suggestions.every((item) => (
+      decisions[item.id] === "reject" ? Boolean(reasons[item.id]) : Boolean(decisions[item.id])
+    )) &&
+    knowledgeCandidates.every((item) => (
+      knowledgeDecisions[item.id] === "reject"
+        ? Boolean(knowledgeReasons[item.id])
+        : Boolean(knowledgeDecisions[item.id])
+    ));
   function submit() {
     void act(
       `/api/v1/competitive-intelligence/companies/${company.id}/profile-scans/${scan.id}/review`,
@@ -456,6 +551,11 @@ export function CompanyProfileReview({
             decisions[item.id] === "edit"
               ? edits[item.id] ?? displayProfileValue(item.suggestedValue)
               : undefined,
+          mergeMode:
+            decisions[item.id] !== "reject" && mergeModeEligibleFields.has(item.fieldName)
+              ? mergeModes[item.id] ?? "add"
+              : undefined,
+          reasonCode: decisions[item.id] === "reject" ? reasons[item.id] : undefined,
         })),
         knowledgeDecisions: knowledgeCandidates.map((item) => ({
           candidateId: item.id,
@@ -464,6 +564,7 @@ export function CompanyProfileReview({
             knowledgeDecisions[item.id] === "edit"
               ? knowledgeEdits[item.id] ?? item.statement
               : undefined,
+          reasonCode: knowledgeDecisions[item.id] === "reject" ? knowledgeReasons[item.id] : undefined,
         })),
       },
       { success: "Selected profile changes applied and review history preserved." },
@@ -542,6 +643,12 @@ export function CompanyProfileReview({
               </button>
             ))}
           </div>
+          {knowledgeDecisions[candidate.id] === "reject" ? (
+            <RejectionReasonSelect
+              value={knowledgeReasons[candidate.id] ?? ""}
+              onChange={(value) => setKnowledgeReasons((state) => ({ ...state, [candidate.id]: value }))}
+            />
+          ) : null}
         </article>
       ))}
       {suggestions.map((suggestion) => (
@@ -601,6 +708,28 @@ export function CompanyProfileReview({
               </button>
             ))}
           </div>
+          {decisions[suggestion.id] === "reject" ? (
+            <RejectionReasonSelect
+              value={reasons[suggestion.id] ?? ""}
+              onChange={(value) => setReasons((state) => ({ ...state, [suggestion.id]: value }))}
+            />
+          ) : null}
+          {(decisions[suggestion.id] === "accept" || decisions[suggestion.id] === "edit") &&
+            mergeModeEligibleFields.has(suggestion.fieldName) ? (
+            <div className="ci-merge-mode-choice">
+              <span>{suggestion.fieldName === "notes" ? "Add to Context, or replace it?" : "Add to the list, or replace it?"}</span>
+              {(["add", "overwrite"] as const).map((mode) => (
+                <button
+                  type="button"
+                  key={mode}
+                  className={(mergeModes[suggestion.id] ?? "add") === mode ? "active" : ""}
+                  onClick={() => setMergeModes((state) => ({ ...state, [suggestion.id]: mode }))}
+                >
+                  {mode === "add" ? "Add" : "Overwrite"}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </article>
       ))}
       <div className="ci-form-footer">

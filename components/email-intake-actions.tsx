@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState, useTransition } from "react";
+import { type FormEvent, useEffect, useState, useTransition } from "react";
 
 type ApiResult = { emailId?: string; error?: string };
 
@@ -90,5 +90,117 @@ export function EmailCorrectionForm({ emailId, defaults }: { emailId: string; de
       <label><span>Reason (optional)</span><input name="reason" maxLength={1000} placeholder="Why the parser result needs correction" /></label>
       <div className="email-form-footer"><button className="button primary" type="submit" disabled={pending}>{pending ? "Saving…" : "Save correction"}</button>{message ? <p role="status">{message}</p> : null}</div>
     </form>
+  );
+}
+
+export function EmailLifecycleActions({ emailId, archived }: { emailId: string; archived: boolean }) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const [message, setMessage] = useState<string | null>(null);
+
+  function act(action: "archive" | "unarchive" | "delete") {
+    if (action === "delete" && !window.confirm(
+      "Delete this evidence? It leaves the app immediately; the source is purged for good after 30 days.",
+    )) return;
+    setMessage(null);
+    startTransition(async () => {
+      try {
+        const response = await fetch(`/api/v1/email-intake/emails/${emailId}/lifecycle`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action }),
+        });
+        const result = await response.json() as { error?: string };
+        if (!response.ok) throw new Error(result.error ?? "The action could not be completed.");
+        if (action === "delete") {
+          router.push("/email-intake");
+          return;
+        }
+        router.refresh();
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : "The action could not be completed.");
+      }
+    });
+  }
+
+  return (
+    <div className="email-lifecycle-actions">
+      <button className="button secondary" type="button" disabled={pending} onClick={() => act(archived ? "unarchive" : "archive")}>
+        {pending ? "Working…" : archived ? "Restore from archive" : "Archive"}
+      </button>
+      <button className="button ghost" type="button" disabled={pending} onClick={() => act("delete")}>Delete</button>
+      {message ? <p className="email-form-error" role="alert">{message}</p> : null}
+    </div>
+  );
+}
+
+export function CompanyMatchBanner({
+  emailId,
+  initialMatch,
+}: {
+  emailId: string;
+  initialMatch: { companyId: string; companyName: string; confidence: number; status: "suggested" | "confirmed" | "dismissed"; evidenceId: string | null } | null;
+}) {
+  const router = useRouter();
+  const [match, setMatch] = useState(initialMatch);
+  const [pending, startTransition] = useTransition();
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialMatch) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch(`/api/v1/email-intake/emails/${emailId}/match-company`, { method: "POST" });
+        const result = await response.json() as { matchedCompany?: typeof initialMatch };
+        if (!cancelled) setMatch(result.matchedCompany ?? null);
+      } catch {
+        // Leave unmatched; the user can still recognize the sender manually.
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [emailId]);
+
+  if (!match || match.status === "dismissed") return null;
+
+  function decide(decision: "confirm" | "dismiss") {
+    setMessage(null);
+    startTransition(async () => {
+      try {
+        const response = await fetch(`/api/v1/email-intake/emails/${emailId}/match-company/decision`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ decision }),
+        });
+        const result = await response.json() as { error?: string; status?: string; evidenceId?: string };
+        if (!response.ok) throw new Error(result.error ?? "The decision could not be saved.");
+        setMatch((current) => current
+          ? { ...current, status: decision === "confirm" ? "confirmed" : "dismissed", evidenceId: result.evidenceId ?? current.evidenceId }
+          : current);
+        router.refresh();
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : "The decision could not be saved.");
+      }
+    });
+  }
+
+  return (
+    <div className="email-company-match-banner">
+      <p>
+        {match.status === "confirmed"
+          ? <>Added as evidence for <strong>{match.companyName}</strong> in ComPete.</>
+          : <>This looks like it&apos;s from <strong>{match.companyName}</strong> ({Math.round(match.confidence * 100)}% confidence). Add it as ComPete evidence?</>}
+      </p>
+      {match.status === "suggested" ? (
+        <div className="email-company-match-actions">
+          <button className="button primary" type="button" disabled={pending} onClick={() => decide("confirm")}>Add as evidence</button>
+          <button className="button ghost" type="button" disabled={pending} onClick={() => decide("dismiss")}>Not this company</button>
+        </div>
+      ) : match.evidenceId ? (
+        <a className="text-link" href={`/competitive-intelligence/evidence/${match.evidenceId}`}>View evidence →</a>
+      ) : null}
+      {message ? <p className="email-form-error" role="alert">{message}</p> : null}
+    </div>
   );
 }

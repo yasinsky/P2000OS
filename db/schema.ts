@@ -246,6 +246,8 @@ export const ciCompanies = sqliteTable("ci_companies", {
   socialUrlsJson: text("social_urls_json").notNull().default("[]"),
   notes: text("notes"),
   status: text("status").notNull().default("active"),
+  // Field names a user has explicitly accepted/edited at least once; gates future overwrite suggestions.
+  validatedFieldsJson: text("validated_fields_json").notNull().default("[]"),
   ...timestamps,
 }, (table) => [
   uniqueIndex("ci_companies_slug_idx").on(table.slug),
@@ -506,6 +508,7 @@ export const ciCompanyKnowledgeCandidates = sqliteTable("ci_company_knowledge_ca
   rationale: text("rationale").notNull(),
   evidenceReferencesJson: text("evidence_references_json").notNull(),
   status: text("status").notNull().default("pending"),
+  rejectionReason: text("rejection_reason"),
   reviewedAt: text("reviewed_at"),
   appliedAt: text("applied_at"),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
@@ -568,6 +571,7 @@ export const ciCompanyFieldSuggestions = sqliteTable("ci_company_field_suggestio
   rationale: text("rationale").notNull(),
   evidenceReferencesJson: text("evidence_references_json").notNull(),
   status: text("status").notNull().default("pending"),
+  rejectionReason: text("rejection_reason"),
   reviewedAt: text("reviewed_at"),
   appliedAt: text("applied_at"),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),

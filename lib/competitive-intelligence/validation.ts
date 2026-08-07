@@ -266,6 +266,10 @@ export function mergeCompanyProfileSuggestion(
   fieldName: CiCompanyProfileField,
   operation: "fill" | "add" | "replace",
   rawValue: unknown,
+  // Explicit reviewer choice. Undefined preserves the original AI-decided operation
+  // exactly (backward compatible); "add"/"overwrite" lets the reviewer choose to
+  // extend existing content instead of replacing it, or vice versa.
+  mergeModeOverride?: "add" | "overwrite",
 ): CiCompanyProfile {
   const value = normalizeSuggestionValue(fieldName, rawValue);
   const next: CiCompanyProfile = {
@@ -280,9 +284,22 @@ export function mergeCompanyProfileSuggestion(
     fieldName === "socialUrls"
   ) {
     const incoming = value as string[];
-    next[fieldName] = operation === "replace"
+    const overwrite = mergeModeOverride
+      ? mergeModeOverride === "overwrite"
+      : operation === "replace";
+    next[fieldName] = overwrite
       ? incoming
       : [...new Set([...profile[fieldName], ...incoming])];
+    return next;
+  }
+  if (mergeModeOverride === "add") {
+    if (fieldName !== "notes") {
+      throw new CiValidationError(
+        "Only Context supports adding without overwriting.",
+        "INVALID_MERGE_MODE",
+      );
+    }
+    next.notes = profile.notes ? `${profile.notes}\n\n${value}` : (value as string);
     return next;
   }
   if (operation === "add") {
@@ -291,7 +308,7 @@ export function mergeCompanyProfileSuggestion(
       "INVALID_SUGGESTION_OPERATION",
     );
   }
-  if (operation === "fill" && profile[fieldName]) {
+  if (operation === "fill" && profile[fieldName] && mergeModeOverride !== "overwrite") {
     return next;
   }
   if (fieldName === "websiteUrl") {
