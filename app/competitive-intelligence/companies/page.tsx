@@ -8,7 +8,7 @@ import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { Badge, PageHeader, Section } from "../../../components/ui";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 
-export const metadata: Metadata = { title: "Companies · Competitive Intelligence" };
+export const metadata: Metadata = { title: "Companies · ComPete" };
 export const revalidate = 30;
 
 export default async function CompaniesPage({
@@ -31,7 +31,7 @@ export default async function CompaniesPage({
   return (
     <div className="page-stack ci-page">
       <PageHeader
-        eyebrow="Competitive Intelligence · Portfolio"
+        eyebrow="ComPete · Portfolio"
         title="Companies under watch"
         description="Configure up to 10 active competitors. Archiving stops monitoring without deleting their evidence or history."
       />

@@ -27,7 +27,7 @@ export function ciErrorResponse(error: unknown) {
   }));
   return NextResponse.json(
     {
-      error: "The Competitive Intelligence request could not be completed.",
+      error: "The ComPete request could not be completed.",
       code: "CI_UNEXPECTED_ERROR",
     },
     { status: 500 },

@@ -18,15 +18,19 @@ import {
   CI_PROFILE_SCAN_INSTRUCTION_VERSION,
   CI_PROFILE_SCAN_SCHEMA_VERSION,
   CI_PROFILE_SCAN_VERSION,
+  CI_REJECTION_REASONS,
   type CiCompany,
   type CiCompanyFieldSuggestion,
   type CiCompanyKnowledgeCandidate,
+  type CiCompanyKnowledgeItem,
   type CiCompanyProfile,
   type CiCompanyProfileField,
   type CiCompanyProfileScan,
   type CiProfileScanTrigger,
+  type CiRejectionReason,
   type CiScanManifestEntry,
   type CiSourceClass,
+  type CiSuggestionMergeMode,
   type CiTaxonomySlug,
   CiValidationError,
 } from "./types";
@@ -167,6 +171,34 @@ export interface CompanyProfileScanRepository {
   insertCompanyKnowledgeCandidates?(
     candidates: CiCompanyKnowledgeCandidate[],
   ): Promise<void>;
+  listCompanyKnowledgeItems?(
+    companyId: string,
+  ): Promise<CiCompanyKnowledgeItem[]>;
+}
+
+const validRejectionReasons = new Set(CI_REJECTION_REASONS.map(([slug]) => slug));
+
+function readRejectionReason(decision: Record<string, unknown>): CiRejectionReason {
+  const reasonCode = decision.reasonCode;
+  if (typeof reasonCode !== "string" || !validRejectionReasons.has(reasonCode as CiRejectionReason)) {
+    throw new CiValidationError(
+      "A rejection reason is required (for example: factually wrong, irrelevant, insignificant).",
+      "REJECTION_REASON_REQUIRED",
+    );
+  }
+  return reasonCode as CiRejectionReason;
+}
+
+function readMergeMode(decision: Record<string, unknown>): CiSuggestionMergeMode | undefined {
+  const mergeMode = decision.mergeMode;
+  if (mergeMode == null) return undefined;
+  if (mergeMode !== "add" && mergeMode !== "overwrite") {
+    throw new CiValidationError(
+      "mergeMode must be either add or overwrite.",
+      "INVALID_MERGE_MODE",
+    );
+  }
+  return mergeMode;
 }
 
 export function resolveCompanyProfileReview(
@@ -186,9 +218,11 @@ export function resolveCompanyProfileReview(
   let after = profile;
   const decisions: Array<{
     suggestionId: string;
+    fieldName: CiCompanyProfileField;
     status: "applied" | "edited" | "rejected";
     suggestedValue: string | string[];
     applied: boolean;
+    rejectionReason: CiRejectionReason | null;
   }> = [];
   let edited = false;
   let accepted = 0;
@@ -219,30 +253,38 @@ export function resolveCompanyProfileReview(
         "INVALID_PROFILE_REVIEW_DECISION",
       );
     }
+    if (decision.decision === "reject") {
+      const rejectionReason = readRejectionReason(decision);
+      decisions.push({
+        suggestionId,
+        fieldName: suggestion.fieldName,
+        status: "rejected",
+        suggestedValue: suggestion.suggestedValue,
+        applied: false,
+        rejectionReason,
+      });
+      continue;
+    }
     const value = decision.decision === "edit"
       ? normalizeSuggestionValue(suggestion.fieldName, decision.editedValue)
       : suggestion.suggestedValue;
-    const applied = decision.decision !== "reject";
-    if (applied) {
-      after = mergeCompanyProfileSuggestion(
-        after,
-        suggestion.fieldName,
-        suggestion.operation,
-        value,
-      );
-      accepted += 1;
-    }
+    const mergeMode = readMergeMode(decision);
+    after = mergeCompanyProfileSuggestion(
+      after,
+      suggestion.fieldName,
+      suggestion.operation,
+      value,
+      mergeMode,
+    );
+    accepted += 1;
     if (decision.decision === "edit") edited = true;
     decisions.push({
       suggestionId,
-      status:
-        decision.decision === "reject"
-          ? "rejected"
-          : decision.decision === "edit"
-            ? "edited"
-            : "applied",
+      fieldName: suggestion.fieldName,
+      status: decision.decision === "edit" ? "edited" : "applied",
       suggestedValue: value,
-      applied,
+      applied: true,
+      rejectionReason: null,
     });
   }
   return {
@@ -301,25 +343,32 @@ export function resolveCompanyKnowledgeReview(
         "INVALID_KNOWLEDGE_REVIEW_DECISION",
       );
     }
+    if (decision.decision === "reject") {
+      const rejectionReason = readRejectionReason(decision);
+      return {
+        candidate,
+        candidateId,
+        statement: candidate.statement,
+        applied: false,
+        rejectionReason,
+        status: "rejected" as const,
+      };
+    }
     const statement = decision.decision === "edit"
       ? boundedText(decision.editedValue, "Knowledge statement", {
           required: true,
           max: 1_000,
         })
       : candidate.statement;
-    const applied = decision.decision !== "reject";
-    if (applied) accepted += 1;
+    accepted += 1;
     if (decision.decision === "edit") edited = true;
     return {
       candidate,
       candidateId,
       statement,
-      applied,
-      status: decision.decision === "reject"
-        ? "rejected" as const
-        : decision.decision === "edit"
-          ? "edited" as const
-          : "applied" as const,
+      applied: true,
+      rejectionReason: null,
+      status: decision.decision === "edit" ? "edited" as const : "applied" as const,
     };
   });
   return { decisions, accepted, edited };
@@ -944,6 +993,8 @@ const evidenceReferenceSchema = {
 const suggestionProperties = {
   confidence: { type: "number", minimum: 0, maximum: 100 },
   rationale: { type: "string", minLength: 1, maxLength: 500 },
+  // True only when this suggestion corrects/contradicts an already-validated field value.
+  isCorrection: { type: "boolean" },
   evidenceReferences: {
     type: "array",
     minItems: 1,
@@ -958,6 +1009,7 @@ const suggestionRequired = [
   "operation",
   "confidence",
   "rationale",
+  "isCorrection",
   "evidenceReferences",
 ] as const;
 
@@ -1179,7 +1231,7 @@ export function validateCompanyProfileScanOutputDetailed(
   companyId: string,
   id: () => string,
   createdAt: string,
-  scope: { proposalRunId?: string } = {},
+  scope: { proposalRunId?: string; validatedFields?: string[] } = {},
 ): CompanyProfileOutputValidationResult {
   if (!value || typeof value !== "object") {
     return failedProfileValidation("INVALID_OUTPUT", "$");
@@ -1343,6 +1395,15 @@ export function validateCompanyProfileScanOutputDetailed(
       });
     }
     if (suggestionIsNoop(profile, fieldName, operation, suggestedValue)) continue;
+    const validatedFields = scope.validatedFields ?? [];
+    const isCorrection = item.isCorrection === true;
+    if (
+      operation === "replace" &&
+      validatedFields.includes(fieldName) &&
+      !isCorrection
+    ) {
+      continue;
+    }
     const usesSecondaryEvidence = references.some((reference) =>
       evidenceById.get(reference.evidenceId)?.evidenceTier === "secondary"
     );
@@ -1361,6 +1422,7 @@ export function validateCompanyProfileScanOutputDetailed(
       rationale,
       evidenceReferences: references,
       status: "pending",
+      rejectionReason: null,
       reviewedAt: null,
       appliedAt: null,
       createdAt,
@@ -1496,6 +1558,7 @@ export function validateCompanyProfileScanOutputDetailed(
       rationale,
       evidenceReferences: references,
       status: "pending",
+      rejectionReason: null,
       reviewedAt: null,
       appliedAt: null,
       createdAt,
@@ -1522,6 +1585,37 @@ function suggestionIsNoop(
     return (value as string[]).every((item) => current.includes(item));
   }
   return current === value;
+}
+
+const KNOWLEDGE_DUPLICATE_SIMILARITY_THRESHOLD = 0.6;
+
+function similarityTokens(statement: string) {
+  return new Set(
+    statement.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean),
+  );
+}
+
+function jaccardSimilarity(a: string, b: string) {
+  const setA = similarityTokens(a);
+  const setB = similarityTokens(b);
+  if (!setA.size || !setB.size) return 0;
+  let intersection = 0;
+  for (const token of setA) if (setB.has(token)) intersection += 1;
+  return intersection / new Set([...setA, ...setB]).size;
+}
+
+// Deterministic guard so repeated scans don't re-propose facts that already read as
+// the same information (possibly from a different source), independent of model compliance.
+function isDuplicateKnowledgeStatement(
+  candidate: { topic: string; statement: string },
+  existing: Array<{ topic: string; statement: string }>,
+) {
+  return existing.some(
+    (item) =>
+      item.topic === candidate.topic &&
+      jaccardSimilarity(item.statement, candidate.statement) >=
+        KNOWLEDGE_DUPLICATE_SIMILARITY_THRESHOLD,
+  );
 }
 
 export function validateCompanyProfileScanOutput(
@@ -1649,6 +1743,9 @@ export async function analyzeCompanyProfileEvidence(input: {
   const taskId = id();
   const workflowId = `ci-company-profile-${input.scanId}`;
   const currentProfile = companyProfile(input.company);
+  const validatedFields = input.company.validatedFields ?? [];
+  const existingKnowledgeItems =
+    (await input.repository.listCompanyKnowledgeItems?.(input.company.id)) ?? [];
   const taskEvidence = buildCompanyProfileScanInput(input.evidenceDocuments);
   const taskEvidenceSpans = buildCompanyProfileEvidenceSpans(taskEvidence);
   const outputSchema = buildCompanyProfileScanOutputSchema(taskEvidence);
@@ -1681,6 +1778,7 @@ export async function analyzeCompanyProfileEvidence(input: {
         currentProfile,
         detectedSocialUrls: input.detectedSocialUrls ?? [],
         researchTopics: input.researchTopics ?? [],
+        validatedFields,
         evidence: taskEvidence.map((item) => ({
           evidenceId: item.id,
           sourceUrl: item.canonicalUrl,
@@ -1698,6 +1796,7 @@ export async function analyzeCompanyProfileEvidence(input: {
         "Return at most one suggestion per field and at most six suggestions total.",
         "Use add only for array fields. Use fill or replace for scalar fields.",
         "Do not repeat values already present in the current profile.",
+        "A field listed in validatedFields was already confirmed by a user. Only suggest a replace for such a field when the evidence reveals a factual correction or a direct contradiction of the current value, and set isCorrection to true and explain the contradiction in the rationale; otherwise omit that field entirely. Always set isCorrection to false for every other suggestion.",
         "Every suggestion must cite one or more supplied evidence records using an evidenceSpanId exactly as supplied.",
         "Do not return excerpt text. The application resolves each evidenceSpanId to its preserved verbatim text.",
         "For primary evidence, use its sourceUrl. For a secondary search-grounded report, use one of its permittedSourceUrls that directly supports the cited report passage.",
@@ -1742,6 +1841,7 @@ export async function analyzeCompanyProfileEvidence(input: {
             input.company.id,
             () => "validation-only",
             now().toISOString(),
+            { validatedFields },
           );
           if (!validation.passed) {
             routerValidationFailure = validation;
@@ -1785,6 +1885,9 @@ export async function analyzeCompanyProfileEvidence(input: {
           currentProfile,
           researchTopics: input.researchTopics ?? [],
           allowedTopics: CI_TAXONOMY.map(([slug]) => slug),
+          existingKnowledge: existingKnowledgeItems
+            .slice(0, 40)
+            .map((item) => ({ topic: item.topic, statement: item.statement })),
           evidence: taskEvidence.map((item) => ({
             evidenceId: item.id,
             sourceUrl: item.canonicalUrl,
@@ -1800,6 +1903,7 @@ export async function analyzeCompanyProfileEvidence(input: {
           "Return up to twelve discrete, evidence-backed company facts useful to a product marketer.",
           "Use only a topic from the supplied controlled taxonomy and prioritize requested researchTopics when present.",
           "Do not return generic descriptions, opinions, implications, duplicate facts, or facts already present in the current profile.",
+          "Do not return a fact that duplicates or restates the information in any existingKnowledge statement, even using different wording; only return genuinely new or contradicting information.",
           "Each statement must be independently understandable and include confidence, a concise rationale, and exact supplied evidenceSpanId references.",
           "For primary evidence, use its sourceUrl. For secondary evidence, use a permittedSourceUrl directly supporting the passage and never exceed 70 confidence.",
           "Confidence uses the 0-to-100 scale. Return an empty knowledgeCandidates array when no facts are supported.",
@@ -1808,7 +1912,7 @@ export async function analyzeCompanyProfileEvidence(input: {
         outputFormat: "structured",
         outputSchema: knowledgeSchema,
         qualityTier: "high",
-        expectedOutputTokens: 2_400,
+        expectedOutputTokens: 4_800,
         latencyPreference: "background",
         dataSensitivity: "public",
         requiresJsonSchema: true,
@@ -1925,6 +2029,7 @@ export async function analyzeCompanyProfileEvidence(input: {
           input.company.id,
           id,
           now().toISOString(),
+          { validatedFields },
         )
       : null;
   if (!parsedValidation?.passed) {
@@ -1968,7 +2073,9 @@ export async function analyzeCompanyProfileEvidence(input: {
     };
   }
   const parsed = parsedValidation.suggestions;
-  const knowledgeCandidates = parsedValidation.knowledgeCandidates;
+  const knowledgeCandidates = parsedValidation.knowledgeCandidates.filter(
+    (candidate) => !isDuplicateKnowledgeStatement(candidate, existingKnowledgeItems),
+  );
   await input.repository.insertCompanyFieldSuggestions(parsed);
   await input.repository.insertCompanyKnowledgeCandidates?.(knowledgeCandidates);
   const reviewCount = parsed.length + knowledgeCandidates.length;

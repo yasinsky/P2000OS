@@ -14,7 +14,9 @@ import {
   buildSafeEmailPreview,
   computeEmailPreviewSourceChecksum,
   createEmailPreviewArtifactPath,
+  createRawEmailPreviewPath,
   PreviewPolicyError,
+  renderEmailPreviewPng,
   SAFE_EMAIL_PREVIEW_GENERATION_VERSION,
   SAFE_EMAIL_PREVIEW_HEIGHT,
   SAFE_EMAIL_PREVIEW_HTML_LIMIT_BYTES,
@@ -219,6 +221,54 @@ test("artifact paths are stable, tenant-scoped, content-addressed, and versioned
     await computeEmailPreviewSourceChecksum(baseSource),
     await computeEmailPreviewSourceChecksum({ ...baseSource, subject: `${baseSource.subject}!` }),
   );
+});
+
+test("the raw as-received preview path is namespaced separately from parsed-email previews", () => {
+  const path = createRawEmailPreviewPath({
+    userId: "11111111-1111-4111-8111-111111111111",
+    ingestionId: "33333333-3333-4333-8333-333333333333",
+    checksum: "b".repeat(64),
+  });
+  assert.equal(path, `11111111-1111-4111-8111-111111111111/raw/33333333-3333-4333-8333-333333333333/record-${"b".repeat(64)}.png`);
+});
+
+test("renderEmailPreviewPng reports an unconfigured renderer without throwing", async () => {
+  const result = await renderEmailPreviewPng(
+    new TextEncoder().encode("<html></html>"),
+    "c".repeat(64),
+    { get: () => undefined },
+  );
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.equal(result.code, "PREVIEW_RENDERER_UNAVAILABLE");
+    assert.equal(result.transient, true);
+  }
+});
+
+test("renderEmailPreviewPng validates the renderer's PNG response before returning it", async () => {
+  const png = new Uint8Array(24);
+  png.set([137, 80, 78, 71, 13, 10, 26, 10], 0);
+  const view = new DataView(png.buffer);
+  view.setUint32(8, 13, false);
+  png.set(new TextEncoder().encode("IHDR"), 12);
+  view.setUint32(16, SAFE_EMAIL_PREVIEW_WIDTH, false);
+  view.setUint32(20, SAFE_EMAIL_PREVIEW_HEIGHT, false);
+  const env = { get: (name: string) => ({ EMAIL_PREVIEW_RENDERER_URL: "https://renderer.example/render", EI_PREVIEW_RENDERER_SECRET: "secret" }[name]) };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(png, {
+    status: 200,
+    headers: { "content-type": "image/png", "x-renderer-version": "renderer-v1" },
+  })) as typeof fetch;
+  try {
+    const result = await renderEmailPreviewPng(new TextEncoder().encode("<html></html>"), "d".repeat(64), env);
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.rendererVersion, "renderer-v1");
+      assert.equal(result.bytes.byteLength, 24);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 async function signedLinkFixture(overrides: Partial<PreviewLinkCandidate> = {}) {

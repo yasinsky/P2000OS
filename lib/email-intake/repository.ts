@@ -51,6 +51,9 @@ function mapListItem(row: Row): EmailIntakeListItem {
     hasAttachments: Boolean(row.hasAttachments),
     createdAt: String(row.createdAt),
     matchedDocumentType: text(row.matchedDocumentType) as EmailIntakeListItem["matchedDocumentType"],
+    archivedAt: null,
+    deletedAt: null,
+    matchedCompany: null,
   };
 }
 
@@ -222,6 +225,8 @@ export class EmailIntakeRepository {
         createdAt: String(item.createdAt),
         completedAt: text(item.completedAt),
       })),
+      senderPatterns: [],
+      rawPreview: { status: "not_started", failureMessage: null },
     };
   }
 

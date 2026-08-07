@@ -51,6 +51,7 @@ function mapCompany(row: Row): CiCompany {
     socialUrls: json<string[]>(row.socialUrlsJson, []),
     notes: text(row.notes),
     status: String(row.status) as CiCompany["status"],
+    validatedFields: json<CiCompany["validatedFields"]>(row.validatedFieldsJson, []),
     createdAt: String(row.createdAt),
     updatedAt: String(row.updatedAt),
   };
@@ -69,6 +70,7 @@ function mapCompanySuggestion(row: Row): CiCompanyFieldSuggestion {
     rationale: String(row.rationale),
     evidenceReferences: json(row.evidenceReferencesJson, []),
     status: String(row.status) as CiCompanyFieldSuggestion["status"],
+    rejectionReason: text(row.rejectionReason) as CiCompanyFieldSuggestion["rejectionReason"],
     reviewedAt: text(row.reviewedAt),
     appliedAt: text(row.appliedAt),
     createdAt: String(row.createdAt),
@@ -86,6 +88,7 @@ function mapKnowledgeCandidate(row: Row): CiCompanyKnowledgeCandidate {
     rationale: String(row.rationale),
     evidenceReferences: json(row.evidenceReferencesJson, []),
     status: String(row.status) as CiCompanyKnowledgeCandidate["status"],
+    rejectionReason: text(row.rejectionReason) as CiCompanyKnowledgeCandidate["rejectionReason"],
     reviewedAt: text(row.reviewedAt),
     appliedAt: text(row.appliedAt),
     createdAt: String(row.createdAt),
@@ -462,6 +465,7 @@ export class D1CompetitiveIntelligenceRepository {
       SELECT id, name, slug, legal_entities_json AS legalEntitiesJson,
         website_url AS websiteUrl, product_urls_json AS productUrlsJson,
         social_urls_json AS socialUrlsJson, notes, status,
+        validated_fields_json AS validatedFieldsJson,
         created_at AS createdAt, updated_at AS updatedAt
       FROM ci_companies
       ${options.includeArchived ? "" : "WHERE status = 'active'"}
@@ -482,6 +486,7 @@ export class D1CompetitiveIntelligenceRepository {
       SELECT id, name, slug, legal_entities_json AS legalEntitiesJson,
         website_url AS websiteUrl, product_urls_json AS productUrlsJson,
         social_urls_json AS socialUrlsJson, notes, status,
+        validated_fields_json AS validatedFieldsJson,
         created_at AS createdAt, updated_at AS updatedAt
       FROM ci_companies WHERE id = ? LIMIT 1
     `).bind(id).first<Row>();
@@ -725,6 +730,7 @@ export class D1CompetitiveIntelligenceRepository {
         SELECT id, scan_id AS scanId, company_id AS companyId, topic,
           statement, confidence, rationale,
           evidence_references_json AS evidenceReferencesJson, status,
+          rejection_reason AS rejectionReason,
           reviewed_at AS reviewedAt, applied_at AS appliedAt,
           created_at AS createdAt
         FROM ci_company_knowledge_candidates
@@ -736,6 +742,7 @@ export class D1CompetitiveIntelligenceRepository {
           field_name AS fieldName, operation,
           suggested_value_json AS suggestedValueJson, confidence, rationale,
           evidence_references_json AS evidenceReferencesJson, status,
+          rejection_reason AS rejectionReason,
           reviewed_at AS reviewedAt, applied_at AS appliedAt,
           created_at AS createdAt
         FROM ci_company_field_suggestions
@@ -807,9 +814,9 @@ export class D1CompetitiveIntelligenceRepository {
     await this.db.batch(suggestions.map((suggestion) => this.db.prepare(`
       INSERT INTO ci_company_field_suggestions (
         id, scan_id, proposal_run_id, company_id, field_name, operation, suggested_value_json,
-        confidence, rationale, evidence_references_json, status, reviewed_at,
+        confidence, rationale, evidence_references_json, status, rejection_reason, reviewed_at,
         applied_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       suggestion.id,
       suggestion.scanId,
@@ -822,6 +829,7 @@ export class D1CompetitiveIntelligenceRepository {
       suggestion.rationale,
       JSON.stringify(suggestion.evidenceReferences),
       suggestion.status,
+      suggestion.rejectionReason,
       suggestion.reviewedAt,
       suggestion.appliedAt,
       suggestion.createdAt,
@@ -835,8 +843,8 @@ export class D1CompetitiveIntelligenceRepository {
     await this.db.batch(candidates.map((candidate) => this.db.prepare(`
       INSERT INTO ci_company_knowledge_candidates (
         id, scan_id, company_id, topic, statement, confidence, rationale,
-        evidence_references_json, status, reviewed_at, applied_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        evidence_references_json, status, rejection_reason, reviewed_at, applied_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       candidate.id,
       candidate.scanId,
@@ -847,6 +855,7 @@ export class D1CompetitiveIntelligenceRepository {
       candidate.rationale,
       JSON.stringify(candidate.evidenceReferences),
       candidate.status,
+      candidate.rejectionReason,
       candidate.reviewedAt,
       candidate.appliedAt,
       candidate.createdAt,
@@ -924,11 +933,13 @@ export class D1CompetitiveIntelligenceRepository {
     after: CiCompanyProfile;
     slug: string;
     reviewOutcome: string;
+    validatedFields?: string[];
     decisions: Array<{
       suggestionId: string;
       status: "applied" | "edited" | "rejected";
       suggestedValue: string | string[];
       applied: boolean;
+      rejectionReason?: string | null;
     }>;
     knowledgeDecisions?: Array<{
       candidate: CiCompanyKnowledgeCandidate;
@@ -936,6 +947,7 @@ export class D1CompetitiveIntelligenceRepository {
       statement: string;
       status: "applied" | "edited" | "rejected";
       applied: boolean;
+      rejectionReason?: string | null;
       itemId: string | null;
       sourceIds: string[];
     }>;
@@ -962,7 +974,7 @@ export class D1CompetitiveIntelligenceRepository {
       statements.push(this.db.prepare(`
         UPDATE ci_companies SET name = ?, slug = ?, legal_entities_json = ?,
           website_url = ?, product_urls_json = ?, social_urls_json = ?,
-          notes = ?, updated_at = ?
+          notes = ?, validated_fields_json = ?, updated_at = ?
         WHERE id = ? AND updated_at = ?
       `).bind(
         input.after.name,
@@ -972,6 +984,7 @@ export class D1CompetitiveIntelligenceRepository {
         JSON.stringify(input.after.productUrls),
         JSON.stringify(input.after.socialUrls),
         input.after.notes,
+        JSON.stringify(input.validatedFields ?? []),
         input.updatedAt,
         input.companyId,
         input.expectedUpdatedAt,
@@ -980,12 +993,13 @@ export class D1CompetitiveIntelligenceRepository {
     for (const decision of input.decisions) {
       statements.push(this.db.prepare(`
         UPDATE ci_company_field_suggestions
-        SET status = ?, suggested_value_json = ?, reviewed_at = ?,
+        SET status = ?, suggested_value_json = ?, rejection_reason = ?, reviewed_at = ?,
           applied_at = ?
         WHERE id = ? AND scan_id = ? AND company_id = ? AND status = 'pending'
       `).bind(
         decision.status,
         JSON.stringify(decision.suggestedValue),
+        decision.rejectionReason ?? null,
         input.updatedAt,
         decision.applied ? input.updatedAt : null,
         decision.suggestionId,
@@ -996,11 +1010,12 @@ export class D1CompetitiveIntelligenceRepository {
     for (const decision of input.knowledgeDecisions ?? []) {
       statements.push(this.db.prepare(`
         UPDATE ci_company_knowledge_candidates
-        SET status = ?, statement = ?, reviewed_at = ?, applied_at = ?
+        SET status = ?, statement = ?, rejection_reason = ?, reviewed_at = ?, applied_at = ?
         WHERE id = ? AND scan_id = ? AND company_id = ? AND status = 'pending'
       `).bind(
         decision.status,
         decision.statement,
+        decision.rejectionReason ?? null,
         input.updatedAt,
         decision.applied ? input.updatedAt : null,
         decision.candidateId,
@@ -2563,6 +2578,7 @@ export class D1CompetitiveIntelligenceRepository {
         company_id AS companyId, field_name AS fieldName, operation,
         suggested_value_json AS suggestedValueJson, confidence, rationale,
         evidence_references_json AS evidenceReferencesJson, status,
+        rejection_reason AS rejectionReason,
         reviewed_at AS reviewedAt, applied_at AS appliedAt, created_at AS createdAt
       FROM ci_company_field_suggestions
       WHERE proposal_run_id = ? ORDER BY created_at, id
@@ -2650,12 +2666,14 @@ export class D1CompetitiveIntelligenceRepository {
     slug: string;
     reviewOutcome: string;
     reviewedBy: string;
+    validatedFields?: string[];
     decisions: Array<{
       suggestionId: string;
       status: "applied" | "edited" | "rejected";
       suggestedValue: string | string[];
       applied: boolean;
       fieldName: string;
+      rejectionReason?: string | null;
     }>;
     provenanceIds: string[];
   }) {
@@ -2680,7 +2698,7 @@ export class D1CompetitiveIntelligenceRepository {
       this.db.prepare(`
         UPDATE ci_companies SET name = ?, slug = ?, legal_entities_json = ?,
           website_url = ?, product_urls_json = ?, social_urls_json = ?,
-          notes = ?, updated_at = ?
+          notes = ?, validated_fields_json = ?, updated_at = ?
         WHERE id = ? AND updated_at = ?
       `).bind(
         input.after.name,
@@ -2690,6 +2708,7 @@ export class D1CompetitiveIntelligenceRepository {
         JSON.stringify(input.after.productUrls),
         JSON.stringify(input.after.socialUrls),
         input.after.notes,
+        JSON.stringify(input.validatedFields ?? []),
         input.updatedAt,
         input.companyId,
         input.expectedUpdatedAt,
@@ -2699,11 +2718,12 @@ export class D1CompetitiveIntelligenceRepository {
     for (const decision of input.decisions) {
       statements.push(this.db.prepare(`
         UPDATE ci_company_field_suggestions
-        SET status = ?, suggested_value_json = ?, reviewed_at = ?, applied_at = ?
+        SET status = ?, suggested_value_json = ?, rejection_reason = ?, reviewed_at = ?, applied_at = ?
         WHERE id = ? AND proposal_run_id = ? AND company_id = ? AND status = 'pending'
       `).bind(
         decision.status,
         JSON.stringify(decision.suggestedValue),
+        decision.rejectionReason ?? null,
         input.updatedAt,
         decision.applied ? input.updatedAt : null,
         decision.suggestionId,

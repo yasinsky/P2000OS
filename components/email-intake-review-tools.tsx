@@ -11,6 +11,7 @@ import type {
   EmailIntakeBodyComment,
   EmailIntakeChatMessage,
   EmailIntakeNoteEntry,
+  EmailIntakeSenderPattern,
 } from "../lib/email-intake/types";
 import { Badge, Section } from "./ui";
 
@@ -83,6 +84,47 @@ function ScreenshotControl({ emailId }: { emailId: string }) {
   );
 }
 
+function RawScreenshotControl({ emailId }: { emailId: string }) {
+  const [state, setState] = useState<"idle" | "loading" | "failed" | "completed">("idle");
+  const [url, setUrl] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function loadScreenshot() {
+    setState("loading");
+    setMessage(null);
+    try {
+      const response = await fetch(
+        `/api/v1/email-intake/emails/${emailId}/raw-preview/signed-link`,
+        { method: "POST", cache: "no-store" },
+      );
+      const result = await response.json() as { url?: string; error?: string };
+      if (!response.ok || !result.url) {
+        setState("failed");
+        setMessage(result.error || "The as-received screenshot is not available.");
+        return;
+      }
+      setUrl(result.url);
+      setState("completed");
+    } catch (error) {
+      setState("failed");
+      setMessage(error instanceof Error ? error.message : "The as-received screenshot is not available.");
+    }
+  }
+
+  return (
+    <Section
+      title="As received"
+      description="Snapshot of Subject/From/Date/body exactly as delivered, forwarding note included — captured before parsing"
+      action={<button className="button secondary" type="button" onClick={loadScreenshot} disabled={state === "loading"}>{state === "loading" ? "Checking…" : state === "failed" ? "Retry" : "Show screenshot"}</button>}
+    >
+      {state === "idle" ? <p className="muted email-review-copy">Fetched only when you ask for it.</p> : null}
+      {state === "failed" ? <div className="email-review-state"><Badge tone="danger">Unavailable</Badge><p>{message}</p></div> : null}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {state === "completed" && url ? <img className="email-record-screenshot" src={url} alt="Screenshot of the email exactly as received" /> : null}
+    </Section>
+  );
+}
+
 export function EmailIntakeReviewTools({
   emailId,
   subject,
@@ -93,6 +135,7 @@ export function EmailIntakeReviewTools({
   initialComments,
   initialAnalyses,
   initialChat,
+  initialSenderPatterns,
 }: {
   emailId: string;
   subject: string;
@@ -103,6 +146,7 @@ export function EmailIntakeReviewTools({
   initialComments: EmailIntakeBodyComment[];
   initialAnalyses: EmailIntakeAnalysis[];
   initialChat: EmailIntakeChatMessage[];
+  initialSenderPatterns: EmailIntakeSenderPattern[];
 }) {
   const router = useRouter();
   const bodyRef = useRef<HTMLPreElement>(null);
@@ -110,6 +154,7 @@ export function EmailIntakeReviewTools({
   const [comments, setComments] = useState(initialComments);
   const [analyses, setAnalyses] = useState(initialAnalyses);
   const [chat, setChat] = useState(initialChat);
+  const [senderPatterns, setSenderPatterns] = useState(initialSenderPatterns);
   const [noteDraft, setNoteDraft] = useState("");
   const [commentDraft, setCommentDraft] = useState<CommentDraft | null>(null);
   const [commentEdits, setCommentEdits] = useState<Record<string, string>>({});
@@ -281,6 +326,27 @@ export function EmailIntakeReviewTools({
     setMessage("Suggestion prepared. Review it beside the original email, then save explicitly.");
   }
 
+  async function rememberPattern(patternType: EmailIntakeSenderPattern["patternType"], instruction: string) {
+    try {
+      const result = await fetchJson<{ pattern: EmailIntakeSenderPattern }>(
+        `/api/v1/email-intake/emails/${emailId}/sender-patterns`,
+        { method: "POST", body: JSON.stringify({ patternType, instruction }) },
+      );
+      setSenderPatterns((current) => [result.pattern, ...current]);
+      setMessage("Remembered. Future turns for this sender will follow this pattern.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The pattern could not be remembered.");
+    }
+  }
+
+  async function forgetPattern(patternId: string) {
+    await fetchJson<{ status: string }>(
+      `/api/v1/email-intake/emails/${emailId}/sender-patterns/${patternId}`,
+      { method: "DELETE" },
+    );
+    setSenderPatterns((current) => current.filter((pattern) => pattern.id !== patternId));
+  }
+
   const latestCompleted = analyses.find((analysis) => analysis.status === "completed" && analysis.output);
   const latestAttempt = analyses[0];
 
@@ -345,6 +411,7 @@ export function EmailIntakeReviewTools({
       {message ? <p className="email-review-message" role="status">{message}</p> : null}
 
       <ScreenshotControl emailId={emailId} />
+      <RawScreenshotControl emailId={emailId} />
 
       <Section title="AI summary" description="Versioned, evidence-cited review through the AI Reasoning Router">
         {latestAttempt?.status === "unresolved" ? <div className="email-review-state"><Badge tone="warning">Latest update unresolved</Badge><p>{latestAttempt.unresolvedReason}</p></div> : null}
@@ -361,9 +428,36 @@ export function EmailIntakeReviewTools({
 
       <Section title="Ask about this email" description="Answers use only this email, its notes, and comments · suggestions never save themselves">
         <div className="email-chat-list">
-          {chat.length ? chat.map((chatMessage) => <article key={chatMessage.id} className={`email-chat-${chatMessage.role}`}><span>{chatMessage.role === "user" ? "You" : "AI reviewer"}</span><p>{chatMessage.content}</p>{chatMessage.suggestedCommentText ? <button className="button ghost" type="button" onClick={() => prepareSuggestedComment(chatMessage)}>Save as comment</button> : null}</article>) : <p className="muted">Ask for a fact, implication, or missing detail. The assistant will say when the evidence is not present.</p>}
+          {chat.length ? chat.map((chatMessage) => (
+            <article key={chatMessage.id} className={`email-chat-${chatMessage.role}`}>
+              <span>{chatMessage.role === "user" ? "You" : "AI reviewer"}</span>
+              <p>{chatMessage.content}</p>
+              {chatMessage.suggestedCommentText ? <button className="button ghost" type="button" onClick={() => prepareSuggestedComment(chatMessage)}>Save as comment</button> : null}
+              {chatMessage.suggestedPatternType && chatMessage.suggestedPatternInstruction ? (
+                <button
+                  className="button ghost"
+                  type="button"
+                  onClick={() => void rememberPattern(chatMessage.suggestedPatternType!, chatMessage.suggestedPatternInstruction!)}
+                >
+                  Remember this
+                </button>
+              ) : null}
+            </article>
+          )) : <p className="muted">Ask for a fact, implication, or missing detail. The assistant will say when the evidence is not present.</p>}
         </div>
         <form className="email-chat-form" onSubmit={sendChat}><input name="message" maxLength={2000} required placeholder="What does this email imply for our campaign?" /><button className="button primary" type="submit" disabled={chatPending}>{chatPending ? "Thinking…" : "Ask"}</button></form>
+        {senderPatterns.length ? (
+          <details className="email-sender-patterns">
+            <summary>Remembered patterns for this sender ({senderPatterns.length})</summary>
+            {senderPatterns.map((pattern) => (
+              <div key={pattern.id}>
+                <span>{pattern.patternType.replaceAll("_", " ")}</span>
+                <p>{pattern.instruction}</p>
+                <button className="button ghost" type="button" onClick={() => void forgetPattern(pattern.id)}>Forget</button>
+              </div>
+            ))}
+          </details>
+        ) : null}
       </Section>
     </>
   );

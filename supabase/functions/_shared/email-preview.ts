@@ -402,3 +402,130 @@ export function createEmailPreviewArtifactPath(input: {
     : `record-${input.artifactChecksum}.png`;
   return `${input.userId}/${input.emailId}/${SAFE_EMAIL_PREVIEW_GENERATION_VERSION}/${input.sourceContentChecksum}/${filename}`;
 }
+
+export function createRawEmailPreviewPath(input: { userId: string; ingestionId: string; checksum: string }) {
+  return `${input.userId}/raw/${input.ingestionId}/record-${input.checksum}.png`;
+}
+
+export type RenderEmailPreviewPngResult =
+  | { ok: true; bytes: Uint8Array; checksum: string; rendererVersion: string }
+  | {
+      ok: false;
+      code:
+        | "PREVIEW_RENDERER_UNAVAILABLE"
+        | "PREVIEW_RENDERER_REJECTED"
+        | "PREVIEW_RENDERER_TIMEOUT"
+        | "PREVIEW_PNG_INVALID"
+        | "PREVIEW_PNG_LIMIT_EXCEEDED";
+      message: string;
+      transient: boolean;
+    };
+
+async function readBoundedRendererBody(response: Response) {
+  if (!response.body) return new Uint8Array();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > SAFE_EMAIL_PREVIEW_PNG_LIMIT_BYTES) {
+        await reader.cancel();
+        throw new PreviewPolicyError(
+          "PREVIEW_PNG_LIMIT_EXCEEDED",
+          "The rendered PNG exceeded the 8 MiB limit.",
+        );
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+// Shared client for the isolated preview-renderer Worker (a fixed-size HTML-to-PNG
+// service, never AI-invoked). Used by both the Phase 4 derived preview and the
+// pre-parse "as received" screenshot so there is exactly one renderer contract.
+export async function renderEmailPreviewPng(
+  htmlBytes: Uint8Array,
+  htmlChecksum: string,
+  environment: { get(name: string): string | undefined },
+): Promise<RenderEmailPreviewPngResult> {
+  const rendererUrl = environment.get("EMAIL_PREVIEW_RENDERER_URL");
+  const rendererSecret = environment.get("EI_PREVIEW_RENDERER_SECRET");
+  if (!rendererUrl || !rendererSecret || !/^https:\/\//.test(rendererUrl)) {
+    return {
+      ok: false,
+      code: "PREVIEW_RENDERER_UNAVAILABLE",
+      message: "The isolated preview renderer is not configured.",
+      transient: true,
+    };
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15_000);
+  let response: Response;
+  try {
+    response = await fetch(rendererUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "x-renderer-secret": rendererSecret,
+        "x-generation-version": SAFE_EMAIL_PREVIEW_GENERATION_VERSION,
+        "x-html-sha256": htmlChecksum,
+        "x-preview-width": String(SAFE_EMAIL_PREVIEW_WIDTH),
+        "x-preview-height": String(SAFE_EMAIL_PREVIEW_HEIGHT),
+      },
+      body: htmlBytes.slice().buffer,
+      redirect: "error",
+      signal: controller.signal,
+    });
+  } catch (error) {
+    const timedOut = controller.signal.aborted;
+    return {
+      ok: false,
+      code: timedOut ? "PREVIEW_RENDERER_TIMEOUT" : "PREVIEW_RENDERER_UNAVAILABLE",
+      message: timedOut ? "The isolated preview renderer timed out." : "The isolated preview renderer could not be reached.",
+      transient: true,
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (!response.ok) {
+    return {
+      ok: false,
+      code: "PREVIEW_RENDERER_REJECTED",
+      message: "The isolated preview renderer rejected the generation request.",
+      transient: response.status === 408 || response.status === 429 || response.status >= 500,
+    };
+  }
+  if (response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "image/png") {
+    return { ok: false, code: "PREVIEW_PNG_INVALID", message: "The renderer did not return PNG content.", transient: false };
+  }
+  const contentLength = Number(response.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > SAFE_EMAIL_PREVIEW_PNG_LIMIT_BYTES) {
+    return { ok: false, code: "PREVIEW_PNG_LIMIT_EXCEEDED", message: "The rendered PNG exceeded the 8 MiB limit.", transient: false };
+  }
+  const bytes = await readBoundedRendererBody(response);
+  try {
+    validateEmailPreviewPng(bytes);
+  } catch (error) {
+    if (error instanceof PreviewPolicyError) {
+      return { ok: false, code: error.code as "PREVIEW_PNG_INVALID" | "PREVIEW_PNG_LIMIT_EXCEEDED", message: error.safeMessage, transient: false };
+    }
+    return { ok: false, code: "PREVIEW_PNG_INVALID", message: "The rendered PNG could not be validated.", transient: false };
+  }
+  const rendererVersion = response.headers.get("x-renderer-version")?.trim() ?? "";
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(rendererVersion)) {
+    return { ok: false, code: "PREVIEW_PNG_INVALID", message: "The renderer version metadata was invalid.", transient: false };
+  }
+  return { ok: true, bytes, checksum: await sha256Hex(bytes), rendererVersion };
+}

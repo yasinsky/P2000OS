@@ -11,7 +11,7 @@ import { EvidenceProfileProposalForm } from "../../../../components/competitive-
 import { Badge, Section } from "../../../../components/ui";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
 
-export const metadata: Metadata = { title: "Evidence detail · Competitive Intelligence" };
+export const metadata: Metadata = { title: "Evidence detail · ComPete" };
 export const revalidate = 30;
 
 export default async function EvidenceDetailPage({ params }: { params: Promise<{ evidenceId: string }> }) {

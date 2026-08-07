@@ -1016,6 +1016,11 @@ body:has(.os-shell) {
 .ci-feedback-choice { display: flex; gap: 6px; }
 .ci-feedback-choice button { min-height: 34px; padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 8px; background: white; color: var(--muted); font-size: 10px; font-weight: 750; }
 .ci-feedback-choice button.active { border-color: var(--accent); color: var(--accent-dark); background: var(--accent-soft); }
+.ci-reject-reason { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.ci-reject-reason select { min-height: 34px; border: 1px solid var(--border-strong); border-radius: 8px; padding: 0 8px; font-size: 10px; }
+.ci-merge-mode-choice { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.ci-merge-mode-choice button { min-height: 30px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: white; color: var(--muted); font-size: 10px; font-weight: 750; }
+.ci-merge-mode-choice button.active { border-color: var(--accent); color: var(--accent-dark); background: var(--accent-soft); }
 .ci-form fieldset { margin: 0; padding: 0; border: 0; }
 
 .ci-profile-strip, .ci-evidence-meta { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 10px; background: white; overflow: hidden; }
@@ -1391,6 +1396,15 @@ body:has(.os-shell) {
 .email-review-state { display: flex; align-items: center; gap: 10px; }
 .email-review-state p { margin: 0; color: var(--muted); font-size: 9px; }
 .email-record-screenshot { display: block; width: min(100%, 720px); max-height: 720px; margin: 0 auto; object-fit: contain; object-position: top; border: 1px solid var(--border); border-radius: 8px; background: #f5f6f5; }
+.email-lifecycle-actions { display: inline-flex; align-items: center; gap: 8px; }
+.email-company-match-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 15px; border: 1px solid #bdd6cf; border-radius: 10px; background: #f2f8f6; }
+.email-company-match-banner p { margin: 0; font-size: 10px; }
+.email-company-match-actions { display: flex; gap: 8px; }
+.email-sender-patterns { margin-top: 12px; font-size: 9px; }
+.email-sender-patterns summary { cursor: pointer; font-weight: 700; }
+.email-sender-patterns > div { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); }
+.email-sender-patterns > div span { flex: 0 0 auto; text-transform: capitalize; color: var(--muted); }
+.email-sender-patterns > div p { flex: 1 1 auto; margin: 0; }
 .email-analysis-output { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .email-analysis-output > div { padding: 13px; border: 1px solid var(--border); border-radius: 9px; background: #fafbfa; }
 .email-analysis-output h3 { margin: 0 0 7px; font-size: 10px; }

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { EmailCorrectionForm } from "../../../../components/email-intake-actions";
+import { CompanyMatchBanner, EmailCorrectionForm, EmailLifecycleActions } from "../../../../components/email-intake-actions";
 import { EmailIntakeReviewTools } from "../../../../components/email-intake-review-tools";
 import { Confidence, EmailStatus, formatEmailDate } from "../../../../components/email-intake-ui";
 import { Badge, PageHeader, Section } from "../../../../components/ui";
@@ -35,9 +35,10 @@ export default async function EmailDetailPage({ params }: { params: Promise<{ em
         eyebrow="Preserved email"
         title={email.subject || "Untitled forwarded email"}
         description={`${email.originalSenderName || email.originalSenderEmail || "Sender not identified"} · ${formatEmailDate(email.sentAt)}`}
-        actions={<><a className="button secondary" href={`/api/v1/email-intake/emails/${email.id}/source`} target="_blank" rel="noreferrer">Download .eml</a><Link className="button primary" href="#correct">Correct fields</Link></>}
+        actions={<><a className="button secondary" href={`/api/v1/email-intake/emails/${email.id}/source`} target="_blank" rel="noreferrer">Download .eml</a><Link className="button primary" href="#correct">Correct fields</Link><EmailLifecycleActions emailId={email.id} archived={Boolean(email.archivedAt)} /></>}
       />
-      <div className="email-detail-status"><EmailStatus status={email.parsingStatus} /><Confidence value={email.overallConfidence} />{email.duplicateOfEmailId ? <Link href={`/email-intake/emails/${email.duplicateOfEmailId}`}>Exact duplicate source →</Link> : null}</div>
+      <div className="email-detail-status"><EmailStatus status={email.parsingStatus} /><Confidence value={email.overallConfidence} />{email.duplicateOfEmailId ? <Link href={`/email-intake/emails/${email.duplicateOfEmailId}`}>Exact duplicate source →</Link> : null}{email.archivedAt ? <Badge tone="warning">Archived</Badge> : null}</div>
+      <CompanyMatchBanner emailId={email.id} initialMatch={email.matchedCompany} />
       <EmailIntakeReviewTools
         emailId={email.id}
         subject={email.subject || "Missing"}
@@ -48,6 +49,7 @@ export default async function EmailDetailPage({ params }: { params: Promise<{ em
         initialComments={comments}
         initialAnalyses={analyses}
         initialChat={chat}
+        initialSenderPatterns={email.senderPatterns}
       />
       <div className="email-detail-grid">
         <Section title="Field provenance" description="Selected parser candidates and confidence">

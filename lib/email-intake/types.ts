@@ -33,6 +33,9 @@ export type EmailIntakeListItem = {
   hasAttachments: boolean;
   createdAt: string;
   matchedDocumentType?: "subject" | "original_email" | "user_note" | null;
+  archivedAt: string | null;
+  deletedAt: string | null;
+  matchedCompany: EmailIntakeCompanyMatch | null;
 };
 
 export type EmailIntakeCandidate = {
@@ -64,6 +67,27 @@ export type EmailIntakeJob = {
   completedAt: string | null;
 };
 
+export type EmailIntakeCompanyMatch = {
+  companyId: string;
+  companyName: string;
+  confidence: number;
+  status: "suggested" | "confirmed" | "dismissed";
+  evidenceId: string | null;
+};
+
+export type EmailIntakeSenderPattern = {
+  id: string;
+  senderEmailNormalized: string;
+  patternType: "not_company" | "company_override" | "instruction";
+  instruction: string;
+  createdAt: string;
+};
+
+export type EmailIntakeRawPreviewStatus = {
+  status: "processing" | "completed" | "failed" | "not_started";
+  failureMessage: string | null;
+};
+
 export type EmailIntakeDetail = EmailIntakeListItem & {
   forwardingSender: string;
   inboundRecipient: string;
@@ -75,6 +99,8 @@ export type EmailIntakeDetail = EmailIntakeListItem & {
   candidates: EmailIntakeCandidate[];
   corrections: EmailIntakeCorrection[];
   jobs: EmailIntakeJob[];
+  senderPatterns: EmailIntakeSenderPattern[];
+  rawPreview: EmailIntakeRawPreviewStatus;
 };
 
 export type EmailIntakeNoteEntry = {
@@ -130,6 +156,8 @@ export type EmailIntakeChatMessage = {
   content: string;
   suggestedCommentText: string | null;
   suggestedQuotedText: string | null;
+  suggestedPatternType: "not_company" | "company_override" | "instruction" | null;
+  suggestedPatternInstruction: string | null;
   createdAt: string;
 };
 

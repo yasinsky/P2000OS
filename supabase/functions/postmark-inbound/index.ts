@@ -8,6 +8,12 @@
 import { createClient } from "npm:@supabase/supabase-js@^2";
 import { z } from "npm:zod@^4.0.0";
 import { extractCaptureHandle } from "../_shared/capture-address.ts";
+import {
+  buildSafeEmailPreview,
+  createRawEmailPreviewPath,
+  renderEmailPreviewPng,
+  type EmailPreviewSource,
+} from "../_shared/email-preview.ts";
 
 const EmailAddressFull = z.object({
   Email: z.string(),
@@ -100,6 +106,83 @@ async function enqueueProcessingJob(
     console.error("postmark-inbound: processing job enqueue failed", {
       ingestion_id: ingestionId,
       failure_code: "JOB_ENQUEUE_FAILED",
+      error: error.message,
+    });
+  }
+}
+
+// Best-effort screenshot of the email exactly as Postmark delivered it (subject,
+// from, date, and body as received, forwarding wrapper included) - independent of
+// and prior to the parser, which only extracts the inner original message. Never
+// throws: a failure here must never affect ingestion preservation or its ack.
+async function generateRawEmailPreview(
+  supabase: ReturnType<typeof createClient>,
+  input: {
+    ingestionId: string;
+    userId: string;
+    sourceChecksum: string;
+    senderName: string | null;
+    senderAddress: string | null;
+    subject: string | null;
+    sentAt: string | null;
+    bodyText: string | null;
+  },
+) {
+  const failRow = (code: string, message: string) => ({
+    id: crypto.randomUUID(),
+    ingestion_id: input.ingestionId,
+    user_id: input.userId,
+    status: "failed" as const,
+    failure_code: code,
+    failure_message_safe: message,
+  });
+  let row: Record<string, unknown>;
+  try {
+    const source: EmailPreviewSource = {
+      sourceChecksum: input.sourceChecksum,
+      senderName: input.senderName,
+      senderAddress: input.senderAddress,
+      subject: input.subject,
+      sentAt: input.sentAt,
+      bodyText: input.bodyText,
+    };
+    const generated = await buildSafeEmailPreview(source);
+    const rendered = await renderEmailPreviewPng(generated.htmlBytes, generated.htmlChecksum, Deno.env);
+    if (!rendered.ok) {
+      row = failRow(rendered.code, rendered.message);
+    } else {
+      const path = createRawEmailPreviewPath({
+        userId: input.userId,
+        ingestionId: input.ingestionId,
+        checksum: rendered.checksum,
+      });
+      const { error: uploadError } = await supabase.storage.from("email-previews")
+        .upload(path, rendered.bytes, { contentType: "image/png", cacheControl: "0", upsert: false });
+      row = uploadError
+        ? failRow("PREVIEW_PNG_UPLOAD_FAILED", "The as-received screenshot could not be stored.")
+        : {
+          id: crypto.randomUUID(),
+          ingestion_id: input.ingestionId,
+          user_id: input.userId,
+          status: "completed" as const,
+          renderer_version: rendered.rendererVersion,
+          checksum: rendered.checksum,
+          storage_path: path,
+          byte_size: rendered.bytes.byteLength,
+          completed_at: new Date().toISOString(),
+        };
+    }
+  } catch (error) {
+    row = failRow(
+      "PREVIEW_SANITIZATION_FAILED",
+      error instanceof Error ? error.message.slice(0, 300) : "The as-received screenshot could not be generated.",
+    );
+  }
+  const { error } = await supabase.from("ei_raw_email_previews").insert(row);
+  if (error) {
+    console.error("postmark-inbound: raw preview persistence failed", {
+      ingestion_id: input.ingestionId,
+      failure_code: "RAW_PREVIEW_PERSISTENCE_FAILED",
       error: error.message,
     });
   }
@@ -293,6 +376,25 @@ Deno.serve(async (req) => {
 
   if (canProcessSender) {
     await enqueueProcessingJob(supabase, ingestionId, userId);
+    try {
+      await generateRawEmailPreview(supabase, {
+        ingestionId,
+        userId,
+        sourceChecksum,
+        senderName: payload.FromFull?.Name?.trim() || null,
+        senderAddress: senderRaw,
+        subject: payload.Subject?.trim() || null,
+        sentAt: payload.Date ? new Date(payload.Date).toISOString() : null,
+        bodyText: payload.TextBody?.trim()
+          || (payload.HtmlBody ? payload.HtmlBody.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : "")
+          || null,
+      });
+    } catch (error) {
+      console.error("postmark-inbound: raw preview generation threw", {
+        ingestion_id: ingestionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   console.log("postmark-inbound: preserved", {

@@ -62,6 +62,8 @@ test("chat suggestions require an exact supporting email quote", () => {
     answer: "The launch is Friday.",
     suggestedCommentText: "Confirm the launch owner.",
     supportingQuote: "Launch on Friday.",
+    suggestedPatternType: null,
+    suggestedPatternInstruction: null,
   });
   assert.equal(validateEmailChatOutput({
     answer: "The launch is Friday.",
@@ -70,6 +72,26 @@ test("chat suggestions require an exact supporting email quote", () => {
   }, email.bodyText!), null);
   assert.ok(validateEmailChatOutput({ answer: "Not present.", suggestedCommentText: null, supportingQuote: null }, email.bodyText!));
 });
+
+test("chat can suggest remembering a sender pattern, always paired with an instruction", () => {
+  const suggested = validateEmailChatOutput({
+    answer: "Noted - I'll remember that.",
+    suggestedCommentText: null,
+    supportingQuote: null,
+    suggestedPatternType: "not_company",
+    suggestedPatternInstruction: "sara.punker@ctrlprint.se is not really from CtrlPrint; verify via in-body signals instead.",
+  }, email.bodyText!);
+  assert.equal(suggested?.suggestedPatternType, "not_company");
+  assert.ok(suggested?.suggestedPatternInstruction);
+  assert.equal(validateEmailChatOutput({
+    answer: "Noted.",
+    suggestedCommentText: null,
+    supportingQuote: null,
+    suggestedPatternType: "not_company",
+    suggestedPatternInstruction: null,
+  }, email.bodyText!), null);
+});
+
 
 test("comment and note review writes are validated and idempotent", async () => {
   const comments: EmailIntakeBodyComment[] = [];

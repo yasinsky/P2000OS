@@ -78,8 +78,8 @@ export function AppShell({
   const costTelemetryCurrent =
     !competitive && !emailIntake && status.connected && status.telemetryStatus === "operational";
   const moduleHref = competitive ? "/competitive-intelligence" : emailIntake ? "/email-intake" : "/ai-cost-center";
-  const moduleName = competitive ? "Competitive Intel" : emailIntake ? "Email Intake" : "Cost Lab";
-  const moduleMark = competitive ? "CI" : emailIntake ? "EI" : "AI";
+  const moduleName = competitive ? "ComPete" : emailIntake ? "Email Intake" : "Cost Lab";
+  const moduleMark = competitive ? "CP" : emailIntake ? "EI" : "AI";
   const moduleTagline = competitive ? "Signals, explained." : emailIntake ? "Sources, preserved." : "Spend, explained.";
   const moduleCurrent = competitive ? competitiveStatus.connected : emailIntake ? emailIntakeStatus.connected : costTelemetryCurrent;
   return (

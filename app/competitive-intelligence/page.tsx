@@ -7,7 +7,7 @@ import { getCiRepository } from "../../lib/competitive-intelligence/repository";
 import { measureOperation } from "../../lib/monitoring";
 
 export const metadata: Metadata = {
-  title: "Competitive Intelligence",
+  title: "ComPete",
   description: "Evidence-backed competitor monitoring, analysis, and briefs.",
 };
 export const revalidate = 30;
@@ -21,7 +21,7 @@ export default async function CompetitiveIntelligencePage() {
   return (
     <div className="page-stack ci-page">
       <PageHeader
-        eyebrow="PMM OS · Competitive Intelligence"
+        eyebrow="PMM OS · ComPete"
         title="Know what changed—and why it matters"
         description="Capture public competitor evidence, preserve every version, and turn meaningful signals into explainable product marketing action."
         actions={
