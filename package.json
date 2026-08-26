@@ -18,7 +18,11 @@
     "db:local:setup": "node scripts/setup-local-d1.mjs",
     "db:ci:remediate": "node scripts/remediate-competitive-intelligence.mjs",
     "ai-routing:explain": "tsx scripts/explain-ai-routing.ts",
-    "monitor:tail": "wrangler tail --format json"
+    "monitor:tail": "wrangler tail --format json",
+    "dev:vinext": "vinext dev --port 3001",
+    "build:vinext": "vinext build",
+    "start:vinext": "vinext start",
+    "deploy:production": "npm run build:vinext && wrangler deploy --keep-vars"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.4",

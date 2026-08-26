@@ -1,0 +1,59 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "p2000",
+	"main": "worker/index.ts",
+	"compatibility_date": "2026-08-26",
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"workers_dev": false,
+	"preview_urls": false,
+	"routes": [
+		{
+			"pattern": "app.pmm.zone",
+			"custom_domain": true
+		}
+	],
+	"assets": {
+		"binding": "ASSETS"
+	},
+	"images": {
+		"binding": "IMAGES"
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "p2000",
+			"database_id": "a38d9880-b7a8-4091-a627-d10f81622874",
+			"migrations_dir": "drizzle"
+		}
+	],
+	"vars": {
+		"APP_BASE_URL": "https://app.pmm.zone"
+	},
+	"secrets": {
+		"required": [
+			"ANTHROPIC_API_KEY",
+			"INGESTION_API_KEY",
+			"OPENAI_API_KEY",
+			"POSTMARK_SERVER_TOKEN",
+			"SCRAPINGBEE_API_KEY",
+			"SUPABASE_SERVICE_ROLE_KEY"
+		]
+	},
+	"keep_vars": true,
+	"observability": {
+		"enabled": true,
+		"logs": {
+			"enabled": true,
+			"invocation_logs": true,
+			"persist": true,
+			"head_sampling_rate": 1
+		},
+		"traces": {
+			"enabled": true,
+			"persist": true,
+			"head_sampling_rate": 0.1
+		}
+	}
+}
