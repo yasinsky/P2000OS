@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { resolveEmailIntakeAppBaseUrl } from "../lib/supabase/email-intake";
 
@@ -26,5 +27,26 @@ test("email verification keeps localhost for local development", () => {
   assert.equal(
     resolveEmailIntakeAppBaseUrl(undefined, "http://localhost:3000/api/settings"),
     "http://localhost:3000",
+  );
+});
+
+test("Supabase Auth uses the production site and allowlists the exact magic-link callbacks", async () => {
+  const [config, signInPage] = await Promise.all([
+    readFile("supabase/config.toml", "utf8"),
+    readFile("app/email-intake/sign-in/page.tsx", "utf8"),
+  ]);
+
+  assert.match(config, /site_url = "https:\/\/app\.pmm\.zone"/);
+  assert.match(
+    config,
+    /"https:\/\/app\.pmm\.zone\/auth\/callback\?next=\/email-intake\/settings"/,
+  );
+  assert.match(
+    config,
+    /"http:\/\/localhost:3000\/auth\/callback\?next=\/email-intake\/settings"/,
+  );
+  assert.match(
+    signInPage,
+    /emailRedirectTo: `\$\{window\.location\.origin\}\/auth\/callback\?next=\/email-intake\/settings`/,
   );
 });
