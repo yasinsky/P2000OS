@@ -5,6 +5,7 @@ import {
   type FormEvent,
   type ReactNode,
   useEffect,
+  useRef,
   useState,
   useTransition,
 } from "react";
@@ -12,8 +13,11 @@ import type {
   CiCompany,
   CiCompanyKnowledgeCandidate,
   CiCompanyProfileScan,
+  CiOrganisationCategory,
 } from "../lib/competitive-intelligence/types";
+import type { CiRecognitionCandidate, CiRecognitionResult } from "../lib/competitive-intelligence/recognition";
 import { CI_REJECTION_REASONS, CI_TAXONOMY } from "../lib/competitive-intelligence/types";
+import { CompanyLogo } from "./company-logo";
 
 type ActionResult = {
   error?: string;
@@ -110,19 +114,68 @@ function StatusMessage({ message, tone }: { message: string | null; tone: "succe
   ) : null;
 }
 
-export function CreateCompanyForm() {
+export function CreateCompanyForm({
+  defaultCategory = "competitor",
+  onCancel,
+}: {
+  defaultCategory?: CiOrganisationCategory;
+  onCancel?: () => void;
+}) {
   const { act, pending, message, tone } = useApiAction();
+  const [name, setName] = useState("");
+  const [category, setCategory] = useState<CiOrganisationCategory>(defaultCategory);
+  const [recognition, setRecognition] = useState<CiRecognitionResult | null>(null);
+  const [candidate, setCandidate] = useState<CiRecognitionCandidate | null>(null);
+  const [website, setWebsite] = useState("");
+  const [recognizing, setRecognizing] = useState(false);
+  const [recognitionError, setRecognitionError] = useState<string | null>(null);
+
+  async function recognize(officialWebsite?: string) {
+    setRecognizing(true);
+    setRecognitionError(null);
+    try {
+      const response = await fetch("/api/v1/competitive-intelligence/companies/recognize", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name, category, websiteUrl: officialWebsite }),
+      });
+      const result = await response.json() as CiRecognitionResult & ActionResult;
+      if (!response.ok) throw new Error(actionFailureMessage(result));
+      setRecognition(result);
+      if (result.state === "matched" && result.candidates.length === 1) {
+        setCandidate(result.candidates[0]);
+        setWebsite(result.candidates[0].officialWebsite);
+      } else {
+        setCandidate(null);
+      }
+    } catch (error) {
+      setRecognitionError(error instanceof Error ? error.message : "Recognition failed.");
+    } finally {
+      setRecognizing(false);
+    }
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    if (!candidate) return;
     const submitter = (event.nativeEvent as SubmitEvent)
       .submitter as HTMLButtonElement | null;
     const scan = submitter?.name === "intent" && submitter.value === "scan";
     void act(
       "/api/v1/competitive-intelligence/companies",
-      { ...Object.fromEntries(form.entries()), scan },
       {
-        success: scan ? "Company added and initial scan started." : "Company added.",
+        name: candidate.name,
+        category,
+        websiteUrl: candidate.officialWebsite,
+        logoUrl: candidate.logoUrl,
+        organisationType: candidate.organisationType,
+        relationships: candidate.relationships,
+        updateSources: candidate.updateSources,
+        recognitionState: "confirmed",
+        scan,
+      },
+      {
+        success: scan ? "Organisation saved and initial scan started." : "Organisation saved as unscanned.",
         redirect: (result) => {
           const company = result.company as { id?: string } | undefined;
           return company?.id
@@ -132,34 +185,70 @@ export function CreateCompanyForm() {
       },
     );
   }
+  if (!candidate) {
+    return (
+      <div className="ci-recognition-flow">
+        <form className="ci-form" onSubmit={(event) => { event.preventDefault(); void recognize(); }}>
+          <div className="ci-field-grid">
+            <label>
+              <span>Company or organisation name</span>
+              <input name="organisationName" autoFocus value={name} onChange={(event) => setName(event.target.value)} required maxLength={160} placeholder="Acme, Inc." />
+            </label>
+            <label>
+              <span>Category</span>
+              <select value={category} onChange={(event) => setCategory(event.target.value as CiOrganisationCategory)}>
+                <option value="competitor">Competitors</option>
+                <option value="industry_governance">Industry governance</option>
+              </select>
+            </label>
+          </div>
+          <p className="ci-form-help">We’ll identify the official website and logo before anything is saved. This is a quick validation, not the monitoring scan.</p>
+          <div className="ci-form-footer">
+            <button className="button primary" type="submit" disabled={recognizing || !name.trim()}>
+              {recognizing ? "Looking up organisation…" : "Find organisation"}
+            </button>
+            {onCancel ? <button className="button secondary" type="button" onClick={onCancel}>Cancel</button> : null}
+          </div>
+        </form>
+        {recognition ? (
+          <div className="ci-recognition-results" role="status">
+            <strong>{recognition.message}</strong>
+            {recognition.candidates.length ? (
+              <div className="ci-recognition-candidates">
+                {recognition.candidates.map((item) => (
+                  <button key={item.id} type="button" onClick={() => { setCandidate(item); setWebsite(item.officialWebsite); }}>
+                    <CompanyLogo name={item.name} logoUrl={item.logoUrl} />
+                    <span><strong>{item.name}</strong><small>{item.domain}{item.description ? ` · ${item.description}` : ""}</small></span>
+                    <span>Choose</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <form className="ci-manual-website" onSubmit={(event) => { event.preventDefault(); void recognize(website); }}>
+              <label><span>Official website</span><input type="url" value={website} onChange={(event) => setWebsite(event.target.value)} required placeholder="https://example.org" /></label>
+              <button className="button secondary" type="submit" disabled={recognizing || !name.trim() || !website.trim()}>Validate website</button>
+            </form>
+          </div>
+        ) : null}
+        {recognitionError ? <StatusMessage message={recognitionError} tone="error" /> : null}
+      </div>
+    );
+  }
   return (
     <form className="ci-form" onSubmit={submit}>
-      <div className="ci-field-grid">
-        <label>
-          <span>Official company name</span>
-          <input name="name" required maxLength={160} placeholder="Acme, Inc." />
-        </label>
-        <label>
-          <span>Website</span>
-          <input name="websiteUrl" type="url" placeholder="https://example.com" />
-        </label>
+      <div className="ci-recognition-confirmation">
+        <CompanyLogo name={candidate.name} logoUrl={candidate.logoUrl} size="large" />
+        <div><span>Recognised organisation</span><strong>{candidate.name}</strong><a href={candidate.officialWebsite} target="_blank" rel="noreferrer">{candidate.domain} ↗</a></div>
       </div>
-      <label>
-        <span>Known legal entities</span>
-        <input name="legalEntities" placeholder="One per line or comma-separated" />
-      </label>
-      <label>
-        <span>Product URLs</span>
-        <textarea name="productUrls" rows={2} placeholder="One public URL per line" />
-      </label>
-      <label>
-        <span>Social account URLs</span>
-        <textarea name="socialUrls" rows={2} placeholder="One public URL per line" />
-      </label>
-      <label>
-        <span>Context</span>
-        <textarea name="notes" rows={3} maxLength={4000} placeholder="What matters about this competitor?" />
-      </label>
+      {candidate.description ? <p className="ci-form-help">{candidate.description}</p> : null}
+      {candidate.organisationType ? <p className="ci-recognition-type">{candidate.organisationType}</p> : null}
+      {category === "industry_governance" && (candidate.relationships.length || candidate.updateSources.length) ? (
+        <div className="ci-recognition-metadata">
+          <span>{candidate.relationships.length} sourced relationship{candidate.relationships.length === 1 ? "" : "s"}</span>
+          <span>{candidate.updateSources.length} official update source{candidate.updateSources.length === 1 ? "" : "s"}</span>
+        </div>
+      ) : null}
+      <p className="ci-confirm-question">Is this the right {category === "competitor" ? "company" : "organisation"}?</p>
       <div className="ci-form-footer">
         <button
           type="submit"
@@ -168,7 +257,7 @@ export function CreateCompanyForm() {
           value="scan"
           disabled={pending}
         >
-          {pending ? "Adding & scanning…" : "Add & scan"}
+          {pending ? "Saving & scanning…" : "Save & scan"}
         </button>
         <button
           type="submit"
@@ -177,11 +266,68 @@ export function CreateCompanyForm() {
           value="without-scan"
           disabled={pending}
         >
-          Add without scan
+          Save without scan
         </button>
+        <button type="button" className="button quiet" disabled={pending} onClick={() => { setCandidate(null); setRecognition(null); }}>Correct name or website</button>
         <StatusMessage message={message} tone={tone} />
       </div>
     </form>
+  );
+}
+
+export function PortfolioActions({
+  category,
+  companies,
+  scannedCompanyIds,
+  showArchived,
+}: {
+  category: CiOrganisationCategory;
+  companies: CiCompany[];
+  scannedCompanyIds: string[];
+  showArchived: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (open && dialogRef.current && !dialogRef.current.open) {
+      dialogRef.current.showModal();
+      dialogRef.current.querySelector<HTMLInputElement>("input[name='organisationName']")?.focus();
+    }
+  }, [open]);
+  function closeDialog() {
+    dialogRef.current?.close();
+    setOpen(false);
+  }
+  return (
+    <section className="ci-actions-panel" aria-labelledby="portfolio-actions-title">
+      <div className="ci-actions-heading">
+        <div><span>Portfolio controls</span><h2 id="portfolio-actions-title">Actions</h2></div>
+        <span>Scoped to {category === "competitor" ? "Competitors" : "Industry governance"}</span>
+      </div>
+      <div className="ci-actions-menu">
+        <button className="button primary" type="button" onClick={() => setOpen(true)}>Add company</button>
+        <ScanUnscannedCompanies companies={companies} scannedCompanyIds={scannedCompanyIds} />
+        <a className="button secondary" href={showArchived
+          ? `/competitive-intelligence/companies?category=${category}`
+          : `/competitive-intelligence/companies?category=${category}&showArchived=1`}>
+          {showArchived ? "Hide archived" : "Show archived"}
+        </a>
+      </div>
+      {open ? (
+        <dialog
+          ref={dialogRef}
+          className="ci-dialog"
+          aria-labelledby="add-company-title"
+          onCancel={(event) => { event.preventDefault(); closeDialog(); }}
+          onMouseDown={(event) => { if (event.target === event.currentTarget) closeDialog(); }}
+        >
+          <section>
+            <div className="ci-dialog-heading"><div><span>Two-stage setup</span><h2 id="add-company-title">Add company</h2></div><button type="button" aria-label="Close add company" onClick={closeDialog}>×</button></div>
+            <CreateCompanyForm defaultCategory={category} onCancel={closeDialog} />
+          </section>
+        </dialog>
+      ) : null}
+    </section>
   );
 }
 
@@ -294,6 +440,32 @@ export function CompanyProfileForm({ company }: { company: CiCompany }) {
         </button>
         <StatusMessage message={message} tone={tone} />
       </div>
+    </form>
+  );
+}
+
+export function CompanyLogoForm({ company }: { company: CiCompany }) {
+  const { act, pending, message, tone } = useApiAction();
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    void act(
+      `/api/v1/competitive-intelligence/companies/${company.id}`,
+      { logoUrl: String(form.get("logoUrl") ?? "") },
+      { method: "PATCH", success: "Manual logo saved. Automatic discovery will not overwrite it." },
+    );
+  }
+  return (
+    <form className="ci-form ci-logo-form" onSubmit={submit}>
+      <label>
+        <span>Logo image URL</span>
+        <input name="logoUrl" type="url" defaultValue={company.logoUrl ?? ""} placeholder="https://example.com/logo.png" />
+      </label>
+      <div className="ci-form-footer">
+        <button type="submit" className="button secondary" disabled={pending}>{pending ? "Validating…" : "Save manual logo"}</button>
+        <span className="ci-form-help">PNG, JPEG, WebP, GIF, SVG, or icon · up to 2 MB.</span>
+      </div>
+      <StatusMessage message={message} tone={tone} />
     </form>
   );
 }
@@ -411,6 +583,7 @@ export function ScanUnscannedCompanies({
       Boolean(company.websiteUrl) &&
       !scanned.has(company.id),
   );
+  if (!eligible.length) return null;
   async function run() {
     setPending(true);
     setTone("success");
@@ -455,22 +628,14 @@ export function ScanUnscannedCompanies({
     router.refresh();
   }
   return (
-    <div className="ci-command-strip">
-      <div>
-        <strong>Scan unscanned companies</strong>
-        <span>
-          {eligible.length
-            ? `${eligible.length} active company profile${eligible.length === 1 ? "" : "s"} eligible`
-            : "No active, unscanned company with a configured website"}
-        </span>
-      </div>
+    <div className="ci-bulk-scan-action">
       <button
         type="button"
-        className="button primary"
-        disabled={pending || eligible.length === 0}
+        className="button secondary"
+        disabled={pending}
         onClick={run}
       >
-        {pending ? "Scanning sequentially…" : "Scan unscanned companies"}
+        {pending ? `Scanning ${eligible.length}…` : `Scan unscanned companies (${eligible.length})`}
       </button>
       <StatusMessage message={progress} tone={tone} />
     </div>

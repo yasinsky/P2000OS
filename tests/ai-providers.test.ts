@@ -90,6 +90,39 @@ test("OpenAI adapter invokes Responses API and normalizes structured output", as
   assert.equal(result.providerRequestId, "req_123");
 });
 
+test("OpenAI adapter batches ordered 1536-dimension semantic embeddings", async () => {
+  let capturedUrl = "";
+  let capturedBody: Record<string, unknown> = {};
+  const adapter = new OpenAiProviderAdapter({
+    apiKey: "openai-test-key",
+    baseUrl: "https://openai.test/v1",
+    fetch: async (input, init) => {
+      capturedUrl = String(input);
+      capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify({
+        model: "embedding-test",
+        data: [
+          { index: 1, embedding: Array(1536).fill(.2) },
+          { index: 0, embedding: Array(1536).fill(.1) },
+        ],
+        usage: { prompt_tokens: 12, total_tokens: 12 },
+      }), { status: 200, headers: { "x-request-id": "req_embed" } });
+    },
+  });
+  const request = invocation("openai");
+  request.model = createModelProfile({ providerId: "openai", modelId: "embedding-test", displayName: "Embedding", kind: "embedding" });
+  request.input = { inputs: ["first", "second"] };
+  request.outputSchema = undefined;
+  request.outputFormat = "json";
+  const result = await adapter.invoke(request);
+  assert.equal(capturedUrl, "https://openai.test/v1/embeddings");
+  assert.deepEqual(capturedBody.input, ["first", "second"]);
+  assert.equal(capturedBody.dimensions, 1536);
+  assert.equal((result.parsedOutput as number[][])[0]![0], .1);
+  assert.equal((result.parsedOutput as number[][])[1]![0], .2);
+  assert.equal(result.inputTokens, 12);
+});
+
 test("OpenAI adapter preserves usage when a response exhausts its output budget", async () => {
   const adapter = new OpenAiProviderAdapter({
     apiKey: "openai-test-key",

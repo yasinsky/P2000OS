@@ -4,6 +4,7 @@ import { normalizeEmailAddress, sha256 } from "./parser";
 import type {
   CandidateSource,
   EmailIntakeAnalysis,
+  EmailIntakeAnalysisOutput,
   EmailIntakeBodyComment,
   EmailIntakeCandidate,
   EmailIntakeChatMessage,
@@ -15,6 +16,7 @@ import type {
   EmailIntakeListItem,
   EmailIntakeNoteEntry,
   EmailIntakeRawPreviewStatus,
+  EmailIntakeSemanticSegment,
   EmailIntakeStatus,
 } from "./types";
 
@@ -502,6 +504,7 @@ export class SupabaseEmailIntakeRepository {
       .select("id,version,status,output,confidence,unresolved_reason,supersedes_id,generated_at")
       .eq("email_id", emailId)
       .eq("user_id", this.userId)
+      .eq("schema_version", "email-ci-schema-v2")
       .order("version", { ascending: false })
       .limit(5);
     requireNoError(error, "AI summaries could not be loaded.");
@@ -515,6 +518,101 @@ export class SupabaseEmailIntakeRepository {
       supersedesId: row.supersedes_id == null ? null : String(row.supersedes_id),
       generatedAt: String(row.generated_at),
     }));
+  }
+
+  async listPriorCompanyAnalyses(input: { emailId: string; senderEmail: string | null; limit: number }) {
+    if (!this.userId || !input.senderEmail) return [];
+    const normalized = normalizeEmailAddress(input.senderEmail);
+    const domain = normalized.split("@")[1];
+    if (!domain) return [];
+    const genericDomains = new Set(["gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "proton.me", "protonmail.com"]);
+    let emailsRequest = this.supabase.from("ei_emails")
+      .select("id,subject_raw,sent_at")
+      .eq("user_id", this.userId)
+      .neq("id", input.emailId)
+      .order("sent_at", { ascending: false })
+      .limit(Math.max(1, Math.min(input.limit * 3, 50)));
+    emailsRequest = genericDomains.has(domain)
+      ? emailsRequest.eq("original_sender_email_normalized", normalized)
+      : emailsRequest.ilike("original_sender_email_normalized", `%@${domain}`);
+    const { data: emailRows, error: emailError } = await emailsRequest;
+    requireNoError(emailError, "Prior company emails could not be loaded.");
+    const emails = (emailRows ?? []) as Array<{ id: string; subject_raw: string | null; sent_at: string | null }>;
+    if (!emails.length) return [];
+    const { data: analysisRows, error: analysisError } = await this.supabase.from("ei_email_analyses")
+      .select("email_id,output,generated_at")
+      .eq("user_id", this.userId)
+      .eq("status", "completed")
+      .eq("schema_version", "email-ci-schema-v2")
+      .in("email_id", emails.map((email) => email.id))
+      .order("generated_at", { ascending: false });
+    requireNoError(analysisError, "Prior company intelligence could not be loaded.");
+    const latestByEmail = new Map<string, EmailIntakeAnalysisOutput>();
+    for (const row of (analysisRows ?? []) as Array<{ email_id: string; output: EmailIntakeAnalysisOutput }>) {
+      if (!latestByEmail.has(row.email_id)) latestByEmail.set(row.email_id, row.output);
+    }
+    return emails.flatMap((email) => {
+      const output = latestByEmail.get(email.id);
+      return output ? [{ emailId: email.id, subject: email.subject_raw, sentAt: email.sent_at, output }] : [];
+    }).slice(0, Math.max(1, Math.min(input.limit, 20)));
+  }
+
+  async persistAnalysisArtifacts(input: {
+    emailId: string;
+    analysisId: string;
+    output: EmailIntakeAnalysisOutput;
+    semanticSegments: EmailIntakeSemanticSegment[];
+  }) {
+    if (!this.userId) return false;
+    if (input.output.evidenceObjects.length) {
+      const { error } = await this.supabase.from("ei_ci_evidence_objects").insert(
+        input.output.evidenceObjects.map((item) => ({
+          analysis_id: input.analysisId, email_id: input.emailId, user_id: this.userId,
+          evidence_type: item.evidenceType, normalized_title: item.normalizedTitle,
+          description: item.description, supporting_quote: item.supportingQuote,
+          confidence: item.confidence, semantic_tags: item.semanticTags,
+          source_paragraph: item.sourceParagraph, extracted_entities: item.extractedEntities,
+          claim_nature: item.claimNature,
+        })),
+      );
+      requireNoError(error, "Competitive evidence objects could not be indexed.");
+    }
+    const nodesByKey = new Map<string, string>();
+    if (input.output.knowledgeGraph.nodes.length) {
+      const { data, error } = await this.supabase.from("ei_ci_graph_nodes").insert(
+        input.output.knowledgeGraph.nodes.map((node) => ({
+          analysis_id: input.analysisId, email_id: input.emailId, user_id: this.userId,
+          node_key: node.id, node_type: node.type, label: node.label, confidence: node.confidence,
+        })),
+      ).select("id,node_key");
+      requireNoError(error, "Knowledge graph nodes could not be indexed.");
+      for (const row of (data ?? []) as Array<{ id: string; node_key: string }>) nodesByKey.set(row.node_key, row.id);
+    }
+    const edges = input.output.knowledgeGraph.edges.flatMap((edge) => {
+      const sourceNodeId = nodesByKey.get(edge.sourceId); const targetNodeId = nodesByKey.get(edge.targetId);
+      return sourceNodeId && targetNodeId ? [{
+        analysis_id: input.analysisId, email_id: input.emailId, user_id: this.userId,
+        source_node_id: sourceNodeId, target_node_id: targetNodeId,
+        relationship: edge.relationship, confidence: edge.confidence, evidence_quote: edge.evidenceQuote,
+      }] : [];
+    });
+    if (edges.length) {
+      const { error } = await this.supabase.from("ei_ci_graph_edges").insert(edges);
+      requireNoError(error, "Knowledge graph relationships could not be indexed.");
+    }
+    if (input.semanticSegments.length) {
+      const { error } = await this.supabase.from("ei_ci_semantic_segments").insert(
+        input.semanticSegments.map((segment) => ({
+          analysis_id: input.analysisId, email_id: input.emailId, user_id: this.userId,
+          section: segment.section, content: segment.content, content_hash: segment.contentHash,
+          embedding: segment.embedding ? `[${segment.embedding.join(",")}]` : null,
+          embedding_status: segment.embeddingStatus, embedding_model: segment.embeddingModel,
+          unresolved_reason: segment.unresolvedReason,
+        })),
+      );
+      requireNoError(error, "Semantic intelligence segments could not be indexed.");
+    }
+    return true;
   }
 
   async listChatMessages(emailId: string): Promise<EmailIntakeChatMessage[]> {

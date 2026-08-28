@@ -1809,22 +1809,22 @@ export async function analyzeCompanyProfileEvidence(input: {
       outputFormat: "structured",
       outputSchema,
       qualityTier: "high",
-      expectedOutputTokens: 1_600,
+      expectedOutputTokens: 2_400,
       latencyPreference: "background",
       dataSensitivity: "public",
       requiresJsonSchema: true,
       maxCostUsd: 0.1,
-      maxLatencyMs: 120_000,
+      maxLatencyMs: 180_000,
       retryPolicyOverride: {
-        maxTotalAttempts: 2,
-        maxAttemptsPerModel: 1,
+        maxTotalAttempts: 3,
+        maxAttemptsPerModel: 2,
         maxDistinctModels: 2,
         allowSameModelRetry: false,
         allowFallbackModel: true,
         allowQualityEscalation: false,
-        allowRepairAttempt: false,
+        allowRepairAttempt: true,
         preferFallbackOnTimeout: true,
-        maxCumulativeLatencyMs: 120_000,
+        maxCumulativeLatencyMs: 180_000,
         maxAttemptLatencyMs: 60_000,
         minFallbackReserveMs: 60_000,
       },
@@ -1916,18 +1916,18 @@ export async function analyzeCompanyProfileEvidence(input: {
         latencyPreference: "background",
         dataSensitivity: "public",
         requiresJsonSchema: true,
-        maxCostUsd: 0.1,
-        maxLatencyMs: 120_000,
+        maxCostUsd: 0.15,
+        maxLatencyMs: 180_000,
         retryPolicyOverride: {
-          maxTotalAttempts: 2,
-          maxAttemptsPerModel: 1,
+          maxTotalAttempts: 3,
+          maxAttemptsPerModel: 2,
           maxDistinctModels: 2,
           allowSameModelRetry: false,
           allowFallbackModel: true,
           allowQualityEscalation: false,
-          allowRepairAttempt: false,
+          allowRepairAttempt: true,
           preferFallbackOnTimeout: true,
-          maxCumulativeLatencyMs: 120_000,
+          maxCumulativeLatencyMs: 180_000,
           maxAttemptLatencyMs: 60_000,
           minFallbackReserveMs: 60_000,
         },
@@ -2135,6 +2135,16 @@ export async function runCompanyProfileScan(
     );
   }
   normalizePublicUrl(company.websiteUrl);
+  const researchTopics = dependencies.researchTopics ?? (
+    company.category === "industry_governance"
+      ? [
+          "official news announcements publications and technical updates",
+          "standards guidance consultations and regulatory updates",
+          "affiliations members national bodies branches and related entities",
+          "events deadlines and calls for feedback",
+        ]
+      : []
+  );
   if (trigger === "initial") {
     const existing = await repository.getInitialCompanyProfileScan(companyId);
     if (existing) return { scan: existing, idempotent: true };
@@ -2164,7 +2174,7 @@ export async function runCompanyProfileScan(
     completedAt: null,
     evidence: [],
     suggestions: [],
-    researchTopics: dependencies.researchTopics ?? [],
+    researchTopics,
     knowledgeCandidates: [],
   };
   try {
@@ -2200,7 +2210,12 @@ export async function runCompanyProfileScan(
     });
     collection = await collectCompanyProfileDocuments(company.websiteUrl, {
       fetcher: dependencies.fetcher,
-      productUrls: company.productUrls,
+      productUrls: [
+        ...company.productUrls,
+        ...(company.category === "industry_governance"
+          ? company.updateSources.map((source) => source.url)
+          : []),
+      ],
       socialUrls: company.socialUrls,
     });
   } catch (error) {
@@ -2226,7 +2241,7 @@ export async function runCompanyProfileScan(
         const discovery = await searchDiscoverer({
           companyName: company.name,
           websiteUrl: company.websiteUrl,
-          topics: dependencies.researchTopics,
+          topics: researchTopics,
           telemetryContext: {
             scanId,
             traceId: scanId,
@@ -2285,12 +2300,12 @@ export async function runCompanyProfileScan(
       return { scanId, status: "failed" as const, idempotent: false };
     }
   }
-  if (dependencies.researchTopics?.length && !usedSearchDiscovery) {
+  if (researchTopics.length && !usedSearchDiscovery) {
     await dependencies.onProgress?.({
       stage: "topic_discovery",
       completedUnits: 2,
       totalUnits: 6,
-      message: `Searching trusted sources for ${dependencies.researchTopics.join(", ")}.`,
+      message: `Searching trusted sources for ${researchTopics.join(", ")}.`,
       scanId,
     });
     try {
@@ -2302,7 +2317,7 @@ export async function runCompanyProfileScan(
       const discovery = await searchDiscoverer({
         companyName: company.name,
         websiteUrl: company.websiteUrl,
-        topics: dependencies.researchTopics,
+        topics: researchTopics,
         telemetryContext: {
           scanId,
           traceId: scanId,
@@ -2472,7 +2487,7 @@ export async function runCompanyProfileScan(
     scanId,
     evidenceDocuments,
     detectedSocialUrls: collection.detectedSocialUrls,
-    researchTopics: dependencies.researchTopics,
+    researchTopics,
     repository,
     router: dependencies.router,
     now,

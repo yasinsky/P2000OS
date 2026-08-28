@@ -488,7 +488,7 @@ export async function renderEmailPreviewPng(
       redirect: "error",
       signal: controller.signal,
     });
-  } catch (error) {
+  } catch {
     const timedOut = controller.signal.aborted;
     return {
       ok: false,

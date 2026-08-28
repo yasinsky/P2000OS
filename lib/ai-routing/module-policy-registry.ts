@@ -29,7 +29,7 @@ export const defaultModulePolicies: ModuleAiPolicy[] = [
   },
   {
     moduleId: "email-intake",
-    allowedTaskKinds: ["summarization", "reasoning"],
+    allowedTaskKinds: ["extraction", "summarization", "comparison", "reasoning", "embedding"],
     defaultQualityTier: "standard",
     defaultMaxCostUsd: 0.1,
     providerApprovalRequiredFor: ["confidential", "restricted"],

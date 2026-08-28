@@ -11,10 +11,10 @@ export async function PATCH(
   try {
     const { companyId } = await context.params;
     const body = await readRequestObject(request);
-    const result = await getCompetitiveIntelligenceService().updateCompany(
-      companyId,
-      body,
-    );
+    const service = getCompetitiveIntelligenceService();
+    const result = Object.hasOwn(body, "logoUrl")
+      ? await service.updateCompanyLogo(companyId, body)
+      : await service.updateCompany(companyId, body);
     return NextResponse.json(result);
   } catch (error) {
     return ciErrorResponse(error);

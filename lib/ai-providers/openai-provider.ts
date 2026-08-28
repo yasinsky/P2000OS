@@ -35,6 +35,13 @@ type OpenAiResponse = {
   error?: { code?: string; message?: string };
 };
 
+type OpenAiEmbeddingResponse = {
+  model?: string;
+  data?: Array<{ index?: number; embedding?: number[] }>;
+  usage?: { prompt_tokens?: number; total_tokens?: number };
+  error?: { code?: string; message?: string };
+};
+
 export interface OpenAiProviderOptions {
   apiKey: string;
   baseUrl?: string;
@@ -85,6 +92,7 @@ export class OpenAiProviderAdapter implements ModelProviderAdapter {
   }
 
   async invoke(request: ModelInvocationRequest): Promise<ModelInvocationResult> {
+    if (request.model.capabilities.embeddings) return this.invokeEmbeddings(request);
     const startedAt = Date.now();
     const schemaPreflight = providerSchemaPreflight(request.outputSchema);
     if (!schemaPreflight.ok) {
@@ -224,6 +232,73 @@ export class OpenAiProviderAdapter implements ModelProviderAdapter {
           : error instanceof Error
             ? error.message
             : "OpenAI request failed",
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  private async invokeEmbeddings(request: ModelInvocationRequest): Promise<ModelInvocationResult> {
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), request.timeoutMs);
+    const candidate = request.input as { inputs?: unknown };
+    const inputs = Array.isArray(candidate?.inputs) ? candidate.inputs : request.input;
+    try {
+      const response = await this.fetcher(`${this.baseUrl}/embeddings`, {
+        method: "POST",
+        headers: this.headers(request.idempotencyKey),
+        body: JSON.stringify({ model: request.model.modelId, input: inputs, dimensions: 1536, encoding_format: "float" }),
+        signal: controller.signal,
+      });
+      const payload = (await readJsonSafely(response)) as OpenAiEmbeddingResponse | undefined;
+      const requestId = response.headers.get("x-request-id") ?? undefined;
+      if (!response.ok || !payload) {
+        return failedInvocation({
+          providerId: this.providerId,
+          modelId: request.model.modelId,
+          startedAt,
+          errorCode: providerErrorCode(response.status),
+          errorMessage: providerErrorMessage(payload, response.status),
+          providerRequestId: requestId,
+        });
+      }
+      const vectors = (payload.data ?? [])
+        .sort((left, right) => (left.index ?? 0) - (right.index ?? 0))
+        .map((item) => item.embedding)
+        .filter((item): item is number[] => Array.isArray(item));
+      if (!vectors.length || vectors.some((vector) => vector.length !== 1536 || vector.some((value) => !Number.isFinite(value)))) {
+        return failedInvocation({
+          providerId: this.providerId,
+          modelId: payload.model ?? request.model.modelId,
+          startedAt,
+          status: "invalid_response",
+          errorCode: "PROVIDER_RESPONSE_INVALID",
+          errorMessage: "OpenAI returned invalid embedding vectors",
+          providerRequestId: requestId,
+        });
+      }
+      return {
+        providerId: this.providerId,
+        modelId: payload.model ?? request.model.modelId,
+        rawOutput: vectors,
+        parsedOutput: vectors,
+        inputTokens: payload.usage?.prompt_tokens ?? payload.usage?.total_tokens,
+        outputTokens: 0,
+        latencyMs: Date.now() - startedAt,
+        finishReason: "completed",
+        providerRequestId: requestId,
+        status: "success",
+      };
+    } catch (error) {
+      const timedOut = isAbortError(error, controller.signal);
+      return failedInvocation({
+        providerId: this.providerId,
+        modelId: request.model.modelId,
+        startedAt,
+        status: timedOut ? "timeout" : "provider_error",
+        errorCode: timedOut ? "PROVIDER_TIMEOUT" : "PROVIDER_NETWORK_ERROR",
+        errorMessage: timedOut ? `OpenAI request exceeded ${request.timeoutMs}ms` : error instanceof Error ? error.message : "OpenAI embedding request failed",
       });
     } finally {
       clearTimeout(timeout);

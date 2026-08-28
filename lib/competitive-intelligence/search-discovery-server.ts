@@ -13,4 +13,3 @@ export const discoverCompanyProfileWithWebSearch: typeof webSearchDiscoverer = (
   process.env.TAVILY_API_KEY?.trim()
     ? tavilyDiscoverer(input)
     : webSearchDiscoverer(input);
-

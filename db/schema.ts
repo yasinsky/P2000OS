@@ -246,12 +246,23 @@ export const ciCompanies = sqliteTable("ci_companies", {
   socialUrlsJson: text("social_urls_json").notNull().default("[]"),
   notes: text("notes"),
   status: text("status").notNull().default("active"),
+  category: text("category").notNull().default("competitor"),
+  websiteValidatedAt: text("website_validated_at"),
+  logoUrl: text("logo_url"),
+  logoSource: text("logo_source"),
+  logoUpdatedAt: text("logo_updated_at"),
+  recognitionState: text("recognition_state").notNull().default("unvalidated"),
+  scanState: text("scan_state").notNull().default("unscanned"),
+  organisationType: text("organisation_type"),
+  relationshipsJson: text("relationships_json").notNull().default("[]"),
+  updateSourceUrlsJson: text("update_source_urls_json").notNull().default("[]"),
   // Field names a user has explicitly accepted/edited at least once; gates future overwrite suggestions.
   validatedFieldsJson: text("validated_fields_json").notNull().default("[]"),
   ...timestamps,
 }, (table) => [
   uniqueIndex("ci_companies_slug_idx").on(table.slug),
   index("ci_companies_status_idx").on(table.status, table.name),
+  index("ci_companies_category_status_idx").on(table.category, table.status, table.name),
 ]);
 
 export const ciSources = sqliteTable("ci_sources", {

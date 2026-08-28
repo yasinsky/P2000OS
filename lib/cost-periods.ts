@@ -1,7 +1,7 @@
 const DAY_MS = 86_400_000;
 const MAX_CUSTOM_DAYS = 366;
 
-export type CostRangePreset = "14d" | "30d" | "week" | "month" | "custom";
+export type CostRangePreset = "week" | "14d" | "30d" | "3m" | "custom";
 export type CostComparisonMode = "none" | "previous" | "custom";
 
 export type CostPeriod = {
@@ -68,8 +68,8 @@ function period(start: Date, endInclusive: Date): CostPeriod {
 
 function presetPeriod(preset: Exclude<CostRangePreset, "custom">, now: Date) {
   const today = utcDay(now);
-  if (preset === "14d" || preset === "30d") {
-    const days = preset === "14d" ? 14 : 30;
+  if (preset === "14d" || preset === "30d" || preset === "3m") {
+    const days = preset === "14d" ? 14 : preset === "30d" ? 30 : 90;
     return period(new Date(today.getTime() - (days - 1) * DAY_MS), today);
   }
   if (preset === "week") {
@@ -95,7 +95,7 @@ function previousPeriod(current: CostPeriod) {
 export function resolveCostPeriodSelection(params: CostPeriodParams, now = new Date()): CostPeriodSelection {
   const requestedPreset = single(params.range);
   const preset: CostRangePreset = requestedPreset === "14d" || requestedPreset === "30d"
-    || requestedPreset === "week" || requestedPreset === "month" || requestedPreset === "custom"
+    || requestedPreset === "week" || requestedPreset === "3m" || requestedPreset === "custom"
     ? requestedPreset
     : "30d";
   const defaultPeriod = presetPeriod("30d", now);

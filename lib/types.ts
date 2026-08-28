@@ -78,6 +78,8 @@ export type Issue = {
   provider: string;
   workflow: string;
   eventId: string | null;
+  eventTimestamp?: string | null;
+  model?: string | null;
   detectedAt: string;
   status: "open" | "acknowledged" | "resolved" | "ignored";
   suggestedAction: string;

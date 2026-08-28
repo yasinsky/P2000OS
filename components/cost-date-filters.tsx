@@ -5,10 +5,10 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { resolveCostPeriodSelection, type CostComparisonMode, type CostRangePreset } from "../lib/cost-periods";
 
 const presets: Array<{ value: CostRangePreset; label: string }> = [
+  { value: "week", label: "This week" },
   { value: "14d", label: "14 days" },
   { value: "30d", label: "30 days" },
-  { value: "week", label: "This week" },
-  { value: "month", label: "This month" },
+  { value: "3m", label: "3 months" },
   { value: "custom", label: "Custom" },
 ];
 

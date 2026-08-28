@@ -21,11 +21,11 @@ test("calculates fixed-unit costs", () => {
   assert.equal(result.totalSek, 0.6594);
 });
 
-test("calculates provider credit costs without mislabeling them as pages", () => {
-  const scrapingBee = rates.find((rate) => rate.provider === "scrapingbee")!;
+test("calculates Firecrawl credit costs without mislabeling them as pages", () => {
+  const firecrawl = rates.find((rate) => rate.model === "firecrawl-scrape")!;
   const result = calculateCost(
     { pageCount: 1, creditCount: 5 },
-    { ...scrapingBee, unitRate: 0.0002, status: "active" },
+    { ...firecrawl, unitRate: 0.0002, status: "active" },
     9.42,
   );
   assert.equal(result.totalUsd, 0.001);

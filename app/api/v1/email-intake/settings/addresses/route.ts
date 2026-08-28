@@ -38,7 +38,12 @@ export async function POST(request: Request) {
   }
 
   try {
-    await createAndSendAddressVerification(supabase, { userId: user.id, addressId: inserted.id, email: emailRaw });
+    await createAndSendAddressVerification(supabase, {
+      userId: user.id,
+      addressId: inserted.id,
+      email: emailRaw,
+      requestUrl: request.url,
+    });
   } catch (error) {
     // The address row stays in place (pending) - the user can retry via "Resend".
     const message = error instanceof PostmarkSendError ? error.message : "Could not send the verification email.";

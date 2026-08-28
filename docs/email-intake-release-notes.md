@@ -1,6 +1,6 @@
-# Email Intake 0.1 — Source-first foundation
+# Email Intake 0.2 — Source-first review intelligence
 
-Released 3 August 2026.
+Updated 7 August 2026. The source-first foundation was first released on 3 August 2026.
 
 Backend Phase 2 reliable ingestion, Phase 3 structured parsing, the candidate nullability hotfix, and the owner-scoped Supabase UI cutover were deployed or locally accepted on 4 August 2026. The local authenticated application now shows the records written by the live Postmark pipeline.
 
@@ -14,11 +14,31 @@ Every new release-note entry must keep three explicit dimensions together:
 
 Verification and release boundaries remain separate: locally verified work is not described as hosted, and a backend capability is not described as visible until its authenticated browser flow is accepted.
 
+## Implemented 7 August 2026 · Review operations and company linkage
+
+### What changed
+
+- Added review lifecycle actions, automatic ComPete company suggestions with explicit confirm/dismiss decisions, and reusable sender-specific interpretation patterns.
+- Added an owner-authorized raw-delivery screenshot path that is isolated from the canonical parsed preview and preserved MIME.
+- Kept company suggestions reversible and user-confirmed; matching evidence and decisions remain auditable.
+
+### Why it was done
+
+Reviewers previously had to repeat company linkage and sender context manually, while the parsed preview alone could not show the message exactly as it arrived.
+
+### Goal and user value
+
+Email evidence can move through review faster without weakening provenance: future messages reuse confirmed context, and users can compare the delivered source with the canonical parsed record.
+
+### Verification and boundary
+
+Focused company-match, raw-preview, sender-pattern, lifecycle, tenant-ownership, and migration tests cover the new behavior. Raw links remain short-lived and checksum-verified, and no suggested company relationship becomes authoritative until the user confirms it.
+
 ## Implemented 6 August 2026 · Confidential AI provider gate
 
 ### What changed
 
-- Added an explicit Email Intake module policy that requires a complete provider approval for confidential summaries and chat.
+- Added an explicit Email Intake module policy that requires a complete provider approval for confidential competitive analysis, embeddings, and chat.
 - Added fail-closed provider attestations covering retention mode, an approval-record reference, and optional region. Incomplete or misspelled configuration leaves the provider unapproved.
 - Excluded unapproved providers before scoring, preventing them from serving as either the primary model or a fallback, and advanced the routing policy version to `2.2.0`.
 
@@ -163,9 +183,9 @@ This advances Email Intake's goal of turning forwarded email into trustworthy ev
 2. **Structured parsing and Supabase Review UI done.** MIME parsing, attachment preservation, nullable candidate persistence, exact duplicate linkage, correction-safe parser re-runs, and the D1-to-Supabase UI cutover are complete. Possible-duplicate decisions remain later work.
 3. **Backend and protected route deployed and live-verified.** Sanitized HTML artifacts, remote-content controls, protected preview links, isolated PNG rendering, object checksums/versioning, source-change regeneration, and preview-only recovery are complete. The visible click-to-load control is implemented locally and awaits hosted acceptance.
 4. **Done, pending a manual UI delivery check.** Onboarding, sender verification, and lifecycle emails: the verified-address list/add/resend/disable UI is restored onto real `ei_verified_email_addresses` rows, the temporary forwarder bypass is retired (with a backfill for the addresses it covered), Settings presents an explicit verify → alias → optional allow-list → done sequence, a capture-address vCard download and a one-time "email me the guide" action are added, three triggered lifecycle emails (post-verification guide, first-upload confirmation, half-needs-review nudge) are wired through atomic claim RPCs, Inbox is simplified, and forwarding-note guidance copy is added. See [onboarding and lifecycle emails prompt](email-intake-onboarding-and-lifecycle-prompt.md).
-5. **Implemented locally; hosted acceptance remains.** Review intelligence now includes the click-to-load sanitized screenshot, selectable-text inline comments with hide/show/edit/delete state, versioned evidence-cited summaries, and a human-in-the-loop question flow through the existing AI Reasoning Router. External AI processing remains disabled until its separate approval and controlled-enablement work is complete. See [review intelligence prompt](email-intake-review-intelligence-prompt.md).
+5. **Implemented locally; hosted acceptance remains.** Review intelligence now includes the click-to-load sanitized screenshot, selectable-text inline comments with hide/show/edit/delete state, versioned competitive evidence extraction, company narrative comparison, knowledge-graph projection, segmented semantic indexing, and a human-in-the-loop question flow through the existing AI Reasoning Router. External AI processing remains disabled until its separate approval and controlled-enablement work is complete. See [review intelligence prompt](email-intake-review-intelligence-prompt.md).
 6. Full review operations: boundary/recipient edits, duplicate decisions, retry/dead-letter controls, and stable issue codes.
-7. Separate search documents, deterministic chunks, fake test embeddings, production provider abstraction, pgvector, PostgreSQL FTS, reciprocal-rank fusion, filters, and similar-email provenance.
+7. Expose the new pgvector semantic records through hybrid retrieval, PostgreSQL FTS, reciprocal-rank fusion, filters, similar-email provenance, and portfolio-wide company/theme views.
 8. Senders, organizations, generic-domain safeguards, collections/export, themes/suggestions, and filtered timelines.
 9. Feature-flagged grounded questions with authorized chunks, claim-level email/chunk citations, note/source separation, and insufficient-evidence handling.
 10. Retention and account deletion automation, observability, rate/content limits, secret redaction, complete fixture/unit/integration/e2e coverage, accessibility, recovery drills, and launch privacy/security review.

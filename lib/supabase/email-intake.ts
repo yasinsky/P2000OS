@@ -20,9 +20,41 @@ export function normalizeEmail(raw: string): string {
   return `${trimmed.slice(0, at)}@${trimmed.slice(at + 1).toLowerCase()}`;
 }
 
+function readHttpBaseUrl(value: string | undefined): URL | null {
+  if (!value?.trim()) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+function isLoopbackHost(hostname: string) {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
+}
+
+// Cloud deployments can expose Wrangler bindings without populating process.env.
+// Prefer an explicit public deployment URL, but replace a local/missing value with
+// the authenticated request origin so verification mail never points to localhost.
+export function resolveEmailIntakeAppBaseUrl(
+  configuredBaseUrl: string | undefined,
+  requestUrl: string | undefined,
+): string {
+  const configured = readHttpBaseUrl(configuredBaseUrl);
+  const request = readHttpBaseUrl(requestUrl);
+  const selected = configured && !isLoopbackHost(configured.hostname)
+    ? configured
+    : request && !isLoopbackHost(request.hostname)
+      ? request
+      : configured ?? request ?? new URL("http://localhost:3000");
+  return selected.origin;
+}
+
 export async function createAndSendAddressVerification(
   supabase: SupabaseClient,
-  input: { userId: string; addressId: string; email: string },
+  input: { userId: string; addressId: string; email: string; requestUrl?: string },
 ): Promise<void> {
   const token = crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "");
   const tokenHash = await sha256Hex(token);
@@ -36,7 +68,7 @@ export async function createAndSendAddressVerification(
   });
   if (error) throw new Error(`Could not create verification token: ${error.message}`);
 
-  const baseUrl = process.env.APP_BASE_URL ?? "http://localhost:3000";
+  const baseUrl = resolveEmailIntakeAppBaseUrl(process.env.APP_BASE_URL, input.requestUrl);
   const verifyUrl = `${baseUrl}/email-intake/verify-address?token=${token}`;
 
   await sendPostmarkEmail({

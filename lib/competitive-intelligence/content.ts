@@ -83,6 +83,13 @@ const taxonomyPatterns: Record<CiTaxonomySlug, RegExp> = {
   compliance: /\b(compliance|compliant|regulation|certification|gdpr|soc 2|iso 27001)\b/i,
   "customer-story": /\b(customer story|case study|customer success|testimonial)\b/i,
   "thought-leadership": /\b(thought leadership|research report|whitepaper|webinar|keynote|opinion)\b/i,
+  publication: /\b(publication|report|bulletin|paper|statement|opinion)\b/i,
+  "standards-guidance": /\b(standard|guidance|guideline|technical standard|implementation guide|taxonomy)\b/i,
+  consultation: /\b(consultation|call for evidence|request for comment|feedback period)\b/i,
+  "regulatory-announcement": /\b(regulatory|regulation|supervisory|authority|mandate|rulemaking|enforcement)\b/i,
+  affiliation: /\b(affiliate|affiliation|member of|membership|network of members)\b/i,
+  "related-entity": /\b(branch|chapter|national body|local representative|regional body|member organisation|member organization)\b/i,
+  "event-deadline": /\b(event|conference|workshop|webinar|deadline|due date|application period)\b/i,
 };
 
 export function classifyEvidenceText(value: string) {

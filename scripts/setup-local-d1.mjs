@@ -18,6 +18,8 @@ const files = [
   resolve(root, "drizzle/0010_company_knowledge_layer.sql"),
   resolve(root, "drizzle/0011_email_intake_foundation.sql"),
   resolve(root, "drizzle/0012_compete_review_flexibility.sql"),
+  resolve(root, "drizzle/0013_offboard_scrapingbee.sql"),
+  resolve(root, "drizzle/0014_organisation_categories_and_recognition.sql"),
 ];
 
 for (const file of files) {
@@ -152,6 +154,35 @@ for (const file of files) {
         resolve(root, ".wrangler/state"),
         "--command",
         "SELECT COUNT(*) AS ready FROM pragma_table_info('ci_companies') WHERE name = 'validated_fields_json'",
+        "--json",
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          WRANGLER_LOG_PATH: resolve(root, ".wrangler/logs"),
+          WRANGLER_WRITE_LOGS: "false",
+        },
+      },
+    );
+    if (probe.status === 0 && /"ready"\s*:\s*1/.test(probe.stdout)) continue;
+  }
+  if (file.endsWith("0014_organisation_categories_and_recognition.sql")) {
+    const probe = spawnSync(
+      process.execPath,
+      [
+        wrangler,
+        "d1",
+        "execute",
+        database,
+        "--local",
+        "--config",
+        config,
+        "--persist-to",
+        resolve(root, ".wrangler/state"),
+        "--command",
+        "SELECT COUNT(*) AS ready FROM pragma_table_info('ci_companies') WHERE name = 'category'",
         "--json",
       ],
       {

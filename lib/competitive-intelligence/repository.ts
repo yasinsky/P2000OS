@@ -3,6 +3,7 @@ import type {
   CiAnalysisOutput,
   CiBrief,
   CiCompany,
+  CiCompanyPortfolioSummary,
   CiCompanyFieldSuggestion,
   CiCompanyKnowledgeCandidate,
   CiCompanyKnowledgeItem,
@@ -19,6 +20,7 @@ import type {
   CiSource,
 } from "./types";
 import { CiValidationError } from "./types";
+import { enforceActiveOrganisationLimit, latestSuccessfulUpdate } from "./portfolio";
 
 type Row = Record<string, unknown>;
 
@@ -51,6 +53,16 @@ function mapCompany(row: Row): CiCompany {
     socialUrls: json<string[]>(row.socialUrlsJson, []),
     notes: text(row.notes),
     status: String(row.status) as CiCompany["status"],
+    category: String(row.category ?? "competitor") as CiCompany["category"],
+    websiteValidatedAt: text(row.websiteValidatedAt),
+    logoUrl: text(row.logoUrl),
+    logoSource: text(row.logoSource) as CiCompany["logoSource"],
+    logoUpdatedAt: text(row.logoUpdatedAt),
+    recognitionState: String(row.recognitionState ?? "unvalidated") as CiCompany["recognitionState"],
+    scanState: String(row.scanState ?? "unscanned") as CiCompany["scanState"],
+    organisationType: text(row.organisationType),
+    relationships: json<CiCompany["relationships"]>(row.relationshipsJson, []),
+    updateSources: json<CiCompany["updateSources"]>(row.updateSourceUrlsJson, []),
     validatedFields: json<CiCompany["validatedFields"]>(row.validatedFieldsJson, []),
     createdAt: String(row.createdAt),
     updatedAt: String(row.updatedAt),
@@ -460,25 +472,53 @@ export class D1CompetitiveIntelligenceRepository {
     }
   }
 
-  async listCompanies(options: { includeArchived?: boolean } = {}) {
+  async listCompanies(options: {
+    includeArchived?: boolean;
+    category?: CiCompany["category"];
+  } = {}) {
+    const where: string[] = [];
+    const values: unknown[] = [];
+    if (!options.includeArchived) where.push("status = 'active'");
+    const category = options.category;
+    if (category) {
+      where.push("category = ?");
+      values.push(category);
+    }
     const result = await this.db.prepare(`
       SELECT id, name, slug, legal_entities_json AS legalEntitiesJson,
         website_url AS websiteUrl, product_urls_json AS productUrlsJson,
         social_urls_json AS socialUrlsJson, notes, status,
+        category, website_validated_at AS websiteValidatedAt,
+        logo_url AS logoUrl, logo_source AS logoSource,
+        logo_updated_at AS logoUpdatedAt, recognition_state AS recognitionState,
+        scan_state AS scanState, organisation_type AS organisationType,
+        relationships_json AS relationshipsJson,
+        update_source_urls_json AS updateSourceUrlsJson,
         validated_fields_json AS validatedFieldsJson,
         created_at AS createdAt, updated_at AS updatedAt
       FROM ci_companies
-      ${options.includeArchived ? "" : "WHERE status = 'active'"}
+      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
       ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, name
-    `).all<Row>();
+    `).bind(...values).all<Row>();
     return result.results.map(mapCompany);
   }
 
-  async countActiveCompanies() {
+  async countActiveCompanies(category?: CiCompany["category"]) {
     const row = await this.db.prepare(
-      "SELECT COUNT(*) AS count FROM ci_companies WHERE status = 'active'",
-    ).first<Row>();
+      `SELECT COUNT(*) AS count FROM ci_companies WHERE status = 'active'${category ? " AND category = ?" : ""}`,
+    ).bind(...(category ? [category] : [])).first<Row>();
     return number(row?.count);
+  }
+
+  async countActiveCompaniesByCategory() {
+    const result = await this.db.prepare(`
+      SELECT category, COUNT(*) AS count FROM ci_companies
+      WHERE status = 'active' GROUP BY category
+    `).all<Row>();
+    return {
+      competitor: number(result.results.find((row) => row.category === "competitor")?.count),
+      industry_governance: number(result.results.find((row) => row.category === "industry_governance")?.count),
+    };
   }
 
   async getCompany(id: string) {
@@ -486,6 +526,12 @@ export class D1CompetitiveIntelligenceRepository {
       SELECT id, name, slug, legal_entities_json AS legalEntitiesJson,
         website_url AS websiteUrl, product_urls_json AS productUrlsJson,
         social_urls_json AS socialUrlsJson, notes, status,
+        category, website_validated_at AS websiteValidatedAt,
+        logo_url AS logoUrl, logo_source AS logoSource,
+        logo_updated_at AS logoUpdatedAt, recognition_state AS recognitionState,
+        scan_state AS scanState, organisation_type AS organisationType,
+        relationships_json AS relationshipsJson,
+        update_source_urls_json AS updateSourceUrlsJson,
         validated_fields_json AS validatedFieldsJson,
         created_at AS createdAt, updated_at AS updatedAt
       FROM ci_companies WHERE id = ? LIMIT 1
@@ -494,19 +540,19 @@ export class D1CompetitiveIntelligenceRepository {
   }
 
   async createCompany(input: CiCompany) {
-    if (await this.countActiveCompanies() >= 10) {
-      throw new CiValidationError(
-        "The MVP supports up to 10 active companies. Archive one before adding another.",
-        "ACTIVE_COMPANY_LIMIT",
-        409,
-      );
-    }
+    enforceActiveOrganisationLimit(
+      input.category,
+      await this.countActiveCompanies(input.category),
+    );
     try {
       await this.db.prepare(`
         INSERT INTO ci_companies (
           id, name, slug, legal_entities_json, website_url,
-          product_urls_json, social_urls_json, notes, status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          product_urls_json, social_urls_json, notes, status, category,
+          website_validated_at, logo_url, logo_source, logo_updated_at,
+          recognition_state, scan_state, organisation_type, relationships_json,
+          update_source_urls_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).bind(
         input.id,
         input.name,
@@ -517,6 +563,16 @@ export class D1CompetitiveIntelligenceRepository {
         JSON.stringify(input.socialUrls),
         input.notes,
         input.status,
+        input.category,
+        input.websiteValidatedAt,
+        input.logoUrl,
+        input.logoSource,
+        input.logoUpdatedAt,
+        input.recognitionState,
+        input.scanState,
+        input.organisationType,
+        JSON.stringify(input.relationships),
+        JSON.stringify(input.updateSources),
         input.createdAt,
         input.updatedAt,
       ).run();
@@ -534,11 +590,11 @@ export class D1CompetitiveIntelligenceRepository {
   }
 
   async updateCompanyStatus(id: string, status: "active" | "archived", now: string) {
-    if (status === "active" && await this.countActiveCompanies() >= 10) {
-      throw new CiValidationError(
-        "The MVP supports up to 10 active companies.",
-        "ACTIVE_COMPANY_LIMIT",
-        409,
+    const company = status === "active" ? await this.getCompany(id) : null;
+    if (status === "active" && company) {
+      enforceActiveOrganisationLimit(
+        company.category,
+        await this.countActiveCompanies(company.category),
       );
     }
     const sourceTransition = status === "archived"
@@ -566,6 +622,93 @@ export class D1CompetitiveIntelligenceRepository {
       ).bind(status, now, id),
       sourceTransition,
     ]);
+  }
+
+  async findCompanyDuplicate(input: { name: string; slug: string; websiteUrl: string | null }) {
+    const domain = input.websiteUrl ? new URL(input.websiteUrl).hostname.toLowerCase().replace(/^www\./, "") : null;
+    const row = await this.db.prepare(`
+      SELECT id, name, website_url AS websiteUrl
+      FROM ci_companies
+      WHERE (slug = ? OR lower(trim(name)) = lower(trim(?)))
+        OR (? IS NOT NULL AND (
+          replace(lower(replace(replace(website_url, 'https://', ''), 'http://', '')), 'www.', '') LIKE ?
+          OR replace(lower(replace(replace(website_url, 'https://', ''), 'http://', '')), 'www.', '') LIKE ?
+        ))
+      LIMIT 1
+    `).bind(
+      input.slug,
+      input.name,
+      domain,
+      domain ? `${domain}/%` : null,
+      domain ? `${domain}:%` : null,
+    ).first<Row>();
+    return row ? { id: String(row.id), name: String(row.name), websiteUrl: text(row.websiteUrl) } : null;
+  }
+
+  async updateCompanyScanState(id: string, scanState: CiCompany["scanState"]) {
+    await this.db.prepare("UPDATE ci_companies SET scan_state = ? WHERE id = ?")
+      .bind(scanState, id).run();
+  }
+
+  async updateCompanyLogo(input: {
+    id: string;
+    logoUrl: string | null;
+    logoSource: CiCompany["logoSource"];
+    logoUpdatedAt: string;
+  }) {
+    await this.db.prepare(`
+      UPDATE ci_companies SET logo_url = ?, logo_source = ?, logo_updated_at = ?
+      WHERE id = ?
+    `).bind(input.logoUrl, input.logoSource, input.logoUpdatedAt, input.id).run();
+  }
+
+  async listCompanyPortfolio(options: {
+    category: CiCompany["category"];
+    includeArchived?: boolean;
+  }): Promise<CiCompanyPortfolioSummary[]> {
+    const companies = await this.listCompanies(options);
+    if (!companies.length) return [];
+    const ids = companies.map((company) => company.id);
+    const placeholders = ids.map(() => "?").join(",");
+    const [summaryRows, categoryRows] = await Promise.all([
+      this.db.prepare(`
+        SELECT c.id,
+          COUNT(DISTINCT s.id) AS sourceCount,
+          COUNT(DISTINCT e.id) AS evidenceCount,
+          MAX(e.retrieved_at) AS latestEvidenceAt,
+          MAX(CASE WHEN r.status IN ('completed','pending_review')
+            THEN COALESCE(r.completed_at, r.started_at) END) AS latestScanAt
+        FROM ci_companies c
+        LEFT JOIN ci_sources s ON s.company_id = c.id
+        LEFT JOIN ci_evidence e ON e.company_id = c.id
+        LEFT JOIN ci_company_profile_scan_runs r ON r.company_id = c.id
+        WHERE c.id IN (${placeholders}) GROUP BY c.id
+      `).bind(...ids).all<Row>(),
+      this.db.prepare(`
+        SELECT e.company_id AS companyId, t.slug, COUNT(DISTINCT e.id) AS count
+        FROM ci_evidence e
+        JOIN ci_evidence_classifications ec ON ec.evidence_id = e.id
+        JOIN ci_taxonomy_terms t ON t.id = ec.term_id
+        WHERE e.company_id IN (${placeholders})
+        GROUP BY e.company_id, t.slug
+      `).bind(...ids).all<Row>(),
+    ]);
+    return companies.map((company) => {
+      const summary = summaryRows.results.find((row) => row.id === company.id);
+      const evidenceCategoryCounts = Object.fromEntries(categoryRows.results
+        .filter((row) => row.companyId === company.id)
+        .map((row) => [String(row.slug), number(row.count)]));
+      return {
+        ...company,
+        sourceCount: number(summary?.sourceCount),
+        evidenceCount: number(summary?.evidenceCount),
+        latestSuccessfulUpdateAt: latestSuccessfulUpdate(
+          text(summary?.latestEvidenceAt),
+          text(summary?.latestScanAt),
+        ),
+        evidenceCategoryCounts,
+      };
+    });
   }
 
   async updateCompanyProfile(input: {

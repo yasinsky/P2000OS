@@ -5,6 +5,8 @@ import type { AiReasoningRouter } from "../lib/ai-routing/router";
 import { regenerateEmailAnalysis } from "../lib/email-intake/analysis";
 import { buildEmailAnalysisTaskOptions, validateEmailAnalysisOutput } from "../lib/email-intake/analysis-output";
 import { validateEmailChatOutput } from "../lib/email-intake/chat";
+import { extractHtmlEvidence } from "../lib/email-intake/raw-evidence";
+import { buildEmailSemanticSegments } from "../lib/email-intake/semantic-index";
 import {
   createEmailBodyComment,
   createEmailNoteSupplement,
@@ -14,6 +16,7 @@ import {
 } from "../lib/email-intake/review-service";
 import type {
   EmailIntakeAnalysis,
+  EmailIntakeAnalysisOutput,
   EmailIntakeBodyComment,
   EmailIntakeDetail,
   EmailIntakeNoteEntry,
@@ -25,32 +28,60 @@ const email = {
   bodyText: "Alpha beta gamma. Launch on Friday.",
 } as EmailIntakeDetail;
 
-test("summary validation accepts only exact evidence quotes", () => {
-  const sources = { body: email.bodyText!, note: "Persona is finance leaders.", comment: "Confirm timing." };
-  const valid = {
-    summary: "A launch note.",
-    context: "It may relate to a finance persona.",
-    keyFacts: [{ text: "Launch timing", source: "body", quote: "Launch on Friday." }],
-    nextSteps: [{ text: "Confirm timing", basis: "Confirm timing." }],
+const inferred = (value: string | null, confidence = .8) => ({ value, confidence, uncertainty: confidence < .75 ? "Limited evidence." : null });
+
+function competitiveOutput(): EmailIntakeAnalysisOutput {
+  return {
+    executiveBrief: { whatHappened: "A product launch was announced.", whyItMatters: "It adds a current product signal.", genuinelyNew: "Friday timing is newly stated.", whatToTrack: ["Launch follow-up"], strategySignal: "The company is emphasizing release momentum.", confidence: .86, uncertainty: null },
+    rawExtraction: { sender: "Acme", company: "Acme", campaignName: null, subject: "Campaign launch", publicationDate: null, ctas: [], links: [], images: [], presenters: [], products: ["Alpha"], brands: ["Acme"], partnerCompanies: [], eventType: null, contentFormat: "Announcement", attachments: [] },
+    businessInterpretation: {
+      campaign: { campaignType: inferred("Product launch"), primaryObjective: inferred("Awareness"), secondaryObjective: inferred(null, .4), targetAudience: inferred("Prospective buyers"), expectedConversion: inferred("Product page visit"), callToAction: inferred(null, .4), businessStage: inferred("Launch"), marketingMotion: inferred("Demand generation"), expectedFollowUpSequence: inferred("Launch reminder") },
+      funnelStage: inferred("Awareness"), targetPersonas: [{ name: "Product leader", priority: "primary", buyingRole: "Champion", confidence: .72, uncertainty: "Persona is inferred from the launch context." }], targetIndustries: [], buyingCommittee: [], customerMaturity: inferred(null, .3), businessGoals: [inferred("Launch awareness")], messagingStrategy: inferred("Lead with launch timing"), positioningStrategy: inferred("Release momentum"), competitiveNarrative: inferred("Active product investment"), likelyInternalKpi: inferred("Click-through rate"),
+    },
+    evidenceObjects: [{ evidenceType: "product_signal", normalizedTitle: "Alpha launch timing", description: "Alpha is scheduled to launch Friday.", supportingQuote: "Launch on Friday.", confidence: .96, semanticTags: ["launch", "product"], sourceParagraph: "Alpha beta gamma. Launch on Friday.", extractedEntities: ["Alpha"], claimNature: "explicit" }],
+    narrative: { changeType: "first_observation", whatChanged: "This is the first observed campaign.", genuinelyNew: ["Launch timing"], reinforcedThemes: [], priorEmailIds: [], timeline: [{ emailId: "current", date: null, theme: "Product launch", description: "Alpha launch timing enters the timeline." }], confidence: .9, uncertainty: null },
+    knowledgeGraph: { nodes: [{ id: "company-acme", type: "company", label: "Acme", confidence: .9 }, { id: "product-alpha", type: "product", label: "Alpha", confidence: .9 }], edges: [{ sourceId: "company-acme", targetId: "product-alpha", relationship: "launches", confidence: .9, evidenceQuote: "Launch on Friday." }] },
   };
+}
+
+test("competitive analysis validation accepts only exact evidence quotes", () => {
+  const sources = { body: email.bodyText!, note: "Persona is finance leaders.", comment: "Confirm timing." };
+  const valid = competitiveOutput();
   assert.deepEqual(validateEmailAnalysisOutput(valid, sources), valid);
   assert.equal(validateEmailAnalysisOutput({
     ...valid,
-    keyFacts: [{ text: "Launch timing", source: "body", quote: "launch on friday." }],
+    evidenceObjects: [{ ...valid.evidenceObjects[0], supportingQuote: "launch on friday." }],
   }, sources), null);
   assert.equal(validateEmailAnalysisOutput({
     ...valid,
-    nextSteps: [{ text: "Invented", basis: "not in evidence" }],
+    knowledgeGraph: { ...valid.knowledgeGraph, edges: [{ ...valid.knowledgeGraph.edges[0], evidenceQuote: "not in evidence" }] },
   }, sources), null);
 });
 
-test("summary routing reserves sufficient output and falls back immediately on timeout", () => {
+test("competitive extraction reserves sufficient output and falls back immediately on timeout", () => {
   const options = buildEmailAnalysisTaskOptions({ body: "Evidence", note: "", comment: "" });
   assert.equal(options.qualityTier, "high");
-  assert.equal(options.expectedOutputTokens, 3_200);
+  assert.equal(options.expectedOutputTokens, 12_000);
   assert.equal(options.retryPolicyOverride.maxTotalAttempts, 2);
   assert.equal(options.retryPolicyOverride.maxAttemptsPerModel, 1);
   assert.equal(options.retryPolicyOverride.preferFallbackOnTimeout, true);
+});
+
+test("raw HTML evidence and semantic sections remain independent", async () => {
+  const artifacts = extractHtmlEvidence(
+    '<a href="https://acme.test/launch?utm_campaign=alpha">See Alpha</a><img src="https://acme.test/hero.png" alt="Alpha hero">',
+    "Visit https://acme.test/pricing?gclid=123",
+  );
+  assert.deepEqual(artifacts.links.map((link) => [link.label, link.trackedParameters]), [
+    ["See Alpha", ["utm_campaign"]],
+    [null, ["gclid"]],
+  ]);
+  assert.deepEqual(artifacts.images, [{ src: "https://acme.test/hero.png", alt: "Alpha hero" }]);
+  const segments = await buildEmailSemanticSegments(email.bodyText!, competitiveOutput());
+  assert.ok(segments.some((segment) => segment.section === "entire_email"));
+  assert.ok(segments.some((segment) => segment.section === "executive_summary"));
+  assert.ok(segments.some((segment) => segment.section === "products"));
+  assert.ok(segments.every((segment) => /^[0-9a-f]{64}$/.test(segment.contentHash)));
 });
 
 test("chat suggestions require an exact supporting email quote", () => {
@@ -161,12 +192,7 @@ test("analysis versions form a supersedes chain and unresolved attempts preserve
   const outputs: Array<{ status: "completed" | "failed"; output?: Record<string, unknown> }> = [
     {
       status: "completed",
-      output: {
-        summary: "Launch email.",
-        context: "No campaign relationship is stated.",
-        keyFacts: [{ text: "Timing", source: "body", quote: "Launch on Friday." }],
-        nextSteps: [{ text: "Confirm launch", basis: "Launch on Friday." }],
-      },
+      output: competitiveOutput() as unknown as Record<string, unknown>,
     },
     { status: "failed" },
   ];
@@ -219,7 +245,7 @@ test("analysis versions form a supersedes chain and unresolved attempts preserve
   assert.equal(stored[1]!.status, "unresolved");
   assert.equal(stored[1]!.supersedesId, "analysis-1");
   const latestCompleted = [...stored].reverse().find((item) => item.status === "completed");
-  assert.equal((latestCompleted!.output as { summary: string }).summary, "Launch email.");
+  assert.equal((latestCompleted!.output as EmailIntakeAnalysisOutput).executiveBrief.whatHappened, "A product launch was announced.");
 });
 
 test("migration enforces soft delete, tenant consistency, grants, and preview remains click-only", async () => {

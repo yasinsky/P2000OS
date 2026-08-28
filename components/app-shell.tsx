@@ -56,7 +56,7 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  if (pathname === "/") return <>{children}</>;
+  if (pathname === "/" || pathname === "/me") return <>{children}</>;
   const competitive = pathname.startsWith("/competitive-intelligence");
   const emailIntake = pathname.startsWith("/email-intake");
   const navigation = competitive ? competitiveNavigation : emailIntake ? emailIntakeNavigation : costNavigation;

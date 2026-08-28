@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
 import {
   acquirePublicDocument,
-  createScrapingBeeRenderer,
+  createFirecrawlRenderer,
   robotsAllowsPath,
   SourceAcquisitionError,
 } from "../lib/competitive-intelligence/collection";
@@ -56,6 +57,150 @@ import type {
 } from "../lib/competitive-intelligence/types";
 import type { AiReasoningRouter } from "../lib/ai-routing/router";
 import type { UsageEventPayload } from "../lib/usage-schema";
+import {
+  chooseLogoUpdate,
+  discoverLogoFromHtml,
+  extractGovernanceMetadata,
+  recognizedOrganisationDefaults,
+  recognizeOrganisation,
+} from "../lib/competitive-intelligence/recognition";
+import {
+  enforceActiveOrganisationLimit,
+  isBulkScanEligible,
+  latestSuccessfulUpdate,
+  usefulEvidenceCounts,
+} from "../lib/competitive-intelligence/portfolio";
+
+test("organisation migration assigns every existing company to competitors without reseeding organisations", async () => {
+  const sql = await readFile(new URL("../drizzle/0014_organisation_categories_and_recognition.sql", import.meta.url), "utf8");
+  assert.match(sql, /UPDATE `ci_companies`\s+SET `category` = 'competitor'/);
+  assert.match(sql, /DEFAULT 'competitor' NOT NULL/);
+  assert.doesNotMatch(sql, /INSERT\s+(?:OR IGNORE\s+)?INTO\s+`ci_companies`/i);
+});
+
+test("the active limit applies only to competitors", () => {
+  assert.doesNotThrow(() => enforceActiveOrganisationLimit("industry_governance", 42));
+  assert.doesNotThrow(() => enforceActiveOrganisationLimit("competitor", 9));
+  assert.throws(
+    () => enforceActiveOrganisationLimit("competitor", 10),
+    (error: unknown) => Boolean(error && typeof error === "object" && "code" in error && error.code === "ACTIVE_COMPANY_LIMIT"),
+  );
+});
+
+test("portfolio scan eligibility and successful-update dates use monitoring state, not record creation", () => {
+  assert.equal(isBulkScanEligible({ status: "active", scanState: "unscanned", websiteUrl: "https://example.com/" }), true);
+  assert.equal(isBulkScanEligible({ status: "archived", scanState: "unscanned", websiteUrl: "https://example.com/" }), false);
+  assert.equal(isBulkScanEligible({ status: "active", scanState: "failed", websiteUrl: "https://example.com/" }), false);
+  assert.equal(latestSuccessfulUpdate("2026-08-01T00:00:00Z", "2026-08-04T00:00:00Z"), "2026-08-04T00:00:00Z");
+  assert.equal(latestSuccessfulUpdate(null, null), null);
+});
+
+test("portfolio evidence chips remain category-specific, non-zero, and compact", () => {
+  assert.deepEqual(usefulEvidenceCounts("competitor", { product: 3, pricing: 0, partnership: 2, publication: 8 }), [
+    { slug: "product", count: 3 },
+    { slug: "partnership", count: 2 },
+  ]);
+  assert.deepEqual(usefulEvidenceCounts("industry_governance", {
+    publication: 5,
+    "standards-guidance": 2,
+    consultation: 1,
+    affiliation: 4,
+  }), [
+    { slug: "publication", count: 5 },
+    { slug: "standards-guidance", count: 2 },
+    { slug: "consultation", count: 1 },
+  ]);
+});
+
+test("official-site logo discovery prefers a declared touch icon and safely falls back", () => {
+  assert.equal(
+    discoverLogoFromHtml(`
+      <link rel="icon" href="/favicon-32.png">
+      <link rel="apple-touch-icon" href="/brand/apple.png">
+    `, "https://example.org/about"),
+    "https://example.org/brand/apple.png",
+  );
+  assert.equal(discoverLogoFromHtml("<html></html>", "https://example.org"), "https://example.org/favicon.ico");
+});
+
+test("automatic logo refresh never overwrites a manual logo", () => {
+  assert.deepEqual(chooseLogoUpdate({
+    currentUrl: "https://cdn.example.com/manual.png",
+    currentSource: "manual",
+    nextUrl: "https://example.com/favicon.ico",
+    nextSource: "automatic",
+  }), {
+    logoUrl: "https://cdn.example.com/manual.png",
+    logoSource: "manual",
+    changed: false,
+  });
+  assert.equal(chooseLogoUpdate({ currentUrl: null, currentSource: null, nextUrl: null, nextSource: "automatic" }).logoUrl, null);
+});
+
+test("industry-governance recognition retains sourced relationships and official update locations", () => {
+  const metadata = extractGovernanceMetadata(
+    "The body is a member of Example Federation. It coordinates national bodies.",
+    ["https://example.org/about/members", "https://example.org/publications/latest"],
+    "2026-08-14T10:00:00.000Z",
+  );
+  assert.equal(metadata.relationships.length > 0, true);
+  assert.equal(metadata.relationships[0].sourceUrl, "https://example.org/about/members");
+  assert.deepEqual(metadata.updateSources.map((item) => item.sourceType), ["publications"]);
+});
+
+test("recognition supports confirmed manual websites, ambiguous matches, and provider failure", async () => {
+  const manual = await recognizeOrganisation(
+    { name: "Example Board", category: "industry_governance", websiteUrl: "https://board.example.org" },
+    { fetcher: async () => new Response('<html><head><meta name="description" content="Standards board"><link rel="icon" href="/mark.png"></head></html>', { headers: { "content-type": "text/html" } }) },
+  );
+  assert.equal(manual.state, "matched");
+  assert.equal(manual.candidates[0].logoUrl, "https://board.example.org/mark.png");
+
+  const previousKey = process.env.TAVILY_API_KEY;
+  process.env.TAVILY_API_KEY = "fixture-key";
+  try {
+    const recognitionUsage: UsageEventPayload[] = [];
+    const ambiguous = await recognizeOrganisation(
+      { name: "Example", category: "competitor" },
+      { fetcher: async (input) => String(input).includes("api.tavily.com")
+        ? Response.json({ results: [
+            { title: "Example", url: "https://example.com", content: "Official Example company" },
+            { title: "Example", url: "https://example.net", content: "Official Example company" },
+          ] })
+        : new Response("<html><title>Example</title></html>", { headers: { "content-type": "text/html" } }),
+        telemetry: { async reportUsageEvent(payload) { recognitionUsage.push(payload); return { ok: true }; } },
+        id: () => "fixture-recognition",
+      },
+    );
+    assert.equal(ambiguous.state, "ambiguous");
+    assert.equal(ambiguous.candidates.length, 2);
+    assert.equal(recognitionUsage[0].workflow, "organisation-recognition");
+    assert.equal(recognitionUsage[0].usage.search_count, 1);
+
+    const failed = await recognizeOrganisation(
+      { name: "Example", category: "competitor" },
+      { fetcher: async () => new Response("unavailable", { status: 503 }) },
+    );
+    assert.equal(failed.state, "failed");
+  } finally {
+    if (previousKey == null) delete process.env.TAVILY_API_KEY;
+    else process.env.TAVILY_API_KEY = previousKey;
+  }
+});
+
+test("two-stage creation defaults only confirmed recognition to an unscanned saved state", () => {
+  const saved = recognizedOrganisationDefaults({
+    category: "industry_governance",
+    websiteUrl: "https://board.example.org",
+    recognitionState: "confirmed",
+    logoUrl: "https://board.example.org/mark.png",
+  }, "2026-08-14T10:00:00.000Z");
+  assert.equal(saved.category, "industry_governance");
+  assert.equal(saved.scanState, "unscanned");
+  assert.equal(saved.websiteValidatedAt, "2026-08-14T10:00:00.000Z");
+  assert.equal(saved.logoSource, "automatic");
+  assert.throws(() => recognizedOrganisationDefaults({ websiteUrl: "https://board.example.org" }, "2026-08-14T10:00:00.000Z"));
+});
 
 test("public URL validation normalizes safe URLs and blocks local destinations", () => {
   assert.equal(
@@ -203,7 +348,7 @@ test("source acquisition uses the bounded renderer as the primary page transport
   });
   assert.equal(rendererCalls, 1);
   assert.equal(directPageCalls, 0);
-  assert.equal(document.transport, "scrapingbee");
+  assert.equal(document.transport, "firecrawl");
   assert.equal(document.providerCredits, 5);
   assert.match(document.normalizedContent, /Rendered product intelligence/);
 });
@@ -226,7 +371,7 @@ test("primary rendered acquisition forwards conditional source headers", async (
     etag: '"version-1"',
     lastModified: "Wed, 29 Jul 2026 10:00:00 GMT",
   });
-  assert.equal(document.transport, "scrapingbee");
+  assert.equal(document.transport, "firecrawl");
   assert.equal(document.status, "unchanged");
   assert.equal(request?.etag, '"version-1"');
   assert.equal(request?.lastModified, "Wed, 29 Jul 2026 10:00:00 GMT");
@@ -254,7 +399,7 @@ test("primary rendered acquisition runs only after robots allow it", async () =>
     },
   });
   assert.equal(rendererCalls, 1);
-  assert.equal(document.transport, "scrapingbee");
+  assert.equal(document.transport, "firecrawl");
   assert.match(document.normalizedContent, /launch announcement/);
 });
 
@@ -308,16 +453,12 @@ test("primary rendered acquisition preserves an explicit target access block", a
   assert.equal(rendererCalls, 1);
 });
 
-test("ScrapingBee renderer encodes target queries and enables configured premium proxy", async () => {
+test("Firecrawl renderer preserves the target URL and reports provider credits", async () => {
   let requestedUrl = "";
-  let authorization = "";
-  let forwardedEtag = "";
-  let forwardedModified = "";
+  let scrapeOptions: Record<string, unknown> = {};
   const telemetryEvents: UsageEventPayload[] = [];
-  const renderer = createScrapingBeeRenderer({
-    apiKey: "test-secret",
-    endpoint: "https://renderer.example/api/v1",
-    premiumProxy: true,
+  const renderer = createFirecrawlRenderer({
+    proxy: "auto",
     id: () => "render-event-1",
     now: () => new Date("2026-07-30T10:00:00.000Z"),
     telemetry: {
@@ -326,19 +467,23 @@ test("ScrapingBee renderer encodes target queries and enables configured premium
         return { ok: true, eventId: "usage-1" };
       },
     },
-    fetcher: async (input, init) => {
-      requestedUrl = String(input);
-      const headers = new Headers(init?.headers);
-      authorization = headers.get("authorization") ?? "";
-      forwardedEtag = headers.get("spb-if-none-match") ?? "";
-      forwardedModified = headers.get("spb-if-modified-since") ?? "";
-      return new Response("<html><main>Rendered</main></html>", {
-        headers: {
-          "content-type": "text/html",
-          "spb-cost": "5",
-          "spb-resolved-url": "https://example.com/app",
-        },
-      });
+    client: {
+      async scrape(url, options) {
+        requestedUrl = url;
+        scrapeOptions = options;
+        return {
+          rawHtml: "<html><main>Rendered</main></html>",
+          metadata: {
+            sourceURL: url,
+            url: "https://example.com/app",
+            statusCode: 200,
+            contentType: "text/html",
+            scrapeId: "fc-scrape-1",
+            creditsUsed: 5,
+            proxyUsed: "basic",
+          },
+        };
+      },
     },
   });
   const targetUrl = "https://example.com/app?view=pricing&region=se";
@@ -346,34 +491,27 @@ test("ScrapingBee renderer encodes target queries and enables configured premium
     etag: '"version-1"',
     lastModified: "Wed, 29 Jul 2026 10:00:00 GMT",
   });
-  const apiUrl = new URL(requestedUrl);
-  assert.equal(authorization, "Bearer test-secret");
-  assert.equal(apiUrl.searchParams.has("api_key"), false);
-  assert.equal(apiUrl.searchParams.get("url"), targetUrl);
-  assert.equal(apiUrl.searchParams.has("view"), false);
-  assert.equal(apiUrl.searchParams.has("region"), false);
-  assert.equal(apiUrl.searchParams.get("render_js"), "true");
-  assert.equal(apiUrl.searchParams.get("transparent_status_code"), "true");
-  assert.equal(apiUrl.searchParams.get("forward_headers"), "true");
-  assert.equal(apiUrl.searchParams.get("premium_proxy"), "true");
-  assert.equal(apiUrl.searchParams.has("stealth_proxy"), false);
-  assert.equal(forwardedEtag, '"version-1"');
-  assert.equal(forwardedModified, "Wed, 29 Jul 2026 10:00:00 GMT");
+  assert.equal(requestedUrl, targetUrl);
+  assert.deepEqual(scrapeOptions.formats, ["rawHtml", "markdown"]);
+  assert.equal(scrapeOptions.maxAge, 0);
+  assert.equal(scrapeOptions.proxy, "auto");
   assert.equal(result.providerCredits, 5);
+  assert.equal(result.finalUrl, "https://example.com/app");
   assert.equal(telemetryEvents.length, 1);
-  assert.equal(telemetryEvents[0].provider, "scrapingbee");
+  assert.equal(telemetryEvents[0].provider, "firecrawl");
+  assert.equal(telemetryEvents[0].model, "firecrawl-scrape");
+  assert.equal(telemetryEvents[0].request_id, "fc-scrape-1");
   assert.equal(telemetryEvents[0].usage.page_count, 1);
   assert.equal(telemetryEvents[0].usage.credit_count, 5);
   assert.equal(telemetryEvents[0].metadata.provider_credits, 5);
-  assert.equal(telemetryEvents[0].metadata.premium_proxy, true);
+  assert.equal(telemetryEvents[0].metadata.proxy, "auto");
+  assert.equal(telemetryEvents[0].metadata.conditional_request_requested, true);
 });
 
-test("ScrapingBee renderer retries a provider-originated 500 once", async () => {
+test("Firecrawl renderer retries a provider-originated 500 once", async () => {
   let calls = 0;
   const telemetryEvents: UsageEventPayload[] = [];
-  const renderer = createScrapingBeeRenderer({
-    apiKey: "test-secret",
-    endpoint: "https://renderer.example/api/v1",
+  const renderer = createFirecrawlRenderer({
     id: () => `render-event-${calls}`,
     telemetry: {
       async reportUsageEvent(payload) {
@@ -381,13 +519,15 @@ test("ScrapingBee renderer retries a provider-originated 500 once", async () => 
         return { ok: true, eventId: `usage-${telemetryEvents.length}` };
       },
     },
-    fetcher: async () => {
-      calls += 1;
-      return calls === 1
-        ? new Response("temporary provider failure", { status: 500 })
-        : new Response("<html><main>Rendered</main></html>", {
-            headers: { "content-type": "text/html", "spb-cost": "5" },
-          });
+    client: {
+      async scrape() {
+        calls += 1;
+        if (calls === 1) throw Object.assign(new Error("temporary provider failure"), { status: 500 });
+        return {
+          rawHtml: "<html><main>Rendered</main></html>",
+          metadata: { statusCode: 200, creditsUsed: 1 },
+        };
+      },
     },
   });
 
@@ -404,17 +544,17 @@ test("ScrapingBee renderer retries a provider-originated 500 once", async () => 
   );
 });
 
-test("ScrapingBee renderer does not retry a transparent target-site 500", async () => {
+test("Firecrawl renderer does not retry a target-site 500", async () => {
   let calls = 0;
-  const renderer = createScrapingBeeRenderer({
-    apiKey: "test-secret",
-    endpoint: "https://renderer.example/api/v1",
-    fetcher: async () => {
-      calls += 1;
-      return new Response("target unavailable", {
-        status: 500,
-        headers: { "spb-initial-status-code": "500" },
-      });
+  const renderer = createFirecrawlRenderer({
+    client: {
+      async scrape() {
+        calls += 1;
+        return {
+          markdown: "target unavailable",
+          metadata: { statusCode: 500, creditsUsed: 1 },
+        };
+      },
     },
   });
 
@@ -859,8 +999,8 @@ test("profile field extraction reserves a distinct fallback and persists attempt
     id: () => "task-1",
   });
   assert.equal(captured?.qualityTier, "high");
-  assert.equal(captured?.expectedOutputTokens, 1_600);
-  assert.equal(captured?.maxLatencyMs, 120_000);
+  assert.equal(captured?.expectedOutputTokens, 2_400);
+  assert.equal(captured?.maxLatencyMs, 180_000);
   const capturedEvidence = (
     captured?.input as {
       evidence?: Array<{ spans?: Array<{ evidenceSpanId: string; text: string }> }>;
@@ -872,15 +1012,15 @@ test("profile field extraction reserves a distinct fallback and persists attempt
     /^evidence-1:span-001$/,
   );
   assert.deepEqual(captured?.retryPolicyOverride, {
-    maxTotalAttempts: 2,
-    maxAttemptsPerModel: 1,
+    maxTotalAttempts: 3,
+    maxAttemptsPerModel: 2,
     maxDistinctModels: 2,
     allowSameModelRetry: false,
     allowFallbackModel: true,
     allowQualityEscalation: false,
-    allowRepairAttempt: false,
+    allowRepairAttempt: true,
     preferFallbackOnTimeout: true,
-    maxCumulativeLatencyMs: 120_000,
+    maxCumulativeLatencyMs: 180_000,
     maxAttemptLatencyMs: 60_000,
     minFallbackReserveMs: 60_000,
   });
@@ -955,7 +1095,7 @@ test("profile and knowledge extraction run as separate bounded provider tasks", 
   );
   assert.deepEqual(
     requests.map((request) => request.expectedOutputTokens),
-    [1_600, 4_800],
+    [2_400, 4_800],
   );
   assert.equal(finalStatus, "completed");
   assert.equal(result.status, "completed");
@@ -972,6 +1112,16 @@ function companyFixture(): CiCompany {
     socialUrls: [],
     notes: "Manual context",
     status: "active",
+    category: "competitor",
+    websiteValidatedAt: "2026-07-28T00:00:00.000Z",
+    logoUrl: null,
+    logoSource: null,
+    logoUpdatedAt: null,
+    recognitionState: "confirmed",
+    scanState: "active",
+    organisationType: "Company",
+    relationships: [],
+    updateSources: [],
     validatedFields: [],
     createdAt: "2026-07-28T00:00:00.000Z",
     updatedAt: "2026-07-28T00:00:00.000Z",

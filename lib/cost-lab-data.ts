@@ -285,7 +285,8 @@ export async function getIssues(reportingPeriod?: CostPeriod): Promise<Issue[]> 
     SELECT i.id, i.severity, i.type, i.title, i.description,
       COALESCE(p.name, 'Not provider-specific') AS provider,
       COALESCE(i.workflow, 'Not workflow-specific') AS workflow,
-      u.id AS eventId, i.detected_at AS detectedAt, i.status,
+      u.id AS eventId, u.timestamp AS eventTimestamp, u.model_name AS model,
+      i.detected_at AS detectedAt, i.status,
       i.suggested_action AS suggestedAction,
       i.technical_details_json AS technicalDetails
     FROM issues i
@@ -306,6 +307,8 @@ export async function getIssues(reportingPeriod?: CostPeriod): Promise<Issue[]> 
     provider: String(row.provider),
     workflow: String(row.workflow),
     eventId: row.eventId == null ? null : String(row.eventId),
+    eventTimestamp: row.eventTimestamp == null ? null : String(row.eventTimestamp),
+    model: row.model == null ? null : String(row.model),
     detectedAt: String(row.detectedAt),
     status: String(row.status) as Issue["status"],
     suggestedAction: String(row.suggestedAction),
@@ -575,6 +578,31 @@ async function getBreakdown(
   }));
 }
 
+async function getTokenBreakdown(
+  name: string,
+  labelExpression: string,
+  joins: string,
+  start: string,
+  end: string,
+  limit = 4,
+) {
+  const result = await measureDbQuery(`cost_lab.overview.${name}`, () => env.DB.prepare(`
+    SELECT ${labelExpression} AS label,
+      SUM(u.input_tokens + u.cached_input_tokens + u.output_tokens + u.reasoning_tokens) AS value
+    FROM usage_events u
+    ${joins}
+    WHERE u.timestamp >= ? AND u.timestamp < ?
+    GROUP BY ${labelExpression}
+    HAVING value > 0
+    ORDER BY value DESC
+    LIMIT ?
+  `).bind(start, end, limit).all<Row>());
+  return result.results.map((row) => ({
+    label: String(row.label),
+    value: number(row.value),
+  }));
+}
+
 async function getLatestActivity(status: EventStatus, reportingPeriod?: CostPeriod) {
   const periodFilter = reportingPeriod ? "AND received_at >= ? AND received_at < ?" : "";
   const statement = env.DB.prepare(`
@@ -619,6 +647,10 @@ export async function getCostLabOverview(input: Date | CostPeriod = new Date(), 
     workflowSpend,
     modelSpend,
     componentResult,
+    dailyTokenResult,
+    providerTokens,
+    workflowTokens,
+    modelTokens,
     lastSuccess,
     lastFailure,
     rateSummary,
@@ -632,6 +664,13 @@ export async function getCostLabOverview(input: Date | CostPeriod = new Date(), 
         SUM(CASE WHEN status = 'success' AND estimated_cost_usd_micros IS NOT NULL THEN 1 ELSE 0 END) AS successfulResolvedEvents,
         SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failedEvents,
         SUM(CASE WHEN calculation_status = 'unresolved' THEN 1 ELSE 0 END) AS unresolvedEvents,
+        SUM(input_tokens) AS inputTokens,
+        SUM(cached_input_tokens) AS cachedInputTokens,
+        SUM(output_tokens) AS outputTokens,
+        SUM(reasoning_tokens) AS reasoningTokens,
+        SUM(credit_count) AS creditCount,
+        SUM(page_count) AS pageCount,
+        SUM(search_count) AS searchCount,
         SUM(COALESCE(estimated_cost_usd_micros, 0)) AS spendUsdMicros,
         SUM(CASE WHEN status = 'success' THEN COALESCE(estimated_cost_usd_micros, 0) ELSE 0 END) AS successfulSpendUsdMicros,
         SUM(CASE WHEN timestamp >= ? AND timestamp < ? THEN COALESCE(estimated_cost_usd_micros, 0) ELSE 0 END) AS spendTodayUsdMicros,
@@ -682,6 +721,17 @@ export async function getCostLabOverview(input: Date | CostPeriod = new Date(), 
       JOIN rate_versions r ON r.id = u.rate_version_id
       WHERE u.timestamp >= ? AND u.timestamp < ?
     `).bind(bounds.start, bounds.end).first<Row>()),
+    measureDbQuery("cost_lab.overview.daily_tokens", () => env.DB.prepare(`
+      SELECT substr(timestamp, 1, 10) AS day,
+        SUM(input_tokens + cached_input_tokens + output_tokens + reasoning_tokens) AS value
+      FROM usage_events
+      WHERE timestamp >= ? AND timestamp < ?
+      GROUP BY substr(timestamp, 1, 10)
+      ORDER BY day
+    `).bind(bounds.start, bounds.end).all<Row>()),
+    getTokenBreakdown("provider_tokens", "p.name", "JOIN providers p ON p.id = u.provider_id", bounds.start, bounds.end),
+    getTokenBreakdown("workflow_tokens", "u.workflow", "", bounds.start, bounds.end),
+    getTokenBreakdown("model_tokens", "u.model_name", "", bounds.start, bounds.end),
     getLatestActivity("success", reportingPeriod),
     getLatestActivity("failed", reportingPeriod),
     measureDbQuery("cost_lab.overview.rate_freshness", () => env.DB.prepare(`
@@ -707,6 +757,22 @@ export async function getCostLabOverview(input: Date | CostPeriod = new Date(), 
     const label = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(date);
     return { label, value: dailyByDate.get(key) ?? 0 };
   });
+  const dailyTokensByDate = new Map(
+    dailyTokenResult.results.map((row) => [String(row.day), number(row.value)]),
+  );
+  const dailyTokens = Array.from({ length: dayCount }, (_, index) => {
+    const date = new Date(firstDay.getTime() + index * 86_400_000);
+    const key = date.toISOString().slice(0, 10);
+    const label = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(date);
+    return { label, value: dailyTokensByDate.get(key) ?? 0 };
+  });
+
+  const tokenUsage = {
+    input: number(summary?.inputTokens),
+    cachedInput: number(summary?.cachedInputTokens),
+    output: number(summary?.outputTokens),
+    reasoning: number(summary?.reasoningTokens),
+  };
 
   return {
     summary: {
@@ -715,6 +781,11 @@ export async function getCostLabOverview(input: Date | CostPeriod = new Date(), 
       successfulResolvedEvents: number(summary?.successfulResolvedEvents),
       failedEvents: number(summary?.failedEvents),
       unresolvedEvents: number(summary?.unresolvedEvents),
+      totalTokens: tokenUsage.input + tokenUsage.cachedInput + tokenUsage.output + tokenUsage.reasoning,
+      ...tokenUsage,
+      creditCount: number(summary?.creditCount),
+      pageCount: number(summary?.pageCount),
+      searchCount: number(summary?.searchCount),
       spendUsd: money(summary?.spendUsdMicros) ?? 0,
       successfulSpendUsd: money(summary?.successfulSpendUsdMicros) ?? 0,
       spendTodayUsd: money(summary?.spendTodayUsdMicros) ?? 0,
@@ -728,9 +799,19 @@ export async function getCostLabOverview(input: Date | CostPeriod = new Date(), 
       high: number(issueSummary?.highIssues),
     },
     dailySpend,
+    dailyTokens,
     providerSpend,
     workflowSpend,
     modelSpend,
+    providerTokens,
+    workflowTokens,
+    modelTokens,
+    tokenMix: [
+      { label: "Uncached input", value: tokenUsage.input },
+      { label: "Cached input", value: tokenUsage.cachedInput },
+      { label: "Output", value: tokenUsage.output },
+      { label: "Reasoning", value: tokenUsage.reasoning },
+    ].filter((item) => item.value > 0),
     componentSpend: ([
       ["input tokens", componentResult?.inputTokensMicros],
       ["cached input tokens", componentResult?.cachedInputTokensMicros],

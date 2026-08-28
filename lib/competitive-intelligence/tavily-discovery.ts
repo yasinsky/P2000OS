@@ -13,18 +13,61 @@ const TAVILY_MAX_QUERIES = 3;
 const TAVILY_MAX_RESULTS_PER_QUERY = 5;
 const DEFAULT_TAVILY_TIMEOUT_MS = 60_000;
 
-interface TavilySearchResult {
+export interface TavilySearchResult {
   title?: string;
   url?: string;
   content?: string;
 }
 
-interface TavilySearchResponse {
+export interface TavilySearchResponse {
   answer?: string;
   results?: TavilySearchResult[];
-  request_id?: string;
+  requestId?: string;
+  usage?: { credits?: number };
 }
 
+export async function runTavilySearch(input: {
+  query: string;
+  apiKey: string;
+  fetcher?: typeof fetch;
+  timeoutMs?: number;
+  searchDepth?: "basic" | "advanced";
+  maxResults?: number;
+  includeAnswer?: boolean | "advanced";
+}): Promise<TavilySearchResponse | null> {
+  const timeoutMs = input.timeoutMs ?? DEFAULT_TAVILY_TIMEOUT_MS;
+  const fetcher = input.fetcher ?? fetch;
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetcher("https://api.tavily.com/search", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${input.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          query: input.query,
+          search_depth: input.searchDepth ?? "advanced",
+          max_results: input.maxResults ?? TAVILY_MAX_RESULTS_PER_QUERY,
+          include_answer: input.includeAnswer ?? "advanced",
+          include_usage: true,
+        }),
+      });
+      if (!response.ok) return null;
+      const payload = await response.json() as TavilySearchResponse & {
+        request_id?: string;
+      };
+      return { ...payload, requestId: payload.requestId ?? payload.request_id };
+    } finally {
+      clearTimeout(timeout);
+    }
+  } catch {
+    return null;
+  }
+}
 function isBlockedHost(hostname: string) {
   const normalized = hostname.toLowerCase().replace(/^www\./, "");
   return BLOCKED_SEARCH_DOMAINS.some(
@@ -65,36 +108,15 @@ export function createCompanyProfileTavilyDiscoverer(options: {
     }
     normalizePublicUrl(input.websiteUrl);
     const queries = buildTavilyQueries(input.companyName, input.topics);
-    const fetcher = options.fetcher ?? fetch;
     const timeoutMs = options.timeoutMs ?? DEFAULT_TAVILY_TIMEOUT_MS;
     const startedAt = Date.now();
 
-    const responses = await Promise.all(queries.map(async (query) => {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        const response = await fetcher("https://api.tavily.com/search", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
-          },
-          signal: controller.signal,
-          body: JSON.stringify({
-            query,
-            search_depth: "advanced",
-            max_results: TAVILY_MAX_RESULTS_PER_QUERY,
-            include_answer: "advanced",
-          }),
-        });
-        if (!response.ok) return null;
-        return await response.json() as TavilySearchResponse;
-      } catch {
-        return null;
-      } finally {
-        clearTimeout(timeout);
-      }
-    }));
+    const responses = await Promise.all(queries.map((query) => runTavilySearch({
+      query,
+      apiKey,
+      fetcher: options.fetcher,
+      timeoutMs,
+    })));
 
     const answers: string[] = [];
     const citations: CompanySearchCitation[] = [];
@@ -116,7 +138,14 @@ export function createCompanyProfileTavilyDiscoverer(options: {
       .slice(0, MAX_SEARCH_CITATIONS);
     const report = answers.join("\n\n");
     const latencyMs = Date.now() - startedAt;
-    const successfulCalls = responses.filter(Boolean).length;
+    const successfulResponses = responses.filter(
+      (payload): payload is TavilySearchResponse => Boolean(payload),
+    );
+    const successfulCalls = successfulResponses.length;
+    const providerCredits = successfulResponses.reduce(
+      (sum, payload) => sum + (payload.usage?.credits ?? 2),
+      0,
+    );
 
     if (options.telemetry && input.telemetryContext) {
       const completedAt = (options.now ?? (() => new Date()))().toISOString();
@@ -140,13 +169,13 @@ export function createCompanyProfileTavilyDiscoverer(options: {
           tool_calls: 0,
           page_count: 0,
           search_count: successfulCalls,
-          credit_count: successfulCalls * 2,
+          credit_count: providerCredits,
           browser_minutes: 0,
         },
         latency_ms: latencyMs,
         retry_count: 0,
         status: report && uniqueCitations.length ? "success" : "partial",
-        request_id: responses.find((payload) => payload?.request_id)?.request_id,
+        request_id: successfulResponses.find((payload) => payload.requestId)?.requestId,
         trace_id: input.telemetryContext.traceId,
         metadata: {
           scan_id: input.telemetryContext.scanId,
@@ -155,8 +184,13 @@ export function createCompanyProfileTavilyDiscoverer(options: {
           query_count: queries.length,
           successful_query_count: successfulCalls,
           citation_count: uniqueCitations.length,
+          provider_credits: providerCredits,
         },
-        raw_usage: { query_count: queries.length, successful_query_count: successfulCalls },
+        raw_usage: {
+          query_count: queries.length,
+          successful_query_count: successfulCalls,
+          provider_credits: providerCredits,
+        },
       });
     }
 
@@ -175,7 +209,7 @@ export function createCompanyProfileTavilyDiscoverer(options: {
       queries,
       reportText: `${report}\n\nCited sources\n${sourceList}`,
       citations: uniqueCitations,
-      requestId: responses.find((payload) => payload?.request_id)?.request_id,
+      requestId: successfulResponses.find((payload) => payload.requestId)?.requestId,
       usage: {
         inputTokens: 0,
         cachedInputTokens: 0,

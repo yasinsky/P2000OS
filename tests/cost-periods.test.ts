@@ -4,27 +4,30 @@ import { percentChange, resolveCostPeriodSelection } from "../lib/cost-periods";
 
 const now = new Date("2026-08-02T15:00:00.000Z");
 
-test("resolves rolling 14 and 30 day ranges including today", () => {
+test("resolves rolling 14, 30, and 90 day ranges including today", () => {
   const fourteen = resolveCostPeriodSelection({ range: "14d" }, now);
   const thirty = resolveCostPeriodSelection({ range: "30d" }, now);
+  const threeMonths = resolveCostPeriodSelection({ range: "3m" }, now);
   assert.equal(fourteen.current.startInput, "2026-07-20");
   assert.equal(fourteen.current.endInput, "2026-08-02");
   assert.equal(thirty.current.startInput, "2026-07-04");
   assert.equal(thirty.current.endInput, "2026-08-02");
+  assert.equal(threeMonths.current.startInput, "2026-05-05");
+  assert.equal(threeMonths.current.endInput, "2026-08-02");
 });
 
-test("resolves week and month presets with an equally sized prior interval", () => {
+test("resolves this week with an equally sized prior interval", () => {
   const week = resolveCostPeriodSelection({ range: "week", compare: "previous" }, now);
   assert.deepEqual(
     [week.current.startInput, week.current.endInput, week.comparison?.startInput, week.comparison?.endInput],
     ["2026-07-27", "2026-08-02", "2026-07-20", "2026-07-26"],
   );
+});
 
-  const month = resolveCostPeriodSelection({ range: "month", compare: "previous" }, now);
-  assert.deepEqual(
-    [month.current.startInput, month.current.endInput, month.comparison?.startInput, month.comparison?.endInput],
-    ["2026-08-01", "2026-08-02", "2026-07-30", "2026-07-31"],
-  );
+test("falls back to 30 days for the retired month preset", () => {
+  const selection = resolveCostPeriodSelection({ range: "month" }, now);
+  assert.equal(selection.preset, "30d");
+  assert.equal(selection.current.startInput, "2026-07-04");
 });
 
 test("accepts valid custom ranges and falls back safely for invalid dates", () => {
