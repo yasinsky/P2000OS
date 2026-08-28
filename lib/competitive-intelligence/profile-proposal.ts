@@ -153,6 +153,7 @@ export async function runEvidenceProfileProposal(
               role: "attention_guidance_not_evidence",
             }
           : null,
+        validatedFields: company.validatedFields,
       },
       instructions: [
         "Suggest only changes supported by the exact selected evidence.",
@@ -162,6 +163,7 @@ export async function runEvidenceProfileProposal(
         "Every suggestion must cite the selected evidence ID, an evidenceSpanId exactly as supplied, source URL, claim, concise rationale, and confidence.",
         "Do not return excerpt text. The application resolves evidenceSpanId to preserved verbatim text.",
         "Confidence must use the 0-to-100 scale, where 100 is highest confidence; never use a 0-to-1 scale.",
+        "A field listed in validatedFields was already confirmed by a user. Only suggest a replace for such a field when the evidence reveals a factual correction or a direct contradiction of the current value, and set isCorrection to true and explain the contradiction in the rationale; otherwise omit that field entirely. Always set isCorrection to false for every other suggestion.",
         "Return an empty suggestions array when the evidence does not support a profile change.",
         "Never provide chain-of-thought.",
       ].join(" "),
@@ -186,7 +188,7 @@ export async function runEvidenceProfileProposal(
             company.id,
             () => "validation-only",
             now().toISOString(),
-            { proposalRunId: proposalId },
+            { proposalRunId: proposalId, validatedFields: company.validatedFields },
           );
           if (!validation.passed) {
             routerValidationFailure = validation;
@@ -238,7 +240,7 @@ export async function runEvidenceProfileProposal(
           company.id,
           id,
           now().toISOString(),
-          { proposalRunId: proposalId },
+          { proposalRunId: proposalId, validatedFields: company.validatedFields },
         )
       : null;
   if (!parsedValidation?.passed) {

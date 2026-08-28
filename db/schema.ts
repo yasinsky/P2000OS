@@ -246,10 +246,23 @@ export const ciCompanies = sqliteTable("ci_companies", {
   socialUrlsJson: text("social_urls_json").notNull().default("[]"),
   notes: text("notes"),
   status: text("status").notNull().default("active"),
+  category: text("category").notNull().default("competitor"),
+  websiteValidatedAt: text("website_validated_at"),
+  logoUrl: text("logo_url"),
+  logoSource: text("logo_source"),
+  logoUpdatedAt: text("logo_updated_at"),
+  recognitionState: text("recognition_state").notNull().default("unvalidated"),
+  scanState: text("scan_state").notNull().default("unscanned"),
+  organisationType: text("organisation_type"),
+  relationshipsJson: text("relationships_json").notNull().default("[]"),
+  updateSourceUrlsJson: text("update_source_urls_json").notNull().default("[]"),
+  // Field names a user has explicitly accepted/edited at least once; gates future overwrite suggestions.
+  validatedFieldsJson: text("validated_fields_json").notNull().default("[]"),
   ...timestamps,
 }, (table) => [
   uniqueIndex("ci_companies_slug_idx").on(table.slug),
   index("ci_companies_status_idx").on(table.status, table.name),
+  index("ci_companies_category_status_idx").on(table.category, table.status, table.name),
 ]);
 
 export const ciSources = sqliteTable("ci_sources", {
@@ -506,6 +519,7 @@ export const ciCompanyKnowledgeCandidates = sqliteTable("ci_company_knowledge_ca
   rationale: text("rationale").notNull(),
   evidenceReferencesJson: text("evidence_references_json").notNull(),
   status: text("status").notNull().default("pending"),
+  rejectionReason: text("rejection_reason"),
   reviewedAt: text("reviewed_at"),
   appliedAt: text("applied_at"),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
@@ -568,6 +582,7 @@ export const ciCompanyFieldSuggestions = sqliteTable("ci_company_field_suggestio
   rationale: text("rationale").notNull(),
   evidenceReferencesJson: text("evidence_references_json").notNull(),
   status: text("status").notNull().default("pending"),
+  rejectionReason: text("rejection_reason"),
   reviewedAt: text("reviewed_at"),
   appliedAt: text("applied_at"),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),

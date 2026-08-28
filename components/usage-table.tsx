@@ -9,7 +9,7 @@ import { Badge, Money } from "./ui";
 function usageUnits(event: UsageEvent) {
   if (event.creditCount) return { primary: `${event.creditCount.toLocaleString()} credits`, detail: `${event.pageCount.toLocaleString()} rendered page${event.pageCount === 1 ? "" : "s"}` };
   if (event.searchCount) return { primary: `${event.searchCount.toLocaleString()} searches`, detail: `${event.toolCalls.toLocaleString()} tool calls` };
-  return { primary: (event.inputTokens + event.cachedInputTokens + event.outputTokens + event.reasoningTokens).toLocaleString(), detail: `${event.outputTokens.toLocaleString()} output tokens` };
+  return { primary: `${(event.inputTokens + event.cachedInputTokens + event.outputTokens + event.reasoningTokens).toLocaleString()} tokens`, detail: `${event.outputTokens.toLocaleString()} output · ${event.reasoningTokens.toLocaleString()} reasoning` };
 }
 
 export function UsageTable({ events, total, page, pageSize, filters, providers }: {

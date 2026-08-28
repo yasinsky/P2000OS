@@ -8,6 +8,7 @@ import type {
   CiOperationalIssue,
   CiProfileProposalRun,
 } from "../lib/competitive-intelligence/types";
+import { CI_REJECTION_REASONS } from "../lib/competitive-intelligence/types";
 
 async function post(endpoint: string, body: Record<string, unknown>) {
   window.dispatchEvent(new Event("ci-operations-refresh"));
@@ -260,10 +261,13 @@ export function EvidenceProfileProposalReview({
   const suggestions = proposal.suggestions.filter((item) => item.status === "pending");
   const [decisions, setDecisions] = useState<Record<string, "accept" | "edit" | "reject">>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
+  const [reasons, setReasons] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   if (!suggestions.length) return null;
-  const complete = suggestions.every((suggestion) => decisions[suggestion.id]);
+  const complete = suggestions.every((suggestion) => (
+    decisions[suggestion.id] === "reject" ? Boolean(reasons[suggestion.id]) : Boolean(decisions[suggestion.id])
+  ));
   const current = company as unknown as Record<string, unknown>;
 
   async function submit() {
@@ -280,6 +284,7 @@ export function EvidenceProfileProposalReview({
               decisions[suggestion.id] === "edit"
                 ? edits[suggestion.id] ?? valueText(suggestion.suggestedValue)
                 : undefined,
+            reasonCode: decisions[suggestion.id] === "reject" ? reasons[suggestion.id] : undefined,
           })),
         },
       );
@@ -325,6 +330,21 @@ export function EvidenceProfileProposalReview({
               </button>
             ))}
           </div>
+          {decisions[suggestion.id] === "reject" ? (
+            <label className="ci-reject-reason">
+              <span>Why reject?</span>
+              <select
+                value={reasons[suggestion.id] ?? ""}
+                onChange={(event) => setReasons((state) => ({ ...state, [suggestion.id]: event.target.value }))}
+                required
+              >
+                <option value="" disabled>Select a reason</option>
+                {CI_REJECTION_REASONS.map(([slug, label]) => (
+                  <option key={slug} value={slug}>{label}</option>
+                ))}
+              </select>
+            </label>
+          ) : null}
         </article>
       ))}
       <div className="ci-form-footer">

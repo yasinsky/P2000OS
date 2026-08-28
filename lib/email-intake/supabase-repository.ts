@@ -4,6 +4,7 @@ import { normalizeEmailAddress, sha256 } from "./parser";
 import type {
   CandidateSource,
   EmailIntakeAnalysis,
+  EmailIntakeAnalysisOutput,
   EmailIntakeBodyComment,
   EmailIntakeCandidate,
   EmailIntakeChatMessage,
@@ -14,6 +15,8 @@ import type {
   EmailIntakeJob,
   EmailIntakeListItem,
   EmailIntakeNoteEntry,
+  EmailIntakeRawPreviewStatus,
+  EmailIntakeSemanticSegment,
   EmailIntakeStatus,
 } from "./types";
 
@@ -23,6 +26,7 @@ type EmailRow = {
   subject_raw: string | null;
   original_sender_name: string | null;
   original_sender_email_raw: string | null;
+  original_sender_email_normalized: string | null;
   sent_at: string | null;
   received_at: string;
   parsing_status: EmailIntakeStatus;
@@ -31,6 +35,13 @@ type EmailRow = {
   has_attachments: boolean;
   created_at: string;
   body_text: string | null;
+  archived_at: string | null;
+  deleted_at: string | null;
+  matched_company_id: string | null;
+  matched_company_name: string | null;
+  matched_company_confidence: number | null;
+  matched_company_status: "suggested" | "confirmed" | "dismissed" | null;
+  matched_company_evidence_id: string | null;
 };
 
 type AnnotationRow = {
@@ -62,6 +73,7 @@ const EMAIL_SELECT = [
   "subject_raw",
   "original_sender_name",
   "original_sender_email_raw",
+  "original_sender_email_normalized",
   "sent_at",
   "received_at",
   "parsing_status",
@@ -70,6 +82,13 @@ const EMAIL_SELECT = [
   "has_attachments",
   "created_at",
   "body_text",
+  "archived_at",
+  "deleted_at",
+  "matched_company_id",
+  "matched_company_name",
+  "matched_company_confidence",
+  "matched_company_status",
+  "matched_company_evidence_id",
 ].join(",");
 
 function requireNoError(error: { message: string } | null, message: string) {
@@ -82,6 +101,17 @@ function latestNotesByEmail(annotations: AnnotationRow[]) {
     if (!notes.has(annotation.email_id)) notes.set(annotation.email_id, annotation.note_text);
   }
   return notes;
+}
+
+function matchedCompanyFromRow(email: EmailRow): EmailIntakeListItem["matchedCompany"] {
+  if (!email.matched_company_id || !email.matched_company_status) return null;
+  return {
+    companyId: email.matched_company_id,
+    companyName: email.matched_company_name ?? "Unknown company",
+    confidence: email.matched_company_confidence ?? 0,
+    status: email.matched_company_status,
+    evidenceId: email.matched_company_evidence_id,
+  };
 }
 
 export function mapSupabaseEmailListItems(
@@ -120,6 +150,9 @@ export function mapSupabaseEmailListItems(
         hasAttachments: email.has_attachments,
         createdAt: email.created_at,
         matchedDocumentType,
+        archivedAt: email.archived_at,
+        deletedAt: email.deleted_at,
+        matchedCompany: matchedCompanyFromRow(email),
       };
     })
     .filter((email) => {
@@ -153,15 +186,20 @@ export class SupabaseEmailIntakeRepository {
     minConfidence?: number;
     notePresent?: boolean;
     limit?: number;
+    includeArchived?: boolean;
+    onlyArchived?: boolean;
   } = {}) {
     if (!this.userId) return [];
     let request = this.supabase.from("ei_emails")
       .select(EMAIL_SELECT)
       .eq("user_id", this.userId)
+      .is("deleted_at", null)
       .order("received_at", { ascending: false })
       .limit(100);
     if (filters.status) request = request.eq("parsing_status", filters.status);
     if (filters.minConfidence != null) request = request.gte("overall_confidence", filters.minConfidence);
+    if (filters.onlyArchived) request = request.not("archived_at", "is", null);
+    else if (!filters.includeArchived) request = request.is("archived_at", null);
     const { data, error } = await request;
     requireNoError(error, "Email Intake records could not be loaded.");
     const emails = (data ?? []) as unknown as EmailRow[];
@@ -184,7 +222,9 @@ export class SupabaseEmailIntakeRepository {
     const countStatus = (status?: EmailIntakeStatus) => {
       let request = this.supabase.from("ei_emails")
         .select("id", { count: "exact", head: true })
-        .eq("user_id", this.userId!);
+        .eq("user_id", this.userId!)
+        .is("deleted_at", null)
+        .is("archived_at", null);
       if (status) request = request.eq("parsing_status", status);
       return request;
     };
@@ -222,7 +262,15 @@ export class SupabaseEmailIntakeRepository {
     requireNoError(emailError, "The email could not be loaded.");
     if (!emailData) return null;
     const email = emailData as unknown as EmailRow;
-    const [ingestionResult, annotationsResult, participantsResult, candidatesResult, correctionsResult, jobsResult] = await Promise.all([
+    const [
+      ingestionResult,
+      annotationsResult,
+      participantsResult,
+      candidatesResult,
+      correctionsResult,
+      jobsResult,
+      senderPatternsResult,
+    ] = await Promise.all([
       this.supabase.from("ei_ingestions")
         .select("id,user_id,source_type,inbound_recipient,forwarding_sender_raw,source_checksum,source_bytes,raw_eml_bucket,raw_eml_path,received_at,status,quarantine_reason,failure_code,failure_message_safe")
         .eq("id", email.ingestion_id)
@@ -252,6 +300,11 @@ export class SupabaseEmailIntakeRepository {
         .select("id,job_type,status,attempts,failure_code,failure_message_safe,created_at,completed_at")
         .eq("email_id", emailId)
         .order("created_at"),
+      this.supabase.from("ei_sender_patterns")
+        .select("id,sender_email_normalized,pattern_type,instruction,created_at")
+        .eq("user_id", this.userId)
+        .eq("sender_email_normalized", email.original_sender_email_normalized ?? "__none__")
+        .order("created_at", { ascending: false }),
     ]);
     for (const result of [ingestionResult, annotationsResult, participantsResult, candidatesResult, correctionsResult, jobsResult]) {
       requireNoError(result.error, "Email Intake detail metadata could not be loaded.");
@@ -276,6 +329,9 @@ export class SupabaseEmailIntakeRepository {
       hasAttachments: email.has_attachments,
       createdAt: email.created_at,
       matchedDocumentType: null,
+      archivedAt: email.archived_at,
+      deletedAt: email.deleted_at,
+      matchedCompany: matchedCompanyFromRow(email),
       forwardingSender: ingestion.forwarding_sender_raw,
       inboundRecipient: ingestion.inbound_recipient,
       sourceType: ingestion.source_type,
@@ -316,6 +372,15 @@ export class SupabaseEmailIntakeRepository {
         createdAt: String(job.created_at),
         completedAt: job.completed_at == null ? null : String(job.completed_at),
       })),
+      senderPatterns: ((senderPatternsResult.data ?? []) as Array<Record<string, unknown>>)
+        .map((row) => ({
+          id: String(row.id),
+          senderEmailNormalized: String(row.sender_email_normalized),
+          patternType: row.pattern_type as "not_company" | "company_override" | "instruction",
+          instruction: String(row.instruction),
+          createdAt: String(row.created_at),
+        })),
+      rawPreview: await this.getRawPreviewStatus(email.ingestion_id),
     };
   }
 
@@ -439,6 +504,7 @@ export class SupabaseEmailIntakeRepository {
       .select("id,version,status,output,confidence,unresolved_reason,supersedes_id,generated_at")
       .eq("email_id", emailId)
       .eq("user_id", this.userId)
+      .eq("schema_version", "email-ci-schema-v2")
       .order("version", { ascending: false })
       .limit(5);
     requireNoError(error, "AI summaries could not be loaded.");
@@ -454,10 +520,105 @@ export class SupabaseEmailIntakeRepository {
     }));
   }
 
+  async listPriorCompanyAnalyses(input: { emailId: string; senderEmail: string | null; limit: number }) {
+    if (!this.userId || !input.senderEmail) return [];
+    const normalized = normalizeEmailAddress(input.senderEmail);
+    const domain = normalized.split("@")[1];
+    if (!domain) return [];
+    const genericDomains = new Set(["gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "proton.me", "protonmail.com"]);
+    let emailsRequest = this.supabase.from("ei_emails")
+      .select("id,subject_raw,sent_at")
+      .eq("user_id", this.userId)
+      .neq("id", input.emailId)
+      .order("sent_at", { ascending: false })
+      .limit(Math.max(1, Math.min(input.limit * 3, 50)));
+    emailsRequest = genericDomains.has(domain)
+      ? emailsRequest.eq("original_sender_email_normalized", normalized)
+      : emailsRequest.ilike("original_sender_email_normalized", `%@${domain}`);
+    const { data: emailRows, error: emailError } = await emailsRequest;
+    requireNoError(emailError, "Prior company emails could not be loaded.");
+    const emails = (emailRows ?? []) as Array<{ id: string; subject_raw: string | null; sent_at: string | null }>;
+    if (!emails.length) return [];
+    const { data: analysisRows, error: analysisError } = await this.supabase.from("ei_email_analyses")
+      .select("email_id,output,generated_at")
+      .eq("user_id", this.userId)
+      .eq("status", "completed")
+      .eq("schema_version", "email-ci-schema-v2")
+      .in("email_id", emails.map((email) => email.id))
+      .order("generated_at", { ascending: false });
+    requireNoError(analysisError, "Prior company intelligence could not be loaded.");
+    const latestByEmail = new Map<string, EmailIntakeAnalysisOutput>();
+    for (const row of (analysisRows ?? []) as Array<{ email_id: string; output: EmailIntakeAnalysisOutput }>) {
+      if (!latestByEmail.has(row.email_id)) latestByEmail.set(row.email_id, row.output);
+    }
+    return emails.flatMap((email) => {
+      const output = latestByEmail.get(email.id);
+      return output ? [{ emailId: email.id, subject: email.subject_raw, sentAt: email.sent_at, output }] : [];
+    }).slice(0, Math.max(1, Math.min(input.limit, 20)));
+  }
+
+  async persistAnalysisArtifacts(input: {
+    emailId: string;
+    analysisId: string;
+    output: EmailIntakeAnalysisOutput;
+    semanticSegments: EmailIntakeSemanticSegment[];
+  }) {
+    if (!this.userId) return false;
+    if (input.output.evidenceObjects.length) {
+      const { error } = await this.supabase.from("ei_ci_evidence_objects").insert(
+        input.output.evidenceObjects.map((item) => ({
+          analysis_id: input.analysisId, email_id: input.emailId, user_id: this.userId,
+          evidence_type: item.evidenceType, normalized_title: item.normalizedTitle,
+          description: item.description, supporting_quote: item.supportingQuote,
+          confidence: item.confidence, semantic_tags: item.semanticTags,
+          source_paragraph: item.sourceParagraph, extracted_entities: item.extractedEntities,
+          claim_nature: item.claimNature,
+        })),
+      );
+      requireNoError(error, "Competitive evidence objects could not be indexed.");
+    }
+    const nodesByKey = new Map<string, string>();
+    if (input.output.knowledgeGraph.nodes.length) {
+      const { data, error } = await this.supabase.from("ei_ci_graph_nodes").insert(
+        input.output.knowledgeGraph.nodes.map((node) => ({
+          analysis_id: input.analysisId, email_id: input.emailId, user_id: this.userId,
+          node_key: node.id, node_type: node.type, label: node.label, confidence: node.confidence,
+        })),
+      ).select("id,node_key");
+      requireNoError(error, "Knowledge graph nodes could not be indexed.");
+      for (const row of (data ?? []) as Array<{ id: string; node_key: string }>) nodesByKey.set(row.node_key, row.id);
+    }
+    const edges = input.output.knowledgeGraph.edges.flatMap((edge) => {
+      const sourceNodeId = nodesByKey.get(edge.sourceId); const targetNodeId = nodesByKey.get(edge.targetId);
+      return sourceNodeId && targetNodeId ? [{
+        analysis_id: input.analysisId, email_id: input.emailId, user_id: this.userId,
+        source_node_id: sourceNodeId, target_node_id: targetNodeId,
+        relationship: edge.relationship, confidence: edge.confidence, evidence_quote: edge.evidenceQuote,
+      }] : [];
+    });
+    if (edges.length) {
+      const { error } = await this.supabase.from("ei_ci_graph_edges").insert(edges);
+      requireNoError(error, "Knowledge graph relationships could not be indexed.");
+    }
+    if (input.semanticSegments.length) {
+      const { error } = await this.supabase.from("ei_ci_semantic_segments").insert(
+        input.semanticSegments.map((segment) => ({
+          analysis_id: input.analysisId, email_id: input.emailId, user_id: this.userId,
+          section: segment.section, content: segment.content, content_hash: segment.contentHash,
+          embedding: segment.embedding ? `[${segment.embedding.join(",")}]` : null,
+          embedding_status: segment.embeddingStatus, embedding_model: segment.embeddingModel,
+          unresolved_reason: segment.unresolvedReason,
+        })),
+      );
+      requireNoError(error, "Semantic intelligence segments could not be indexed.");
+    }
+    return true;
+  }
+
   async listChatMessages(emailId: string): Promise<EmailIntakeChatMessage[]> {
     if (!this.userId) return [];
     const { data, error } = await this.supabase.from("ei_email_chat_messages")
-      .select("id,role,content,suggested_comment_text,suggested_quoted_text,created_at")
+      .select("id,role,content,suggested_comment_text,suggested_quoted_text,suggested_pattern_type,suggested_pattern_instruction,created_at")
       .eq("email_id", emailId)
       .eq("user_id", this.userId)
       .order("created_at", { ascending: true })
@@ -469,6 +630,8 @@ export class SupabaseEmailIntakeRepository {
       content: String(row.content),
       suggestedCommentText: row.suggested_comment_text == null ? null : String(row.suggested_comment_text),
       suggestedQuotedText: row.suggested_quoted_text == null ? null : String(row.suggested_quoted_text),
+      suggestedPatternType: row.suggested_pattern_type == null ? null : row.suggested_pattern_type as "not_company" | "company_override" | "instruction",
+      suggestedPatternInstruction: row.suggested_pattern_instruction == null ? null : String(row.suggested_pattern_instruction),
       createdAt: String(row.created_at),
     }));
   }
@@ -581,7 +744,16 @@ export class SupabaseEmailIntakeRepository {
     return data ? (data.id as string) : null;
   }
 
-  async insertChatMessage(input: { emailId: string; role: "user" | "assistant"; content: string; suggestedCommentText: string | null; suggestedQuotedText: string | null; aiTaskId: string | null }) {
+  async insertChatMessage(input: {
+    emailId: string;
+    role: "user" | "assistant";
+    content: string;
+    suggestedCommentText: string | null;
+    suggestedQuotedText: string | null;
+    aiTaskId: string | null;
+    suggestedPatternType?: "not_company" | "company_override" | "instruction" | null;
+    suggestedPatternInstruction?: string | null;
+  }) {
     if (!this.userId) return null;
     const { data, error } = await this.supabase.from("ei_email_chat_messages").insert({
       email_id: input.emailId,
@@ -591,7 +763,9 @@ export class SupabaseEmailIntakeRepository {
       suggested_comment_text: input.suggestedCommentText,
       suggested_quoted_text: input.suggestedQuotedText,
       ai_task_id: input.aiTaskId,
-    }).select("id,role,content,suggested_comment_text,suggested_quoted_text,created_at").single();
+      suggested_pattern_type: input.suggestedPatternType ?? null,
+      suggested_pattern_instruction: input.suggestedPatternInstruction ?? null,
+    }).select("id,role,content,suggested_comment_text,suggested_quoted_text,suggested_pattern_type,suggested_pattern_instruction,created_at").single();
     requireNoError(error, "The message could not be saved.");
     if (!data) return null;
     return {
@@ -600,8 +774,139 @@ export class SupabaseEmailIntakeRepository {
       content: data.content as string,
       suggestedCommentText: data.suggested_comment_text as string | null,
       suggestedQuotedText: data.suggested_quoted_text as string | null,
+      suggestedPatternType: data.suggested_pattern_type as "not_company" | "company_override" | "instruction" | null,
+      suggestedPatternInstruction: data.suggested_pattern_instruction as string | null,
       createdAt: data.created_at as string,
     };
+  }
+
+  async getRawPreviewStatus(ingestionId: string): Promise<EmailIntakeRawPreviewStatus> {
+    if (!this.userId) return { status: "not_started", failureMessage: null };
+    const { data } = await this.supabase.from("ei_raw_email_previews")
+      .select("status,failure_message_safe")
+      .eq("ingestion_id", ingestionId)
+      .eq("user_id", this.userId)
+      .maybeSingle();
+    if (!data) return { status: "not_started", failureMessage: null };
+    return {
+      status: data.status as "completed" | "failed",
+      failureMessage: data.failure_message_safe ? String(data.failure_message_safe) : null,
+    };
+  }
+
+  async archiveEmail(emailId: string, archived: boolean) {
+    if (!this.userId) return false;
+    const { data, error } = await this.supabase.from("ei_emails")
+      .update({ archived_at: archived ? new Date().toISOString() : null })
+      .eq("id", emailId)
+      .eq("user_id", this.userId)
+      .is("deleted_at", null)
+      .select("id")
+      .maybeSingle();
+    requireNoError(error, "The email could not be archived.");
+    return Boolean(data);
+  }
+
+  async deleteEmail(emailId: string, purgeAfterDays = 30) {
+    if (!this.userId) return false;
+    const deletedAt = new Date();
+    const purgeAfter = new Date(deletedAt.getTime() + purgeAfterDays * 24 * 60 * 60 * 1000);
+    const { data, error } = await this.supabase.from("ei_emails")
+      .update({ deleted_at: deletedAt.toISOString(), purge_after: purgeAfter.toISOString() })
+      .eq("id", emailId)
+      .eq("user_id", this.userId)
+      .is("deleted_at", null)
+      .select("id")
+      .maybeSingle();
+    requireNoError(error, "The email could not be deleted.");
+    return Boolean(data);
+  }
+
+  async setCompanyMatch(emailId: string, match: { companyId: string; companyName: string; confidence: number }) {
+    if (!this.userId) return false;
+    const { data, error } = await this.supabase.from("ei_emails")
+      .update({
+        matched_company_id: match.companyId,
+        matched_company_name: match.companyName,
+        matched_company_confidence: match.confidence,
+        matched_company_status: "suggested",
+        matched_company_evidence_id: null,
+      })
+      .eq("id", emailId)
+      .eq("user_id", this.userId)
+      .select("id")
+      .maybeSingle();
+    requireNoError(error, "The company match could not be saved.");
+    return Boolean(data);
+  }
+
+  async decideCompanyMatch(emailId: string, decision: "confirmed" | "dismissed", evidenceId: string | null = null) {
+    if (!this.userId) return false;
+    const { data, error } = await this.supabase.from("ei_emails")
+      .update({ matched_company_status: decision, matched_company_evidence_id: evidenceId })
+      .eq("id", emailId)
+      .eq("user_id", this.userId)
+      .not("matched_company_id", "is", null)
+      .select("id")
+      .maybeSingle();
+    requireNoError(error, "The company match decision could not be saved.");
+    return Boolean(data);
+  }
+
+  async createSenderPattern(input: {
+    senderEmailNormalized: string;
+    patternType: "not_company" | "company_override" | "instruction";
+    instruction: string;
+    sourceEmailId?: string | null;
+    sourceChatMessageId?: string | null;
+  }) {
+    if (!this.userId) return null;
+    const { data, error } = await this.supabase.from("ei_sender_patterns").insert({
+      user_id: this.userId,
+      sender_email_normalized: input.senderEmailNormalized,
+      pattern_type: input.patternType,
+      instruction: input.instruction,
+      source_email_id: input.sourceEmailId ?? null,
+      source_chat_message_id: input.sourceChatMessageId ?? null,
+    }).select("id,sender_email_normalized,pattern_type,instruction,created_at").single();
+    requireNoError(error, "The remembered pattern could not be saved.");
+    if (!data) return null;
+    return {
+      id: data.id as string,
+      senderEmailNormalized: data.sender_email_normalized as string,
+      patternType: data.pattern_type as "not_company" | "company_override" | "instruction",
+      instruction: data.instruction as string,
+      createdAt: data.created_at as string,
+    };
+  }
+
+  async deleteSenderPattern(patternId: string) {
+    if (!this.userId) return false;
+    const { data, error } = await this.supabase.from("ei_sender_patterns")
+      .delete()
+      .eq("id", patternId)
+      .eq("user_id", this.userId)
+      .select("id")
+      .maybeSingle();
+    requireNoError(error, "The remembered pattern could not be removed.");
+    return Boolean(data);
+  }
+
+  async listSenderPatternsForSender(senderEmailNormalized: string) {
+    if (!this.userId) return [];
+    const { data, error } = await this.supabase.from("ei_sender_patterns")
+      .select("id,sender_email_normalized,pattern_type,instruction,created_at")
+      .eq("user_id", this.userId)
+      .eq("sender_email_normalized", senderEmailNormalized)
+      .order("created_at", { ascending: false });
+    requireNoError(error, "Remembered patterns could not be loaded.");
+    return ((data ?? []) as Array<Record<string, unknown>>).map((row) => ({
+      id: String(row.id),
+      senderEmailNormalized: String(row.sender_email_normalized),
+      patternType: row.pattern_type as "not_company" | "company_override" | "instruction",
+      instruction: String(row.instruction),
+      createdAt: String(row.created_at),
+    }));
   }
 
   async getShellStatus() {

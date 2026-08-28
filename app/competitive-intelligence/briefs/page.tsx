@@ -4,7 +4,7 @@ import { PageHeader, Section } from "../../../components/ui";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 
-export const metadata: Metadata = { title: "Briefs · Competitive Intelligence" };
+export const metadata: Metadata = { title: "Briefs · ComPete" };
 export const revalidate = 30;
 
 export default async function BriefsPage({
@@ -22,7 +22,7 @@ export default async function BriefsPage({
   return (
     <div className="page-stack ci-page">
       <PageHeader
-        eyebrow="Competitive Intelligence · Briefs"
+        eyebrow="ComPete · Briefs"
         title="Reusable intelligence with its sources attached"
         description="Briefs preserve the exact evidence and insight versions used, so they can be regenerated without rewriting history."
       />

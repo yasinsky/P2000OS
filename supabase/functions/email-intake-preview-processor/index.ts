@@ -4,12 +4,11 @@ import {
   computeEmailPreviewSourceChecksum,
   createEmailPreviewArtifactPath,
   PreviewPolicyError,
+  renderEmailPreviewPng,
   SAFE_EMAIL_PREVIEW_GENERATION_VERSION,
   SAFE_EMAIL_PREVIEW_HEIGHT,
-  SAFE_EMAIL_PREVIEW_PNG_LIMIT_BYTES,
   SAFE_EMAIL_PREVIEW_WIDTH,
   sha256Hex,
-  validateEmailPreviewPng,
   type EmailPreviewSource,
 } from "../_shared/email-preview.ts";
 
@@ -403,101 +402,12 @@ async function uploadImmutableArtifact(
   return row;
 }
 
-async function readBoundedRendererBody(response: Response) {
-  if (!response.body) return new Uint8Array();
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > SAFE_EMAIL_PREVIEW_PNG_LIMIT_BYTES) {
-        await reader.cancel();
-        throw new PreviewProcessorFailure(
-          "PREVIEW_PNG_LIMIT_EXCEEDED",
-          "The rendered PNG exceeded the 8 MiB limit.",
-        );
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
-}
-
 async function renderPng(htmlBytes: Uint8Array, htmlChecksum: string) {
-  const rendererUrl = Deno.env.get("EMAIL_PREVIEW_RENDERER_URL");
-  const rendererSecret = Deno.env.get("EI_PREVIEW_RENDERER_SECRET");
-  if (!rendererUrl || !rendererSecret || !/^https:\/\//.test(rendererUrl)) {
-    throw new PreviewProcessorFailure(
-      "PREVIEW_RENDERER_UNAVAILABLE",
-      "The isolated preview renderer is not configured.",
-      true,
-    );
+  const result = await renderEmailPreviewPng(htmlBytes, htmlChecksum, Deno.env);
+  if (!result.ok) {
+    throw new PreviewProcessorFailure(result.code, result.message, result.transient);
   }
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15_000);
-  let response: Response;
-  try {
-    response = await fetch(rendererUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "text/html; charset=utf-8",
-        "x-renderer-secret": rendererSecret,
-        "x-generation-version": SAFE_EMAIL_PREVIEW_GENERATION_VERSION,
-        "x-html-sha256": htmlChecksum,
-        "x-preview-width": String(SAFE_EMAIL_PREVIEW_WIDTH),
-        "x-preview-height": String(SAFE_EMAIL_PREVIEW_HEIGHT),
-      },
-      body: htmlBytes.slice().buffer,
-      redirect: "error",
-      signal: controller.signal,
-    });
-  } catch (error) {
-    const timedOut = controller.signal.aborted;
-    throw new PreviewProcessorFailure(
-      timedOut ? "PREVIEW_RENDERER_TIMEOUT" : "PREVIEW_RENDERER_UNAVAILABLE",
-      timedOut ? "The isolated preview renderer timed out." : "The isolated preview renderer could not be reached.",
-      true,
-      { cause: error },
-    );
-  } finally {
-    clearTimeout(timeout);
-  }
-  if (!response.ok) {
-    throw new PreviewProcessorFailure(
-      "PREVIEW_RENDERER_REJECTED",
-      "The isolated preview renderer rejected the generation request.",
-      response.status === 408 || response.status === 429 || response.status >= 500,
-    );
-  }
-  if (response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "image/png") {
-    throw new PreviewProcessorFailure("PREVIEW_PNG_INVALID", "The renderer did not return PNG content.");
-  }
-  const contentLength = Number(response.headers.get("content-length"));
-  if (Number.isFinite(contentLength) && contentLength > SAFE_EMAIL_PREVIEW_PNG_LIMIT_BYTES) {
-    throw new PreviewProcessorFailure("PREVIEW_PNG_LIMIT_EXCEEDED", "The rendered PNG exceeded the 8 MiB limit.");
-  }
-  const bytes = await readBoundedRendererBody(response);
-  try {
-    validateEmailPreviewPng(bytes);
-  } catch (error) {
-    throw asProcessorFailure(error);
-  }
-  const rendererVersion = response.headers.get("x-renderer-version")?.trim() ?? "";
-  if (!/^[A-Za-z0-9._-]{1,128}$/.test(rendererVersion)) {
-    throw new PreviewProcessorFailure("PREVIEW_PNG_INVALID", "The renderer version metadata was invalid.");
-  }
-  return { bytes, checksum: await sha256Hex(bytes), rendererVersion };
+  return { bytes: result.bytes, checksum: result.checksum, rendererVersion: result.rendererVersion };
 }
 
 async function enqueueCurrentSource(supabase: SupabaseClient, emailId: string, checksum: string) {

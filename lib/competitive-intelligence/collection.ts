@@ -38,7 +38,7 @@ export interface AcquiredDocument {
   normalizedContent: string;
   originalHash: string;
   normalizedHash: string;
-  transport: "direct" | "scrapingbee";
+  transport: "direct" | "firecrawl";
   providerCredits: number | null;
 }
 
@@ -58,6 +58,35 @@ export type PublicPageRenderer = (
   request?: RenderedPageRequest,
 ) => Promise<RenderedPageResponse>;
 
+export interface FirecrawlScrapeDocument {
+  markdown?: string;
+  html?: string;
+  rawHtml?: string;
+  metadata?: {
+    url?: string;
+    sourceURL?: string;
+    statusCode?: number;
+    contentType?: string;
+    scrapeId?: string;
+    creditsUsed?: number;
+    proxyUsed?: string;
+  };
+}
+
+export interface FirecrawlScrapeClient {
+  scrape(
+    url: string,
+    options: {
+      formats: Array<"rawHtml" | "markdown">;
+      onlyMainContent: boolean;
+      maxAge: number;
+      timeout: number;
+      proxy: string;
+      integration: string;
+    },
+  ): Promise<FirecrawlScrapeDocument>;
+}
+
 export class SourceAcquisitionError extends CiValidationError {
   constructor(
     message: string,
@@ -73,57 +102,15 @@ function timeoutSignal(timeoutMs: number) {
   return AbortSignal.timeout(timeoutMs);
 }
 
-function numericHeader(response: Response, name: string) {
-  const raw = response.headers.get(name);
-  if (raw == null || raw.trim() === "") return null;
-  const value = Number(raw);
-  return Number.isFinite(value) && value >= 0 ? value : null;
-}
-
-export function createScrapingBeeRenderer(options: {
-  apiKey: string;
-  fetcher?: FetchLike;
-  endpoint?: string;
+export function createFirecrawlRenderer(options: {
+  client: FirecrawlScrapeClient;
   telemetry?: UsageEventTelemetry;
   now?: () => Date;
   id?: () => string;
-  premiumProxy?: boolean;
+  proxy?: string;
 }): PublicPageRenderer {
-  const apiKey = options.apiKey.trim();
-  if (!apiKey) {
-    throw new SourceAcquisitionError(
-      "The ScrapingBee page transport is not configured.",
-      "RENDERER_NOT_CONFIGURED",
-    );
-  }
-  const fetcher = options.fetcher ?? fetch;
-  const endpoint = options.endpoint ?? "https://app.scrapingbee.com/api/v1";
+  const proxy = options.proxy ?? "auto";
   return async (targetUrl, request = {}) => {
-    const apiUrl = new URL(endpoint);
-    // URLSearchParams encodes the complete target URL as one query value. This
-    // prevents target query parameters from becoming ScrapingBee arguments.
-    apiUrl.searchParams.set("url", targetUrl);
-    apiUrl.searchParams.set("render_js", "true");
-    apiUrl.searchParams.set("transparent_status_code", "true");
-    apiUrl.searchParams.set("block_resources", "true");
-    apiUrl.searchParams.set("wait_browser", "domcontentloaded");
-    apiUrl.searchParams.set("timeout", "15000");
-    apiUrl.searchParams.set("tag", "pmm-os-competitive-intelligence");
-    if (options.premiumProxy) {
-      apiUrl.searchParams.set("premium_proxy", "true");
-    }
-    const headers: Record<string, string> = {
-      authorization: `Bearer ${apiKey}`,
-      accept: "text/html,application/xhtml+xml,text/plain;q=0.9",
-    };
-    if (request.etag || request.lastModified) {
-      apiUrl.searchParams.set("forward_headers", "true");
-      if (request.etag) headers["Spb-If-None-Match"] = request.etag;
-      if (request.lastModified) {
-        headers["Spb-If-Modified-Since"] = request.lastModified;
-      }
-    }
-
     for (
       let attemptIndex = 0;
       attemptIndex < CI_FETCH_LIMITS.rendererMaxAttempts;
@@ -131,25 +118,42 @@ export function createScrapingBeeRenderer(options: {
     ) {
       const startedAt = Date.now();
       const eventId = (options.id ?? (() => crypto.randomUUID()))();
-      let response: Response;
+      let document: FirecrawlScrapeDocument;
       try {
-        response = await fetcher(apiUrl, {
-          headers,
-          signal: timeoutSignal(CI_FETCH_LIMITS.rendererTimeoutMs),
+        document = await options.client.scrape(targetUrl, {
+          formats: ["rawHtml", "markdown"],
+          onlyMainContent: false,
+          maxAge: 0,
+          timeout: 15_000,
+          proxy,
+          integration: "pmm-os",
         });
       } catch (error) {
+        const providerStatus = error && typeof error === "object" && "status" in error
+          ? Number(error.status)
+          : null;
         const timedOut =
           error instanceof Error &&
-          (error.name === "TimeoutError" || error.name === "AbortError");
+          (error.name === "TimeoutError" || error.name === "AbortError" || error.name === "JobTimeoutError");
+        const retryable = providerStatus != null && providerStatus >= 500;
+        const code = timedOut
+          ? "RENDERER_TIMEOUT"
+          : providerStatus === 401 || providerStatus === 403
+            ? "RENDERER_AUTHENTICATION_FAILED"
+            : providerStatus === 429
+              ? "RENDERER_RATE_LIMITED"
+              : retryable
+                ? "RENDERER_UNAVAILABLE"
+                : "RENDERER_REQUEST_REJECTED";
         await options.telemetry?.reportUsageEvent({
-          external_event_id: `scrapingbee:${eventId}`,
+          external_event_id: `firecrawl:${eventId}`,
           timestamp: (options.now ?? (() => new Date()))().toISOString(),
           project: "pmm-os",
           module: "competitor-intelligence",
           workflow: "public-source-collection",
           task: "rendered-page-collection",
-          provider: "scrapingbee",
-          model: "html-api-render-js",
+          provider: "firecrawl",
+          model: "firecrawl-scrape",
           environment:
             process.env.NODE_ENV === "production" ? "production" : "development",
           usage: {
@@ -170,35 +174,48 @@ export function createScrapingBeeRenderer(options: {
           status: "failed",
           trace_id: eventId,
           metadata: {
-            operation: "rendered_page_collection",
-            premium_proxy: Boolean(options.premiumProxy),
-            provider_error_code: timedOut
-              ? "RENDERER_TIMEOUT"
-              : "RENDERER_UNAVAILABLE",
+            operation: "page_collection",
+            proxy,
+            provider_error_code: code,
+            provider_status: providerStatus,
+            conditional_request_requested: Boolean(request.etag || request.lastModified),
           },
           raw_usage: {},
         });
+        if (retryable && attemptIndex + 1 < CI_FETCH_LIMITS.rendererMaxAttempts) {
+          continue;
+        }
         throw new SourceAcquisitionError(
           timedOut
-            ? "The ScrapingBee page request timed out."
-            : "The ScrapingBee page transport is unavailable.",
-          timedOut ? "RENDERER_TIMEOUT" : "RENDERER_UNAVAILABLE",
+            ? "The Firecrawl page request timed out."
+            : "The Firecrawl page transport could not complete the request.",
+          code,
+          providerStatus,
         );
       }
 
-      const hasTargetStatus = response.headers.has("spb-initial-status-code");
-      const providerCredits =
-        numericHeader(response, "spb-cost") ??
-        numericHeader(response, "spb-auto-cost");
+      const metadata = document.metadata ?? {};
+      const status = Number.isFinite(metadata.statusCode) ? metadata.statusCode! : 200;
+      const content = document.rawHtml ?? document.html ?? document.markdown ?? "";
+      const contentType = document.rawHtml || document.html
+        ? metadata.contentType ?? "text/html; charset=utf-8"
+        : "text/plain; charset=utf-8";
+      const response = new Response(content, {
+        status,
+        headers: { "content-type": contentType },
+      });
+      const providerCredits = Number.isFinite(metadata.creditsUsed)
+        ? metadata.creditsUsed!
+        : response.ok ? 1 : 0;
       await options.telemetry?.reportUsageEvent({
-        external_event_id: `scrapingbee:${eventId}`,
+        external_event_id: `firecrawl:${eventId}`,
         timestamp: (options.now ?? (() => new Date()))().toISOString(),
         project: "pmm-os",
         module: "competitor-intelligence",
         workflow: "public-source-collection",
         task: "rendered-page-collection",
-        provider: "scrapingbee",
-        model: "html-api-render-js",
+        provider: "firecrawl",
+        model: "firecrawl-scrape",
         environment:
           process.env.NODE_ENV === "production" ? "production" : "development",
         usage: {
@@ -217,55 +234,29 @@ export function createScrapingBeeRenderer(options: {
         latency_ms: Date.now() - startedAt,
         retry_count: attemptIndex,
         status: response.ok ? "success" : "failed",
-        request_id:
-          response.headers.get("spb-request-id") ??
-          response.headers.get("x-request-id") ??
-          undefined,
+        request_id: metadata.scrapeId,
         trace_id: eventId,
         metadata: {
-          operation: "rendered_page_collection",
-          premium_proxy: Boolean(options.premiumProxy),
+          operation: "page_collection",
+          proxy,
+          proxy_used: metadata.proxyUsed ?? null,
           provider_credits: providerCredits,
-          target_status: Number(
-            response.headers.get("spb-initial-status-code") ?? response.status,
-          ),
+          target_status: status,
+          conditional_request_requested: Boolean(request.etag || request.lastModified),
         },
         raw_usage: {
           provider_credits: providerCredits,
         },
       });
-      if (!hasTargetStatus && !response.ok) {
-        const isRetryableProviderFailure = response.status >= 500;
-        if (
-          isRetryableProviderFailure &&
-          attemptIndex + 1 < CI_FETCH_LIMITS.rendererMaxAttempts
-        ) {
-          continue;
-        }
-        const code =
-          response.status === 401
-            ? "RENDERER_AUTHENTICATION_FAILED"
-            : response.status === 429
-              ? "RENDERER_RATE_LIMITED"
-              : isRetryableProviderFailure
-                ? "RENDERER_UNAVAILABLE"
-                : "RENDERER_REQUEST_REJECTED";
-        throw new SourceAcquisitionError(
-          "The ScrapingBee page transport could not complete the request.",
-          code,
-          response.status,
-        );
-      }
-
       return {
         response,
-        finalUrl: response.headers.get("spb-resolved-url") ?? targetUrl,
+        finalUrl: metadata.url ?? metadata.sourceURL ?? targetUrl,
         providerCredits,
       };
     }
 
     throw new SourceAcquisitionError(
-      "The ScrapingBee page transport exhausted its retry limit.",
+      "The Firecrawl page transport exhausted its retry limit.",
       "RENDERER_UNAVAILABLE",
     );
   };
@@ -273,13 +264,9 @@ export function createScrapingBeeRenderer(options: {
 
 async function configuredRenderer(fetcherWasInjected: boolean) {
   if (fetcherWasInjected) return undefined;
-  if (
-    process.env.COMPETITIVE_INTELLIGENCE_SCRAPINGBEE_ENABLED !== "true"
-  ) {
-    return undefined;
-  }
+  if (!process.env.FIRECRAWL_API_KEY?.trim()) return undefined;
   return import("./collection-server").then(
-    (module) => module.getServerScrapingBeeRenderer(),
+    (module) => module.getServerFirecrawlRenderer(),
   );
 }
 
@@ -435,7 +422,7 @@ async function renderAllowedPage(
 ) {
   if (!policyVerified) {
     throw new SourceAcquisitionError(
-      "The ScrapingBee page transport requires a retrievable robots policy.",
+      "The Firecrawl page transport requires a retrievable robots policy.",
       "ROBOTS_UNAVAILABLE",
     );
   }
@@ -517,13 +504,11 @@ export async function acquirePublicDocument(
       );
       response = rendered.response;
       currentUrl = rendered.finalUrl;
-      transport = "scrapingbee";
+      transport = "firecrawl";
       providerCredits = rendered.providerCredits;
     } else {
-      // TEMPORARY SCRAPINGBEE-PRIMARY EXPERIMENT:
-      // Direct page-body acquisition is intentionally disabled whenever the
-      // ScrapingBee transport is configured. This complete branch is retained
-      // for controlled tests and an explicit rollback without restoring code.
+      // Direct collection remains the no-credential fallback. When Firecrawl
+      // is configured, the renderer branch above is the primary page transport.
       try {
         const headers = new Headers({
           accept: "text/html,application/xhtml+xml,text/plain;q=0.9",

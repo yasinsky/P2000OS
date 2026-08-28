@@ -5,7 +5,7 @@ import { PageHeader, Section } from "../../../components/ui";
 import { CI_TAXONOMY } from "../../../lib/competitive-intelligence/types";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 
-export const metadata: Metadata = { title: "Evidence · Competitive Intelligence" };
+export const metadata: Metadata = { title: "Evidence · ComPete" };
 export const revalidate = 30;
 
 export default async function EvidencePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -22,7 +22,7 @@ export default async function EvidencePage({ searchParams }: { searchParams: Pro
   return (
     <div className="page-stack ci-page">
       <PageHeader
-        eyebrow="Competitive Intelligence · Evidence Library"
+        eyebrow="ComPete · Evidence Library"
         title="Original evidence, permanently traceable"
         description="Every captured version keeps its original, normalized derivative, hashes, retrieval history, processing status, and relationships."
       />

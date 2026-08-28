@@ -4,11 +4,14 @@ import { notFound } from "next/navigation";
 import {
   AddSourceForm,
   ApiActionButton,
+  CompanyEditGate,
   CompanyProfileForm,
+  CompanyLogoForm,
   CompanyFactDiscoveryForm,
   CompanyProfileReview,
   CompanyProfileScanAction,
 } from "../../../../components/competitive-intelligence-actions";
+import { CompanyLogo } from "../../../../components/company-logo";
 import { EvidenceProfileProposalReview } from "../../../../components/competitive-intelligence-recovery-actions";
 import {
   EvidenceCard,
@@ -19,7 +22,7 @@ import {
 import { Badge, PageHeader, Section } from "../../../../components/ui";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
 
-export const metadata: Metadata = { title: "Company · Competitive Intelligence" };
+export const metadata: Metadata = { title: "Company · ComPete" };
 export const revalidate = 30;
 
 export default async function CompanyPage({
@@ -69,9 +72,9 @@ export default async function CompanyPage({
   const failedCount = latestScan?.evidence.filter((item) => item.collectionStatus === "failed").length ?? 0;
   return (
     <div className="page-stack ci-page">
-      <div className="back-row"><Link href="/competitive-intelligence/companies">← Companies</Link></div>
+      <div className="back-row"><Link href={`/competitive-intelligence/companies${company.category === "industry_governance" ? "?category=industry_governance" : ""}`}>← Companies</Link></div>
       <PageHeader
-        eyebrow={`Competitive Intelligence · ${company.status}`}
+        eyebrow={`ComPete · ${company.status}`}
         title={company.name}
         description={company.notes || "Evidence-backed competitor profile. Facts and interpretations remain traceable to immutable sources."}
         actions={
@@ -106,6 +109,10 @@ export default async function CompanyPage({
           </>
         }
       />
+      <div className="ci-company-identity">
+        <CompanyLogo name={company.name} logoUrl={company.logoUrl} size="large" />
+        <div><span>{company.category === "competitor" ? "Competitor" : "Industry governance"}</span><strong>{company.organisationType ?? "Organisation"}</strong><small>Logo: {company.logoSource ?? "initials fallback"}</small></div>
+      </div>
       <div className="ci-profile-strip">
         <div><span>Website</span>{company.websiteUrl ? <a href={company.websiteUrl} target="_blank" rel="noreferrer">{new URL(company.websiteUrl).hostname} ↗</a> : <strong>Not configured</strong>}</div>
         <div><span>Latest profile scan</span><strong>{latestScan?.status.replaceAll("_", " ") ?? "Not scanned"}</strong></div>
@@ -118,7 +125,15 @@ export default async function CompanyPage({
           description="Manual values are versioned and never overwritten by a scan."
         >
           {company.status === "active"
-            ? <CompanyProfileForm company={company} />
+            ? (
+              <CompanyEditGate
+                companyId={company.id}
+                lockedMessage="Manual edits are disabled until the running scan or analysis finishes, so it can't be overwritten mid-update."
+              >
+                <CompanyProfileForm company={company} />
+                <CompanyLogoForm company={company} />
+              </CompanyEditGate>
+            )
             : <div className="empty-state"><strong>Archived · read-only</strong><p>Configuration and history are retained. Restore the company to edit its profile.</p></div>}
         </Section>
         <Section
@@ -163,6 +178,35 @@ export default async function CompanyPage({
           )}
         </Section>
       </div>
+      {company.category === "industry_governance" ? (
+        <Section
+          title="Governance structure & official updates"
+          description="Recognised relationships stay linked to their source; update locations feed the existing evidence scan."
+        >
+          <div className="ci-governance-grid">
+            <div>
+              <h3>Relationships · {company.relationships.length}</h3>
+              {company.relationships.length ? company.relationships.map((relationship, index) => (
+                <article key={`${relationship.name}-${index}`}>
+                  <strong>{relationship.name}</strong>
+                  <span>{relationship.relationshipType.replaceAll("_", " ")} · {relationship.verificationState.replaceAll("_", " ")}</span>
+                  <a href={relationship.sourceUrl} target="_blank" rel="noreferrer">Source ↗</a>
+                </article>
+              )) : <p>No sourced relationships found yet.</p>}
+            </div>
+            <div>
+              <h3>Official update locations · {company.updateSources.length}</h3>
+              {company.updateSources.length ? company.updateSources.map((source) => (
+                <article key={source.url}>
+                  <strong>{source.label}</strong>
+                  <span>{source.sourceType.replaceAll("_", " ")}</span>
+                  <a href={source.url} target="_blank" rel="noreferrer">{new URL(source.url).hostname} ↗</a>
+                </article>
+              )) : <p>No official update locations confirmed yet.</p>}
+            </div>
+          </div>
+        </Section>
+      ) : null}
       <Section
         title="Discover additional facts"
         description="Search by PMM topic across official and trusted sources, then turn cited findings into reusable company knowledge."

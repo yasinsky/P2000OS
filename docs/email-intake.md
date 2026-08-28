@@ -1,6 +1,6 @@
 # Email Intake
 
-Email Intake is the source-first email evidence module in PMM OS. The authenticated application now reads the same owner-scoped Supabase records written by the live Postmark pipeline: Inbox, Search, Review Queue, Email Detail, corrections, source download, and shell counts no longer use the earlier Cloudflare D1 repository. Forwarded source is preserved as raw MIME in private Storage, then parsed into separately traceable source, note, participant, candidate, duplicate, correction, processing-job, and preview records.
+Email Intake is the source-first competitive email evidence module in PMM OS. The authenticated application reads the same owner-scoped Supabase records written by the live Postmark pipeline. Forwarded source is preserved as immutable raw MIME in private Storage. An explicitly triggered AI layer turns that evidence into factual extraction, confidence-scored business interpretation, reusable competitive evidence, company narrative changes, graph relationships, and section-specific semantic indexes.
 
 ## Product boundary
 
@@ -13,7 +13,7 @@ The released module owns:
 - Inbox, Search, Review Queue, Email Detail, Settings, and Release Notes screens;
 - transparent keyword retrieval across subject, sender, source body, and user note.
 
-The deployed Phase 2/3/4 backend owns Postmark preservation, Supabase Auth/PostgreSQL/private Storage, RLS, personalized capture-handle resolution, verified-sender quarantine, immediate `pg_net` parse/preview dispatch, stalled-job recovery, MIME decoding, attachment type allowlisting and blocked-file audit metadata, parser candidates, exact-duplicate links, versioned sanitized HTML, and exact 1200 × 1600 PNG artifacts through an isolated renderer. The application uses the authenticated Supabase session and table/Storage RLS for all visible email records. Embeddings, pgvector search, possible-duplicate decisions, organization/theme views, and grounded questions remain out of scope.
+The deployed Phase 2/3/4 backend owns Postmark preservation, Supabase Auth/PostgreSQL/private Storage, RLS, personalized capture-handle resolution, verified-sender quarantine, immediate `pg_net` parse/preview dispatch, stalled-job recovery, MIME decoding, attachment type allowlisting and blocked-file audit metadata, parser candidates, exact-duplicate links, versioned sanitized HTML, and exact 1200 × 1600 PNG artifacts through an isolated renderer. The analysis pipeline adds append-only evidence-object, graph-node, graph-edge, and pgvector semantic-segment records. Analysis and embeddings both use the confidential-data approval boundary. Organization dashboards, cross-portfolio graph exploration, and hybrid retrieval UI remain follow-on product surfaces.
 
 ## Repository tree
 
@@ -35,6 +35,10 @@ components/
   email-intake-settings-actions.tsx
   email-intake-ui.tsx
 lib/email-intake/
+  analysis.ts
+  analysis-output.ts
+  raw-evidence.ts
+  semantic-index.ts
   parser.ts
   repository.ts
   supabase-repository.ts
@@ -57,6 +61,7 @@ supabase/migrations/
   20260804133000_email_intake_phase_4_preview_job_uniqueness.sql
   20260804205000_allow_missing_email_field_candidates.sql
   20260804212000_email_intake_owner_corrections.sql
+  20260806120000_email_competitive_intelligence.sql
 workers/email-preview-renderer/
   src/index.ts
   wrangler.jsonc
@@ -120,6 +125,8 @@ Migration `0011_email_intake_foundation.sql` adds:
 
 The Supabase Phase 3 migration additionally adds `ei_attachments`, parser-run provenance on field candidates, database-enforced attachment limits, a service-role-only atomic claim RPC, Vault-authenticated `pg_net` dispatch, and an update trigger that redispatches recovery requeues. `ei_attachments` has RLS enabled and inherits tenant visibility through its parent `ei_emails.user_id`.
 
+Migration `20260806120000_email_competitive_intelligence.sql` adds append-only `ei_ci_evidence_objects`, `ei_ci_graph_nodes`, `ei_ci_graph_edges`, and `ei_ci_semantic_segments`. Each artifact is tied to a versioned analysis, email, and owner. Tenant-consistency triggers and RLS prevent cross-owner projection. Semantic records separate entire email, executive brief, positioning, pain points, themes, campaign, products, partnerships, market beliefs, and feature signals; approved OpenAI embedding profiles store 1536-dimension vectors, while unavailable or unapproved embedding routes retain an explicit unresolved reason.
+
 Migration `20260804140000_email_intake_capture_handles_and_attachment_policy.sql` replaces hashed inbound tokens with `ei_capture_handles`, a single active handle per user, a database-authoritative reserved-name table, signup auto-assignment/backfill, and the authenticated `set_ei_capture_handle` RPC. A changed handle retires immediately. The same migration adds `ei_blocked_attachments`, which stores only rejected-file metadata and is owner-selectable through the parent email; clients have no write policy. The linked non-production migration backfilled both existing users and removed the legacy `ei_inbound_tokens` table/RPC without changing the existing normalized email record.
 
 The Phase 4 migration adds `ei_preview_generations` and `ei_preview_artifacts`. A generation is unique by email, generation version, and stable source snapshot checksum. Artifact rows are immutable after insertion and record exact content type, tenant-scoped content-addressed Storage path, lowercase SHA-256 checksum, byte size, and PNG dimensions. Database constraints and triggers enforce parent/email/user consistency, HTML/PNG size/type rules, 1200 × 1600 PNG dimensions, and tenant path ownership. Both tables have owner-only select RLS and no client write policies. An active-job partial unique index permits at most one queued/processing preview job per email.
@@ -143,7 +150,7 @@ Manual corrections currently cover subject, original sender email, and sent date
 - Postmark capture enforces the configured raw-message and attachment limits before acknowledgement.
 - Server logs include only a safe event and error message, never source content.
 - No provider credentials or service-role secrets reach browser code.
-- Email summaries and chat are always marked `confidential`. The AI router's
+- Competitive email analysis, semantic embeddings, and chat are always marked `confidential`. The AI router's
   `email-intake` module policy permits them only on provider profiles backed by
   an explicit retention-mode attestation and approval reference. Unapproved and
   partially configured providers are excluded from both primary and fallback
@@ -190,9 +197,9 @@ The Phase 3 live script verifies immediate parsing dispatch, MIME/attachment per
 
 ## Postmark and Supabase enablement
 
-Do not point a production inbound domain at release 0.1. To enable the next phase:
+Do not point a production inbound domain at this deployment until the launch-readiness controls are complete. To enable the next phase:
 
-1. Create Supabase development/staging/production projects and enable Auth and private Storage. `pgvector` and `pgmq` are deferred: durable job insertion is currently a plain RLS'd `ei_processing_jobs` table plus scheduled recovery (see item 8), not the `pgmq` extension; `pgvector` is not needed until the Phase 6 hybrid-retrieval work.
+1. Create Supabase development/staging/production projects and enable Auth, private Storage, and `pgvector`. Durable job insertion remains a plain RLS'd `ei_processing_jobs` table plus scheduled recovery rather than `pgmq`.
 2. Port the normalized schema to PostgreSQL, add tenant-owned foreign keys, RLS, private object paths, and cross-user isolation tests.
 3. **Done and live-verified in the linked non-production project.** Create verified forwarding-address and personalized capture-handle assignment/change flows. Handles are guessable by design; verified-sender quarantine is the security boundary.
 4. **Done without a DNS change.** The existing Postmark Server, Inbound Message Stream, and `inbound.pmm.zone` capture domain route mail to the configured webhook.

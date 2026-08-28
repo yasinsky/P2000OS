@@ -34,7 +34,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ add
   }
 
   try {
-    await createAndSendAddressVerification(supabase, { userId: user.id, addressId: address.id, email: address.email_raw });
+    await createAndSendAddressVerification(supabase, {
+      userId: user.id,
+      addressId: address.id,
+      email: address.email_raw,
+      requestUrl: request.url,
+    });
   } catch (error) {
     const message = error instanceof PostmarkSendError ? error.message : "Could not send the verification email.";
     return NextResponse.json({ error: message }, { status: 502 });

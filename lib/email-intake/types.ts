@@ -33,6 +33,9 @@ export type EmailIntakeListItem = {
   hasAttachments: boolean;
   createdAt: string;
   matchedDocumentType?: "subject" | "original_email" | "user_note" | null;
+  archivedAt: string | null;
+  deletedAt: string | null;
+  matchedCompany: EmailIntakeCompanyMatch | null;
 };
 
 export type EmailIntakeCandidate = {
@@ -64,6 +67,27 @@ export type EmailIntakeJob = {
   completedAt: string | null;
 };
 
+export type EmailIntakeCompanyMatch = {
+  companyId: string;
+  companyName: string;
+  confidence: number;
+  status: "suggested" | "confirmed" | "dismissed";
+  evidenceId: string | null;
+};
+
+export type EmailIntakeSenderPattern = {
+  id: string;
+  senderEmailNormalized: string;
+  patternType: "not_company" | "company_override" | "instruction";
+  instruction: string;
+  createdAt: string;
+};
+
+export type EmailIntakeRawPreviewStatus = {
+  status: "processing" | "completed" | "failed" | "not_started";
+  failureMessage: string | null;
+};
+
 export type EmailIntakeDetail = EmailIntakeListItem & {
   forwardingSender: string;
   inboundRecipient: string;
@@ -75,6 +99,8 @@ export type EmailIntakeDetail = EmailIntakeListItem & {
   candidates: EmailIntakeCandidate[];
   corrections: EmailIntakeCorrection[];
   jobs: EmailIntakeJob[];
+  senderPatterns: EmailIntakeSenderPattern[];
+  rawPreview: EmailIntakeRawPreviewStatus;
 };
 
 export type EmailIntakeNoteEntry = {
@@ -95,22 +121,163 @@ export type EmailIntakeBodyComment = {
   updatedAt: string;
 };
 
-export type EmailIntakeAnalysisKeyFact = {
-  text: string;
-  source: "body" | "note" | "comment";
-  quote: string;
+export type EmailIntakeConfidenceInference = {
+  value: string | null;
+  confidence: number;
+  uncertainty: string | null;
 };
 
-export type EmailIntakeAnalysisNextStep = {
-  text: string;
-  basis: string | null;
+export type EmailIntakeRawLink = {
+  label: string | null;
+  url: string;
+  trackedParameters: string[];
+};
+
+export type EmailIntakeRawExtraction = {
+  sender: string | null;
+  company: string | null;
+  campaignName: string | null;
+  subject: string | null;
+  publicationDate: string | null;
+  ctas: Array<{ label: string; url: string | null }>;
+  links: EmailIntakeRawLink[];
+  images: Array<{ src: string; alt: string | null }>;
+  presenters: string[];
+  products: string[];
+  brands: string[];
+  partnerCompanies: string[];
+  eventType: string | null;
+  contentFormat: string | null;
+  attachments: Array<{ filename: string; contentType: string; byteSize: number }>;
+};
+
+export type EmailIntakePersonaInference = {
+  name: string;
+  priority: "primary" | "secondary";
+  buyingRole: string | null;
+  confidence: number;
+  uncertainty: string | null;
+};
+
+export type EmailIntakeCampaignInterpretation = {
+  campaignType: EmailIntakeConfidenceInference;
+  primaryObjective: EmailIntakeConfidenceInference;
+  secondaryObjective: EmailIntakeConfidenceInference;
+  targetAudience: EmailIntakeConfidenceInference;
+  expectedConversion: EmailIntakeConfidenceInference;
+  callToAction: EmailIntakeConfidenceInference;
+  businessStage: EmailIntakeConfidenceInference;
+  marketingMotion: EmailIntakeConfidenceInference;
+  expectedFollowUpSequence: EmailIntakeConfidenceInference;
+};
+
+export type EmailIntakeBusinessInterpretation = {
+  campaign: EmailIntakeCampaignInterpretation;
+  funnelStage: EmailIntakeConfidenceInference;
+  targetPersonas: EmailIntakePersonaInference[];
+  targetIndustries: Array<EmailIntakeConfidenceInference>;
+  buyingCommittee: Array<EmailIntakeConfidenceInference>;
+  customerMaturity: EmailIntakeConfidenceInference;
+  businessGoals: Array<EmailIntakeConfidenceInference>;
+  messagingStrategy: EmailIntakeConfidenceInference;
+  positioningStrategy: EmailIntakeConfidenceInference;
+  competitiveNarrative: EmailIntakeConfidenceInference;
+  likelyInternalKpi: EmailIntakeConfidenceInference;
+};
+
+export type EmailIntakeEvidenceType =
+  | "positioning_statement"
+  | "market_belief"
+  | "pain_point"
+  | "customer_problem"
+  | "differentiator"
+  | "competitive_claim"
+  | "product_signal"
+  | "feature_signal"
+  | "roadmap_hint"
+  | "strategic_theme"
+  | "partnership"
+  | "technology_mention"
+  | "compliance_mention"
+  | "ai_messaging"
+  | "pricing_signal"
+  | "geographic_expansion"
+  | "industry_focus"
+  | "hiring_signal"
+  | "organizational_change"
+  | "customer_reference";
+
+export type EmailIntakeEvidenceObject = {
+  evidenceType: EmailIntakeEvidenceType;
+  normalizedTitle: string;
+  description: string;
+  supportingQuote: string;
+  confidence: number;
+  semanticTags: string[];
+  sourceParagraph: string;
+  extractedEntities: string[];
+  claimNature: "explicit" | "inferred";
+};
+
+export type EmailIntakeNarrativeAnalysis = {
+  changeType: "first_observation" | "continuation" | "new_theme" | "reinforcement" | "messaging_shift" | "product_evolution" | "strategic_pivot" | "uncertain";
+  whatChanged: string;
+  genuinelyNew: string[];
+  reinforcedThemes: string[];
+  priorEmailIds: string[];
+  timeline: Array<{
+    emailId: string;
+    date: string | null;
+    theme: string;
+    description: string;
+  }>;
+  confidence: number;
+  uncertainty: string | null;
+};
+
+export type EmailIntakeKnowledgeGraphNode = {
+  id: string;
+  type: "company" | "campaign" | "product" | "partner" | "theme" | "persona" | "industry" | "pain_point" | "feature" | "market_belief";
+  label: string;
+  confidence: number;
+};
+
+export type EmailIntakeKnowledgeGraphEdge = {
+  sourceId: string;
+  targetId: string;
+  relationship: string;
+  confidence: number;
+  evidenceQuote: string | null;
 };
 
 export type EmailIntakeAnalysisOutput = {
-  summary: string;
-  context: string;
-  keyFacts: EmailIntakeAnalysisKeyFact[];
-  nextSteps: EmailIntakeAnalysisNextStep[];
+  executiveBrief: {
+    whatHappened: string;
+    whyItMatters: string;
+    genuinelyNew: string;
+    whatToTrack: string[];
+    strategySignal: string;
+    confidence: number;
+    uncertainty: string | null;
+  };
+  rawExtraction: EmailIntakeRawExtraction;
+  businessInterpretation: EmailIntakeBusinessInterpretation;
+  evidenceObjects: EmailIntakeEvidenceObject[];
+  narrative: EmailIntakeNarrativeAnalysis;
+  knowledgeGraph: {
+    nodes: EmailIntakeKnowledgeGraphNode[];
+    edges: EmailIntakeKnowledgeGraphEdge[];
+  };
+};
+
+export type EmailIntakeSemanticSegment = {
+  section: "entire_email" | "executive_summary" | "positioning" | "pain_points" | "themes" | "campaign" | "products" | "partnerships" | "market_beliefs" | "feature_signals";
+  content: string;
+  contentHash: string;
+  embedding: number[] | null;
+  embeddingStatus: "completed" | "unresolved";
+  embeddingModel: string | null;
+  unresolvedReason: string | null;
 };
 
 export type EmailIntakeAnalysis = {
@@ -130,6 +297,8 @@ export type EmailIntakeChatMessage = {
   content: string;
   suggestedCommentText: string | null;
   suggestedQuotedText: string | null;
+  suggestedPatternType: "not_company" | "company_override" | "instruction" | null;
+  suggestedPatternInstruction: string | null;
   createdAt: string;
 };
 

@@ -1,80 +1,139 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import {
-  CreateCompanyForm,
-  ScanUnscannedCompanies,
-} from "../../../components/competitive-intelligence-actions";
+import { PortfolioActions } from "../../../components/competitive-intelligence-actions";
+import { CompanyLogo } from "../../../components/company-logo";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { Badge, PageHeader, Section } from "../../../components/ui";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
+import type {
+  CiCompanyPortfolioSummary,
+  CiOrganisationCategory,
+  CiTaxonomySlug,
+} from "../../../lib/competitive-intelligence/types";
 
-export const metadata: Metadata = { title: "Companies · Competitive Intelligence" };
+export const metadata: Metadata = { title: "Companies · ComPete" };
 export const revalidate = 30;
+
+const importantCategories: Record<CiOrganisationCategory, CiTaxonomySlug[]> = {
+  competitor: ["product", "pricing", "partnership"],
+  industry_governance: [
+    "publication",
+    "standards-guidance",
+    "consultation",
+    "regulatory-announcement",
+    "affiliation",
+    "related-entity",
+    "event-deadline",
+  ],
+};
+
+const categoryLabels: Record<CiOrganisationCategory, string> = {
+  competitor: "Competitor",
+  industry_governance: "Industry governance",
+};
+
+const evidenceLabels: Partial<Record<CiTaxonomySlug, string>> = {
+  product: "Product",
+  pricing: "Pricing",
+  partnership: "Partnerships",
+  publication: "Publications",
+  "standards-guidance": "Standards & guidance",
+  consultation: "Consultations",
+  "regulatory-announcement": "Regulatory updates",
+  affiliation: "Affiliations",
+  "related-entity": "Related bodies",
+  "event-deadline": "Events & deadlines",
+};
+
+function displayStatus(company: CiCompanyPortfolioSummary) {
+  if (company.status === "archived") return { label: "Archived", tone: "neutral" as const };
+  if (company.scanState === "scanning") return { label: "Scanning", tone: "neutral" as const };
+  if (company.scanState === "failed") return { label: "Failed", tone: "danger" as const };
+  if (company.scanState === "unscanned") return { label: "Unscanned", tone: "warning" as const };
+  return { label: "Active", tone: "positive" as const };
+}
 
 export default async function CompaniesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ showArchived?: string }>;
+  searchParams: Promise<{ showArchived?: string; category?: string }>;
 }) {
-  const showArchived = (await searchParams).showArchived === "1";
+  const query = await searchParams;
+  const showArchived = query.showArchived === "1";
+  const category: CiOrganisationCategory = query.category === "industry_governance"
+    ? "industry_governance"
+    : "competitor";
   const repository = getCiRepository();
-  const [companies, sources] = await Promise.all([
-    repository.listCompanies({ includeArchived: showArchived }),
-    repository.listSources(undefined, { includeArchived: showArchived }),
+  const [companies, counts] = await Promise.all([
+    repository.listCompanyPortfolio({ category, includeArchived: showArchived }),
+    repository.countActiveCompaniesByCategory(),
   ]);
-  const companyScans = await Promise.all(
-    companies.map((company) => repository.listCompanyProfileScans(company.id)),
-  );
+  const activeCount = companies.filter((company) => company.status === "active").length;
   const scannedCompanyIds = companies
-    .filter((_, index) => companyScans[index].length > 0)
+    .filter((company) => company.scanState !== "unscanned")
     .map((company) => company.id);
   return (
     <div className="page-stack ci-page">
       <PageHeader
-        eyebrow="Competitive Intelligence · Portfolio"
+        eyebrow="ComPete · Portfolio"
         title="Companies under watch"
-        description="Configure up to 10 active competitors. Archiving stops monitoring without deleting their evidence or history."
+        description={category === "competitor"
+          ? "Monitor up to 10 active competitors. Archiving stops monitoring without deleting evidence or history."
+          : "Monitor industry bodies, authorities, standards setters, associations, and their official updates."}
       />
-      <div className="ci-scope-toggle">
-        <span>Active scope is the default.</span>
-        <Link className="button secondary" href={showArchived ? "/competitive-intelligence/companies" : "/competitive-intelligence/companies?showArchived=1"}>
-          {showArchived ? "Hide archived" : "Show archived"}
+
+      <nav className="ci-portfolio-tabs" aria-label="Organisation category">
+        <Link className={category === "competitor" ? "active" : ""} href={`/competitive-intelligence/companies${showArchived ? "?showArchived=1" : ""}`}>
+          <span>Competitors</span><strong>{counts.competitor}</strong>
         </Link>
-      </div>
-      <ScanUnscannedCompanies
+        <Link className={category === "industry_governance" ? "active" : ""} href={`/competitive-intelligence/companies?category=industry_governance${showArchived ? "&showArchived=1" : ""}`}>
+          <span>Industry governance</span><strong>{counts.industry_governance}</strong>
+        </Link>
+      </nav>
+
+      <PortfolioActions
+        category={category}
         companies={companies}
         scannedCompanyIds={scannedCompanyIds}
+        showArchived={showArchived}
       />
-      <div className="ci-two-column">
-        <Section title={`Portfolio · ${companies.filter((company) => company.status === "active").length}/10 active`}>
-          <div className="ci-company-list">
-            {companies.length ? companies.map((company) => {
-              const companySources = sources.filter((source) => source.companyId === company.id);
-              return (
-                <Link href={`/competitive-intelligence/companies/${company.id}`} key={company.id}>
-                  <span className="ci-company-mark">{company.name.slice(0, 2).toUpperCase()}</span>
-                  <div>
-                    <strong>{company.name}</strong>
-                    <p>
-                      {companySources.length} source{companySources.length === 1 ? "" : "s"}
-                      {" · "}
-                      {companyScans[companies.indexOf(company)].length
-                        ? `${companyScans[companies.indexOf(company)].length} profile scan${companyScans[companies.indexOf(company)].length === 1 ? "" : "s"}`
-                        : "not scanned"}
-                      {" · "}updated {formatCiDate(company.updatedAt)}
-                    </p>
-                  </div>
-                  <Badge tone={company.status === "active" ? "positive" : "neutral"}>{company.status}</Badge>
-                  <span aria-hidden="true">→</span>
-                </Link>
-              );
-            }) : <div className="empty-state"><strong>No companies configured</strong><p>Add the first competitor to begin building its evidence history.</p></div>}
-          </div>
-        </Section>
-        <Section title="Add a company" description="This becomes the foundation for monitoring and analysis.">
-          <CreateCompanyForm />
-        </Section>
-      </div>
+
+      <Section title={`Portfolio · ${activeCount}${category === "competitor" ? "/10" : ""} active`}>
+        <div className="ci-company-list ci-company-list--rich">
+          {companies.length ? companies.map((company) => {
+            const status = displayStatus(company);
+            const countsToShow = importantCategories[category]
+              .map((slug) => ({ slug, count: company.evidenceCategoryCounts[slug] ?? 0 }))
+              .filter((item) => item.count > 0)
+              .slice(0, 3);
+            const lastUpdated = company.latestSuccessfulUpdateAt
+              ? formatCiDate(company.latestSuccessfulUpdateAt)
+              : company.scanState === "unscanned"
+                ? "Not scanned"
+                : "No updates found";
+            return (
+              <Link href={`/competitive-intelligence/companies/${company.id}`} key={company.id}>
+                <CompanyLogo name={company.name} logoUrl={company.logoUrl} />
+                <div className="ci-company-summary">
+                  <div className="ci-company-title"><strong>{company.name}</strong><span>{categoryLabels[company.category]}</span></div>
+                  <p>
+                    {company.evidenceCount ? `${company.evidenceCount} evidence item${company.evidenceCount === 1 ? "" : "s"}` : "No evidence"}
+                    {" · "}Last updated: {lastUpdated}
+                  </p>
+                  {countsToShow.length ? <div className="ci-company-category-counts">{countsToShow.map((item) => <span key={item.slug}>{evidenceLabels[item.slug]} {item.count}</span>)}</div> : null}
+                </div>
+                <Badge tone={status.tone}>{status.label}</Badge>
+                <span aria-hidden="true">→</span>
+              </Link>
+            );
+          }) : (
+            <div className="empty-state ci-empty-wide">
+              <strong>{showArchived ? "No organisations in this view" : `No ${category === "competitor" ? "competitors" : "industry governance organisations"} yet`}</strong>
+              <p>Use Add company in Actions to validate and save the first organisation.</p>
+            </div>
+          )}
+        </div>
+      </Section>
     </div>
   );
 }

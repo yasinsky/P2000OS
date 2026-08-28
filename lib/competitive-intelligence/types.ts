@@ -132,9 +132,41 @@ export const CI_TAXONOMY = [
   ["compliance", "Compliance"],
   ["customer-story", "Customer Story"],
   ["thought-leadership", "Thought Leadership"],
+  ["publication", "Publication"],
+  ["standards-guidance", "Standards & Guidance"],
+  ["consultation", "Consultation"],
+  ["regulatory-announcement", "Regulatory Announcement"],
+  ["affiliation", "Affiliation"],
+  ["related-entity", "Related Body"],
+  ["event-deadline", "Event or Deadline"],
 ] as const;
 
 export type CiTaxonomySlug = (typeof CI_TAXONOMY)[number][0];
+
+export const CI_ORGANISATION_CATEGORIES = [
+  ["competitor", "Competitors"],
+  ["industry_governance", "Industry governance"],
+] as const;
+
+export type CiOrganisationCategory =
+  (typeof CI_ORGANISATION_CATEGORIES)[number][0];
+
+export interface CiOrganisationRelationship {
+  name: string;
+  relationshipType: string;
+  officialUrl: string | null;
+  sourceUrl: string;
+  checkedAt: string;
+  verificationState: "verified" | "needs_review";
+  confidence: number | null;
+}
+
+export interface CiOrganisationUpdateSource {
+  label: string;
+  sourceType: string;
+  url: string;
+  checkedAt: string;
+}
 
 export interface CiCompany {
   id: string;
@@ -146,9 +178,43 @@ export interface CiCompany {
   socialUrls: string[];
   notes: string | null;
   status: "active" | "archived";
+  category: CiOrganisationCategory;
+  websiteValidatedAt: string | null;
+  logoUrl: string | null;
+  logoSource: "automatic" | "manual" | null;
+  logoUpdatedAt: string | null;
+  recognitionState: "unvalidated" | "legacy" | "confirmed" | "failed";
+  scanState: "unscanned" | "scanning" | "active" | "failed";
+  organisationType: string | null;
+  relationships: CiOrganisationRelationship[];
+  updateSources: CiOrganisationUpdateSource[];
+  // Profile fields a user has explicitly accepted/edited at least once; future scans
+  // may only propose an overwrite here when the evidence is a correction/contradiction.
+  validatedFields: CiCompanyProfileField[];
   createdAt: string;
   updatedAt: string;
 }
+
+export interface CiCompanyPortfolioSummary extends CiCompany {
+  sourceCount: number;
+  evidenceCount: number;
+  latestSuccessfulUpdateAt: string | null;
+  evidenceCategoryCounts: Partial<Record<CiTaxonomySlug, number>>;
+}
+
+export const CI_REJECTION_REASONS = [
+  ["factually_wrong", "Factually wrong"],
+  ["contradicted_by_new_evidence", "Contradicted by new evidence"],
+  ["irrelevant", "Irrelevant"],
+  ["insignificant", "Insignificant"],
+  ["duplicate", "Duplicate of existing information"],
+  ["outdated", "Outdated"],
+  ["other", "Other"],
+] as const;
+
+export type CiRejectionReason = (typeof CI_REJECTION_REASONS)[number][0];
+
+export type CiSuggestionMergeMode = "add" | "overwrite";
 
 export type CiCompanyProfile = Pick<
   CiCompany,
@@ -190,6 +256,7 @@ export interface CiCompanyFieldSuggestion {
   rationale: string;
   evidenceReferences: CiCompanySuggestionEvidence[];
   status: CiSuggestionStatus;
+  rejectionReason: CiRejectionReason | null;
   reviewedAt: string | null;
   appliedAt: string | null;
   createdAt: string;
@@ -205,6 +272,7 @@ export interface CiCompanyKnowledgeCandidate {
   rationale: string;
   evidenceReferences: CiCompanySuggestionEvidence[];
   status: CiSuggestionStatus;
+  rejectionReason: CiRejectionReason | null;
   reviewedAt: string | null;
   appliedAt: string | null;
   createdAt: string;

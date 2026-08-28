@@ -11,6 +11,7 @@ import type {
   EmailIntakeBodyComment,
   EmailIntakeChatMessage,
   EmailIntakeNoteEntry,
+  EmailIntakeSenderPattern,
 } from "../lib/email-intake/types";
 import { Badge, Section } from "./ui";
 
@@ -33,6 +34,88 @@ async function fetchJson<T>(url: string, init: RequestInit) {
 
 function shortDate(value: string) {
   return new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+}
+
+function confidenceLabel(value: number) {
+  if (value >= .85) return "High confidence";
+  if (value >= .65) return "Moderate confidence";
+  return "Low confidence";
+}
+
+function CompetitiveIntelligenceAnalysis({ analyses }: { analyses: EmailIntakeAnalysis[] }) {
+  const latestCompleted = analyses.find((analysis) => analysis.status === "completed" && analysis.output);
+  const latestAttempt = analyses[0];
+  const output = latestCompleted?.output;
+  if (!output) {
+    return (
+      <Section title="Competitive intelligence" description="Evidence extraction, business interpretation, and change tracking">
+        {latestAttempt?.status === "unresolved" ? <div className="email-review-state"><Badge tone="warning">Latest analysis unresolved</Badge><p>{latestAttempt.unresolvedReason}</p></div> : null}
+        <div className="empty-state"><strong>No completed intelligence analysis</strong><p>Save your review, then explicitly run competitive analysis.</p></div>
+      </Section>
+    );
+  }
+  const evidenceByType = (types: string[]) => output.evidenceObjects.filter((item) => types.includes(item.evidenceType));
+  const evidenceSection = (title: string, types: string[]) => {
+    const items = evidenceByType(types);
+    return (
+      <div className="email-ci-subsection">
+        <h3>{title}<span>{items.length}</span></h3>
+        {items.length ? <div className="email-ci-evidence-grid">{items.map((item, index) => <article key={`${item.evidenceType}-${item.normalizedTitle}-${index}`}><div><Badge tone={item.claimNature === "explicit" ? "positive" : "info"}>{item.claimNature}</Badge><span>{Math.round(item.confidence * 100)}%</span></div><h4>{item.normalizedTitle}</h4><p>{item.description}</p><blockquote>{item.supportingQuote}</blockquote><div className="email-ci-tags">{item.semanticTags.map((tag) => <span key={tag}>{tag}</span>)}</div></article>)}</div> : <p className="muted">No grounded evidence extracted.</p>}
+      </div>
+    );
+  };
+  const campaign = output.businessInterpretation.campaign;
+  const campaignRows = [
+    ["Campaign type", campaign.campaignType], ["Primary objective", campaign.primaryObjective],
+    ["Secondary objective", campaign.secondaryObjective], ["Expected conversion", campaign.expectedConversion],
+    ["Funnel stage", output.businessInterpretation.funnelStage], ["Marketing motion", campaign.marketingMotion],
+    ["Business stage", campaign.businessStage], ["Likely KPI", output.businessInterpretation.likelyInternalKpi],
+  ] as const;
+  return (
+    <div className="email-ci-analysis">
+      <section className="email-ci-brief">
+        <div className="email-ci-brief-heading"><div><span>Executive brief · v{latestCompleted.version}</span><h2>{output.executiveBrief.whatHappened}</h2></div><div className="email-ci-confidence"><strong>{Math.round(output.executiveBrief.confidence * 100)}%</strong><span>{confidenceLabel(output.executiveBrief.confidence)}</span></div></div>
+        <div className="email-ci-brief-grid"><div><span>Why it matters</span><p>{output.executiveBrief.whyItMatters}</p></div><div><span>Genuinely new</span><p>{output.executiveBrief.genuinelyNew}</p></div><div><span>Strategy signal</span><p>{output.executiveBrief.strategySignal}</p></div><div><span>What to track</span><ul>{output.executiveBrief.whatToTrack.map((item) => <li key={item}>{item}</li>)}</ul></div></div>
+        {output.executiveBrief.uncertainty ? <p className="email-ci-uncertainty"><strong>Uncertainty</strong>{output.executiveBrief.uncertainty}</p> : null}
+      </section>
+
+      <Section title="Campaign overview" description="Business interpretation · confidence shown per inference">
+        <div className="email-ci-inference-grid">{campaignRows.map(([label, item]) => <div key={label}><span>{label}</span><strong>{item.value || "Uncertain"}</strong><small>{Math.round(item.confidence * 100)}%{item.uncertainty ? ` · ${item.uncertainty}` : ""}</small></div>)}</div>
+        <div className="email-ci-strategy-grid"><div><span>Messaging strategy</span><p>{output.businessInterpretation.messagingStrategy.value || "Uncertain"}</p></div><div><span>Positioning strategy</span><p>{output.businessInterpretation.positioningStrategy.value || "Uncertain"}</p></div><div><span>Competitive narrative</span><p>{output.businessInterpretation.competitiveNarrative.value || "Uncertain"}</p></div><div><span>Expected follow-up</span><p>{campaign.expectedFollowUpSequence.value || "Uncertain"}</p></div></div>
+      </Section>
+
+      <div className="email-ci-two-column">
+        <Section title="Target personas" description="Likely audience and buying-committee role">
+          {output.businessInterpretation.targetPersonas.length ? <div className="email-ci-personas">{output.businessInterpretation.targetPersonas.map((persona) => <div key={`${persona.priority}-${persona.name}`}><Badge tone={persona.priority === "primary" ? "positive" : "info"}>{persona.priority}</Badge><span><strong>{persona.name}</strong><small>{persona.buyingRole || "Buying role uncertain"}</small></span><em>{Math.round(persona.confidence * 100)}%</em></div>)}</div> : <p className="muted">No persona inference cleared the evidence threshold.</p>}
+        </Section>
+        <Section title="What changed since last campaign" description="Narrative comparison against prior sender-domain intelligence">
+          <div className="email-ci-change"><Badge tone={output.narrative.changeType === "strategic_pivot" || output.narrative.changeType === "messaging_shift" ? "warning" : "info"}>{output.narrative.changeType.replaceAll("_", " ")}</Badge><strong>{Math.round(output.narrative.confidence * 100)}% confidence</strong><p>{output.narrative.whatChanged}</p></div>
+          {output.narrative.genuinelyNew.length ? <><h4 className="email-ci-minihead">New signals</h4><ul className="email-ci-list">{output.narrative.genuinelyNew.map((item) => <li key={item}>{item}</li>)}</ul></> : null}
+          {output.narrative.timeline.length ? <><h4 className="email-ci-minihead">Evidence timeline</h4><div className="email-ci-timeline">{output.narrative.timeline.map((item, index) => <div key={`${item.emailId}-${index}`}><span /><div><strong>{item.theme}</strong><small>{item.date || (item.emailId === "current" ? "Current email" : item.emailId)}</small><p>{item.description}</p></div></div>)}</div></> : null}
+          <p className="email-ci-related"><strong>Related previous emails</strong>{output.narrative.priorEmailIds.length ? output.narrative.priorEmailIds.join(" · ") : "First observation in this company timeline"}</p>
+        </Section>
+      </div>
+
+      <Section title="Competitive insights" description={`${output.evidenceObjects.length} reusable, evidence-backed intelligence objects`}>
+        {evidenceSection("Positioning", ["positioning_statement", "differentiator", "competitive_claim"])}
+        {evidenceSection("Strategic themes", ["strategic_theme", "ai_messaging", "compliance_mention", "industry_focus"])}
+        {evidenceSection("Pain points", ["pain_point", "customer_problem"])}
+        {evidenceSection("Product signals", ["product_signal", "feature_signal", "roadmap_hint", "technology_mention"])}
+        {evidenceSection("Market beliefs", ["market_belief"])}
+        {evidenceSection("Partnerships & references", ["partnership", "customer_reference"])}
+      </Section>
+
+      <div className="email-ci-two-column">
+        <Section title="Knowledge graph links" description="Relationships created from this email">
+          <div className="email-ci-graph">{output.knowledgeGraph.edges.map((edge, index) => { const source = output.knowledgeGraph.nodes.find((node) => node.id === edge.sourceId); const target = output.knowledgeGraph.nodes.find((node) => node.id === edge.targetId); return <div key={`${edge.sourceId}-${edge.targetId}-${index}`}><span>{source?.label || edge.sourceId}</span><strong>{edge.relationship.replaceAll("_", " ")}</strong><span>{target?.label || edge.targetId}</span><em>{Math.round(edge.confidence * 100)}%</em></div>; })}</div>
+        </Section>
+        <Section title="Raw extraction" description="Facts only · no interpretation">
+          <dl className="email-ci-raw"><div><dt>Company</dt><dd>{output.rawExtraction.company || "Uncertain"}</dd></div><div><dt>Campaign</dt><dd>{output.rawExtraction.campaignName || "Not stated"}</dd></div><div><dt>Products</dt><dd>{output.rawExtraction.products.join(", ") || "None stated"}</dd></div><div><dt>Partners</dt><dd>{output.rawExtraction.partnerCompanies.join(", ") || "None stated"}</dd></div><div><dt>Format</dt><dd>{output.rawExtraction.contentFormat || "Uncertain"}</dd></div><div><dt>Links / images / attachments</dt><dd>{output.rawExtraction.links.length} / {output.rawExtraction.images.length} / {output.rawExtraction.attachments.length}</dd></div></dl>
+        </Section>
+      </div>
+      {analyses.length ? <details className="email-analysis-history"><summary>Analysis history ({analyses.length})</summary>{analyses.map((analysis) => <div key={analysis.id}><span>Version {analysis.version} · {shortDate(analysis.generatedAt)}</span><Badge tone={analysis.status === "completed" ? "positive" : "warning"}>{analysis.status}</Badge></div>)}</details> : null}
+    </div>
+  );
 }
 
 function ScreenshotControl({ emailId }: { emailId: string }) {
@@ -83,6 +166,47 @@ function ScreenshotControl({ emailId }: { emailId: string }) {
   );
 }
 
+function RawScreenshotControl({ emailId }: { emailId: string }) {
+  const [state, setState] = useState<"idle" | "loading" | "failed" | "completed">("idle");
+  const [url, setUrl] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function loadScreenshot() {
+    setState("loading");
+    setMessage(null);
+    try {
+      const response = await fetch(
+        `/api/v1/email-intake/emails/${emailId}/raw-preview/signed-link`,
+        { method: "POST", cache: "no-store" },
+      );
+      const result = await response.json() as { url?: string; error?: string };
+      if (!response.ok || !result.url) {
+        setState("failed");
+        setMessage(result.error || "The as-received screenshot is not available.");
+        return;
+      }
+      setUrl(result.url);
+      setState("completed");
+    } catch (error) {
+      setState("failed");
+      setMessage(error instanceof Error ? error.message : "The as-received screenshot is not available.");
+    }
+  }
+
+  return (
+    <Section
+      title="As received"
+      description="Snapshot of Subject/From/Date/body exactly as delivered, forwarding note included — captured before parsing"
+      action={<button className="button secondary" type="button" onClick={loadScreenshot} disabled={state === "loading"}>{state === "loading" ? "Checking…" : state === "failed" ? "Retry" : "Show screenshot"}</button>}
+    >
+      {state === "idle" ? <p className="muted email-review-copy">Fetched only when you ask for it.</p> : null}
+      {state === "failed" ? <div className="email-review-state"><Badge tone="danger">Unavailable</Badge><p>{message}</p></div> : null}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {state === "completed" && url ? <img className="email-record-screenshot" src={url} alt="Screenshot of the email exactly as received" /> : null}
+    </Section>
+  );
+}
+
 export function EmailIntakeReviewTools({
   emailId,
   subject,
@@ -93,6 +217,7 @@ export function EmailIntakeReviewTools({
   initialComments,
   initialAnalyses,
   initialChat,
+  initialSenderPatterns,
 }: {
   emailId: string;
   subject: string;
@@ -103,6 +228,7 @@ export function EmailIntakeReviewTools({
   initialComments: EmailIntakeBodyComment[];
   initialAnalyses: EmailIntakeAnalysis[];
   initialChat: EmailIntakeChatMessage[];
+  initialSenderPatterns: EmailIntakeSenderPattern[];
 }) {
   const router = useRouter();
   const bodyRef = useRef<HTMLPreElement>(null);
@@ -110,6 +236,7 @@ export function EmailIntakeReviewTools({
   const [comments, setComments] = useState(initialComments);
   const [analyses, setAnalyses] = useState(initialAnalyses);
   const [chat, setChat] = useState(initialChat);
+  const [senderPatterns, setSenderPatterns] = useState(initialSenderPatterns);
   const [noteDraft, setNoteDraft] = useState("");
   const [commentDraft, setCommentDraft] = useState<CommentDraft | null>(null);
   const [commentEdits, setCommentEdits] = useState<Record<string, string>>({});
@@ -227,7 +354,7 @@ export function EmailIntakeReviewTools({
           supersedesId: current[0]?.id ?? null,
           generatedAt: new Date().toISOString(),
         }, ...current].slice(0, 5));
-        setMessage(result.status === "completed" ? "Saved and updated the AI summary." : `Saved, but the summary could not update: ${result.unresolvedReason}`);
+        setMessage(result.status === "completed" ? "Saved and added new competitive intelligence." : `Saved, but competitive analysis could not update: ${result.unresolvedReason}`);
       } else {
         setMessage("Review changes saved without calling AI.");
       }
@@ -281,11 +408,29 @@ export function EmailIntakeReviewTools({
     setMessage("Suggestion prepared. Review it beside the original email, then save explicitly.");
   }
 
-  const latestCompleted = analyses.find((analysis) => analysis.status === "completed" && analysis.output);
-  const latestAttempt = analyses[0];
+  async function rememberPattern(patternType: EmailIntakeSenderPattern["patternType"], instruction: string) {
+    try {
+      const result = await fetchJson<{ pattern: EmailIntakeSenderPattern }>(
+        `/api/v1/email-intake/emails/${emailId}/sender-patterns`,
+        { method: "POST", body: JSON.stringify({ patternType, instruction }) },
+      );
+      setSenderPatterns((current) => [result.pattern, ...current]);
+      setMessage("Remembered. Future turns for this sender will follow this pattern.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The pattern could not be remembered.");
+    }
+  }
 
+  async function forgetPattern(patternId: string) {
+    await fetchJson<{ status: string }>(
+      `/api/v1/email-intake/emails/${emailId}/sender-patterns/${patternId}`,
+      { method: "DELETE" },
+    );
+    setSenderPatterns((current) => current.filter((pattern) => pattern.id !== patternId));
+  }
   return (
     <>
+      <CompetitiveIntelligenceAnalysis analyses={analyses} />
       <div className="email-source-grid">
         <Section title="Your note" description="User commentary · stored separately" className="email-note-panel">
           <div className="email-note-entries">
@@ -339,31 +484,46 @@ export function EmailIntakeReviewTools({
       </div>
 
       <div className="email-review-savebar">
-        <div><strong>Review changes</strong><span>Save never calls AI. Summary updates happen only on explicit request.</span></div>
-        <div><button className="button secondary" type="button" onClick={() => void save(false)} disabled={pending}>{pending ? "Saving…" : "Save"}</button><button className="button primary" type="button" onClick={() => void save(true)} disabled={pending}>{pending ? "Working…" : "Save and update summary"}</button></div>
+        <div><strong>Review changes</strong><span>Save never calls AI. Competitive analysis runs only on explicit request.</span></div>
+        <div><button className="button secondary" type="button" onClick={() => void save(false)} disabled={pending}>{pending ? "Saving…" : "Save"}</button><button className="button primary" type="button" onClick={() => void save(true)} disabled={pending}>{pending ? "Analyzing…" : "Save and analyze intelligence"}</button></div>
       </div>
       {message ? <p className="email-review-message" role="status">{message}</p> : null}
 
       <ScreenshotControl emailId={emailId} />
-
-      <Section title="AI summary" description="Versioned, evidence-cited review through the AI Reasoning Router">
-        {latestAttempt?.status === "unresolved" ? <div className="email-review-state"><Badge tone="warning">Latest update unresolved</Badge><p>{latestAttempt.unresolvedReason}</p></div> : null}
-        {latestCompleted?.output ? (
-          <div className="email-analysis-output">
-            <div><h3>Summary</h3><p>{latestCompleted.output.summary}</p></div>
-            <div><h3>Relationship context</h3><p>{latestCompleted.output.context}</p></div>
-            <div><h3>Key facts</h3>{latestCompleted.output.keyFacts.length ? <ul>{latestCompleted.output.keyFacts.map((fact, index) => <li key={`${fact.quote}-${index}`}><strong>{fact.text}</strong><blockquote>{fact.quote}</blockquote><span>{fact.source}</span></li>)}</ul> : <p className="muted">No grounded key facts returned.</p>}</div>
-            <div><h3>Suggested PMM next steps</h3>{latestCompleted.output.nextSteps.length ? <ol>{latestCompleted.output.nextSteps.map((step, index) => <li key={`${step.text}-${index}`}><strong>{step.text}</strong>{step.basis ? <blockquote>{step.basis}</blockquote> : <span>No evidence basis supplied</span>}</li>)}</ol> : <p className="muted">No next steps returned.</p>}</div>
-          </div>
-        ) : <div className="empty-state"><strong>No completed AI summary</strong><p>Save your review first, then explicitly update the summary.</p></div>}
-        {analyses.length ? <details className="email-analysis-history"><summary>Version history ({analyses.length})</summary>{analyses.map((analysis) => <div key={analysis.id}><span>Version {analysis.version} · {shortDate(analysis.generatedAt)}</span><Badge tone={analysis.status === "completed" ? "positive" : "warning"}>{analysis.status}</Badge></div>)}</details> : null}
-      </Section>
+      <RawScreenshotControl emailId={emailId} />
 
       <Section title="Ask about this email" description="Answers use only this email, its notes, and comments · suggestions never save themselves">
         <div className="email-chat-list">
-          {chat.length ? chat.map((chatMessage) => <article key={chatMessage.id} className={`email-chat-${chatMessage.role}`}><span>{chatMessage.role === "user" ? "You" : "AI reviewer"}</span><p>{chatMessage.content}</p>{chatMessage.suggestedCommentText ? <button className="button ghost" type="button" onClick={() => prepareSuggestedComment(chatMessage)}>Save as comment</button> : null}</article>) : <p className="muted">Ask for a fact, implication, or missing detail. The assistant will say when the evidence is not present.</p>}
+          {chat.length ? chat.map((chatMessage) => (
+            <article key={chatMessage.id} className={`email-chat-${chatMessage.role}`}>
+              <span>{chatMessage.role === "user" ? "You" : "AI reviewer"}</span>
+              <p>{chatMessage.content}</p>
+              {chatMessage.suggestedCommentText ? <button className="button ghost" type="button" onClick={() => prepareSuggestedComment(chatMessage)}>Save as comment</button> : null}
+              {chatMessage.suggestedPatternType && chatMessage.suggestedPatternInstruction ? (
+                <button
+                  className="button ghost"
+                  type="button"
+                  onClick={() => void rememberPattern(chatMessage.suggestedPatternType!, chatMessage.suggestedPatternInstruction!)}
+                >
+                  Remember this
+                </button>
+              ) : null}
+            </article>
+          )) : <p className="muted">Ask for a fact, implication, or missing detail. The assistant will say when the evidence is not present.</p>}
         </div>
         <form className="email-chat-form" onSubmit={sendChat}><input name="message" maxLength={2000} required placeholder="What does this email imply for our campaign?" /><button className="button primary" type="submit" disabled={chatPending}>{chatPending ? "Thinking…" : "Ask"}</button></form>
+        {senderPatterns.length ? (
+          <details className="email-sender-patterns">
+            <summary>Remembered patterns for this sender ({senderPatterns.length})</summary>
+            {senderPatterns.map((pattern) => (
+              <div key={pattern.id}>
+                <span>{pattern.patternType.replaceAll("_", " ")}</span>
+                <p>{pattern.instruction}</p>
+                <button className="button ghost" type="button" onClick={() => void forgetPattern(pattern.id)}>Forget</button>
+              </div>
+            ))}
+          </details>
+        ) : null}
       </Section>
     </>
   );

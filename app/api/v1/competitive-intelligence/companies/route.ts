@@ -25,7 +25,7 @@ export async function POST(request: Request) {
       (typeof body.websiteUrl !== "string" || !body.websiteUrl.trim())
     ) {
       throw new CiValidationError(
-        "Add a public website before using Add & scan.",
+        "Confirm a public official website before using Save & scan.",
         "COMPANY_WEBSITE_REQUIRED",
       );
     }
@@ -34,7 +34,11 @@ export async function POST(request: Request) {
     const scan = scanRequested
       ? await service.scanCompanyProfile(company.id, "initial")
       : null;
-    return NextResponse.json({ company, scan }, { status: 201 });
+    return NextResponse.json({
+      company,
+      scan,
+      status: scan && typeof scan === "object" && "status" in scan ? scan.status : "saved",
+    }, { status: 201 });
   } catch (error) {
     return ciErrorResponse(error);
   }

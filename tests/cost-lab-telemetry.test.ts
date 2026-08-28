@@ -10,6 +10,7 @@ import {
   createCompanyProfileWebSearchDiscoverer,
   SearchDiscoveryError,
 } from "../lib/competitive-intelligence/search-discovery";
+import { createCompanyProfileTavilyDiscoverer } from "../lib/competitive-intelligence/tavily-discovery";
 import { sourceTypeFromStoredCosts } from "../lib/cost-source";
 import {
   evaluateCostLabTelemetry,
@@ -400,6 +401,76 @@ test("OpenAI search uses a low context and honors an injected timeout", async ()
   }
 });
 
+test("Tavily discovery is skipped without a configured API key", async () => {
+  const previousKey = process.env.TAVILY_API_KEY;
+  delete process.env.TAVILY_API_KEY;
+  try {
+    const discover = createCompanyProfileTavilyDiscoverer();
+    await assert.rejects(
+      discover({ companyName: "Acme", websiteUrl: "https://example.com" }),
+      (error: unknown) =>
+        error instanceof SearchDiscoveryError &&
+        error.code === "SEARCH_DISCOVERY_NOT_CONFIGURED",
+    );
+  } finally {
+    if (previousKey == null) delete process.env.TAVILY_API_KEY;
+    else process.env.TAVILY_API_KEY = previousKey;
+  }
+});
+
+test("Tavily discovery merges cited results across queries and reports credit usage", async () => {
+  const previousKey = process.env.TAVILY_API_KEY;
+  process.env.TAVILY_API_KEY = "test-only-key";
+  const events: UsageEventPayload[] = [];
+  const requests: Array<{ query: string; options: Record<string, unknown> }> = [];
+  try {
+    const discover = createCompanyProfileTavilyDiscoverer({
+      now: () => new Date("2026-08-07T00:00:00.000Z"),
+      client: {
+        async search(query, options) {
+          requests.push({ query, options: options ?? {} });
+          return {
+            answer: "Acme sells widgets.",
+            query,
+            responseTime: 0.1,
+            requestId: "tavily-req-1",
+            images: [],
+            usage: { credits: 2 },
+            results: [
+              { title: "Acme — About", url: "https://example.com/about", content: "Acme profile", score: 1, publishedDate: "", id: "1" },
+              { title: "Reddit thread", url: "https://reddit.com/r/acme", content: "chatter", score: 0.5, publishedDate: "", id: "2" },
+            ],
+          };
+        },
+      },
+      telemetry: {
+        async reportUsageEvent(payload) {
+          events.push(payload);
+          return { ok: true, eventId: "event-tavily-1" };
+        },
+      },
+    });
+    const result = await discover({
+      companyName: "Acme",
+      websiteUrl: "https://example.com",
+      telemetryContext: { scanId: "scan-1", traceId: "scan-1", externalEventId: "scan-1:tavily:1" },
+    });
+    assert.equal(result.providerId, "tavily");
+    assert.equal(result.citations.length, 1);
+    assert.equal(result.citations[0].url, "https://example.com/about");
+    assert.match(result.reportText, /Acme sells widgets\./);
+    assert.equal(requests[0].options.searchDepth, "advanced");
+    assert.equal(requests[0].options.includeUsage, true);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].provider, "tavily");
+    assert.equal(events[0].usage.credit_count, requests.length * 2);
+    assert.equal(events[0].request_id, "tavily-req-1");
+  } finally {
+    if (previousKey == null) delete process.env.TAVILY_API_KEY;
+    else process.env.TAVILY_API_KEY = previousKey;
+  }
+});
+
 test("Cost Lab storage drops prompt, output, evidence-body, and credential fields", () => {
   assert.deepEqual(
     sanitizeTelemetryObject({
@@ -447,7 +518,7 @@ test("paid provider fetches remain confined to routed adapters or the instrument
   assert.deepEqual(paidFetchFiles, [
     "lib/ai-providers/anthropic-provider.ts",
     "lib/ai-providers/openai-provider.ts",
-    "lib/competitive-intelligence/collection.ts",
     "lib/competitive-intelligence/search-discovery.ts",
+    "lib/competitive-intelligence/tavily-discovery.ts",
   ]);
 });

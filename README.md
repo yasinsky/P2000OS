@@ -10,7 +10,7 @@ The modules share the application shell and Cloudflare D1 while keeping their wo
 
 ## Email Intake
 
-Email Intake is available at `/email-intake`. Release 0.1 includes:
+Email Intake is available at `/email-intake`. Release 0.2 includes:
 
 - source-first manual capture inside the private PMM OS boundary;
 - SHA-256 source preservation, size/checksum traceability, and protected `.eml` download;
@@ -18,10 +18,11 @@ Email Intake is available at `/email-intake`. Release 0.1 includes:
 - separate original email, user note, participants, duplicate link, processing ledger, and immutable corrections;
 - Inbox, Search, Review Queue, Detail, Settings, and in-product Release Notes;
 - keyword retrieval that identifies subject, original-email, and user-note matches;
+- versioned competitive-intelligence extraction with factual raw fields, confidence-scored business interpretation, verbatim-cited evidence objects, company narrative comparison, knowledge-graph relationships, and section-specific semantic segments;
 - a deployed and live-verified Supabase/Postmark preservation, structured-parsing, and Phase 4 safe-preview backend;
-- an explicit enablement plan for the separate D1/Supabase UI cutover, embeddings, organization, and grounded questions.
+- an explicit enablement plan for confidential analysis plus follow-on hybrid retrieval, organization views, and portfolio-wide grounded questions.
 
-Postmark preservation, Supabase Auth/PostgreSQL/private Storage/RLS, structured parsing, attachment preservation, recovery, and the Phase 4 preview pipeline are deployed in the linked non-production backend. The isolated Cloudflare renderer and Supabase migrations/functions passed the live tenant/isolation drill with strict sanitized HTML, exact 1200 × 1600 PNG records, immutable versioned artifacts, source-change regeneration, and 60-second owner-only Storage links. The owner-authorized signed-link route is included in the private Sites release; the visible Inbox, Search, Review, and Detail routes remain D1-backed and do not call that route or read or display Supabase preview artifacts. See [Email Intake architecture](docs/email-intake.md) and [release notes](docs/email-intake-release-notes.md).
+Postmark preservation, Supabase Auth/PostgreSQL/private Storage/RLS, structured parsing, attachment preservation, recovery, and the Phase 4 preview pipeline are deployed in the linked non-production backend. The current application reads those owner-scoped Supabase records and preserves raw MIME as immutable evidence. Competitive analysis remains explicitly user-triggered and confidential-provider approval gated; if no approved analysis or embedding model is configured, it records an unresolved attempt without transmitting email content. See [Email Intake architecture](docs/email-intake.md) and [release notes](docs/email-intake-release-notes.md).
 
 ## Competitive Intelligence
 
@@ -93,9 +94,9 @@ Migration `0007_cost_lab_internal_telemetry.sql` is also forward-only. It adds d
 | --- | --- | --- |
 | `INGESTION_API_KEY` | External ingestion/API routes | Server-only shared key for external `POST /api/v1/usage-events` producers and protected repair/API routes; internal D1 telemetry does not use it |
 | `COMPETITIVE_INTELLIGENCE_API_KEY` | CI scheduler API | Server-only key for `POST /api/v1/competitive-intelligence/scans/due`; falls back to `INGESTION_API_KEY` |
-| `SCRAPINGBEE_API_KEY` | CI collection when enabled | Server-only ScrapingBee credential |
-| `COMPETITIVE_INTELLIGENCE_SCRAPINGBEE_ENABLED` | Optional | Enables ScrapingBee as the primary CI page transport when set to `true` |
-| `COMPETITIVE_INTELLIGENCE_SCRAPINGBEE_PREMIUM_PROXY` | Optional | Premium proxy toggle; defaults to enabled for protected public sites and can be set to `false` to reduce credit use |
+| `FIRECRAWL_API_KEY` | CI collection when configured | Server-only Firecrawl credential; its presence enables Firecrawl as the primary page transport |
+| `COMPETITIVE_INTELLIGENCE_FIRECRAWL_PROXY` | Optional | Firecrawl proxy mode: `basic`, `stealth`, `enhanced`, or `auto` (default) |
+| `TAVILY_API_KEY` | CI company discovery when configured | Server-only Tavily credential; falls back to OpenAI web search when absent |
 | `COST_LAB_URL` | Seed helper only | Base URL used by `scripts/seed.ts`; defaults to `http://localhost:3000` |
 | `AI_ROUTER_API_KEY` | Router API only | Server-only key for `/api/v1/ai/tasks`; falls back to `INGESTION_API_KEY` |
 | `COST_LAB_INGESTION_KEY` | External producers only | Optional server-only key used by a separate producer process with `client/cost-lab.ts`; not used by PMM OS internal telemetry |
@@ -151,7 +152,7 @@ The centralized service returns component subtotals, total USD, total SEK, the e
 
 Rates have `effective_from` and optional `effective_to` dates. Ingestion selects the newest version effective on or before the event timestamp. Historical usage keeps its `rate_version_id`; editing a price should create a new rate version instead of overwriting history.
 
-Each rate also records source URL or note, source type, last verification date and status. Active seeded model rates are verified against their official provider pricing pages. The connected ScrapingBee free-trial rate is time-bounded to its reported renewal timestamp; plan-dependent Firecrawl pricing remains a draft until an audited effective unit cost is entered.
+Each rate also records source URL or note, source type, last verification date and status. Active seeded model rates are verified against their official provider pricing pages. Firecrawl and Tavily usage credits are tracked with a temporary zero monetary valuation so Cost Lab can prioritize tokens and provider-native usage units until audited prices are configured.
 
 ## PMM OS integration
 

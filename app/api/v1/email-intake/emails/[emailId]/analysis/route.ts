@@ -20,6 +20,6 @@ export async function POST(_request: Request, { params }: { params: Promise<{ em
     if (error instanceof Error && error.message === "Email not found.") {
       return NextResponse.json({ error: error.message }, { status: 404 });
     }
-    return NextResponse.json({ error: "The AI summary could not be updated." }, { status: 500 });
+    return NextResponse.json({ error: "The competitive intelligence analysis could not be updated." }, { status: 500 });
   }
 }

@@ -6,7 +6,7 @@ INSERT OR IGNORE INTO providers (id, name, slug, provider_type, website_url, sta
   ('provider-anthropic', 'Anthropic', 'anthropic', 'ai', 'https://anthropic.com', 'active'),
   ('provider-google', 'Google Gemini', 'google', 'ai', 'https://ai.google.dev', 'active'),
   ('provider-firecrawl', 'Firecrawl', 'firecrawl', 'tool', 'https://firecrawl.dev', 'active'),
-  ('provider-scrapingbee', 'ScrapingBee', 'scrapingbee', 'tool', 'https://www.scrapingbee.com', 'active'),
+  ('provider-tavily', 'Tavily', 'tavily', 'tool', 'https://tavily.com', 'active'),
   ('provider-vercel', 'Vercel', 'vercel', 'infrastructure', 'https://vercel.com', 'active');
 
 INSERT OR IGNORE INTO models (id, provider_id, provider_model_id, display_name, category) VALUES
@@ -16,7 +16,8 @@ INSERT OR IGNORE INTO models (id, provider_id, provider_model_id, display_name, 
   ('model-haiku-45', 'provider-anthropic', 'claude-haiku-4-5', 'Claude Haiku 4.5', 'language'),
   ('model-gemini-flash', 'provider-google', 'gemini-2.5-flash', 'Gemini 2.5 Flash', 'language'),
   ('model-firecrawl-search', 'provider-firecrawl', 'firecrawl-search', 'Firecrawl Search', 'search'),
-  ('model-scrapingbee-html-render', 'provider-scrapingbee', 'html-api-render-js', 'HTML API · JavaScript rendering', 'web-collection');
+  ('model-firecrawl-scrape', 'provider-firecrawl', 'firecrawl-scrape', 'Firecrawl Scrape', 'web-collection'),
+  ('model-tavily-search-advanced', 'provider-tavily', 'tavily-search-advanced', 'Tavily Search · Advanced', 'search');
 
 INSERT OR IGNORE INTO rate_versions (
   id, provider_id, model_id, product_name, billing_unit, currency,
@@ -29,4 +30,5 @@ INSERT OR IGNORE INTO rate_versions (
   ('rate-anthropic-haiku-2026-06', 'provider-anthropic', 'model-haiku-45', 'Claude Haiku 4.5', 'per million tokens', 'USD', 1000000, 100000, 5000000, 0, 0, '2026-06-01', NULL, 'https://docs.anthropic.com/en/docs/about-claude/pricing', 'Verified against the official Claude Platform pricing source.', 'verified', '2026-07-26', 'active'),
   ('rate-google-flash-2026-06', 'provider-google', 'model-gemini-flash', 'Gemini 2.5 Flash', 'per million tokens', 'USD', 300000, 30000, 2500000, 2500000, 0, '2026-06-01', NULL, 'https://ai.google.dev/gemini-api/docs/pricing', 'Verified against the official Gemini Developer API standard pricing source.', 'verified', '2026-07-26', 'active'),
   ('rate-firecrawl-search-2026-07', 'provider-firecrawl', 'model-firecrawl-search', 'Firecrawl Search', 'per search', 'USD', 0, 0, 0, 0, NULL, '2026-07-01', NULL, 'https://firecrawl.dev/pricing', 'Credit-based pricing depends on the connected plan; configure an audited unit cost before activation.', 'manual', '2026-07-26', 'draft'),
-  ('rate-scrapingbee-html-render-2026-07', 'provider-scrapingbee', 'model-scrapingbee-html-render', 'HTML API · JavaScript rendering', 'per credit', 'USD', 0, 0, 0, 0, 0, '2026-07-30', '2026-08-14T06:02:01.805565Z', 'https://www.scrapingbee.com/faq/', 'Connected account usage endpoint reported the 1,000-credit free trial. USD cost is $0 per credit through the reported renewal date; verify the next plan before extending this rate.', 'verified', '2026-07-30', 'active');
+  ('rate-firecrawl-scrape-2026-08', 'provider-firecrawl', 'model-firecrawl-scrape', 'Firecrawl Scrape', 'per credit', 'USD', 0, 0, 0, 0, 0, '2026-08-17', NULL, 'https://docs.firecrawl.dev/features/scrape', 'Usage credits are tracked; monetary valuation is intentionally disabled for now.', 'manual', '2026-08-17', 'active'),
+  ('rate-tavily-search-advanced-2026-08', 'provider-tavily', 'model-tavily-search-advanced', 'Tavily Search · Advanced', 'per credit', 'USD', 0, 0, 0, 0, 0, '2026-08-17', NULL, 'https://docs.tavily.com/documentation/api-credits', 'Usage credits are tracked; monetary valuation is intentionally disabled for now.', 'manual', '2026-08-17', 'active');

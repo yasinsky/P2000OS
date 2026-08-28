@@ -255,6 +255,26 @@ export function createProviderModelProfiles(
         defaultLatencyMs: 2_500,
       }),
     );
+    if (environment.OPENAI_EMBEDDING_MODEL) {
+      const embedding = createModelProfile({
+        providerId: "openai",
+        modelId: environment.OPENAI_EMBEDDING_MODEL,
+        displayName: "OpenAI Embedding",
+        kind: "embedding",
+      });
+      embedding.contextWindowTokens = configuredNumber(environment, "OPENAI_EMBEDDING_CONTEXT_WINDOW_TOKENS", 8_192);
+      embedding.operationalProfile.timeoutMs = configuredNumber(environment, "OPENAI_EMBEDDING_TIMEOUT_MS", 30_000)!;
+      embedding.costProfile = {
+        inputUsdPerMillionTokens: configuredNumber(environment, "OPENAI_EMBEDDING_INPUT_USD_PER_MILLION"),
+      };
+      embedding.dataPolicy = {
+        ...embedding.dataPolicy,
+        region: environment.OPENAI_DATA_REGION?.trim() || undefined,
+        confidentialDataApproval: configuredConfidentialDataApproval(environment, "OPENAI"),
+      };
+      embedding.tags = ["production-provider", "openai", "embedding"];
+      profiles.push(embedding);
+    }
   }
   if (environment.ANTHROPIC_API_KEY) {
     profiles.push(

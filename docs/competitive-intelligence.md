@@ -181,52 +181,37 @@ The collector:
 - stores fetched markup as inert text and never renders or executes it;
 - logs safe codes and metadata, never evidence bodies or secrets.
 
-The current scanning experiment makes ScrapingBee the primary page transport
-when enabled with the server-only
-`SCRAPINGBEE_API_KEY` and
-`COMPETITIVE_INTELLIGENCE_SCRAPINGBEE_ENABLED=true`. PMM OS first retrieves and
-evaluates `robots.txt`, then makes one bounded JavaScript-rendered HTML API
-request for the page body, with at most one retry for a provider-originated
-5xx response. Target URLs are added with `URLSearchParams`, so a
-target query string is encoded as the single `url` value and cannot leak its
-parameters into ScrapingBee's own argument namespace. This follows
-[ScrapingBee's URL-encoding guidance](https://help.scrapingbee.com/en/article/url-encoding-1w5vas8/).
-The earlier direct body-fetch implementation remains
-in the collector behind the disabled branch for controlled tests and rollback;
-it is not used while ScrapingBee is configured.
+Firecrawl is the primary page transport when the server-only
+`FIRECRAWL_API_KEY` is present. PMM OS first retrieves and evaluates
+`robots.txt`, then makes one bounded Firecrawl scrape for raw HTML and markdown,
+with at most one retry for a provider-originated 5xx response. Without a
+Firecrawl key, the direct body-fetch implementation remains the fallback.
 
 This transport is not a general anti-bot bypass. A missing/unretrievable robots
 policy blocks the provider call, robots denials remain terminal, final URLs are
 revalidated, and target authentication/access failures remain explicit.
 Unsupported/private destinations and sources classified for manual/adapted
-access are still rejected. Premium proxies are enabled by default to reduce
-blocking on protected public sites, following
-[ScrapingBee's premium-proxy guidance](https://www.scrapingbee.com/documentation/#premium_proxy),
-and can be disabled with
-`COMPETITIVE_INTELLIGENCE_SCRAPINGBEE_PREMIUM_PROXY=false` when the higher
-credit cost is not acceptable. Stealth proxies, provider AI extraction,
-cookies, and login credentials are not enabled. The API key is sent
-in an authorization header rather than the request URL. `ETag` and
-`Last-Modified` validators are forwarded through ScrapingBee when present.
-Stored evidence metadata records `direct` or `scrapingbee` transport and the
-provider-reported credit cost.
-
-`transparent_status_code=true` keeps a target site's HTTP status distinct from
-a provider failure. A provider-originated 5xx response is retried once, as the
-ScrapingBee status-code documentation recommends; target-site failures are not
-blindly retried. Both attempts are recorded separately in bounded telemetry.
+access are still rejected. Firecrawl proxy selection defaults to `auto` and can
+be changed with `COMPETITIVE_INTELLIGENCE_FIRECRAWL_PROXY` (`basic`, `stealth`,
+`enhanced`, or `auto`). Provider AI extraction, cookies, and login credentials
+are not enabled. Firecrawl does not expose conditional `ETag`/`Last-Modified`
+requests, so exact normalized hashes remain the unchanged-content safeguard.
+Stored evidence metadata records `direct` or `firecrawl` transport and the
+provider-reported credit count. Target-site failures are not blindly retried;
+provider-originated 5xx failures receive at most one retry, and both attempts
+are recorded separately in bounded telemetry.
 
 Each provider attempt also writes a privacy-bounded Cost Lab usage event with
 one page unit plus a distinct credit count; target URLs, page bodies, and the
-credential are excluded. ScrapingBee is registered as a `tool` provider with
-model `html-api-render-js`, keeping it out of Reasoning model selection while
+credential are excluded. Firecrawl is registered as a `tool` provider with
+model `firecrawl-scrape`, keeping it out of Reasoning model selection while
 placing its pre-reasoning evidence-acquisition usage in the same Cost Lab
-ledger. The connected 1,000-credit free trial has a verified `$0` per-credit
-rate through its provider-reported August 14, 2026 renewal timestamp. The rate
-expires then so later usage remains unresolved until the next subscription is
-audited instead of being silently treated as free.
+ledger. Tavily discovery similarly records search and credit units under
+`tavily-search-advanced`. Both have a temporary zero monetary valuation: usage
+units remain visible while money is intentionally ignored until audited rates
+are configured.
 
-ScrapingBee solves JavaScript rendering and transient transport failures, but
+Firecrawl solves JavaScript rendering and transient transport failures, but
 does not grant permission to collect or reuse content. Source terms, copyright,
 privacy rules, and any official-API preference still need to be assessed for
 the intended use.
@@ -324,7 +309,7 @@ Unit tests use injected fetch responses, clocks, and IDs; they do not make live 
 ## Current limitations
 
 - No scheduled trigger is configured by this repository.
-- ScrapingBee primary-transport configuration is deployment-specific; `.env.local` is
+- Firecrawl and Tavily configuration is deployment-specific; `.env.local` is
   ignored and production must receive the server-side variables separately.
 - No queue/workflow binding is configured; operations are durable but execution is request-owned.
 - Archived snapshot discovery is manual URL entry only; there is no archive-vendor integration.

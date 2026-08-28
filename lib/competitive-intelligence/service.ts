@@ -26,6 +26,8 @@ import {
   CI_PROFILE_SCAN_VERSION,
   CI_TAXONOMY,
   type CiCompany,
+  type CiOrganisationRelationship,
+  type CiOrganisationUpdateSource,
   type CiCompanyProfileScan,
   type CiOperation,
   type CiProfileScanTrigger,
@@ -42,6 +44,12 @@ import {
   prepareCompanyProfileUpdate,
   slugifyCompany,
 } from "./validation";
+import {
+  chooseLogoUpdate,
+  inspectOfficialWebsite,
+  recognizedOrganisationDefaults,
+  validateManualLogoUrl,
+} from "./recognition";
 
 function isRetryableProfileScanFailure(code: string | null | undefined) {
   return code !== "PROVIDER_REQUEST_REJECTED" &&
@@ -168,11 +176,78 @@ export class CompetitiveIntelligenceService {
   async createCompany(input: Record<string, unknown>) {
     const profile = normalizeCompanyProfile(input);
     const now = this.now().toISOString();
+    let recognisedDefaults: ReturnType<typeof recognizedOrganisationDefaults>;
+    try {
+      recognisedDefaults = recognizedOrganisationDefaults(
+        { ...input, websiteUrl: profile.websiteUrl },
+        now,
+      );
+    } catch (error) {
+      throw new CiValidationError(
+        error instanceof Error ? error.message : "Confirm the organisation before saving.",
+        error instanceof Error && /category/i.test(error.message)
+          ? "INVALID_ORGANISATION_CATEGORY"
+          : "ORGANISATION_RECOGNITION_REQUIRED",
+      );
+    }
+    const duplicate = await this.repository.findCompanyDuplicate({
+      name: profile.name,
+      slug: slugifyCompany(profile.name),
+      websiteUrl: profile.websiteUrl,
+    });
+    if (duplicate) {
+      throw new CiValidationError(
+        `${duplicate.name} is already in the portfolio.`,
+        "COMPANY_ALREADY_EXISTS",
+        409,
+      );
+    }
+    const relationships = Array.isArray(input.relationships)
+      ? input.relationships.slice(0, 40).flatMap((value): CiOrganisationRelationship[] => {
+          if (!value || typeof value !== "object") return [];
+          const item = value as Record<string, unknown>;
+          const name = boundedText(item.name, "Related organisation", { max: 160 });
+          const sourceUrl = boundedText(item.sourceUrl, "Relationship source", { max: 2_000 });
+          if (!name || !sourceUrl) return [];
+          return [{
+            name,
+            relationshipType: boundedText(item.relationshipType, "Relationship type", { max: 80 }) || "related_body",
+            officialUrl: boundedText(item.officialUrl, "Related organisation URL", { max: 2_000 })
+              ? normalizePublicUrl(String(item.officialUrl))
+              : null,
+            sourceUrl: normalizePublicUrl(sourceUrl),
+            checkedAt: now,
+            verificationState: item.verificationState === "verified" ? "verified" : "needs_review",
+            confidence: Number.isFinite(Number(item.confidence))
+              ? Math.max(0, Math.min(100, Math.round(Number(item.confidence))))
+              : null,
+          }];
+        })
+      : [];
+    const updateSources = Array.isArray(input.updateSources)
+      ? input.updateSources.slice(0, 40).flatMap((value): CiOrganisationUpdateSource[] => {
+          if (!value || typeof value !== "object") return [];
+          const item = value as Record<string, unknown>;
+          const url = boundedText(item.url, "Update source URL", { max: 2_000 });
+          if (!url) return [];
+          return [{
+            label: boundedText(item.label, "Update source label", { max: 120 }) || "Official updates",
+            sourceType: boundedText(item.sourceType, "Update source type", { max: 80 }) || "official_updates",
+            url: normalizePublicUrl(url),
+            checkedAt: now,
+          }];
+        })
+      : [];
     const company: CiCompany = {
       id: this.id(),
       ...profile,
       slug: slugifyCompany(profile.name),
       status: "active",
+      ...recognisedDefaults,
+      organisationType: boundedText(input.organisationType, "Organisation type", { max: 160 }) || null,
+      relationships,
+      updateSources,
+      validatedFields: [],
       createdAt: now,
       updatedAt: now,
     };
@@ -261,14 +336,43 @@ export class CompetitiveIntelligenceService {
       message: "Company discovery is queued in this request.",
       resultRoute: `/competitive-intelligence/companies/${companyId}`,
     });
+    await this.repository.updateCompanyScanState(companyId, "scanning");
     try {
+      const companyForLogo = await this.repository.getCompany(companyId);
+      if (
+        companyForLogo?.websiteUrl &&
+        companyForLogo.logoSource !== "manual"
+      ) {
+        try {
+          const identity = await inspectOfficialWebsite(
+            companyForLogo.websiteUrl,
+            this.fetcher as typeof fetch | undefined,
+          );
+          const logoUpdate = chooseLogoUpdate({
+            currentUrl: companyForLogo.logoUrl,
+            currentSource: companyForLogo.logoSource,
+            nextUrl: identity.logoUrl,
+            nextSource: "automatic",
+          });
+          if (logoUpdate.changed && logoUpdate.logoUrl) {
+            await this.repository.updateCompanyLogo({
+              id: companyId,
+              logoUrl: logoUpdate.logoUrl,
+              logoSource: logoUpdate.logoSource,
+              logoUpdatedAt: this.now().toISOString(),
+            });
+          }
+        } catch {
+          // Logo discovery is best-effort and must never block a monitoring scan.
+        }
+      }
       const result = await runCompanyProfileScan(companyId, trigger, {
         repository: this.repository,
         fetcher: this.fetcher,
         router: this.router,
         now: this.now,
         id: this.id,
-        researchTopics,
+        ...(researchTopics.length ? { researchTopics } : {}),
         onProgress: async (progress) => {
           await this.repository.updateOperation(operation.id, {
             state: "running",
@@ -317,6 +421,12 @@ export class CompetitiveIntelligenceService {
             "A linked profile scan reached review or completed successfully.",
           );
         }
+        const scanState = result.scan.status === "failed" || result.scan.status === "unresolved"
+          ? "failed"
+          : result.scan.status === "collecting" || result.scan.status === "analyzing"
+            ? "scanning"
+            : "active";
+        await this.repository.updateCompanyScanState(companyId, scanState);
         return {
           ...result,
           status: result.scan.status,
@@ -446,6 +556,12 @@ export class CompetitiveIntelligenceService {
           occurredAt: completedAt,
         });
       }
+      await this.repository.updateCompanyScanState(
+        companyId,
+        operationState === "failed" || operationState === "unresolved" || operationState === "blocked"
+          ? "failed"
+          : "active",
+      );
       return {
         ...result,
         code: scan?.safeErrorCode ?? undefined,
@@ -456,6 +572,7 @@ export class CompetitiveIntelligenceService {
         operationId: operation.id,
       };
     } catch (error) {
+      await this.repository.updateCompanyScanState(companyId, "failed");
       await this.failOperation(
         operation.id,
         error,
@@ -464,6 +581,34 @@ export class CompetitiveIntelligenceService {
       );
       throw error;
     }
+  }
+
+  async updateCompanyLogo(companyId: string, input: Record<string, unknown>) {
+    const company = await this.repository.getCompany(companyId);
+    if (!company) throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
+    let nextUrl: string | null;
+    try {
+      nextUrl = await validateManualLogoUrl(input.logoUrl, this.fetcher as typeof fetch | undefined);
+    } catch (error) {
+      throw new CiValidationError(
+        error instanceof Error ? error.message : "The logo could not be validated.",
+        "INVALID_LOGO",
+      );
+    }
+    const update = chooseLogoUpdate({
+      currentUrl: company.logoUrl,
+      currentSource: company.logoSource,
+      nextUrl,
+      nextSource: "manual",
+    });
+    const logoUpdatedAt = this.now().toISOString();
+    await this.repository.updateCompanyLogo({
+      id: companyId,
+      logoUrl: update.logoUrl,
+      logoSource: update.logoSource,
+      logoUpdatedAt,
+    });
+    return { updated: true, logoUrl: update.logoUrl, logoSource: update.logoSource, logoUpdatedAt };
   }
 
   async retryCompanyProfileAnalysis(
@@ -770,6 +915,12 @@ export class CompetitiveIntelligenceService {
       after,
       decisions,
     } = profileReview;
+    const validatedFields = [
+      ...new Set([
+        ...company.validatedFields,
+        ...decisions.filter((decision) => decision.applied).map((decision) => decision.fieldName),
+      ]),
+    ];
     const updatedAt = nextUpdatedAt(this.now(), scan.companyUpdatedAt);
     await this.repository.applyCompanyProfileReview({
       companyId,
@@ -781,6 +932,7 @@ export class CompetitiveIntelligenceService {
       after,
       slug: slugifyCompany(after.name),
       reviewOutcome,
+      validatedFields,
       decisions,
       knowledgeDecisions: knowledgeReview.decisions.map((decision) => ({
         ...decision,
@@ -942,6 +1094,12 @@ export class CompetitiveIntelligenceService {
       ...decision,
       fieldName: suggestionById.get(decision.suggestionId)?.fieldName ?? "notes",
     }));
+    const validatedFields = [
+      ...new Set([
+        ...company.validatedFields,
+        ...decisions.filter((decision) => decision.applied).map((decision) => decision.fieldName),
+      ]),
+    ];
     await this.repository.applyEvidenceProfileProposalReview({
       companyId,
       proposalId,
@@ -955,6 +1113,7 @@ export class CompetitiveIntelligenceService {
       slug: slugifyCompany(resolved.after.name),
       reviewOutcome: resolved.reviewOutcome,
       reviewedBy: "user",
+      validatedFields,
       decisions,
       provenanceIds: decisions.filter((decision) => decision.applied).map(() => this.id()),
     });
