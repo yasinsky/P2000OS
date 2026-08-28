@@ -1,4 +1,3 @@
-import { tavily, type TavilyClient } from "@tavily/core";
 import { normalizeEvidenceText } from "./content";
 import { normalizePublicUrl } from "./validation";
 import type { UsageEventTelemetry } from "../ai-telemetry/d1-usage-telemetry";
@@ -31,59 +30,40 @@ export async function runTavilySearch(input: {
   query: string;
   apiKey: string;
   fetcher?: typeof fetch;
-  client?: Pick<TavilyClient, "search">;
   timeoutMs?: number;
   searchDepth?: "basic" | "advanced";
   maxResults?: number;
   includeAnswer?: boolean | "advanced";
 }): Promise<TavilySearchResponse | null> {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TAVILY_TIMEOUT_MS;
+  const fetcher = input.fetcher ?? fetch;
   try {
-    if (input.fetcher) {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        const response = await input.fetcher("https://api.tavily.com/search", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${input.apiKey}`,
-            "Content-Type": "application/json",
-          },
-          signal: controller.signal,
-          body: JSON.stringify({
-            query: input.query,
-            search_depth: input.searchDepth ?? "advanced",
-            max_results: input.maxResults ?? TAVILY_MAX_RESULTS_PER_QUERY,
-            include_answer: input.includeAnswer ?? "advanced",
-            include_usage: true,
-          }),
-        });
-        if (!response.ok) return null;
-        const payload = await response.json() as TavilySearchResponse & {
-          request_id?: string;
-        };
-        return { ...payload, requestId: payload.requestId ?? payload.request_id };
-      } finally {
-        clearTimeout(timeout);
-      }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetcher("https://api.tavily.com/search", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${input.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          query: input.query,
+          search_depth: input.searchDepth ?? "advanced",
+          max_results: input.maxResults ?? TAVILY_MAX_RESULTS_PER_QUERY,
+          include_answer: input.includeAnswer ?? "advanced",
+          include_usage: true,
+        }),
+      });
+      if (!response.ok) return null;
+      const payload = await response.json() as TavilySearchResponse & {
+        request_id?: string;
+      };
+      return { ...payload, requestId: payload.requestId ?? payload.request_id };
+    } finally {
+      clearTimeout(timeout);
     }
-    const client = input.client ?? tavily({
-      apiKey: input.apiKey,
-      clientName: "pmm-os",
-    });
-    const payload = await client.search(input.query, {
-      searchDepth: input.searchDepth ?? "advanced",
-      maxResults: input.maxResults ?? TAVILY_MAX_RESULTS_PER_QUERY,
-      includeAnswer: input.includeAnswer ?? "advanced",
-      includeUsage: true,
-      timeout: Math.max(1, Math.min(60, timeoutMs / 1_000)),
-    });
-    return {
-      answer: payload.answer,
-      results: payload.results,
-      requestId: payload.requestId,
-      usage: payload.usage,
-    };
   } catch {
     return null;
   }
@@ -113,7 +93,7 @@ function buildTavilyQueries(companyName: string, topics: string[] | undefined) {
 // Company research via Tavily's Search API, conforming to the same CompanySearchDiscoverer
 // contract as the OpenAI web-search discoverer so callers can use either interchangeably.
 export function createCompanyProfileTavilyDiscoverer(options: {
-  client?: Pick<TavilyClient, "search">;
+  fetcher?: typeof fetch;
   telemetry?: UsageEventTelemetry;
   now?: () => Date;
   timeoutMs?: number;
@@ -134,7 +114,7 @@ export function createCompanyProfileTavilyDiscoverer(options: {
     const responses = await Promise.all(queries.map((query) => runTavilySearch({
       query,
       apiKey,
-      client: options.client,
+      fetcher: options.fetcher,
       timeoutMs,
     })));
 

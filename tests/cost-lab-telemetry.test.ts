@@ -422,26 +422,22 @@ test("Tavily discovery merges cited results across queries and reports credit us
   const previousKey = process.env.TAVILY_API_KEY;
   process.env.TAVILY_API_KEY = "test-only-key";
   const events: UsageEventPayload[] = [];
-  const requests: Array<{ query: string; options: Record<string, unknown> }> = [];
+  const requests: Array<{ query: string; body: Record<string, unknown> }> = [];
   try {
     const discover = createCompanyProfileTavilyDiscoverer({
       now: () => new Date("2026-08-07T00:00:00.000Z"),
-      client: {
-        async search(query, options) {
-          requests.push({ query, options: options ?? {} });
-          return {
-            answer: "Acme sells widgets.",
-            query,
-            responseTime: 0.1,
-            requestId: "tavily-req-1",
-            images: [],
-            usage: { credits: 2 },
-            results: [
-              { title: "Acme — About", url: "https://example.com/about", content: "Acme profile", score: 1, publishedDate: "", id: "1" },
-              { title: "Reddit thread", url: "https://reddit.com/r/acme", content: "chatter", score: 0.5, publishedDate: "", id: "2" },
-            ],
-          };
-        },
+      fetcher: async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        requests.push({ query: String(body.query), body });
+        return new Response(JSON.stringify({
+          answer: "Acme sells widgets.",
+          request_id: "tavily-req-1",
+          usage: { credits: 2 },
+          results: [
+            { title: "Acme — About", url: "https://example.com/about", content: "Acme profile" },
+            { title: "Reddit thread", url: "https://reddit.com/r/acme", content: "chatter" },
+          ],
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
       },
       telemetry: {
         async reportUsageEvent(payload) {
@@ -459,8 +455,8 @@ test("Tavily discovery merges cited results across queries and reports credit us
     assert.equal(result.citations.length, 1);
     assert.equal(result.citations[0].url, "https://example.com/about");
     assert.match(result.reportText, /Acme sells widgets\./);
-    assert.equal(requests[0].options.searchDepth, "advanced");
-    assert.equal(requests[0].options.includeUsage, true);
+    assert.equal(requests[0].body.search_depth, "advanced");
+    assert.equal(requests[0].body.include_usage, true);
     assert.equal(events.length, 1);
     assert.equal(events[0].provider, "tavily");
     assert.equal(events[0].usage.credit_count, requests.length * 2);
