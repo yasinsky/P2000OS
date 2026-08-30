@@ -26,6 +26,17 @@ declare module "cloudflare:workers" {
   export const env: {
     DB: D1Database;
     INGESTION_API_KEY?: string;
+    POLICY_AUD: string;
+    TEAM_DOMAIN: string;
     [key: string]: unknown;
   };
+}
+
+declare namespace NodeJS {
+  interface ProcessEnv {
+    /** Cloudflare Access application audience; deployment-specific. */
+    readonly POLICY_AUD?: string;
+    /** Cloudflare Access team origin or team hostname; deployment-specific. */
+    readonly TEAM_DOMAIN?: string;
+  }
 }

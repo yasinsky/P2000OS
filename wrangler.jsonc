@@ -29,6 +29,9 @@
 		}
 	],
 	"vars": {
+		// TEAM_DOMAIN and POLICY_AUD are required deployment bindings for the
+		// Cloudflare Access origin guard. They intentionally remain managed in
+		// the deployed Worker environment; keep_vars preserves values omitted here.
 		"APP_BASE_URL": "https://app.pmm.zone"
 	},
 	"secrets": {
