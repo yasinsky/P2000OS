@@ -2,6 +2,19 @@
 
 Recorded 30 August 2026 before Milestone 0 implementation.
 
+## Decision update: single-user mode
+
+The identity work described below is no longer an active Milestone 0 cutover.
+Email Intake will keep its module Supabase Auth session and `auth.uid()` RLS
+ownership path while the product remains single-user. Cloudflare Access
+verification stays in place at the application boundary, the implemented
+identity bridge and reviewed mapping remain intact, and
+`EMAIL_INTAKE_ACCESS_BRIDGE_ENABLED` remains `false`.
+
+The bridge is deferred beta-readiness work that must be activated and accepted
+before a second interactive Email Intake user is onboarded. See
+[the deferred identity-bridge gate](email-intake-identity-bridge-beta-readiness.md).
+
 ## Checkout
 
 - Branch: `feature/email-intake-evidence-ux`
@@ -50,27 +63,30 @@ Third-party tokens also require compatible asymmetric signing, discovery, and
 `kid` behavior. See
 [Supabase third-party authentication](https://supabase.com/docs/guides/auth/third-party/overview).
 
-### Auth cutover status: Access validation complete; RLS bridge blocked
+### Historical auth-cutover status: superseded by the single-user decision
 
-The canonical app OTP subject and signed email can now be validated at the
-Worker/app boundary. They still cannot be securely mapped to an existing
-Supabase owner from the code and configuration available in this checkout.
-Milestone 0 must not remove the Supabase session, trust an unverified email or
-request header, pass an Access JWT directly to Supabase without a supported
-contract, or use a service-role client for ordinary owner-scoped operations.
+At the time this note was first recorded, the canonical app OTP subject and
+signed email could be validated at the Worker/app boundary but could not yet
+be mapped to an existing Supabase owner from the checkout. That historical
+blocker led to the safe constraint that Milestone 0 must not remove the
+Supabase session, trust an unverified email or request header, pass an Access
+JWT directly to Supabase without a supported contract, or use a service-role
+client for ordinary owner-scoped operations.
 
-Before the cutover can proceed, an operator-approved identity contract is
-required with:
+The later bridge work supplied the required operator-approved identity
+contract with:
 
 1. a supported Supabase JWT integration or a server-side token exchange that
    produces a short-lived RLS-compatible user token; and
 2. an immutable, reviewed, one-to-one mapping from app subject to existing
    Supabase owner ID. Email alone must not merge accounts or resolve ambiguity.
 
-Until those inputs exist, the module-specific Supabase login remains in place
-and the new contracts/fixtures are the only implementation work that may
-proceed. Forwarding-sender verification remains a separate control regardless
-of the eventual app-session bridge.
+The secure bridge inputs were subsequently implemented and reviewed, but the
+cutover is intentionally deferred rather than rolled out. The module-specific
+Supabase login remains the active owner session, and Evidence UX work may
+continue without depending on the dormant bridge. Forwarding-sender
+verification remains a separate control regardless of the eventual session
+bridge.
 
 ## Current persistence surface
 

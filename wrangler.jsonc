@@ -35,7 +35,7 @@
 		"APP_BASE_URL": "https://app.pmm.zone",
 		"NEXT_PUBLIC_SUPABASE_URL": "https://juthcbvtxstrjhpziiru.supabase.co",
 		"EMAIL_INTAKE_ACCESS_BRIDGE_ENABLED": "false",
-		"SUPABASE_PUBLISHABLE_KEY": "sb_secret_T8uk-MbEuq-ioN2GTTQ_gw_vYOzrygl",
+		"SUPABASE_PUBLISHABLE_KEY": "sb_publishable_pr-hLDIkJP9xKLcOSySMsQ_L2Bk8Ivs",
 		"SUPABASE_BRIDGE_JWT_TTL_SECONDS": "120"
 	},
 	"secrets": {

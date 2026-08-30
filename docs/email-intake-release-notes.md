@@ -14,6 +14,43 @@ Every new release-note entry must keep three explicit dimensions together:
 
 Verification and release boundaries remain separate: locally verified work is not described as hosted, and a backend capability is not described as visible until its authenticated browser flow is accepted.
 
+## Implemented locally 30 August 2026 · Single-user Evidence workspace
+
+### What changed
+
+- Kept the existing Supabase Auth session and `auth.uid()` RLS ownership path
+  for single-user Email Intake while retaining Cloudflare Access verification
+  at the application boundary.
+- Deferred the implemented identity bridge behind a second-user beta-readiness
+  gate with its rollout flag remaining false.
+- Reframed module navigation around Inbox, Evidence, Issues, and Settings.
+- Consolidated the existing accessible text and private preview derivatives
+  into one clearly labelled source-artefact viewer, placed the grounded chat
+  beside it as Evidence Copilot, and moved notes, comments, parser fields,
+  jobs, corrections, and immutable identifiers into expandable review and
+  provenance drawers.
+
+### Why it was done
+
+An auth rollout is unnecessary risk for the current single-user workspace and
+was blocking progress on the evidence-review experience. The older Detail
+screen also gave parser operations and two separate screenshot controls more
+prominence than the source artefact and grounded review task.
+
+### Goal and user value
+
+The user can review a preserved source and ask grounded questions in one
+workspace while retaining access to every existing correction and provenance
+control. Preview labels now state their derivative limitations instead of
+implying high-fidelity reconstruction.
+
+### Verification and boundary
+
+This is local application work only. It adds no migration, backfill, bridge
+activation, deployment, or production-traffic change. Existing Supabase RLS,
+signed-link authorization, sender verification, and confidential-provider
+gating remain unchanged.
+
 ## Implemented 7 August 2026 · Review operations and company linkage
 
 ### What changed

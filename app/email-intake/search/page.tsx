@@ -5,7 +5,7 @@ import { PageHeader, Section } from "../../../components/ui";
 import { getSupabaseEmailIntakeRepository } from "../../../lib/email-intake/supabase-repository";
 import type { EmailIntakeStatus } from "../../../lib/email-intake/types";
 
-export const metadata: Metadata = { title: "Search · Email Intake" };
+export const metadata: Metadata = { title: "Evidence · Email Intake" };
 export const dynamic = "force-dynamic";
 
 const statuses = new Set<EmailIntakeStatus>(["processed", "needs_review", "quarantined", "duplicate", "failed"]);
@@ -24,8 +24,8 @@ export default async function EmailSearchPage({ searchParams }: { searchParams: 
   const emails = await repository.listEmails({ query, status, minConfidence, notePresent });
   return (
     <div className="page-stack email-intake-page">
-      <PageHeader eyebrow="Email Intake · Retrieval" title="Search source and commentary separately" description="Keyword retrieval identifies whether a match came from the original email, subject, or your forwarding note." />
-      <Section title="Search and filter" description={`${emails.length} matching email${emails.length === 1 ? "" : "s"}`}>
+      <PageHeader eyebrow="Email Intake · Evidence" title="Find traceable email evidence" description="Search the preserved source and your commentary separately. Every result returns to its owner-scoped source record and provenance." />
+      <Section title="Search evidence" description={`${emails.length} matching source${emails.length === 1 ? "" : "s"}`}>
         <form className="email-search-form" method="get">
           <label className="search-field"><span aria-hidden="true">⌕</span><input name="q" defaultValue={query} placeholder="Search subject, sender, source body, or note" /></label>
           <select name="status" defaultValue={status ?? ""} aria-label="Filter by parsing status"><option value="">All states</option><option value="processed">Processed</option><option value="needs_review">Needs review</option><option value="duplicate">Duplicate</option><option value="quarantined">Quarantined</option><option value="failed">Failed</option></select>
@@ -34,8 +34,8 @@ export default async function EmailSearchPage({ searchParams }: { searchParams: 
           <button className="button primary" type="submit">Search</button>
         </form>
       </Section>
-      <Section title="Results" description="Transparent keyword matching in this release">
-        <EmailList emails={emails} emptyTitle="No emails match" emptyCopy="Adjust the query or filters. Semantic retrieval is listed in the next-phase enablement plan." />
+      <Section title="Evidence sources" description="Transparent keyword matching in this single-user release">
+        <EmailList emails={emails} emptyTitle="No evidence sources match" emptyCopy="Adjust the query or filters. Cross-source semantic retrieval remains a later evidence-workflow milestone." />
       </Section>
     </div>
   );

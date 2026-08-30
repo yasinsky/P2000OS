@@ -22,10 +22,13 @@ preserve source
   -> let the user review/enrich/correct through a conversational interface
 ```
 
-The application now has OTP authentication at `app.pmm.zone`. Email Intake
-must reuse the canonical app identity rather than present a second login.
+The application has Cloudflare Access OTP authentication at `app.pmm.zone`,
+but Email Intake remains in single-user mode and must keep its existing
+Supabase Auth session as the active `auth.uid()` RLS identity. Do not remove
+the module login or activate the implemented bridge during Evidence UX work.
 Inbound forwarding-address verification remains a separate authorization
-control.
+control. The bridge is deferred until the
+[second-user beta-readiness gate](email-intake-identity-bridge-beta-readiness.md).
 
 ## Start by re-reading the current implementation
 
@@ -64,10 +67,9 @@ Record a short current-state note before coding, including:
 - current confidential-provider approval state;
 - any required external configuration that is absent from the checkout.
 
-If the app OTP identity cannot be securely mapped to the existing Supabase
-owner from code/config available to you, do not invent a trusted header or
-weaken RLS. Complete the identity contract and mark the auth cutover blocked;
-continue only with work that does not depend on an unsafe identity assumption.
+The dormant bridge no longer blocks current Evidence UX work. Do not invent a
+trusted header, weaken RLS, activate the bridge, or remove the Supabase session.
+Continue through the verified Supabase user and `auth.uid()` ownership path.
 
 ## Invariants
 
@@ -99,32 +101,21 @@ These are non-negotiable:
 
 ## Milestone 0 — Identity, contracts, fixtures
 
-### Shared app authentication
+### Shared app authentication — deferred beta readiness
 
-Implement a shared server guard such as `requireAppUser()` that returns a
-stable internal subject, verified email, and display data from the canonical
-app OTP session. Implement an owner-scoped Supabase client/repository adapter
-that preserves RLS.
+The steps below are retained as the future second-user activation plan. They
+are not authorized in single-user Evidence UX milestones. Keep
+`EMAIL_INTAKE_ACCESS_BRIDGE_ENABLED=false`, preserve existing bridge artifacts,
+and continue through the current request-scoped Supabase session.
 
-Preferred order:
+Do not modify the bridge, its mapping, or module authentication in this
+milestone. Pages and route handlers continue to use the request-scoped
+Supabase client and verified Supabase user. Never use a service-role client for
+ordinary user reads or writes with only an application `user_id` filter.
 
-1. use the OTP issuer's supported JWT/third-party Supabase integration;
-2. otherwise use a secure server-side token exchange with explicit audience,
-   issuer, expiry, and subject validation;
-3. never use a service-role client for ordinary user reads/writes with only an
-   application `user_id` filter.
-
-Add an immutable, unambiguous mapping from app identity subject to existing
-Supabase owner ID when needed. Do not automatically match multiple accounts by
-email. Backfill only exact, reviewed matches.
-
-Once every Email Intake page and route uses the shared guard, remove the
-module-specific `/email-intake/sign-in`, `/auth/callback` dependency, redirects,
-and narrow Email Intake session UX. Keep forwarding-sender verification.
-Optionally auto-enrol the exact login email only when the OTP session provides
-a cryptographically verified email claim; persist `verification_source =
-app_otp` and an audit timestamp. Additional senders keep secret-link
-verification.
+The future second-user activation steps live in the deferred beta-readiness
+gate. Forwarding-sender verification remains separate and additional senders
+keep the existing secret-link verification flow.
 
 ### Typed contracts
 
@@ -149,12 +140,12 @@ buttons, and tracking-pixel cases.
 
 ### Milestone 0 acceptance
 
-- One app OTP session is the only interactive login for Email Intake.
+- The existing Supabase session remains the active interactive Email Intake
+  owner identity in single-user mode.
 - Sender authorization remains distinct and auditable.
 - Anonymous, expired, wrong-user, and second-tenant tests fail closed.
 - Contracts validate valid fixtures and reject malformed/overreaching output.
-- If auth is externally blocked, the blocker is explicit and no RLS weakening
-  is committed.
+- The bridge remains disabled and no RLS weakening is committed.
 
 ## Milestone 1 — Visual evidence v2
 

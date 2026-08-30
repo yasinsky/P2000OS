@@ -25,6 +25,21 @@ The existing source-first guarantees remain. Raw MIME is authoritative;
 visual reconstructions, classifications, analyses, chat messages, and evidence
 items are versioned derivatives with explicit provenance.
 
+### Active single-user authentication decision
+
+The original plan to make the Cloudflare Access identity the immediate
+Supabase RLS identity is deferred. While Email Intake is single-user, keep the
+existing Supabase Auth cookie session, `supabase.auth.getUser()`, and
+`auth.uid()` RLS ownership path. Keep Cloudflare Access verification at the
+application boundary and keep the implemented bridge, migration, mapping, and
+tests as dormant beta-readiness work with
+`EMAIL_INTAKE_ACCESS_BRIDGE_ENABLED=false`.
+
+Do not build version-override rollout infrastructure as part of the Evidence UX
+milestones. The bridge must pass the separate
+[second-user beta-readiness gate](email-intake-identity-bridge-beta-readiness.md)
+before a second interactive user is onboarded.
+
 ## Current-state findings
 
 ### What is worth keeping
@@ -400,29 +415,22 @@ stored as versioned facts/messages with provenance.
 
 ## Authentication and ownership
 
-Treat app-level OTP as the only interactive login. Before changing auth, find
-the canonical app auth issuer/session helper and document the identity
-contract.
+The single-user decision above supersedes the immediate cutover steps in this
+section. They remain the future beta-readiness design, not current milestone
+work.
 
-- Add `requireAppUser()` returning a stable internal user ID and verified
-  email from the trusted app session.
-- Add `createOwnerScopedSupabaseClient(appUser)` that preserves RLS and fails
-  closed. Prefer the OTP issuer's verified JWT/third-party Supabase integration
-  or a secure server-side token exchange. Do not replace RLS-scoped routes with
-  broad service-role queries filtered only in application code.
-- Remove Email Intake's sign-in page, callback, redirects, and module-specific
-  session UX only after all Email Intake pages/routes use the shared guard.
-- Backfill an immutable mapping between the app identity and existing
-  Supabase owner ID; prove there are no ambiguous email-only matches.
-- Keep inbound-sender verification as a separate authorization policy. Add an
-  audited `app_otp` verification source only when the exact address ownership
-  claim is cryptographically verified.
-- Add anonymous, wrong-user, expired-session, and cross-tenant tests for pages,
-  mutations, signed assets, chat, frameworks, and analysis runs.
+For current Evidence UX work, pages and routes continue through the
+request-scoped Supabase client and its verified Supabase user. New tables,
+objects, mutations, signed assets, chat, frameworks, and analysis runs must
+retain anonymous, wrong-user, expired-session, and cross-tenant denial tests.
+Do not replace RLS-scoped routes with broad service-role queries filtered only
+in application code.
 
-If the app-level identity cannot be securely converted into an RLS identity
-from code available in the checkout, stop the auth cutover and record the
-blocker. Do not invent a trusted header or weaken RLS.
+The future bridge cutover must follow the separate beta-readiness gate. It may
+remove the module sign-in only after the shared Access guard and mapped
+owner-scoped Supabase token have passed hosted RLS acceptance and an approved
+rollback is available. Inbound-sender verification remains separate in both
+modes.
 
 ## Data and service changes
 
@@ -455,17 +463,19 @@ claiming; an explicit re-run creates a new version only when intended.
 
 ### Milestone 0 — Identity and contracts
 
-- Inventory the actual app-level OTP session and Supabase ownership mapping.
-- Add the shared app user/owner-scoped repository abstraction and auth tests.
+- Preserve the audited app-level OTP and Supabase ownership contracts as
+  deferred beta-readiness artifacts.
+- Keep Email Intake on the existing Supabase session and owner-scoped
+  repository abstraction; do not remove module auth in single-user mode.
 - Define category enums, framework contract, common evidence envelope, job
   state machine, and migration/backfill strategy.
 - Create representative synthetic fixtures for all five categories plus mixed
   and unknown items.
 
-**Exit:** one app login reaches every Email Intake page with the same owner;
-the module login is gone; sender verification still works; cross-tenant tests
-pass. If the external OTP configuration is not present in the checkout, the
-identity ADR is complete and the unsafe cutover remains explicitly blocked.
+**Exit:** contracts and fixtures are complete; the existing Supabase session
+continues to reach every Email Intake page as the same `auth.uid()` owner;
+sender verification still works; RLS tests pass; and the dormant bridge is
+documented behind the second-user beta-readiness gate.
 
 ### Milestone 1 — Visual evidence v2
 

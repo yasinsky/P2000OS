@@ -25,11 +25,11 @@ export default async function EmailIntakePage() {
       />
       <div className="metrics-grid email-metrics">
         <MetricCard label="Preserved emails" value={String(dashboard.total)} delta={<span>{dashboard.processed} ready to use</span>} explanation="Normalized emails linked to a preserved source record. No demonstration records are inserted in production." />
-        <MetricCard label="Needs review" value={String(dashboard.needsReview)} delta={<Link href="/email-intake/review">Open review queue</Link>} tone={dashboard.needsReview ? "warning" : undefined} explanation="Emails whose deterministic parser confidence is below the automatic-selection threshold." />
+        <MetricCard label="Needs attention" value={String(dashboard.needsReview)} delta={<Link href="/email-intake/review">Open issues</Link>} tone={dashboard.needsReview ? "warning" : undefined} explanation="Emails whose deterministic parsing still needs owner review. Semantic classification is a later evidence-workflow stage." />
         <MetricCard label="User notes" value={String(dashboard.withNotes)} delta={<span>Stored separately from source text</span>} explanation="Forwarding notes are annotations, never merged into the original message body." />
         <MetricCard label="Exact duplicates" value={String(dashboard.duplicates)} delta={<span>Linked, never deleted</span>} explanation="Repeated normalized emails point to an earlier email while every ingestion remains preserved." />
       </div>
-      <Section title="Inbox" description="Newest preserved forwards and their current parsing state" action={<Link className="text-link" href="/email-intake/search">Search all →</Link>}>
+      <Section title="Inbox" description="Newest preserved sources and the next records needing your attention" action={<Link className="text-link" href="/email-intake/search">Explore evidence →</Link>}>
         <EmailList emails={dashboard.latest} />
       </Section>
       <div className="email-settings-callout">

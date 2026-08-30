@@ -28,10 +28,9 @@ const competitiveNavigation = [
 
 const emailIntakeNavigation = [
   { href: "/email-intake", label: "Inbox", mark: "⌂", exact: true },
-  { href: "/email-intake/search", label: "Search", mark: "⌕" },
-  { href: "/email-intake/review", label: "Review Queue", mark: "!" },
+  { href: "/email-intake/search", label: "Evidence", mark: "⌕" },
+  { href: "/email-intake/review", label: "Issues", mark: "!" },
   { href: "/email-intake/settings", label: "Settings", mark: "⚙" },
-  { href: "/email-intake/release-notes", label: "Release Notes", mark: "◇" },
 ];
 
 const costTopLevelPaths = new Set(costNavigation.map((item) => item.href));

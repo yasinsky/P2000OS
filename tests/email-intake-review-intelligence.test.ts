@@ -248,15 +248,17 @@ test("analysis versions form a supersedes chain and unresolved attempts preserve
   assert.equal((latestCompleted!.output as EmailIntakeAnalysisOutput).executiveBrief.whatHappened, "A product launch was announced.");
 });
 
-test("migration enforces soft delete, tenant consistency, grants, and preview remains click-only", async () => {
+test("migration enforces soft delete, tenant consistency, grants, and artefact previews remain click-only", async () => {
   const baseMigration = await readFile("supabase/migrations/20260805100000_email_intake_review_intelligence.sql", "utf8");
   const securityMigration = await readFile("supabase/migrations/20260805101000_email_intake_review_intelligence_security.sql", "utf8");
   const component = await readFile("components/email-intake-review-tools.tsx", "utf8");
   assert.match(baseMigration, /deleted_at timestamptz/);
   assert.match(securityMigration, /enforce_ei_review_intelligence_tenant/);
   assert.match(securityMigration, /grant select, insert, update on table public\.ei_email_body_comments to authenticated/);
-  assert.match(component, /onClick=\{loadScreenshot\}/);
-  assert.doesNotMatch(component, /useEffect\([^)]*loadScreenshot/);
+  assert.match(component, /onClick=\{\(\) => void loadArtifactPreview\(artifactView\)\}/);
+  assert.match(component, /previews\/record_png\/signed-link/);
+  assert.match(component, /raw-preview\/signed-link/);
+  assert.doesNotMatch(component, /useEffect\([^)]*loadArtifactPreview/);
 });
 
 test("release notes publish factual readiness work without operational details", async () => {

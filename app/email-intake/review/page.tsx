@@ -4,7 +4,7 @@ import { EmailIngestionIssueList, EmailList } from "../../../components/email-in
 import { PageHeader, Section } from "../../../components/ui";
 import { getSupabaseEmailIntakeRepository } from "../../../lib/email-intake/supabase-repository";
 
-export const metadata: Metadata = { title: "Review Queue · Email Intake" };
+export const metadata: Metadata = { title: "Issues · Email Intake" };
 export const dynamic = "force-dynamic";
 
 export default async function EmailReviewPage() {
@@ -18,7 +18,7 @@ export default async function EmailReviewPage() {
   ]);
   return (
     <div className="page-stack email-intake-page">
-      <PageHeader eyebrow="Email Intake · Human Review" title="Resolve uncertainty without rewriting history" description="Open a record to inspect candidates, source labels, confidence, the immutable source, and correction history." />
+      <PageHeader eyebrow="Email Intake · Issues" title="Resolve uncertainty without rewriting history" description="Parsing exceptions, quarantined sources, and processing failures stay separate from the evidence workspace and never overwrite preserved source." />
       <div className="email-review-summary"><div><span>{needsReview.length}</span><strong>Parsing reviews</strong></div><div><span>{quarantined.length}</span><strong>Quarantined</strong></div><div><span>{failed.length + preservationFailures.length}</span><strong>Failed processing</strong></div></div>
       <Section title="Uncertain parsing" description="One or more critical fields are below the automatic-selection threshold"><EmailList emails={needsReview} emptyTitle="No parsing reviews" emptyCopy="Uncertain records will appear here without blocking preserved-source access." /></Section>
       <Section title="Quarantine" description="Inbound sources held before normalization because the sender policy did not pass"><EmailIngestionIssueList issues={quarantined} emptyTitle="No quarantined forwards" /></Section>

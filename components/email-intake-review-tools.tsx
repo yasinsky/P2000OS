@@ -22,6 +22,20 @@ type CommentDraft = {
   commentText: string;
 };
 
+type ArtifactView = "accessible_text" | "safe_record" | "delivery_record";
+
+type ArtifactPreview = {
+  status: "idle" | "loading" | "processing" | "failed" | "completed";
+  url: string | null;
+  message: string | null;
+};
+
+const EMPTY_ARTIFACT_PREVIEW: ArtifactPreview = {
+  status: "idle",
+  url: null,
+  message: null,
+};
+
 async function fetchJson<T>(url: string, init: RequestInit) {
   const response = await fetch(url, {
     ...init,
@@ -118,95 +132,6 @@ function CompetitiveIntelligenceAnalysis({ analyses }: { analyses: EmailIntakeAn
   );
 }
 
-function ScreenshotControl({ emailId }: { emailId: string }) {
-  const [state, setState] = useState<"idle" | "loading" | "processing" | "failed" | "completed">("idle");
-  const [url, setUrl] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-
-  async function loadScreenshot() {
-    setState("loading");
-    setMessage(null);
-    try {
-      const response = await fetch(
-        `/api/v1/email-intake/emails/${emailId}/previews/record_png/signed-link`,
-        { method: "POST", cache: "no-store" },
-      );
-      const result = await response.json() as {
-        url?: string;
-        error?: string;
-        previewStatus?: string;
-        message?: string | null;
-      };
-      if (!response.ok || !result.url) {
-        setState(result.previewStatus === "processing" ? "processing" : "failed");
-        setMessage(result.message || result.error || "Screenshot is not available.");
-        return;
-      }
-      setUrl(result.url);
-      setState("completed");
-    } catch (error) {
-      setState("failed");
-      setMessage(error instanceof Error ? error.message : "Screenshot is not available.");
-    }
-  }
-
-  return (
-    <Section
-      title="Screenshot"
-      description="Current sanitized record preview · link expires after 60 seconds"
-      action={<button className="button secondary" type="button" onClick={loadScreenshot} disabled={state === "loading"}>{state === "loading" ? "Checking…" : state === "failed" ? "Retry" : "Show screenshot"}</button>}
-    >
-      {state === "idle" ? <p className="muted email-review-copy">The screenshot is fetched only when you ask for it.</p> : null}
-      {state === "processing" ? <div className="email-review-state"><Badge tone="warning">Processing</Badge><p>{message}</p></div> : null}
-      {state === "failed" ? <div className="email-review-state"><Badge tone="danger">Unavailable</Badge><p>{message}</p></div> : null}
-      {/* Signed Supabase URLs are intentionally fetched on click and bypass image optimization. */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      {state === "completed" && url ? <img className="email-record-screenshot" src={url} alt="Sanitized screenshot of the original email" /> : null}
-    </Section>
-  );
-}
-
-function RawScreenshotControl({ emailId }: { emailId: string }) {
-  const [state, setState] = useState<"idle" | "loading" | "failed" | "completed">("idle");
-  const [url, setUrl] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-
-  async function loadScreenshot() {
-    setState("loading");
-    setMessage(null);
-    try {
-      const response = await fetch(
-        `/api/v1/email-intake/emails/${emailId}/raw-preview/signed-link`,
-        { method: "POST", cache: "no-store" },
-      );
-      const result = await response.json() as { url?: string; error?: string };
-      if (!response.ok || !result.url) {
-        setState("failed");
-        setMessage(result.error || "The as-received screenshot is not available.");
-        return;
-      }
-      setUrl(result.url);
-      setState("completed");
-    } catch (error) {
-      setState("failed");
-      setMessage(error instanceof Error ? error.message : "The as-received screenshot is not available.");
-    }
-  }
-
-  return (
-    <Section
-      title="As received"
-      description="Snapshot of Subject/From/Date/body exactly as delivered, forwarding note included — captured before parsing"
-      action={<button className="button secondary" type="button" onClick={loadScreenshot} disabled={state === "loading"}>{state === "loading" ? "Checking…" : state === "failed" ? "Retry" : "Show screenshot"}</button>}
-    >
-      {state === "idle" ? <p className="muted email-review-copy">Fetched only when you ask for it.</p> : null}
-      {state === "failed" ? <div className="email-review-state"><Badge tone="danger">Unavailable</Badge><p>{message}</p></div> : null}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      {state === "completed" && url ? <img className="email-record-screenshot" src={url} alt="Screenshot of the email exactly as received" /> : null}
-    </Section>
-  );
-}
-
 export function EmailIntakeReviewTools({
   emailId,
   subject,
@@ -244,6 +169,9 @@ export function EmailIntakeReviewTools({
   const [pending, setPending] = useState(false);
   const [chatPending, setChatPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [artifactView, setArtifactView] = useState<ArtifactView>("accessible_text");
+  const [safeRecord, setSafeRecord] = useState<ArtifactPreview>(EMPTY_ARTIFACT_PREVIEW);
+  const [deliveryRecord, setDeliveryRecord] = useState<ArtifactPreview>(EMPTY_ARTIFACT_PREVIEW);
 
   function captureSelection() {
     const selection = window.getSelection();
@@ -428,28 +356,99 @@ export function EmailIntakeReviewTools({
     );
     setSenderPatterns((current) => current.filter((pattern) => pattern.id !== patternId));
   }
+
+  async function loadArtifactPreview(kind: "safe_record" | "delivery_record") {
+    const setPreview = kind === "safe_record" ? setSafeRecord : setDeliveryRecord;
+    const endpoint = kind === "safe_record"
+      ? `/api/v1/email-intake/emails/${emailId}/previews/record_png/signed-link`
+      : `/api/v1/email-intake/emails/${emailId}/raw-preview/signed-link`;
+    setPreview({ status: "loading", url: null, message: null });
+    try {
+      const response = await fetch(endpoint, { method: "POST", cache: "no-store" });
+      const result = await response.json() as {
+        url?: string;
+        error?: string;
+        previewStatus?: string;
+        message?: string | null;
+      };
+      if (!response.ok || !result.url) {
+        setPreview({
+          status: result.previewStatus === "processing" ? "processing" : "failed",
+          url: null,
+          message: result.message || result.error || "This derived record is not available.",
+        });
+        return;
+      }
+      setPreview({ status: "completed", url: result.url, message: null });
+    } catch (error) {
+      setPreview({
+        status: "failed",
+        url: null,
+        message: error instanceof Error ? error.message : "This derived record is not available.",
+      });
+    }
+  }
+
+  const selectedPreview = artifactView === "safe_record"
+    ? safeRecord
+    : artifactView === "delivery_record"
+      ? deliveryRecord
+      : null;
   return (
     <>
-      <CompetitiveIntelligenceAnalysis analyses={analyses} />
-      <div className="email-source-grid">
-        <Section title="Your note" description="User commentary · stored separately" className="email-note-panel">
-          <div className="email-note-entries">
-            {notes.length ? notes.map((note) => (
-              <article key={note.id}>
-                <span>{note.source === "user_supplement" ? "Note supplement" : "Original forwarding note"} · {shortDate(note.createdAt)}</span>
-                <p className="email-prose">{note.noteText}</p>
-              </article>
-            )) : <p className="muted">No forwarding note was identified.</p>}
+      <div className="email-evidence-workspace">
+        <section className="email-artifact-panel" aria-labelledby="email-artifact-heading">
+          <div className="email-workspace-heading">
+            <div>
+              <p>Source artefact</p>
+              <h2 id="email-artifact-heading">Original email</h2>
+              <span>Safe derivatives only; the preserved .eml remains authoritative.</span>
+            </div>
+            <Badge tone="positive">Owner scoped</Badge>
           </div>
-          <label className="email-review-field"><span>Add to your note</span><textarea rows={4} maxLength={5000} value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} placeholder="Add separate context without changing the original note" /></label>
-        </Section>
-        <Section title="Original email" description="Derived, safe text preview · select body text to comment">
-          <div className="email-preview">
-            <div><span>From</span><strong>{sender}</strong></div>
-            <div><span>Sent</span><strong>{sentDisplay}</strong></div>
-            <div><span>Subject</span><strong>{subject}</strong></div>
-            <pre ref={bodyRef} onMouseUp={captureSelection}>{bodyText}</pre>
+          <div className="email-artifact-tabs" role="tablist" aria-label="Email artefact view">
+            {([
+              ["accessible_text", "Accessible text"],
+              ["safe_record", "Safe visual record"],
+              ["delivery_record", "Delivery record"],
+            ] as const).map(([value, label]) => (
+              <button
+                aria-selected={artifactView === value}
+                className={artifactView === value ? "active" : undefined}
+                key={value}
+                onClick={() => setArtifactView(value)}
+                role="tab"
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
           </div>
+          {artifactView === "accessible_text" ? (
+            <div className="email-preview email-artifact-view" role="tabpanel">
+              <div><span>From</span><strong>{sender}</strong></div>
+              <div><span>Sent</span><strong>{sentDisplay}</strong></div>
+              <div><span>Subject</span><strong>{subject}</strong></div>
+              <pre ref={bodyRef} onMouseUp={captureSelection}>{bodyText}</pre>
+            </div>
+          ) : (
+            <div className="email-artifact-view email-artifact-image-view" role="tabpanel">
+              <p className="email-artifact-disclosure">
+                {artifactView === "safe_record"
+                  ? "A sanitized canonical record generated from extracted fields. It is not a high-fidelity reconstruction of the sender’s design."
+                  : "A derived delivery snapshot that includes the forwarding wrapper. It is not the immutable MIME source or a sender-HTML rendering."}
+              </p>
+              {selectedPreview?.status === "idle" ? (
+                <button className="button secondary" type="button" onClick={() => void loadArtifactPreview(artifactView)}>Load private record</button>
+              ) : null}
+              {selectedPreview?.status === "loading" ? <div className="email-review-state"><Badge tone="info">Loading</Badge><p>Requesting a short-lived owner-authorized link…</p></div> : null}
+              {selectedPreview?.status === "processing" ? <div className="email-review-state"><Badge tone="warning">Processing</Badge><p>{selectedPreview.message}</p></div> : null}
+              {selectedPreview?.status === "failed" ? <div className="email-review-state"><Badge tone="danger">Unavailable</Badge><p>{selectedPreview.message}</p><button className="button ghost" type="button" onClick={() => void loadArtifactPreview(artifactView)}>Retry</button></div> : null}
+              {/* Signed Supabase URLs are intentionally fetched on click and bypass image optimization. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {selectedPreview?.status === "completed" && selectedPreview.url ? <img className="email-record-screenshot" src={selectedPreview.url} alt={artifactView === "safe_record" ? "Sanitized visual record of the email" : "Derived record of the delivered email"} /> : null}
+            </div>
+          )}
           {commentDraft ? (
             <form className="email-comment-draft" onSubmit={addComment}>
               <blockquote>{commentDraft.quotedText}</blockquote>
@@ -457,74 +456,96 @@ export function EmailIntakeReviewTools({
               <div className="email-inline-actions"><button className="button primary" type="submit" disabled={pending}>Add comment</button><button className="button ghost" type="button" onClick={() => setCommentDraft(null)}>Cancel</button></div>
             </form>
           ) : null}
-          <div className="email-comments-toolbar">
-            <button className="button ghost" type="button" onClick={() => setCommentsOpen((open) => !open)}>{commentsOpen ? "Hide comments" : `Show comments (${comments.length})`}</button>
-          </div>
-          {commentsOpen ? (
-            <div className="email-comment-list">
-              {comments.length ? comments.map((comment) => {
-                const quoteMatches = comment.startOffset == null || comment.endOffset == null
-                  ? bodyText.includes(comment.quotedText)
-                  : bodyText.slice(comment.startOffset, comment.endOffset) === comment.quotedText;
-                return (
-                  <article key={comment.id}>
-                    <div className="email-comment-heading"><blockquote>{comment.quotedText}</blockquote>{quoteMatches ? null : <Badge tone="warning">Quote not found</Badge>}</div>
-                    {comment.isHidden ? <p className="muted">Comment hidden</p> : <textarea rows={3} maxLength={2000} value={commentEdits[comment.id] ?? comment.commentText} onChange={(event) => setCommentEdits((current) => ({ ...current, [comment.id]: event.target.value }))} />}
-                    <div className="email-inline-actions">
-                      <button className="button ghost" type="button" onClick={() => void updateComment(comment, comment.isHidden ? "show" : "hide")}>{comment.isHidden ? "Show" : "Hide"}</button>
-                      {!comment.isHidden && commentEdits[comment.id] !== undefined && commentEdits[comment.id] !== comment.commentText ? <button className="button ghost" type="button" onClick={() => void updateComment(comment, "edit")}>Save edit</button> : null}
-                      <button className="button ghost" type="button" onClick={() => void updateComment(comment, "delete")}>Delete</button>
-                    </div>
-                  </article>
-                );
-              }) : <p className="muted">No comments yet. Select text in the original body to add one.</p>}
+          <p className="email-artifact-footnote">Select text in Accessible text to create an exact-quote comment. Visual Evidence v2 remains a later, versioned derivative.</p>
+        </section>
+
+        <section className="email-copilot-panel" aria-labelledby="email-copilot-heading">
+          <div className="email-workspace-heading">
+            <div>
+              <p>Evidence Copilot</p>
+              <h2 id="email-copilot-heading">Review with grounded context</h2>
+              <span>Answers use this email, notes, and comments. Suggested changes require an explicit action.</span>
             </div>
+            <Badge tone="info">No automatic writes</Badge>
+          </div>
+          <div className="email-chat-list email-copilot-chat">
+            {chat.length ? chat.map((chatMessage) => (
+              <article key={chatMessage.id} className={`email-chat-${chatMessage.role}`}>
+                <span>{chatMessage.role === "user" ? "You" : "AI reviewer"}</span>
+                <p>{chatMessage.content}</p>
+                {chatMessage.suggestedCommentText ? <button className="button ghost" type="button" onClick={() => prepareSuggestedComment(chatMessage)}>Prepare comment</button> : null}
+                {chatMessage.suggestedPatternType && chatMessage.suggestedPatternInstruction ? (
+                  <button className="button ghost" type="button" onClick={() => void rememberPattern(chatMessage.suggestedPatternType!, chatMessage.suggestedPatternInstruction!)}>Remember this</button>
+                ) : null}
+              </article>
+            )) : <div className="email-copilot-empty"><strong>Start with the evidence</strong><p>Ask for a fact, implication, missing detail, or an exact quote. The assistant will say when the source does not support an answer.</p></div>}
+          </div>
+          <form className="email-chat-form email-copilot-form" onSubmit={sendChat}>
+            <label htmlFor={`email-copilot-${emailId}`}>Ask about this source</label>
+            <div><input id={`email-copilot-${emailId}`} name="message" maxLength={2000} required placeholder="What is supported by this email?" /><button className="button primary" type="submit" disabled={chatPending}>{chatPending ? "Thinking…" : "Ask"}</button></div>
+          </form>
+          {senderPatterns.length ? (
+            <details className="email-sender-patterns">
+              <summary>Remembered patterns for this sender ({senderPatterns.length})</summary>
+              {senderPatterns.map((pattern) => (
+                <div key={pattern.id}>
+                  <span>{pattern.patternType.replaceAll("_", " ")}</span>
+                  <p>{pattern.instruction}</p>
+                  <button className="button ghost" type="button" onClick={() => void forgetPattern(pattern.id)}>Forget</button>
+                </div>
+              ))}
+            </details>
           ) : null}
-        </Section>
+        </section>
       </div>
 
-      <div className="email-review-savebar">
-        <div><strong>Review changes</strong><span>Save never calls AI. Competitive analysis runs only on explicit request.</span></div>
-        <div><button className="button secondary" type="button" onClick={() => void save(false)} disabled={pending}>{pending ? "Saving…" : "Save"}</button><button className="button primary" type="button" onClick={() => void save(true)} disabled={pending}>{pending ? "Analyzing…" : "Save and analyze intelligence"}</button></div>
-      </div>
       {message ? <p className="email-review-message" role="status">{message}</p> : null}
 
-      <ScreenshotControl emailId={emailId} />
-      <RawScreenshotControl emailId={emailId} />
+      <CompetitiveIntelligenceAnalysis analyses={analyses} />
 
-      <Section title="Ask about this email" description="Answers use only this email, its notes, and comments · suggestions never save themselves">
-        <div className="email-chat-list">
-          {chat.length ? chat.map((chatMessage) => (
-            <article key={chatMessage.id} className={`email-chat-${chatMessage.role}`}>
-              <span>{chatMessage.role === "user" ? "You" : "AI reviewer"}</span>
-              <p>{chatMessage.content}</p>
-              {chatMessage.suggestedCommentText ? <button className="button ghost" type="button" onClick={() => prepareSuggestedComment(chatMessage)}>Save as comment</button> : null}
-              {chatMessage.suggestedPatternType && chatMessage.suggestedPatternInstruction ? (
-                <button
-                  className="button ghost"
-                  type="button"
-                  onClick={() => void rememberPattern(chatMessage.suggestedPatternType!, chatMessage.suggestedPatternInstruction!)}
-                >
-                  Remember this
-                </button>
-              ) : null}
-            </article>
-          )) : <p className="muted">Ask for a fact, implication, or missing detail. The assistant will say when the evidence is not present.</p>}
-        </div>
-        <form className="email-chat-form" onSubmit={sendChat}><input name="message" maxLength={2000} required placeholder="What does this email imply for our campaign?" /><button className="button primary" type="submit" disabled={chatPending}>{chatPending ? "Thinking…" : "Ask"}</button></form>
-        {senderPatterns.length ? (
-          <details className="email-sender-patterns">
-            <summary>Remembered patterns for this sender ({senderPatterns.length})</summary>
-            {senderPatterns.map((pattern) => (
-              <div key={pattern.id}>
-                <span>{pattern.patternType.replaceAll("_", " ")}</span>
-                <p>{pattern.instruction}</p>
-                <button className="button ghost" type="button" onClick={() => void forgetPattern(pattern.id)}>Forget</button>
+      <details className="email-review-context-drawer">
+        <summary><span>Review context &amp; annotations</span><small>{notes.length} note{notes.length === 1 ? "" : "s"} · {comments.length} comment{comments.length === 1 ? "" : "s"}</small></summary>
+        <div className="email-source-grid">
+          <Section title="Your note" description="User commentary · stored separately" className="email-note-panel">
+            <div className="email-note-entries">
+              {notes.length ? notes.map((note) => (
+                <article key={note.id}>
+                  <span>{note.source === "user_supplement" ? "Note supplement" : "Original forwarding note"} · {shortDate(note.createdAt)}</span>
+                  <p className="email-prose">{note.noteText}</p>
+                </article>
+              )) : <p className="muted">No forwarding note was identified.</p>}
+            </div>
+            <label className="email-review-field"><span>Add to your note</span><textarea rows={4} maxLength={5000} value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} placeholder="Add separate context without changing the original note" /></label>
+          </Section>
+          <Section title="Exact-quote comments" description="Comments remain tied to the accessible source text">
+            <div className="email-comments-toolbar"><button className="button ghost" type="button" onClick={() => setCommentsOpen((open) => !open)}>{commentsOpen ? "Hide comments" : `Show comments (${comments.length})`}</button></div>
+            {commentsOpen ? (
+              <div className="email-comment-list">
+                {comments.length ? comments.map((comment) => {
+                  const quoteMatches = comment.startOffset == null || comment.endOffset == null
+                    ? bodyText.includes(comment.quotedText)
+                    : bodyText.slice(comment.startOffset, comment.endOffset) === comment.quotedText;
+                  return (
+                    <article key={comment.id}>
+                      <div className="email-comment-heading"><blockquote>{comment.quotedText}</blockquote>{quoteMatches ? null : <Badge tone="warning">Quote not found</Badge>}</div>
+                      {comment.isHidden ? <p className="muted">Comment hidden</p> : <textarea rows={3} maxLength={2000} value={commentEdits[comment.id] ?? comment.commentText} onChange={(event) => setCommentEdits((current) => ({ ...current, [comment.id]: event.target.value }))} />}
+                      <div className="email-inline-actions">
+                        <button className="button ghost" type="button" onClick={() => void updateComment(comment, comment.isHidden ? "show" : "hide")}>{comment.isHidden ? "Show" : "Hide"}</button>
+                        {!comment.isHidden && commentEdits[comment.id] !== undefined && commentEdits[comment.id] !== comment.commentText ? <button className="button ghost" type="button" onClick={() => void updateComment(comment, "edit")}>Save edit</button> : null}
+                        <button className="button ghost" type="button" onClick={() => void updateComment(comment, "delete")}>Delete</button>
+                      </div>
+                    </article>
+                  );
+                }) : <p className="muted">No comments yet. Select text in the Accessible text view to add one.</p>}
               </div>
-            ))}
-          </details>
-        ) : null}
-      </Section>
+            ) : null}
+          </Section>
+        </div>
+        <div className="email-review-savebar">
+          <div><strong>Review changes</strong><span>Save never calls AI. Competitive analysis runs only on explicit request.</span></div>
+          <div><button className="button secondary" type="button" onClick={() => void save(false)} disabled={pending}>{pending ? "Saving…" : "Save context"}</button><button className="button primary" type="button" onClick={() => void save(true)} disabled={pending}>{pending ? "Analyzing…" : "Save and analyze intelligence"}</button></div>
+        </div>
+      </details>
     </>
   );
 }

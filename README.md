@@ -16,7 +16,7 @@ Email Intake is available at `/email-intake`. Release 0.2 includes:
 - SHA-256 source preservation, size/checksum traceability, and protected `.eml` download;
 - deterministic forwarded-boundary/header parsing with candidates, confidence, and warnings;
 - separate original email, user note, participants, duplicate link, processing ledger, and immutable corrections;
-- Inbox, Search, Review Queue, Detail, Settings, and in-product Release Notes;
+- Inbox, Evidence search, Issues, Detail, Settings, and in-product Release Notes;
 - keyword retrieval that identifies subject, original-email, and user-note matches;
 - versioned competitive-intelligence extraction with factual raw fields, confidence-scored business interpretation, verbatim-cited evidence objects, company narrative comparison, knowledge-graph relationships, and section-specific semantic segments;
 - a deployed and live-verified Supabase/Postmark preservation, structured-parsing, and Phase 4 safe-preview backend;

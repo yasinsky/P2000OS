@@ -15,6 +15,22 @@ The released module owns:
 
 The deployed Phase 2/3/4 backend owns Postmark preservation, Supabase Auth/PostgreSQL/private Storage, RLS, personalized capture-handle resolution, verified-sender quarantine, immediate `pg_net` parse/preview dispatch, stalled-job recovery, MIME decoding, attachment type allowlisting and blocked-file audit metadata, parser candidates, exact-duplicate links, versioned sanitized HTML, and exact 1200 × 1600 PNG artifacts through an isolated renderer. The analysis pipeline adds append-only evidence-object, graph-node, graph-edge, and pgvector semantic-segment records. Analysis and embeddings both use the confidential-data approval boundary. Organization dashboards, cross-portfolio graph exploration, and hybrid retrieval UI remain follow-on product surfaces.
 
+## Single-user identity decision
+
+Cloudflare Access verifies requests at the application boundary. Email Intake
+continues to use its existing Supabase Auth cookie session for interactive
+ownership: server components and route handlers call `auth.getUser()`, and
+PostgreSQL and private Storage authorization remain enforced by RLS through
+`auth.uid()`. No service-role client replaces ordinary owner reads or writes.
+
+The implemented Cloudflare Access-to-Supabase identity bridge, migration,
+reviewed subject mapping, and tests are retained but dormant.
+`EMAIL_INTAKE_ACCESS_BRIDGE_ENABLED` remains `false`; there is no bridge
+rollout or module-auth removal in single-user mode. The bridge must be
+activated and accepted before a second interactive Email Intake user is
+onboarded. See the
+[identity-bridge beta-readiness gate](email-intake-identity-bridge-beta-readiness.md).
+
 ## Repository tree
 
 ```text
