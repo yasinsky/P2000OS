@@ -33,10 +33,9 @@
 		// Cloudflare Access origin guard. They intentionally remain managed in
 		// the deployed Worker environment; keep_vars preserves values omitted here.
 		"APP_BASE_URL": "https://app.pmm.zone",
-		// Inert rollout gate. Bridge credentials are intentionally not required
-		// until a later reviewed rollout promotes the imported signing key, applies
-		// the bridge schema, and enrolls the existing owner.
+		"NEXT_PUBLIC_SUPABASE_URL": "https://juthcbvtxstrjhpziiru.supabase.co",
 		"EMAIL_INTAKE_ACCESS_BRIDGE_ENABLED": "false",
+		"SUPABASE_PUBLISHABLE_KEY": "sb_secret_T8uk-MbEuq-ioN2GTTQ_gw_vYOzrygl",
 		"SUPABASE_BRIDGE_JWT_TTL_SECONDS": "120"
 	},
 	"secrets": {
