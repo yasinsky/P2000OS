@@ -26,6 +26,29 @@ declare module "cloudflare:workers" {
   export const env: {
     DB: D1Database;
     INGESTION_API_KEY?: string;
+    POLICY_AUD: string;
+    TEAM_DOMAIN: string;
     [key: string]: unknown;
   };
+}
+
+declare namespace NodeJS {
+  interface ProcessEnv {
+    /** Cloudflare Access application audience; deployment-specific. */
+    readonly POLICY_AUD?: string;
+    /** Cloudflare Access team origin or team hostname; deployment-specific. */
+    readonly TEAM_DOMAIN?: string;
+    /** Disabled-by-default rollout gate for the Access -> Supabase bridge. */
+    readonly EMAIL_INTAKE_ACCESS_BRIDGE_ENABLED?: string;
+    /** Existing Supabase project URL; safe to expose, but validated server-side. */
+    readonly NEXT_PUBLIC_SUPABASE_URL?: string;
+    /** New-format public credential used with the short-lived mapped-user JWT. */
+    readonly SUPABASE_PUBLISHABLE_KEY?: string;
+    /** Dedicated new-format elevated credential; resolver-only and server-side. */
+    readonly SUPABASE_BRIDGE_SECRET_KEY?: string;
+    /** Private ES256 signing JWK; server-side in the P2000 Worker only. */
+    readonly SUPABASE_BRIDGE_SIGNING_JWK?: string;
+    /** Lifetime of the server-minted Supabase bearer, bounded to 30-300 seconds. */
+    readonly SUPABASE_BRIDGE_JWT_TTL_SECONDS?: string;
+  }
 }

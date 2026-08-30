@@ -94,6 +94,46 @@ test("visible Email Intake routes use the Supabase repository instead of D1", as
   }
 });
 
+test("single-user Evidence UX keeps Supabase auth, auth.uid RLS, and the bridge disabled", async () => {
+  const [
+    workerConfig,
+    serverClient,
+    coreMigration,
+    inbox,
+    detail,
+    reviewTools,
+    appShell,
+    betaGate,
+  ] = await Promise.all([
+    readFile("wrangler.jsonc", "utf8"),
+    readFile("lib/supabase/server.ts", "utf8"),
+    readFile("supabase/migrations/20260804082453_ei_core_schema.sql", "utf8"),
+    readFile("app/email-intake/page.tsx", "utf8"),
+    readFile("app/email-intake/emails/[emailId]/page.tsx", "utf8"),
+    readFile("components/email-intake-review-tools.tsx", "utf8"),
+    readFile("components/app-shell.tsx", "utf8"),
+    readFile("docs/email-intake-identity-bridge-beta-readiness.md", "utf8"),
+  ]);
+
+  assert.match(workerConfig, /"EMAIL_INTAKE_ACCESS_BRIDGE_ENABLED": "false"/);
+  assert.match(serverClient, /supabase\.auth|getAll\(\)/);
+  assert.doesNotMatch(serverClient, /SUPABASE_SERVICE_ROLE_KEY/);
+  assert.match(coreMigration, /profiles_select_own[\s\S]*auth\.uid\(\) = id/);
+  assert.match(coreMigration, /emails_select_own[\s\S]*auth\.uid\(\) = user_id/);
+  assert.match(inbox, /redirect\("\/email-intake\/sign-in"\)/);
+  assert.match(detail, /redirect\("\/email-intake\/sign-in"\)/);
+  assert.match(reviewTools, /Original email/);
+  assert.match(reviewTools, /Evidence Copilot/);
+  assert.match(reviewTools, /Safe visual record/);
+  assert.match(reviewTools, /not a high-fidelity reconstruction/);
+  assert.doesNotMatch(reviewTools, /function ScreenshotControl/);
+  assert.doesNotMatch(reviewTools, /function RawScreenshotControl/);
+  assert.match(appShell, /label: "Evidence"/);
+  assert.match(appShell, /label: "Issues"/);
+  assert.match(betaGate, /before onboarding a second user/i);
+  assert.match(betaGate, /auth\.uid\(\)/);
+});
+
 test("correction RPC is tenant-scoped and preserves null old values", async () => {
   const migration = await readFile("supabase/migrations/20260804212000_email_intake_owner_corrections.sql", "utf8");
   assert.match(migration, /user_id = auth\.uid\(\)/);
