@@ -14,6 +14,46 @@ Every new release-note entry must keep three explicit dimensions together:
 
 Verification and release boundaries remain separate: locally verified work is not described as hosted, and a backend capability is not described as visible until its authenticated browser flow is accepted.
 
+## Deployed 31 August 2026 · Production auth stability and inbound address verification
+
+### What changed
+
+- Restored the `NEXT_PUBLIC_SUPABASE_ANON_KEY` Worker binding that was dropped
+  during the Cloudflare Access / Supabase identity consolidation work, and
+  made the shared app-shell Email Intake status lookup and Supabase session
+  resolution fail closed (signed-out/disconnected) instead of throwing.
+- A verified email address that matches the signed-in account's own login
+  email is now auto-verified immediately; it no longer requires a separate
+  Postmark click-through link, since Supabase Auth already proved ownership
+  at sign-in.
+- Deployed the Postmark server token to the production Worker and verified
+  the sending domain, so click-through verification for any other forwarding
+  address now sends successfully.
+
+### Why it was done
+
+The identity-consolidation work removed the anon-key binding without
+updating the code paths that still read it, which crashed every page's
+server-rendered shell (not only Email Intake) with a Cloudflare 1101 error.
+Separately, adding your own already-authenticated email as a forwarding
+address failed outright because outbound Postmark sending was not yet
+configured.
+
+### Goal and user value
+
+The application is reliable again app-wide, and a user can start receiving
+forwarded evidence from their own address immediately after signing in,
+without waiting on a verification email that could not previously be sent.
+
+### Verification and boundary
+
+Rolled back the two affected production versions immediately on detection,
+then verified the fix directly against `app.pmm.zone` (previously-failing
+routes returned normal responses, and a live `wrangler tail` session showed
+no further exceptions) before promoting it to 100% traffic. No RLS policy,
+sender-verification requirement for non-owner addresses, or data-retention
+behavior changed.
+
 ## Implemented locally 30 August 2026 · Single-user Evidence workspace
 
 ### What changed

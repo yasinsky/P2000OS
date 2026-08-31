@@ -1458,6 +1458,16 @@ body:has(.os-shell) {
 .email-boundary-grid h3 { margin: 11px 0 5px; font-size: 11px; }
 .email-boundary-grid p { margin: 0; color: var(--muted); font-size: 9px; line-height: 1.5; }
 .email-roadmap { display: grid; }
+
+/* Generic module release-notes styling, shared by Email Intake, ComPete, and Cost Lab. */
+.release-note-banner { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid #c9e1d9; border-radius: 10px; background: #eef8f4; }
+.release-note-banner strong { font-size: 11px; }
+.release-note-list { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 26px; margin: 0; padding: 0; list-style: none; }
+.release-note-list li { position: relative; padding-left: 17px; color: #47554f; font-size: 10px; line-height: 1.55; }
+.release-note-list li::before { position: absolute; left: 0; color: var(--accent); content: "✓"; font-weight: 850; }
+@media (max-width: 720px) {
+  .release-note-list { grid-template-columns: 1fr; }
+}
 .email-roadmap article { display: grid; grid-template-columns: 34px 1fr; gap: 11px; padding: 13px 0; border-top: 1px solid var(--border); }
 .email-roadmap article:first-child { padding-top: 0; border-top: 0; }
 .email-roadmap article > span { color: var(--email-blue); font-size: 10px; font-weight: 850; }

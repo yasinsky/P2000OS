@@ -26,6 +26,7 @@ export default async function CompetitiveIntelligencePage() {
         description="Capture public competitor evidence, preserve every version, and turn meaningful signals into explainable product marketing action."
         actions={
           <>
+            <Link className="text-link" href="/competitive-intelligence/release-notes">Release notes →</Link>
             <Link className="button secondary" href="/competitive-intelligence/evidence#capture">Add evidence</Link>
             <Link className="button primary" href="/competitive-intelligence/companies">Add company</Link>
           </>
