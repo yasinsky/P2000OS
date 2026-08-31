@@ -21,6 +21,11 @@ import type {
 } from "./types";
 import { getCostLabTelemetryStatus } from "./cost-lab-telemetry-status";
 import { sourceTypeFromStoredCosts } from "./cost-source";
+import {
+  taskDisplayLabel,
+  workflowActionLabel,
+  workflowDisplayLabel,
+} from "./cost-lab-workflow-label";
 import { measureDbQuery } from "./monitoring";
 import type { CostPeriod } from "./cost-periods";
 
@@ -56,6 +61,27 @@ function jsonStrings(value: unknown): Record<string, string> {
   );
 }
 
+function jsonArray(value: unknown): unknown[] {
+  if (typeof value !== "string") return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function providerLogoUrl(value: unknown) {
+  if (typeof value !== "string" || !value) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:") return null;
+    return new URL("/favicon.ico", url.origin).toString();
+  } catch {
+    return null;
+  }
+}
+
 function mapUsageEvent(row: Row): UsageEvent {
   const calculationStatus = String(row.calculationStatus);
   const estimatedCostUsd = money(row.estimatedCostUsdMicros);
@@ -74,9 +100,14 @@ function mapUsageEvent(row: Row): UsageEvent {
     projectName: String(row.projectName),
     module: String(row.module),
     workflow: String(row.workflow),
+    workflowLabel: workflowDisplayLabel(
+      String(row.workflow),
+      row.workflowCompanyName == null ? null : String(row.workflowCompanyName),
+    ),
     task: String(row.task),
     provider: String(row.provider),
     providerName: String(row.providerName),
+    providerLogoUrl: providerLogoUrl(row.providerWebsiteUrl),
     model: String(row.model),
     environment: String(row.environment),
     inputTokens: number(row.inputTokens),
@@ -117,6 +148,8 @@ function mapRate(row: Row): RateDefinition {
     id: String(row.id),
     provider: String(row.provider),
     providerName: String(row.providerName),
+    providerStatus: row.providerStatus == null ? undefined : String(row.providerStatus),
+    providerLogoUrl: providerLogoUrl(row.providerWebsiteUrl),
     model: row.model == null ? "" : String(row.model),
     name: String(row.name),
     billingUnit: String(row.billingUnit),
@@ -142,6 +175,7 @@ export async function getUsageEvents(reportingPeriod?: CostPeriod): Promise<Usag
     SELECT u.id, u.external_event_id AS externalEventId, u.timestamp,
       u.received_at AS receivedAt, p.slug AS project, p.name AS projectName,
       u.module, u.workflow, u.task, pr.slug AS provider, pr.name AS providerName,
+      pr.website_url AS providerWebsiteUrl,
       u.model_name AS model, u.environment, u.input_tokens AS inputTokens,
       u.cached_input_tokens AS cachedInputTokens, u.output_tokens AS outputTokens,
       u.reasoning_tokens AS reasoningTokens, u.tool_calls AS toolCalls,
@@ -158,11 +192,13 @@ export async function getUsageEvents(reportingPeriod?: CostPeriod): Promise<Usag
       u.rate_version_id AS rateVersionId, u.error_message AS errorMessage,
       u.metadata_json AS metadataJson, u.raw_usage_json AS rawUsageJson,
       r.product_name AS rateLabel, r.effective_from AS rateEffectiveDate,
-      r.source_note AS rateSource
+      r.source_note AS rateSource,
+      COALESCE(scan_company.name, evidence_company.name, proposal_company.name) AS workflowCompanyName
     FROM usage_events u
     JOIN projects p ON p.id = u.project_id
     JOIN providers pr ON pr.id = u.provider_id
     LEFT JOIN rate_versions r ON r.id = u.rate_version_id
+    ${workflowContextJoins()}
     ${periodFilter}
     ORDER BY u.timestamp DESC
   `);
@@ -209,6 +245,7 @@ export async function getUsageEventsPage(reportingPeriod: CostPeriod, options: U
       SELECT u.id, u.external_event_id AS externalEventId, u.timestamp,
         u.received_at AS receivedAt, p.slug AS project, p.name AS projectName,
         u.module, u.workflow, u.task, pr.slug AS provider, pr.name AS providerName,
+        pr.website_url AS providerWebsiteUrl,
         u.model_name AS model, u.environment, u.input_tokens AS inputTokens,
         u.cached_input_tokens AS cachedInputTokens, u.output_tokens AS outputTokens,
         u.reasoning_tokens AS reasoningTokens, u.tool_calls AS toolCalls,
@@ -223,11 +260,13 @@ export async function getUsageEventsPage(reportingPeriod: CostPeriod, options: U
         u.calculation_status AS calculationStatus, u.rate_version_id AS rateVersionId,
         u.error_message AS errorMessage, u.metadata_json AS metadataJson,
         u.raw_usage_json AS rawUsageJson, r.product_name AS rateLabel,
-        r.effective_from AS rateEffectiveDate, r.source_note AS rateSource
+        r.effective_from AS rateEffectiveDate, r.source_note AS rateSource,
+        COALESCE(scan_company.name, evidence_company.name, proposal_company.name) AS workflowCompanyName
       FROM usage_events u
       JOIN projects p ON p.id = u.project_id
       JOIN providers pr ON pr.id = u.provider_id
       LEFT JOIN rate_versions r ON r.id = u.rate_version_id
+      ${workflowContextJoins()}
       WHERE ${where}
       ORDER BY u.timestamp DESC LIMIT ? OFFSET ?
     `).bind(...bindings, options.pageSize, offset).all<Row>(),
@@ -256,6 +295,7 @@ export async function getRates(reportingPeriod?: CostPeriod): Promise<RateDefini
     : "";
   const statement = env.DB.prepare(`
     SELECT r.id, p.slug AS provider, p.name AS providerName,
+      p.status AS providerStatus, p.website_url AS providerWebsiteUrl,
       m.provider_model_id AS model, r.product_name AS name,
       r.billing_unit AS billingUnit, r.currency,
       r.input_rate_micros AS inputRateMicros,
@@ -279,20 +319,89 @@ export async function getRates(reportingPeriod?: CostPeriod): Promise<RateDefini
   return result.results.map(mapRate);
 }
 
+export type ProviderRateSummary = {
+  slug: string;
+  name: string;
+  status: string;
+  logoUrl: string | null;
+  activeRateCount: number;
+  effectiveRateCount: number;
+};
+
+export async function getProviderRateSummaries(
+  reportingPeriod: CostPeriod,
+): Promise<ProviderRateSummary[]> {
+  const result = await env.DB.prepare(`
+    SELECT p.slug, p.name, p.status, p.website_url AS websiteUrl,
+      SUM(CASE WHEN r.status = 'active'
+        AND r.effective_from < ?
+        AND (r.effective_to IS NULL OR r.effective_to >= ?)
+        THEN 1 ELSE 0 END) AS activeRateCount,
+      SUM(CASE WHEN r.effective_from < ?
+        AND (r.effective_to IS NULL OR r.effective_to >= ?)
+        THEN 1 ELSE 0 END) AS effectiveRateCount
+    FROM providers p
+    LEFT JOIN rate_versions r ON r.provider_id = p.id
+    GROUP BY p.id, p.slug, p.name, p.status, p.website_url
+    ORDER BY p.name
+  `).bind(
+    reportingPeriod.endExclusive.toISOString().slice(0, 10),
+    reportingPeriod.startInput,
+    reportingPeriod.endExclusive.toISOString().slice(0, 10),
+    reportingPeriod.startInput,
+  ).all<Row>();
+  return result.results.map((row) => ({
+    slug: String(row.slug),
+    name: String(row.name),
+    status: String(row.status),
+    logoUrl: providerLogoUrl(row.websiteUrl),
+    activeRateCount: number(row.activeRateCount),
+    effectiveRateCount: number(row.effectiveRateCount),
+  }));
+}
+
 export async function getIssues(reportingPeriod?: CostPeriod): Promise<Issue[]> {
-  const periodFilter = reportingPeriod ? "WHERE i.detected_at >= ? AND i.detected_at < ?" : "";
+  const periodFilter = reportingPeriod
+    ? "WHERE i.status <> 'ignored' AND i.detected_at >= ? AND i.detected_at < ?"
+    : "WHERE i.status <> 'ignored'";
   const statement = env.DB.prepare(`
+    WITH ranked_issues AS (
+      SELECT i.*,
+        ROW_NUMBER() OVER (
+          PARTITION BY COALESCE(i.fingerprint, i.id)
+          ORDER BY CASE i.status WHEN 'open' THEN 0 WHEN 'acknowledged' THEN 1 ELSE 2 END,
+            i.detected_at DESC, i.id DESC
+        ) AS issueRank
+      FROM issues i
+      ${periodFilter}
+    )
     SELECT i.id, i.severity, i.type, i.title, i.description,
       COALESCE(p.name, 'Not provider-specific') AS provider,
       COALESCE(i.workflow, 'Not workflow-specific') AS workflow,
       u.id AS eventId, u.timestamp AS eventTimestamp, u.model_name AS model,
       i.detected_at AS detectedAt, i.status,
+      i.occurrence_count AS occurrenceCount,
       i.suggested_action AS suggestedAction,
-      i.technical_details_json AS technicalDetails
-    FROM issues i
+      i.technical_details_json AS technicalDetails,
+      (
+        SELECT json_group_array(json_object(
+          'id', linked.id,
+          'timestamp', linked.timestamp,
+          'model', linked.model_name
+        ))
+        FROM (
+          SELECT linked_event.id, linked_event.timestamp, linked_event.model_name
+          FROM issue_usage_events issue_link
+          JOIN usage_events linked_event ON linked_event.id = issue_link.usage_event_id
+          WHERE issue_link.issue_id = i.id
+          ORDER BY issue_link.linked_at DESC
+          LIMIT 5
+        ) linked
+      ) AS linkedEventsJson
+    FROM ranked_issues i
     LEFT JOIN providers p ON p.id = i.provider_id
     LEFT JOIN usage_events u ON u.id = i.usage_event_id
-    ${periodFilter}
+    WHERE i.issueRank = 1
     ORDER BY i.detected_at DESC
   `);
   const result = await (reportingPeriod
@@ -310,6 +419,17 @@ export async function getIssues(reportingPeriod?: CostPeriod): Promise<Issue[]> 
     eventTimestamp: row.eventTimestamp == null ? null : String(row.eventTimestamp),
     model: row.model == null ? null : String(row.model),
     detectedAt: String(row.detectedAt),
+    occurrenceCount: number(row.occurrenceCount, 1),
+    linkedEvents: jsonArray(row.linkedEventsJson).flatMap((value) => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+      const linked = value as Record<string, unknown>;
+      if (linked.id == null || linked.timestamp == null || linked.model == null) return [];
+      return [{
+        id: String(linked.id),
+        timestamp: String(linked.timestamp),
+        model: String(linked.model),
+      }];
+    }),
     status: String(row.status) as Issue["status"],
     suggestedAction: String(row.suggestedAction),
     technicalDetails: JSON.stringify(jsonObject(row.technicalDetails), null, 2),
@@ -319,7 +439,8 @@ export async function getIssues(reportingPeriod?: CostPeriod): Promise<Issue[]> 
 export async function getSubscriptions(reportingPeriod?: CostPeriod): Promise<Subscription[]> {
   const periodFilter = reportingPeriod ? "WHERE s.start_date < ?" : "";
   const statement = env.DB.prepare(`
-    SELECT s.id, s.name, p.name AS provider, s.purpose, s.category,
+    SELECT s.id, s.name, p.name AS provider, p.website_url AS providerWebsiteUrl,
+      s.purpose, s.category,
       s.amount_micros AS amountMicros, s.currency, s.start_date AS startDate,
       s.billing_frequency AS billingFrequency, s.renewal_date AS renewalDate,
       s.status, s.environment, s.cost_classification AS classification
@@ -345,6 +466,7 @@ export async function getSubscriptions(reportingPeriod?: CostPeriod): Promise<Su
       id: String(row.id),
       name: String(row.name),
       provider: row.provider == null ? null : String(row.provider),
+      providerLogoUrl: providerLogoUrl(row.providerWebsiteUrl),
       purpose: String(row.purpose),
       category: String(row.category),
       monthlyCost: amount * (monthlyFactor[frequency] ?? 1),
@@ -445,21 +567,6 @@ type WorkflowBreakdownRow = Row & {
   eventCount?: unknown;
 };
 
-function titleCase(value: string) {
-  return value
-    .replace(/[_-]+/g, " ")
-    .replace(/\b\w/g, (character) => character.toUpperCase());
-}
-
-function workflowAction(workflow: string) {
-  if (workflow.startsWith("ci-company-profile-")) return "Company profile analysis";
-  if (workflow.startsWith("ci-evidence-profile-proposal-")) return "Profile update proposal";
-  if (workflow.startsWith("ci-evidence-")) return "Evidence analysis";
-  if (workflow === "public-source-collection") return "Public source collection";
-  if (workflow === "company-profile-scan") return "Company profile scan";
-  return titleCase(workflow);
-}
-
 function workflowDate(value: unknown) {
   if (value == null) return null;
   const date = new Date(String(value));
@@ -477,7 +584,7 @@ function workflowDate(value: unknown) {
 function mapWorkflowBreakdown(row: WorkflowBreakdownRow, countLabel: "usage event" | "successful event"): Breakdown {
   const workflow = String(row.workflow ?? row.label ?? "Unknown workflow");
   const companyName = row.companyName == null ? null : String(row.companyName);
-  const action = workflowAction(workflow);
+  const action = workflowActionLabel(workflow);
   const date = workflowDate(row.operationAt);
   const count = number(row.eventCount);
   const context = [
@@ -601,6 +708,38 @@ async function getTokenBreakdown(
     label: String(row.label),
     value: number(row.value),
   }));
+}
+
+async function getTokenWorkflowBreakdown(start: string, end: string, limit = 4) {
+  const result = await measureDbQuery("cost_lab.overview.workflow_tokens", () => env.DB.prepare(`
+    SELECT u.workflow,
+      SUM(u.input_tokens + u.cached_input_tokens + u.output_tokens + u.reasoning_tokens) AS value,
+      COUNT(*) AS eventCount,
+      COALESCE(scan_company.name, evidence_company.name, proposal_company.name) AS companyName,
+      COALESCE(scan.started_at, evidence.retrieved_at, proposal.created_at) AS operationAt
+    FROM usage_events u
+    ${workflowContextJoins()}
+    WHERE u.timestamp >= ? AND u.timestamp < ?
+    GROUP BY u.workflow
+    HAVING value > 0
+    ORDER BY value DESC
+    LIMIT ?
+  `).bind(start, end, limit).all<WorkflowBreakdownRow>());
+  return result.results.map((row) => {
+    const workflow = String(row.workflow ?? "Unknown workflow");
+    const companyName = row.companyName == null ? null : String(row.companyName);
+    const date = workflowDate(row.operationAt);
+    const count = number(row.eventCount);
+    return {
+      id: workflow,
+      label: workflowDisplayLabel(workflow, companyName),
+      detail: [
+        date,
+        count ? `${count} usage event${count === 1 ? "" : "s"}` : null,
+      ].filter(Boolean).join(" · "),
+      value: number(row.value),
+    };
+  });
 }
 
 async function getLatestActivity(status: EventStatus, reportingPeriod?: CostPeriod) {
@@ -730,7 +869,7 @@ export async function getCostLabOverview(input: Date | CostPeriod = new Date(), 
       ORDER BY day
     `).bind(bounds.start, bounds.end).all<Row>()),
     getTokenBreakdown("provider_tokens", "p.name", "JOIN providers p ON p.id = u.provider_id", bounds.start, bounds.end),
-    getTokenBreakdown("workflow_tokens", "u.workflow", "", bounds.start, bounds.end),
+    getTokenWorkflowBreakdown(bounds.start, bounds.end),
     getTokenBreakdown("model_tokens", "u.model_name", "", bounds.start, bounds.end),
     getLatestActivity("success", reportingPeriod),
     getLatestActivity("failed", reportingPeriod),
@@ -905,7 +1044,7 @@ export async function getCostLabCostOverview(input: Date | CostPeriod = new Date
   for (const row of taskResult.results) {
     const workflow = String(row.workflow);
     (workflowComponents[workflow] ??= []).push({
-      label: titleCase(String(row.task)),
+      label: taskDisplayLabel(String(row.task)),
       value: (money(row.valueMicros) ?? 0) / (runs.get(workflow) ?? 1),
     });
   }
@@ -915,7 +1054,7 @@ export async function getCostLabCostOverview(input: Date | CostPeriod = new Date
       const context = workflowContext.get(id);
       return {
         id,
-        label: context?.label ?? workflowAction(id),
+        label: context?.label ?? workflowActionLabel(id),
         detail: context?.detail,
         components,
       };
@@ -1014,6 +1153,7 @@ export async function getUsageEvent(id: string): Promise<UsageEvent | null> {
       task: usageEvents.task,
       provider: providers.slug,
       providerName: providers.name,
+      providerWebsiteUrl: providers.websiteUrl,
       model: usageEvents.modelName,
       environment: usageEvents.environment,
       inputTokens: usageEvents.inputTokens,

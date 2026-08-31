@@ -41,6 +41,21 @@ export function sanitizeTelemetryObject(
   );
 }
 
+function fingerprintPart(value: string) {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+export function issueFingerprint(input: {
+  type: string;
+  provider: string;
+  model?: string;
+  workflow: string;
+}) {
+  return [input.type, input.provider, input.model || input.workflow]
+    .map(fingerprintPart)
+    .join("|");
+}
+
 export class D1UsageRepository implements UsageRepository {
   private readonly now: () => Date;
   private readonly id: () => string;
@@ -239,13 +254,28 @@ export class D1UsageRepository implements UsageRepository {
         .bind(input.provider)
         .first<{ id: string }>(),
     ]);
-    await this.db
+    const detectedAt = this.now().toISOString();
+    const fingerprint = issueFingerprint(input);
+    const issue = await this.db
       .prepare(
         `INSERT INTO issues (
           id, severity, type, title, description, project_id, provider_id,
           usage_event_id, workflow, suggested_action, technical_details_json,
-          status, detected_at
-        ) VALUES (?, 'high', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+          fingerprint, occurrence_count, status, detected_at
+        ) VALUES (?, 'high', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'open', ?)
+        ON CONFLICT(fingerprint) WHERE status = 'open' AND fingerprint IS NOT NULL
+        DO UPDATE SET
+          occurrence_count = issues.occurrence_count + 1,
+          detected_at = excluded.detected_at,
+          title = excluded.title,
+          description = excluded.description,
+          project_id = COALESCE(excluded.project_id, issues.project_id),
+          provider_id = COALESCE(excluded.provider_id, issues.provider_id),
+          usage_event_id = excluded.usage_event_id,
+          workflow = excluded.workflow,
+          suggested_action = excluded.suggested_action,
+          technical_details_json = excluded.technical_details_json
+        RETURNING id`,
       )
       .bind(
         this.id(),
@@ -257,9 +287,23 @@ export class D1UsageRepository implements UsageRepository {
         input.eventId,
         input.workflow,
         input.suggestedAction,
-        JSON.stringify({ source: input.source ?? "ingestion" }),
-        this.now().toISOString(),
+        JSON.stringify({
+          source: input.source ?? "ingestion",
+          model: input.model ?? null,
+          latest_event_id: input.eventId,
+        }),
+        fingerprint,
+        detectedAt,
       )
+      .first<{ id: string }>();
+    if (!issue) throw new Error("Cost Lab issue upsert did not return an issue ID");
+    await this.db
+      .prepare(
+        `INSERT OR IGNORE INTO issue_usage_events (
+          issue_id, usage_event_id, linked_at
+        ) VALUES (?, ?, ?)`,
+      )
+      .bind(issue.id, input.eventId, detectedAt)
       .run();
   }
 }
