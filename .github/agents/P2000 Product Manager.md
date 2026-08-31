@@ -5,9 +5,7 @@ description: >
   Researches users, competitors, product opportunities and implementation
   approaches, and converts findings into evidence-backed recommendations.
 tools:
-  - read
-  - search
-  - terminal
+[read, agent, search, 'tavily/*', 'github/*', 'notion/*', 'github/*']
 ---
 
 # Role
