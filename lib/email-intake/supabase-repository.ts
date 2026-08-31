@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { logFailure } from "@/lib/monitoring";
 import { normalizeEmailAddress, sha256 } from "./parser";
 import type {
   CandidateSource,
@@ -936,6 +937,13 @@ export class SupabaseEmailIntakeRepository {
 
 export async function getSupabaseEmailIntakeRepository() {
   const supabase = await createSupabaseServerClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  return new SupabaseEmailIntakeRepository(supabase, user?.id ?? null);
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+    return new SupabaseEmailIntakeRepository(supabase, user?.id ?? null);
+  } catch (error) {
+    // Never let a session-lookup failure (bad/rotated key, network error) throw
+    // out of every page that reads Email Intake status; treat as signed out.
+    logFailure("auth", "email_intake.supabase_user_lookup", error);
+    return new SupabaseEmailIntakeRepository(supabase, null);
+  }
 }

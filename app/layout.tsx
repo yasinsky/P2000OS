@@ -5,7 +5,7 @@ import { getShellStatus } from "../lib/cost-lab-data";
 import { relativeTime } from "../lib/cost-lab-metrics";
 import { getCiRepository } from "../lib/competitive-intelligence/repository";
 import { getSupabaseEmailIntakeRepository } from "../lib/email-intake/supabase-repository";
-import { createTtlCache, measureOperation } from "../lib/monitoring";
+import { createTtlCache, logFailure, measureOperation } from "../lib/monitoring";
 import "./globals.css";
 
 const getCachedShellStatuses = createTtlCache(
@@ -15,6 +15,18 @@ const getCachedShellStatuses = createTtlCache(
   ])),
   30_000,
 );
+
+// Email Intake identity resolution (Supabase session lookup) must never take
+// down every other module's page render if it fails; fail closed instead.
+async function getEmailIntakeShellStatus() {
+  try {
+    const repository = await getSupabaseEmailIntakeRepository();
+    return await repository.getShellStatus();
+  } catch (error) {
+    logFailure("page", "app_shell.email_intake_status", error);
+    return { connected: false, emails: 0, unresolved: 0 };
+  }
+}
 
 export async function generateMetadata(): Promise<Metadata> {
   const requestHeaders = await headers();
@@ -48,7 +60,7 @@ export default async function RootLayout({
 }>) {
   const [[shellStatus, competitiveStatus], emailIntakeStatus] = await Promise.all([
     getCachedShellStatuses(),
-    getSupabaseEmailIntakeRepository().then((repository) => repository.getShellStatus()),
+    getEmailIntakeShellStatus(),
   ]);
   return (
     <html lang="en">
