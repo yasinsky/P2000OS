@@ -38,6 +38,7 @@ import {
   buildCompanyProfileScanInput,
   collectCompanyProfileDocuments,
   discoverCompanyProfileLinks,
+  isCompanyIdentityAnchoredSource,
   resolveCompanyKnowledgeReview,
   resolveCompanyProfileReview,
   runCompanyProfileScan,
@@ -70,6 +71,10 @@ import {
   latestSuccessfulUpdate,
   usefulEvidenceCounts,
 } from "../lib/competitive-intelligence/portfolio";
+import {
+  assessBriefReadiness,
+  buildInsufficientBrief,
+} from "../lib/competitive-intelligence/brief-readiness";
 
 test("organisation migration assigns every existing company to competitors without reseeding organisations", async () => {
   const sql = await readFile(new URL("../drizzle/0014_organisation_categories_and_recognition.sql", import.meta.url), "utf8");
@@ -1128,6 +1133,68 @@ function companyFixture(): CiCompany {
   };
 }
 
+test("brief Phase 0 rejects sparse or stale inputs without a completed-looking report", () => {
+  const readiness = assessBriefReadiness(
+    [{
+      normalizedHash: "one-hash",
+      publishedAt: null,
+      retrievedAt: "2025-01-01T00:00:00.000Z",
+    }],
+    [],
+    new Date("2026-08-31T12:00:00.000Z"),
+  );
+  assert.equal(readiness.status, "insufficient");
+  assert.equal(readiness.missing.length, 3);
+  const content = buildInsufficientBrief({
+    companyName: "Lucanet",
+    generatedAt: "2026-08-31T12:00:00.000Z",
+    evidenceIds: ["evidence-1"],
+    readiness,
+  });
+  assert.match(content, /competitive brief — not ready/);
+  assert.match(content, /insufficient evidence/i);
+  assert.match(content, /did not run or spend on an AI model/i);
+  assert.doesNotMatch(content, /## What changed/);
+  assert.doesNotMatch(content, /## Risks and opportunities/);
+});
+
+test("company identity guardrails accept verified company and matched social URLs only", () => {
+  const profile = companyProfile({
+    ...companyFixture(),
+    socialUrls: ["https://www.linkedin.com/company/acme"],
+  });
+  assert.equal(
+    isCompanyIdentityAnchoredSource(profile, "https://news.example.com/releases/1"),
+    true,
+  );
+  assert.equal(
+    isCompanyIdentityAnchoredSource(
+      profile,
+      "https://www.linkedin.com/company/acme/posts/launch",
+    ),
+    true,
+  );
+  assert.equal(
+    isCompanyIdentityAnchoredSource(profile, "https://industry-news.example/story"),
+    false,
+  );
+  assert.equal(
+    isCompanyIdentityAnchoredSource(
+      profile,
+      "https://www.linkedin.com/in/alex-example",
+    ),
+    true,
+  );
+  assert.equal(
+    isCompanyIdentityAnchoredSource(
+      profile,
+      "https://people.example/alex",
+      ["https://people.example/alex"],
+    ),
+    true,
+  );
+});
+
 test("structured profile output rejects unknown evidence, invented excerpts, and source mismatches", () => {
   const company = companyFixture();
   const evidence = [{
@@ -1476,8 +1543,9 @@ test("a validated field only accepts an overwrite suggestion marked as a correct
   if (kept.passed) assert.equal(kept.suggestions.length, 1);
 });
 
-test("profile scans reuse unchanged evidence and version changed canonical content", async () => {
+test("profile scans reuse same-company evidence without cross-company duplicate links", async () => {
   const company = companyFixture();
+  let activeCompany = company;
   const scans: CiCompanyProfileScan[] = [];
   const associations: Array<Record<string, unknown>> = [];
   const inserted: Array<import("../lib/competitive-intelligence/repository").EvidenceInsert> = [];
@@ -1489,22 +1557,24 @@ test("profile scans reuse unchanged evidence and version changed canonical conte
   let homepageBody =
     "<html><title>Acme</title><nav><a href=\"/about\">About</a></nav><main>Acme profile</main></html>";
   const repository: CompanyProfileScanRepository = {
-    async getCompany() { return company; },
+    async getCompany() { return activeCompany; },
     async getInitialCompanyProfileScan() { return null; },
     async createCompanyProfileScanRun(scan) { scans.push(scan); },
     async updateCompanyProfileScanRun(scanId, update) {
       Object.assign(scans.find((scan) => scan.id === scanId)!, update);
     },
     async addCompanyProfileScanEvidence(input) { associations.push(input); },
-    async latestEvidenceForCanonicalUrl(_companyId, url) {
-      return latest.get(url) ?? null;
+    async latestEvidenceForCanonicalUrl(companyId, url) {
+      return latest.get(`${companyId}|${url}`) ?? null;
     },
-    async findEvidenceByHash(hash) {
-      return inserted.find((item) => item.normalizedHash === hash)?.id ?? null;
+    async findEvidenceByHash(companyId, hash) {
+      return inserted.find(
+        (item) => item.companyId === companyId && item.normalizedHash === hash,
+      )?.id ?? null;
     },
     async insertEvidence(input) {
       inserted.push(input);
-      latest.set(input.canonicalUrl!, {
+      latest.set(`${input.companyId}|${input.canonicalUrl!}`, {
         id: input.id,
         versionNumber: input.versionNumber,
         normalizedHash: input.normalizedHash,
@@ -1562,6 +1632,25 @@ test("profile scans reuse unchanged evidence and version changed canonical conte
     (item) => item.canonicalUrl === "https://example.com/" && item.versionNumber === 2,
   );
   assert.equal(homepageVersion?.previousEvidenceId, inserted[0].id);
+  activeCompany = {
+    ...company,
+    id: "company-2",
+    name: "Bravo",
+    slug: "bravo",
+  };
+  await runCompanyProfileScan(activeCompany.id, "manual", dependencies);
+  const secondCompanyEvidence = inserted.filter(
+    (item) => item.companyId === activeCompany.id,
+  );
+  assert.ok(secondCompanyEvidence.length >= 2);
+  const companyByEvidenceId = new Map(
+    inserted.map((item) => [item.id, item.companyId]),
+  );
+  assert.ok(secondCompanyEvidence.every(
+    (item) =>
+      item.duplicateOfId === null ||
+      companyByEvidenceId.get(item.duplicateOfId) === activeCompany.id,
+  ));
 });
 
 test("initial profile scans are idempotent and do not start duplicate collection", async () => {

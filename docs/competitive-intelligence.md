@@ -42,6 +42,7 @@ Company-profile enrichment uses:
 - `POST /api/v1/competitive-intelligence/evidence/:evidenceId/profile-proposals` for explicit evidence-to-profile proposals;
 - `POST /api/v1/competitive-intelligence/companies/:companyId/profile-proposals/:proposalId/review` for atomic proposal review;
 - `GET /api/v1/competitive-intelligence/operations?state=active` for the global task bar;
+- `POST /api/v1/competitive-intelligence/operations/:operationId/discard-review` for a structured, non-destructive review-discard outcome;
 - `GET /api/v1/competitive-intelligence/issues` and `POST /api/v1/competitive-intelligence/issues/:issueId/resolution` for current faults and structured outcomes;
 - `POST /api/v1/competitive-intelligence/archive-snapshots` for user-selected public snapshot recovery.
 
@@ -77,7 +78,7 @@ Database triggers still reject `UPDATE` and `DELETE` against `ci_evidence`. Work
 
 ## Reliability, operations, and current issues
 
-Every request-owned collection, scan, analysis, evidence proposal, and brief task creates a durable operation before work starts. The shared states are `queued`, `running`, `awaiting_review`, `partially_succeeded`, `succeeded`, `blocked`, `unresolved`, `failed`, and `stale`. Meaningful stages update progress and heartbeat timestamps. The sticky task bar polls faster while active, survives navigation, links to exact entities/results, and states truthfully that work remains owned by the initiating request.
+Every request-owned collection, scan, analysis, evidence proposal, and brief task creates a durable operation before work starts. The shared states are `queued`, `running`, `awaiting_review`, `partially_succeeded`, `succeeded`, `blocked`, `unresolved`, `failed`, and `stale`. Meaningful stages update progress and heartbeat timestamps. The sticky task bar polls faster while active, survives navigation, links to the exact scan/proposal review, and states truthfully that work remains owned by the initiating request. Awaiting reviews older than `CI_REVIEW_STALE_AFTER_HOURS` (24 by default) are visually distinct. “Discard review” resolves the operation, rejects but retains pending suggestions, leaves evidence untouched, and writes a structured `ci_resolution_signals` outcome.
 
 The Issue Center counts distinct open fingerprints in active-company scope. A fingerprint combines stage, safe code, and normalized entity scope. Another occurrence increments the current issue and adds an immutable event; it does not create another Overview count. Awaiting review is shown separately because it is a user decision, not a malfunction. Empty valid output or confirmed evidence insufficiency is an honest outcome and never inflates failure counts.
 
@@ -103,7 +104,7 @@ Requested URLs and redirect targets are normalized before and after fetch. Fragm
 
 Suggestions are limited to the existing controlled profile fields. Every item must cite the selected evidence ID, an exact stored excerpt, source URL, claim, rationale, and confidence. Unknown fields, invented excerpts, invalid URLs/operations, and out-of-company evidence are rejected deterministically. Empty valid suggestions complete honestly.
 
-Pending suggestions deep-link to the company review section. Accept/edit/reject decisions are complete and atomic with optimistic concurrency, a profile revision, router feedback, reviewed/profile-linked workflow state, and field-level provenance back to immutable evidence. Evidence and annotations remain unchanged and visible after review.
+Pending suggestions deep-link to the exact company scan or proposal review section. Accept/edit/reject decisions are complete and atomic with optimistic concurrency, a profile revision, router feedback, reviewed/profile-linked workflow state, and field-level provenance back to immutable evidence. Evidence and annotations remain unchanged and visible after review.
 
 ## Manual archived snapshot recovery
 
@@ -155,7 +156,7 @@ The profile collector is bounded and deterministic:
 
 Successful pages enter `ci_evidence` with `acquisition: company_profile_scan`. An unchanged canonical URL reuses the immutable evidence row. Changed content creates a new version through `previousEvidenceId`; exact content found elsewhere keeps its `duplicateOfId` relationship. These pages do not automatically run the normal insight-analysis pipeline.
 
-After collection, one structured extraction task is sent to the AI Reasoning Router under module ID `competitor-intelligence`. The model receives the current stored profile and can propose only `name`, `websiteUrl`, `legalEntities`, `productUrls`, `socialUrls`, or `notes` (shown as **Context**). Deterministic validation rejects unknown fields or evidence, invented excerpts, out-of-scan source URLs, invalid URLs, invalid operations, out-of-range confidence, and values outside creation bounds. Search-grounded suggestions must use a retained citation URL and are capped at 70% confidence. Invalid or unavailable routing is stored as unresolved rather than generating fallback suggestions.
+After collection, one structured extraction task is sent to the AI Reasoning Router under module ID `competitor-intelligence`. The model receives the current stored profile and can propose only `name`, `websiteUrl`, `legalEntities`, `productUrls`, `socialUrls`, or `notes` (shown as **Context**). Deterministic validation rejects unknown fields or evidence, invented excerpts, out-of-scan source URLs, invalid URLs, invalid operations, out-of-range confidence, and values outside creation bounds. A candidate can proceed to review only when its source is anchored to the configured company website, a matched social profile, or a named LinkedIn person profile that still requires the existing explicit reviewer decision. Search-grounded suggestions must use a retained citation URL and are capped at 70% confidence. Invalid or unavailable routing is stored as unresolved rather than generating fallback suggestions.
 
 The company page also provides targeted fact discovery for pricing, products, partnerships, positioning, company moves, or a short custom topic. An explicit research request adds bounded topic-aware web queries even when the company site is directly collectable. Search reports and successfully collected cited pages enter immutable evidence through the same acquisition boundary.
 
@@ -271,7 +272,9 @@ Briefs are versioned Markdown artifacts composed from the company, active ranked
 - original source links, dates, and evidence IDs;
 - insight/evidence provenance and brief-composition version.
 
-The current brief renderer is deterministic, so a brief remains available even when AI is unresolved. It accurately labels missing analysis. Users can view, copy, or download Markdown. Full Battlecards remain a separate planned PMM OS module.
+The current brief renderer starts with a deterministic Phase 0 readiness gate: at least two distinct evidence hashes, one evidence item from the last 90 days, and one completed evidence-backed insight. Insufficient inputs create a short, plainly labeled “not ready” record with the missing prerequisites; the completed-looking analysis template is not rendered and no AI model is called. Users can view, copy, or download Markdown. Full Battlecards remain a separate planned PMM OS module.
+
+The Evidence Library groups results by company before showing evidence cards. Its filter deliberately exposes only the compact competitor taxonomy from Product through Thought Leadership. Exact-hash duplicate links are company-scoped. `npm run db:ci:audit-cross-company-duplicates` runs a read-only local D1 report for historical links that require manual review; it does not rewrite immutable evidence.
 
 ## Monitoring and operations
 

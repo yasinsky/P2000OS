@@ -114,7 +114,7 @@ export interface CiOperationalIssue {
   }>;
 }
 
-export const CI_TAXONOMY = [
+export const CI_EVIDENCE_LIBRARY_TAXONOMY = [
   ["product", "Product"],
   ["pricing", "Pricing"],
   ["packaging", "Packaging"],
@@ -132,6 +132,10 @@ export const CI_TAXONOMY = [
   ["compliance", "Compliance"],
   ["customer-story", "Customer Story"],
   ["thought-leadership", "Thought Leadership"],
+] as const;
+
+export const CI_TAXONOMY = [
+  ...CI_EVIDENCE_LIBRARY_TAXONOMY,
   ["publication", "Publication"],
   ["standards-guidance", "Standards & Guidance"],
   ["consultation", "Consultation"],

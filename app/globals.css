@@ -956,6 +956,12 @@ body:has(.os-shell) {
 .ci-task-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 0 28px 12px; }
 .ci-task-groups h2 { margin: 5px 0 7px; color: #60736d; font-size: 8px; letter-spacing: .06em; text-transform: uppercase; }
 .ci-task-row { display: grid; grid-template-columns: minmax(0, 1fr) 100px auto; gap: 10px; align-items: center; padding: 8px; border: 1px solid #cadaD4; border-radius: 8px; background: white; }
+.ci-task-row.awaiting-review { grid-template-columns: minmax(0, 1fr) 100px auto auto; }
+.ci-task-row.stale-review { border-color: #cf8b63; background: #fff8f2; }
+.ci-task-stale-badge { display: inline-block; margin-top: 4px; color: #9a4b27; font-size: 8px; font-style: normal; font-weight: 700; }
+.ci-task-actions { display: flex; gap: 5px; align-items: center; }
+.ci-task-actions a, .ci-task-actions button { border: 1px solid #cadaD4; border-radius: 6px; background: white; padding: 5px 7px; color: var(--foreground); font: inherit; font-size: 8px; white-space: nowrap; cursor: pointer; }
+.ci-task-actions button:disabled { cursor: wait; opacity: .6; }
 .ci-task-row + .ci-task-row { margin-top: 5px; }
 .ci-task-row strong, .ci-task-row span { display: block; }
 .ci-task-row strong { font-size: 9px; }
@@ -998,6 +1004,11 @@ body:has(.os-shell) {
 .ci-history-list > div > div { min-width: 0; }
 .ci-overview-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 12px; }
 .ci-card-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.ci-evidence-company-groups { display: grid; gap: 18px; }
+.ci-evidence-company-group > header { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 9px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.ci-evidence-company-group > header strong, .ci-evidence-company-group > header span { display: block; }
+.ci-evidence-company-group > header strong { font-size: 12px; }
+.ci-evidence-company-group > header span { margin-top: 2px; color: var(--faint); font-size: 8px; }
 .ci-record-card { min-width: 0; padding: 15px; border: 1px solid var(--border); border-radius: 10px; background: #fbfcfb; transition: border-color .15s, transform .15s, box-shadow .15s; }
 .ci-record-card:hover { transform: translateY(-1px); border-color: #a9c8be; box-shadow: 0 8px 20px rgba(24, 40, 34, .06); }
 .ci-record-topline { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--faint); font-size: 9px; font-weight: 750; letter-spacing: .04em; text-transform: uppercase; }
@@ -1199,6 +1210,10 @@ body:has(.os-shell) {
   .primary-nav { width: 100%; max-width: 100vw; min-width: 0; }
   .ci-task-summary { padding-inline: 16px; }
   .ci-task-groups { grid-template-columns: 1fr; padding-inline: 16px; }
+  .ci-task-row.awaiting-review { grid-template-columns: minmax(0, 1fr) auto; }
+  .ci-task-row.awaiting-review .ci-task-progress { grid-column: 1 / -1; grid-row: 2; }
+  .ci-task-row.awaiting-review > small { grid-column: 1; grid-row: 3; }
+  .ci-task-row.awaiting-review .ci-task-actions { grid-column: 2; grid-row: 1 / span 3; flex-direction: column; align-items: stretch; }
   .ci-issue-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ci-preserved-grid { grid-template-columns: 1fr; }
   .ci-overview-grid, .ci-two-column, .ci-two-column--wide, .ci-three-column { grid-template-columns: 1fr; }

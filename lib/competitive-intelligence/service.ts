@@ -50,6 +50,10 @@ import {
   recognizedOrganisationDefaults,
   validateManualLogoUrl,
 } from "./recognition";
+import {
+  assessBriefReadiness,
+  buildInsufficientBrief,
+} from "./brief-readiness";
 
 function isRetryableProfileScanFailure(code: string | null | undefined) {
   return code !== "PROVIDER_REQUEST_REJECTED" &&
@@ -409,6 +413,10 @@ export class CompetitiveIntelligenceService {
           completedAt:
             result.scan.status === "pending_review" ? null : completedAt,
           heartbeatAt: completedAt,
+          resultRoute:
+            result.scan.status === "pending_review"
+              ? `/competitive-intelligence/companies/${companyId}?scan=${result.scan.id}#profile-scan-review`
+              : `/competitive-intelligence/companies/${companyId}`,
         });
         if (
           result.scan.status === "pending_review" ||
@@ -483,6 +491,10 @@ export class CompetitiveIntelligenceService {
         attemptCount: "attemptCount" in result ? result.attemptCount : 0,
         completedAt: operationState === "awaiting_review" ? null : completedAt,
         heartbeatAt: completedAt,
+        resultRoute:
+          operationState === "awaiting_review"
+            ? `/competitive-intelligence/companies/${companyId}?scan=${result.scanId}#profile-scan-review`
+            : `/competitive-intelligence/companies/${companyId}`,
       });
       if (operationState === "awaiting_review" || operationState === "succeeded") {
         await this.resolveRecoveredIssues(
@@ -788,6 +800,10 @@ export class CompetitiveIntelligenceService {
         attemptCount: result.attemptCount,
         completedAt: operationState === "awaiting_review" ? null : completedAt,
         heartbeatAt: completedAt,
+        resultRoute:
+          operationState === "awaiting_review"
+            ? `/competitive-intelligence/companies/${companyId}?scan=${retryScanId}#profile-scan-review`
+            : `/competitive-intelligence/companies/${companyId}`,
       });
       if (operationState === "awaiting_review" || operationState === "succeeded") {
         await this.resolveRecoveredIssues(
@@ -1150,6 +1166,90 @@ export class CompetitiveIntelligenceService {
     };
   }
 
+  async discardAwaitingReview(
+    operationId: string,
+    input: Record<string, unknown> = {},
+  ) {
+    const operation = await this.repository.getOperation(operationId);
+    if (!operation) {
+      throw new CiValidationError(
+        "Review operation not found.",
+        "REVIEW_OPERATION_NOT_FOUND",
+        404,
+      );
+    }
+    if (operation.state !== "awaiting_review") {
+      throw new CiValidationError(
+        "This operation is no longer awaiting review.",
+        "REVIEW_OPERATION_NOT_DISCARDABLE",
+        409,
+      );
+    }
+    if (!operation.scanId && !operation.proposalId) {
+      throw new CiValidationError(
+        "This review type cannot be discarded safely.",
+        "REVIEW_OPERATION_UNSUPPORTED",
+        409,
+      );
+    }
+    let policyVersion: string | null = null;
+    if (operation.scanId) {
+      if (!operation.companyId) {
+        throw new CiValidationError(
+          "The review operation is missing its company scope.",
+          "REVIEW_OPERATION_SCOPE_MISSING",
+          409,
+        );
+      }
+      const scan = await this.repository.getCompanyProfileScan(
+        operation.companyId,
+        operation.scanId,
+      );
+      if (!scan || scan.status !== "pending_review") {
+        throw new CiValidationError(
+          "The linked profile scan is no longer awaiting review.",
+          "COMPANY_PROFILE_SCAN_NOT_REVIEWABLE",
+          409,
+        );
+      }
+      policyVersion = scan.policyVersion;
+    }
+    if (operation.proposalId) {
+      const proposal = await this.repository.getProfileProposal(operation.proposalId);
+      if (!proposal || proposal.status !== "pending_review") {
+        throw new CiValidationError(
+          "The linked profile proposal is no longer awaiting review.",
+          "PROFILE_PROPOSAL_NOT_REVIEWABLE",
+          409,
+        );
+      }
+      policyVersion = proposal.policyVersion;
+    }
+    const completedAt = this.now().toISOString();
+    const userReason =
+      boundedText(input.reason, "Discard reason", { max: 500 }) ||
+      "Reviewer intentionally discarded the pending review.";
+    await this.repository.discardAwaitingReview({
+      operationId,
+      signalId: this.id(),
+      scanId: operation.scanId,
+      proposalId: operation.proposalId,
+      userReason,
+      pipelineVersion: CI_PIPELINE_VERSION,
+      policyVersion,
+      completedAt,
+    });
+    return {
+      operationId,
+      state: "succeeded" as const,
+      reviewOutcome: "discarded" as const,
+      retained: {
+        evidence: true,
+        suggestions: true,
+      },
+    };
+  }
+
   async createSource(companyId: string, input: Record<string, unknown>) {
     if (!await this.repository.getCompany(companyId)) {
       throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
@@ -1229,7 +1329,10 @@ export class CompetitiveIntelligenceService {
     const normalizedContent = normalizeEvidenceText(originalContent);
     const normalizedHash = await sha256(normalizedContent);
     const originalUrl = boundedText(input.originalUrl, "Original URL", { max: 2_000 });
-    const duplicateOfId = await this.repository.findEvidenceByHash(normalizedHash);
+    const duplicateOfId = await this.repository.findEvidenceByHash(
+      companyId,
+      normalizedHash,
+    );
     const now = this.now().toISOString();
     const evidenceId = await this.persistAndProcessEvidence({
       id: this.id(),
@@ -1320,6 +1423,7 @@ export class CompetitiveIntelligenceService {
         );
       }
       const duplicateOfId = await this.repository.findEvidenceByHash(
+        companyId,
         acquired.normalizedHash,
       );
       const evidenceId = this.id();
@@ -1606,6 +1710,7 @@ export class CompetitiveIntelligenceService {
       }
       const evidenceId = this.id();
       const duplicateOfId = await this.repository.findEvidenceByHash(
+        source.companyId,
         acquired.normalizedHash,
         source.id,
       );
@@ -1844,7 +1949,10 @@ export class CompetitiveIntelligenceService {
         stage: "completed",
         completedUnits: 2,
         briefId: result.briefId,
-        message: `Competitive brief version ${result.version} is ready.`,
+        message:
+          result.readiness === "ready"
+            ? `Competitive brief version ${result.version} is ready.`
+            : `Brief version ${result.version} records that more current evidence and analysis are required.`,
         completedAt,
         heartbeatAt: completedAt,
         resultRoute: `/competitive-intelligence/briefs/${result.briefId}`,
@@ -1871,6 +1979,7 @@ export class CompetitiveIntelligenceService {
       this.repository.listEvidence({ companyId, limit: 20 }),
     ]);
     const generatedAt = this.now().toISOString();
+    const readiness = assessBriefReadiness(evidence, insights, this.now());
     const sources = evidence
       .filter((item) => item.originalUrl)
       .map((item) =>
@@ -1878,7 +1987,14 @@ export class CompetitiveIntelligenceService {
         `${item.publishedAt ? `published ${item.publishedAt}` : `retrieved ${item.retrievedAt}`}`,
       );
     const topInsights = insights.slice(0, 5);
-    const content = [
+    const content = readiness.status === "insufficient"
+      ? buildInsufficientBrief({
+          companyName: company.name,
+          generatedAt,
+          evidenceIds: evidence.map((item) => item.id),
+          readiness,
+        })
+      : [
       `# ${company.name} competitive brief`,
       "",
       `Generated ${generatedAt}. Evidence and analysis remain versioned in PMM OS.`,
@@ -1922,21 +2038,24 @@ export class CompetitiveIntelligenceService {
       `- Active insights used: ${topInsights.map((item) => item.id).join(", ") || "none"}`,
       `- Evidence versions used: ${evidence.map((item) => item.id).join(", ") || "none"}`,
       "- Brief composition: deterministic PMM OS template v1.0.0",
-    ].join("\n");
+        ].join("\n");
     const version = await this.repository.nextBriefVersion(companyId);
     const supersedesId = await this.repository.latestBrief(companyId);
     const briefId = this.id();
     await this.repository.insertBrief({
       id: briefId,
       companyId,
-      title: `${company.name} competitive brief`,
+      title:
+        readiness.status === "ready"
+          ? `${company.name} competitive brief`
+          : `${company.name} competitive brief — not ready`,
       contentMarkdown: content,
       version,
       supersedesId,
       generatedAt,
       evidenceIds: evidence.map((item) => item.id),
     });
-    return { briefId, version };
+    return { briefId, version, readiness: readiness.status };
   }
 
   async submitInsightFeedback(

@@ -30,7 +30,7 @@ export default async function CompanyPage({
   searchParams,
 }: {
   params: Promise<{ companyId: string }>;
-  searchParams: Promise<{ proposal?: string }>;
+  searchParams: Promise<{ proposal?: string; scan?: string }>;
 }) {
   const { companyId } = await params;
   const query = await searchParams;
@@ -47,6 +47,11 @@ export default async function CompanyPage({
     repository.listCompanyKnowledgeItems(companyId),
   ]);
   const latestScan = scans[0] ?? null;
+  const reviewScan = query.scan
+    ? scans.find(
+        (scan) => scan.id === query.scan && scan.status === "pending_review",
+      ) ?? null
+    : scans.find((scan) => scan.status === "pending_review") ?? null;
   const pendingSuggestions = scans.reduce(
     (count, scan) =>
       count + scan.suggestions.filter((suggestion) => suggestion.status === "pending").length,
@@ -217,13 +222,15 @@ export default async function CompanyPage({
           <div className="empty-state"><strong>Archived · read-only</strong><p>Restore the company before running targeted research.</p></div>
         )}
       </Section>
-      {latestScan?.status === "pending_review" ? (
-        <Section
-          title={`Review enrichment · ${latestScan.suggestions.filter((item) => item.status === "pending").length + (latestScan.knowledgeCandidates ?? []).filter((item) => item.status === "pending").length} pending`}
-          description="Accept high-confidence facts in bulk, handle exceptions, and apply profile changes and knowledge items together."
-        >
-          <CompanyProfileReview company={company} scan={latestScan} />
-        </Section>
+      {reviewScan ? (
+        <div id="profile-scan-review">
+          <Section
+            title={`Review enrichment · ${reviewScan.suggestions.filter((item) => item.status === "pending").length + (reviewScan.knowledgeCandidates ?? []).filter((item) => item.status === "pending").length} pending`}
+            description="Accept high-confidence facts in bulk, handle exceptions, and apply profile changes and knowledge items together."
+          >
+            <CompanyProfileReview company={company} scan={reviewScan} />
+          </Section>
+        </div>
       ) : null}
       <Section
         title={`Company knowledge · ${knowledgeItems.length}`}

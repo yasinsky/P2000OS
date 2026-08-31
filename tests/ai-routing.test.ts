@@ -573,6 +573,61 @@ test("a production-shaped ComPete request reaches the Anthropic fallback after a
   assert.equal(anthropic.invocations.length, 1);
 });
 
+test("ComPete keeps a distinct-provider fallback after a failed same-model repair", async () => {
+  const repository = new InMemoryRoutingRepository();
+  const telemetry = new TelemetrySpy();
+  const openai = new DeterministicMockProvider("openai", [
+    { status: "success", rawOutput: { wrong: "primary" } },
+    { status: "success", rawOutput: { wrong: "repair" } },
+  ]);
+  const anthropic = new DeterministicMockProvider("anthropic", [
+    { status: "success", rawOutput: { ok: true } },
+  ]);
+  const router = new SharedAiReasoningRouter({
+    policy: routingPolicyV1,
+    models: new StaticModelRegistry(createProviderModelProfiles({
+      OPENAI_API_KEY: "configured-for-test",
+      ANTHROPIC_API_KEY: "configured-for-test",
+    })),
+    modulePolicies: new ModulePolicyRegistry(),
+    adapters: new ProviderAdapterRegistry([openai, anthropic]),
+    repository,
+    telemetry,
+    now: () => new Date("2026-08-31T12:00:00Z"),
+  });
+
+  const result = await router.execute(task({
+    taskId: "compete-repair-then-fallback",
+    taskKind: "research_synthesis",
+    qualityTier: "high",
+    latencyPreference: "background",
+    expectedOutputTokens: 3_200,
+    maxLatencyMs: 240_000,
+    retryPolicyOverride: {
+      maxTotalAttempts: 3,
+      maxAttemptsPerModel: 2,
+      maxDistinctModels: 2,
+      allowSameModelRetry: false,
+      allowFallbackModel: true,
+      allowQualityEscalation: false,
+      allowRepairAttempt: true,
+      preferFallbackOnTimeout: true,
+    },
+  }));
+
+  assert.equal(result.status, "completed");
+  assert.deepEqual(
+    result.attempts.map(({ providerId, attemptType }) => ({ providerId, attemptType })),
+    [
+      { providerId: "openai", attemptType: "primary" },
+      { providerId: "openai", attemptType: "repair" },
+      { providerId: "anthropic", attemptType: "fallback" },
+    ],
+  );
+  assert.equal(openai.invocations.length, 2);
+  assert.equal(anthropic.invocations.length, 1);
+});
+
 test("Competitive Intelligence receives three total attempts while unrelated defaults stay lower", () => {
   const ci = normalizeTaskRequest(
     task({ taskId: "ci-attempt-policy" }),

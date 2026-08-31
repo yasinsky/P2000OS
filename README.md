@@ -94,6 +94,7 @@ Migration `0007_cost_lab_internal_telemetry.sql` is also forward-only. It adds d
 | --- | --- | --- |
 | `INGESTION_API_KEY` | External ingestion/API routes | Server-only shared key for external `POST /api/v1/usage-events` producers and protected repair/API routes; internal D1 telemetry does not use it |
 | `COMPETITIVE_INTELLIGENCE_API_KEY` | CI scheduler API | Server-only key for `POST /api/v1/competitive-intelligence/scans/due`; falls back to `INGESTION_API_KEY` |
+| `CI_REVIEW_STALE_AFTER_HOURS` | Optional | Marks awaiting-review tasks as stale after this many hours; defaults to 24 and is clamped to 1–720 |
 | `FIRECRAWL_API_KEY` | CI collection when configured | Server-only Firecrawl credential; its presence enables Firecrawl as the primary page transport |
 | `COMPETITIVE_INTELLIGENCE_FIRECRAWL_PROXY` | Optional | Firecrawl proxy mode: `basic`, `stealth`, `enhanced`, or `auto` (default) |
 | `TAVILY_API_KEY` | CI company discovery when configured | Server-only Tavily credential; falls back to OpenAI web search when absent |
