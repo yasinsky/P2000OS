@@ -1146,6 +1146,11 @@ body:has(.os-shell) {
 .ci-scan-summary p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .ci-scan-summary code { width: fit-content; padding: 4px 6px; border-radius: 5px; background: #f4f6f5; color: var(--faint); font-size: 8px; }
 .ci-review-list { display: grid; gap: 11px; }
+.ci-review-version-notice { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; border: 1px solid #b9d8cd; border-radius: 10px; background: #f0f8f5; }
+.ci-review-version-notice strong, .ci-review-version-notice p { display: block; margin: 0; }
+.ci-review-version-notice strong { font-size: 11px; }
+.ci-review-version-notice p { margin-top: 3px; color: var(--muted); font-size: 10px; }
+.ci-review-version-notice--conflict { border-color: #e3b4ad; background: #fff5f3; }
 .ci-topic-options { display: flex; flex-wrap: wrap; gap: 7px; }
 .ci-topic-options label { position: relative; cursor: pointer; }
 .ci-topic-options input { position: absolute; opacity: 0; pointer-events: none; }

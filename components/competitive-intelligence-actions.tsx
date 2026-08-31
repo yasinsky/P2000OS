@@ -55,7 +55,12 @@ function useApiAction() {
   async function act(
     endpoint: string,
     body: Record<string, unknown> = {},
-    options: { method?: string; success?: string; redirect?: (result: ActionResult) => string | null } = {},
+    options: {
+      method?: string;
+      success?: string;
+      redirect?: (result: ActionResult) => string | null;
+      onFailure?: (result: ActionResult) => boolean;
+    } = {},
   ) {
     setMessage(null);
     window.dispatchEvent(new Event("ci-operations-refresh"));
@@ -68,6 +73,11 @@ function useApiAction() {
         });
         const result = await response.json() as ActionResult;
         if (!response.ok) {
+          if (options.onFailure?.(result)) {
+            setTone("error");
+            setMessage(actionFailureMessage(result));
+            return;
+          }
           throw new Error(actionFailureMessage(result));
         }
         const failedResults = Array.isArray(result.results)
@@ -680,6 +690,7 @@ export function CompanyProfileReview({
   company: CiCompany;
   scan: CiCompanyProfileScan;
 }) {
+  const router = useRouter();
   const { act, pending, message, tone } = useApiAction();
   const suggestions = scan.suggestions.filter((item) => item.status === "pending");
   const knowledgeCandidates = (scan.knowledgeCandidates ?? []).filter(
@@ -694,6 +705,20 @@ export function CompanyProfileReview({
   >({});
   const [knowledgeEdits, setKnowledgeEdits] = useState<Record<string, string>>({});
   const [knowledgeReasons, setKnowledgeReasons] = useState<Record<string, string>>({});
+  const [conflicted, setConflicted] = useState(false);
+  const reviewedCompanyVersion = useRef(company.updatedAt);
+  useEffect(() => {
+    if (reviewedCompanyVersion.current === company.updatedAt) return;
+    reviewedCompanyVersion.current = company.updatedAt;
+    setDecisions({});
+    setEdits({});
+    setMergeModes({});
+    setReasons({});
+    setKnowledgeDecisions({});
+    setKnowledgeEdits({});
+    setKnowledgeReasons({});
+    setConflicted(false);
+  }, [company.updatedAt]);
   if (!suggestions.length && !knowledgeCandidates.length) return null;
   const current = company as unknown as Record<string, unknown>;
   const complete =
@@ -709,6 +734,7 @@ export function CompanyProfileReview({
     void act(
       `/api/v1/competitive-intelligence/companies/${company.id}/profile-scans/${scan.id}/review`,
       {
+        companyUpdatedAt: company.updatedAt,
         decisions: suggestions.map((item) => ({
           suggestionId: item.id,
           decision: decisions[item.id],
@@ -732,11 +758,29 @@ export function CompanyProfileReview({
           reasonCode: knowledgeDecisions[item.id] === "reject" ? knowledgeReasons[item.id] : undefined,
         })),
       },
-      { success: "Selected profile changes applied and review history preserved." },
+      {
+        success: "Selected profile changes applied and review history preserved.",
+        onFailure: (result) => {
+          if (result.code !== "COMPANY_SCAN_REVIEW_CONFLICT") return false;
+          setConflicted(true);
+          return true;
+        },
+      },
     );
   }
   return (
     <div className="ci-review-list">
+      {scan.companyUpdatedAt !== company.updatedAt ? (
+        <div className="ci-review-version-notice">
+          <div><strong>Reviewing against the latest profile</strong><p>The company changed after this scan. Current values below are the latest version, and accepted suggestions will be merged into that version.</p></div>
+        </div>
+      ) : null}
+      {conflicted ? (
+        <div className="ci-review-version-notice ci-review-version-notice--conflict" role="alert">
+          <div><strong>The profile changed again while this review was open</strong><p>Refresh the current values, then review every suggestion again before applying.</p></div>
+          <button type="button" className="button secondary" onClick={() => router.refresh()}>Refresh latest profile</button>
+        </div>
+      ) : null}
       {knowledgeCandidates.length ? (
         <div className="ci-review-toolbar">
           <div>

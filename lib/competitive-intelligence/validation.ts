@@ -200,6 +200,17 @@ export function nextUpdatedAt(now: Date, expectedUpdatedAt: string) {
   ).toISOString();
 }
 
+export function isReviewedCompanyVersionCurrent(
+  currentUpdatedAt: string,
+  scanUpdatedAt: string,
+  reviewedUpdatedAt: unknown,
+) {
+  const reviewed = typeof reviewedUpdatedAt === "string"
+    ? reviewedUpdatedAt
+    : scanUpdatedAt;
+  return currentUpdatedAt === reviewed;
+}
+
 export function prepareCompanyProfileUpdate(
   company: CiCompany,
   input: Record<string, unknown>,

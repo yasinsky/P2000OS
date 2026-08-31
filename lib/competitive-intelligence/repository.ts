@@ -1234,7 +1234,7 @@ export class D1CompetitiveIntelligenceRepository {
       }
       if (error instanceof Error && /NOT NULL|constraint/i.test(error.message)) {
         throw new CiValidationError(
-          "The company changed after this scan. Review the suggestions against the latest profile.",
+          "The company changed again while this review was open. Refresh the latest profile and review every suggestion again.",
           "COMPANY_SCAN_REVIEW_CONFLICT",
           409,
         );
