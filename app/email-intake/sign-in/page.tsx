@@ -1,33 +1,19 @@
-"use client";
+import { env } from "cloudflare:workers";
+import { EmailIntakeSignInForm } from "@/components/email-intake-sign-in-form";
+import type { SupabaseBrowserConfig } from "@/lib/supabase/client";
 
-import { type FormEvent, useState } from "react";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+export const dynamic = "force-dynamic";
+
+function getSupabaseBrowserConfig(): SupabaseBrowserConfig | null {
+  const url = env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const publishableKey = (
+    env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? env.SUPABASE_PUBLISHABLE_KEY
+  )?.trim();
+
+  return url && publishableKey ? { url, publishableKey } : null;
+}
 
 export default function EmailIntakeSignInPage() {
-  const [email, setEmail] = useState("");
-  const [status, setStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
-  const [error, setError] = useState<string | null>(null);
-
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setStatus("sending");
-    setError(null);
-    const supabase = createSupabaseBrowserClient();
-    supabase.auth
-      .signInWithOtp({
-        email,
-        options: { emailRedirectTo: `${window.location.origin}/auth/callback?next=/email-intake/settings` },
-      })
-      .then(({ error: signInError }) => {
-        if (signInError) {
-          setStatus("error");
-          setError(signInError.message);
-          return;
-        }
-        setStatus("sent");
-      });
-  }
-
   return (
     <div className="page-stack email-intake-page">
       <div className="page-header">
@@ -38,26 +24,7 @@ export default function EmailIntakeSignInPage() {
         </div>
       </div>
       <section className="panel">
-        {status === "sent" ? (
-          <p>Check <strong>{email}</strong> for a sign-in link.</p>
-        ) : (
-          <form className="email-capture-form" onSubmit={handleSubmit}>
-            <label>
-              <span>Email address</span>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="you@company.com"
-              />
-            </label>
-            <button type="submit" className="button primary" disabled={status === "sending"}>
-              {status === "sending" ? "Sending…" : "Send sign-in link"}
-            </button>
-            {error ? <p role="alert">{error}</p> : null}
-          </form>
-        )}
+        <EmailIntakeSignInForm supabaseConfig={getSupabaseBrowserConfig()} />
       </section>
     </div>
   );
