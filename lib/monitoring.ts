@@ -52,6 +52,13 @@ export function measureDbQuery<T>(name: string, query: () => Promise<T>) {
   return measureOperation("db_query", name, query);
 }
 
+// Non-throwing failure log for callers that must fail closed (return a safe
+// fallback) instead of propagating the exception, e.g. shared-layout status
+// lookups that must never take down an unrelated page render.
+export function logFailure(kind: "page" | "endpoint" | "db_query" | "auth", name: string, error: unknown, fields: MonitorFields = {}) {
+  write("error", { kind, name, status: "error", error: errorMessage(error), ...fields });
+}
+
 export function createTtlCache<T>(loader: () => Promise<T>, ttlMs: number) {
   let cached: { expiresAt: number; value: T } | null = null;
   let pending: Promise<T> | null = null;
