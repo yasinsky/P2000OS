@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { AddEvidenceForm } from "../../../components/competitive-intelligence-actions";
 import { EvidenceCard } from "../../../components/competitive-intelligence-ui";
 import { PageHeader, Section } from "../../../components/ui";
-import { CI_TAXONOMY } from "../../../lib/competitive-intelligence/types";
+import { CI_EVIDENCE_LIBRARY_TAXONOMY } from "../../../lib/competitive-intelligence/types";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 
 export const metadata: Metadata = { title: "Evidence · ComPete" };
@@ -19,6 +19,24 @@ export default async function EvidencePage({ searchParams }: { searchParams: Pro
     repository.listEvidence({ query, category, companyId, limit: 100, includeArchived: showArchived }),
     repository.listCompanies({ includeArchived: showArchived }),
   ]);
+  const evidenceGroups = [...evidence.reduce((groups, item) => {
+    const group = groups.get(item.companyId) ?? {
+      companyId: item.companyId,
+      companyName: item.companyName,
+      companyStatus: item.companyStatus,
+      evidence: [],
+    };
+    group.evidence.push(item);
+    groups.set(item.companyId, group);
+    return groups;
+  }, new Map<string, {
+    companyId: string;
+    companyName: string;
+    companyStatus?: "active" | "archived";
+    evidence: typeof evidence;
+  }>()).values()].sort((left, right) =>
+    left.companyName.localeCompare(right.companyName)
+  );
   return (
     <div className="page-stack ci-page">
       <PageHeader
@@ -35,16 +53,31 @@ export default async function EvidencePage({ searchParams }: { searchParams: Pro
           </select>
           <select name="category" defaultValue={category ?? ""} aria-label="Filter by category">
             <option value="">All categories</option>
-            {CI_TAXONOMY.map(([slug, label]) => <option key={slug} value={slug}>{label}</option>)}
+            {CI_EVIDENCE_LIBRARY_TAXONOMY.map(([slug, label]) => <option key={slug} value={slug}>{label}</option>)}
           </select>
           <label className="ci-show-archived"><input type="checkbox" name="showArchived" value="1" defaultChecked={showArchived} />Show archived</label>
           <button type="submit" className="button secondary">Apply</button>
         </form>
       </Section>
       <Section title="Evidence repository">
-        <div className="ci-card-grid">
-          {evidence.length ? evidence.map((item) => <EvidenceCard key={item.id} evidence={item} />) : <div className="empty-state ci-empty-wide"><strong>No evidence matches</strong><p>Adjust filters or capture the first evidence item below.</p></div>}
-        </div>
+        {evidenceGroups.length ? (
+          <div className="ci-evidence-company-groups">
+            {evidenceGroups.map((group) => (
+              <section className="ci-evidence-company-group" key={group.companyId}>
+                <header>
+                  <div>
+                    <strong>{group.companyName}</strong>
+                    {group.companyStatus === "archived" ? <span>Archived · read-only</span> : null}
+                  </div>
+                  <span>{group.evidence.length} version{group.evidence.length === 1 ? "" : "s"}</span>
+                </header>
+                <div className="ci-card-grid">
+                  {group.evidence.map((item) => <EvidenceCard key={item.id} evidence={item} />)}
+                </div>
+              </section>
+            ))}
+          </div>
+        ) : <div className="empty-state ci-empty-wide"><strong>No evidence matches</strong><p>Adjust filters or capture the first evidence item below.</p></div>}
       </Section>
       <Section title="Submit plain-text evidence" description="For public content you already have permission to use." className="ci-capture-panel">
         <div id="capture"><AddEvidenceForm companies={companies} /></div>

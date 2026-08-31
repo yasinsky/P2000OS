@@ -213,7 +213,8 @@ export class ExecutionController {
     const attempts: TaskAttemptSummary[] = [];
     const attemptsByModel = new Map<string, number>();
     const distinctModels = new Set<string>();
-    const fallbackQueue = [...plan.fallbackCandidates];
+    const plannedFallbackCandidates = [...plan.fallbackCandidates];
+    const fallbackQueue = [...plannedFallbackCandidates];
     let next: NextAttempt = { ...plan.selectedCandidate, type: "primary" };
     let cumulativeEstimatedCost = 0;
     let cumulativeReportedCost = 0;
@@ -233,6 +234,29 @@ export class ExecutionController {
       this.dependencies.policy.hardMaxTotalAttempts,
       plan.retryPolicy.maxTotalAttempts,
     );
+    const takeFallbackCandidate = () => {
+      const hasAttemptBudget = (providerId: string, modelId: string) =>
+        (attemptsByModel.get(`${providerId}/${modelId}`) ?? 0) <
+        plan.retryPolicy.maxAttemptsPerModel;
+      let queued = fallbackQueue.shift();
+      while (queued && !hasAttemptBudget(queued.providerId, queued.modelId)) {
+        queued = fallbackQueue.shift();
+      }
+      if (queued) return queued;
+
+      // A fallback may have been borrowed for a repair attempt. That repair must
+      // not consume the model's only fallback-labelled execution opportunity.
+      return plannedFallbackCandidates.find((candidate) =>
+        hasAttemptBudget(candidate.providerId, candidate.modelId) &&
+        !attempts.some(
+          (attempt) =>
+            attempt.providerId === candidate.providerId &&
+            attempt.modelId === candidate.modelId &&
+            (attempt.attemptType === "fallback" ||
+              attempt.attemptType === "quality_escalation"),
+        )
+      );
+    };
     while (attempts.length < maxTotalAttempts) {
       const model = this.dependencies.models.get(next.providerId, next.modelId);
       const adapter = this.dependencies.adapters.get(next.providerId);
@@ -491,7 +515,7 @@ export class ExecutionController {
         plan.retryPolicy.preferFallbackOnTimeout &&
         plan.retryPolicy.allowFallbackModel
       ) {
-        const fallback = fallbackQueue.shift();
+        const fallback = takeFallbackCandidate();
         if (fallback) {
           next = {
             ...fallback,
@@ -530,13 +554,10 @@ export class ExecutionController {
         attempts.length < maxTotalAttempts
       ) {
         const repairCandidate =
-          fallbackQueue.shift() ??
-          (
-            (attemptsByModel.get(modelKey) ?? 0) <
-                plan.retryPolicy.maxAttemptsPerModel
-              ? { providerId: next.providerId, modelId: next.modelId }
-              : undefined
-          );
+          (attemptsByModel.get(modelKey) ?? 0) <
+          plan.retryPolicy.maxAttemptsPerModel
+            ? { providerId: next.providerId, modelId: next.modelId }
+            : takeFallbackCandidate();
         if (repairCandidate) {
           repairUsed = true;
           next = {
@@ -551,7 +572,7 @@ export class ExecutionController {
       }
 
       if (plan.retryPolicy.allowFallbackModel) {
-        const fallback = fallbackQueue.shift();
+        const fallback = takeFallbackCandidate();
         if (fallback) {
           const fallbackModel = this.dependencies.models.get(
             fallback.providerId,

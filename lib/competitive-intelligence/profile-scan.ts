@@ -161,6 +161,7 @@ export interface CompanyProfileScanRepository {
     normalizedHash: string;
   } | null>;
   findEvidenceByHash(
+    companyId: string,
     normalizedHash: string,
     excludeSourceId?: string,
   ): Promise<string | null>;
@@ -1223,6 +1224,49 @@ function failedProfileValidation(
   };
 }
 
+export function isCompanyIdentityAnchoredSource(
+  profile: CiCompanyProfile,
+  rawSourceUrl: string,
+  reviewedEmployeeSourceUrls: string[] = [],
+) {
+  let source: URL;
+  try {
+    source = new URL(normalizePublicUrl(rawSourceUrl));
+  } catch {
+    return false;
+  }
+  if (profile.websiteUrl) {
+    try {
+      const website = new URL(normalizePublicUrl(profile.websiteUrl));
+      const websiteHost = website.hostname.replace(/^www\./, "");
+      const sourceHost = source.hostname.replace(/^www\./, "");
+      if (sourceHost === websiteHost || sourceHost.endsWith(`.${websiteHost}`)) {
+        return true;
+      }
+    } catch {
+      // An invalid stored website cannot establish company identity.
+    }
+  }
+  const reviewedAnchors = [...profile.socialUrls, ...reviewedEmployeeSourceUrls];
+  const matchesReviewedAnchor = reviewedAnchors.some((rawAnchor) => {
+    try {
+      const anchor = new URL(normalizePublicUrl(rawAnchor));
+      const anchorPath = anchor.pathname.replace(/\/$/, "");
+      const sourcePath = source.pathname.replace(/\/$/, "");
+      return source.hostname === anchor.hostname &&
+        (sourcePath === anchorPath || sourcePath.startsWith(`${anchorPath}/`));
+    } catch {
+      return false;
+    }
+  });
+  if (matchesReviewedAnchor) return true;
+
+  // Individual LinkedIn sources can enter the pending review queue, but they
+  // can never become knowledge without the existing explicit human decision.
+  const sourceHost = source.hostname.replace(/^www\./, "");
+  return sourceHost === "linkedin.com" && /^\/in\/[^/]+/.test(source.pathname);
+}
+
 export function validateCompanyProfileScanOutputDetailed(
   value: unknown,
   profile: CiCompanyProfile,
@@ -1394,6 +1438,11 @@ export function validateCompanyProfileScanOutputDetailed(
         sourceUrl,
       });
     }
+    // Collection may preserve secondary material, but it cannot become an
+    // accepted profile fact unless it is tied to a verified company identity.
+    if (!references.every((reference) =>
+      isCompanyIdentityAnchoredSource(profile, reference.sourceUrl)
+    )) continue;
     if (suggestionIsNoop(profile, fieldName, operation, suggestedValue)) continue;
     const validatedFields = scope.validatedFields ?? [];
     const isCorrection = item.isCorrection === true;
@@ -1542,6 +1591,9 @@ export function validateCompanyProfileScanOutputDetailed(
         sourceUrl,
       });
     }
+    if (!references.every((reference) =>
+      isCompanyIdentityAnchoredSource(profile, reference.sourceUrl)
+    )) continue;
     const usesSecondaryEvidence = references.some((reference) =>
       evidenceById.get(reference.evidenceId)?.evidenceTier === "secondary"
     );
@@ -1660,6 +1712,7 @@ async function persistProfileEvidence(
   }
   const evidenceId = id();
   const duplicateOfId = await repository.findEvidenceByHash(
+    company.id,
     document.acquired.normalizedHash,
   );
   await repository.insertEvidence({

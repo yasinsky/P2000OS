@@ -1389,12 +1389,20 @@ export class D1CompetitiveIntelligenceRepository {
       : null;
   }
 
-  async findEvidenceByHash(normalizedHash: string, excludeSourceId?: string) {
+  async findEvidenceByHash(
+    companyId: string,
+    normalizedHash: string,
+    excludeSourceId?: string,
+  ) {
     const row = await this.db.prepare(`
       SELECT id FROM ci_evidence
-      WHERE normalized_hash = ? ${excludeSourceId ? "AND (source_id IS NULL OR source_id != ?)" : ""}
+      WHERE company_id = ? AND normalized_hash = ? ${excludeSourceId ? "AND (source_id IS NULL OR source_id != ?)" : ""}
       ORDER BY retrieved_at LIMIT 1
-    `).bind(...(excludeSourceId ? [normalizedHash, excludeSourceId] : [normalizedHash])).first<Row>();
+    `).bind(
+      ...(excludeSourceId
+        ? [companyId, normalizedHash, excludeSourceId]
+        : [companyId, normalizedHash]),
+    ).first<Row>();
     return row ? String(row.id) : null;
   }
 
@@ -2211,6 +2219,78 @@ export class D1CompetitiveIntelligenceRepository {
       ORDER BY o.created_at DESC LIMIT 1
     `).bind(scanId).first<Row>();
     return row ? mapOperation(row) : null;
+  }
+
+  async discardAwaitingReview(input: {
+    operationId: string;
+    signalId: string;
+    scanId: string | null;
+    proposalId: string | null;
+    userReason: string;
+    pipelineVersion: string;
+    policyVersion: string | null;
+    completedAt: string;
+  }) {
+    const statements: D1PreparedStatement[] = [
+      this.db.prepare(`
+        INSERT INTO ci_resolution_signals (
+          id, issue_id, operation_id, replacement_operation_id, chosen_action,
+          outcome, user_reason, safe_error_category, pipeline_version,
+          policy_version, consent_scope, created_at
+        ) SELECT ?, NULL, id, NULL, 'discard_review', 'discarded', ?,
+          'REVIEW_DISCARDED', ?, ?, 'structured_outcome_only', ?
+        FROM ci_operations WHERE id = ? AND state = 'awaiting_review'
+      `).bind(
+        input.signalId,
+        input.userReason,
+        input.pipelineVersion,
+        input.policyVersion,
+        input.completedAt,
+        input.operationId,
+      ),
+      this.db.prepare(`
+        UPDATE ci_operations SET
+          state = 'succeeded', stage = 'review_discarded',
+          completed_units = COALESCE(total_units, completed_units),
+          message = 'Review was discarded. Evidence and suggestions were retained.',
+          retryable = 0, completed_at = ?, heartbeat_at = ?
+        WHERE id = ? AND state = 'awaiting_review'
+      `).bind(input.completedAt, input.completedAt, input.operationId),
+    ];
+    if (input.scanId) {
+      statements.push(
+        this.db.prepare(`
+          UPDATE ci_company_profile_scan_runs SET status = 'completed',
+            review_outcome = 'discarded', completed_at = ?
+          WHERE id = ? AND status = 'pending_review'
+        `).bind(input.completedAt, input.scanId),
+        this.db.prepare(`
+          UPDATE ci_company_field_suggestions
+          SET status = 'rejected', rejection_reason = 'other', reviewed_at = ?
+          WHERE scan_id = ? AND status = 'pending'
+        `).bind(input.completedAt, input.scanId),
+        this.db.prepare(`
+          UPDATE ci_company_knowledge_candidates
+          SET status = 'rejected', rejection_reason = 'other', reviewed_at = ?
+          WHERE scan_id = ? AND status = 'pending'
+        `).bind(input.completedAt, input.scanId),
+      );
+    }
+    if (input.proposalId) {
+      statements.push(
+        this.db.prepare(`
+          UPDATE ci_profile_proposal_runs SET status = 'completed',
+            review_outcome = 'discarded', completed_at = ?
+          WHERE id = ? AND status = 'pending_review'
+        `).bind(input.completedAt, input.proposalId),
+        this.db.prepare(`
+          UPDATE ci_company_field_suggestions
+          SET status = 'rejected', rejection_reason = 'other', reviewed_at = ?
+          WHERE proposal_run_id = ? AND status = 'pending'
+        `).bind(input.completedAt, input.proposalId),
+      );
+    }
+    await this.db.batch(statements);
   }
 
   async listOperations(options: {

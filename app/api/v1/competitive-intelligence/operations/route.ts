@@ -11,8 +11,15 @@ export async function GET(request: Request) {
     await repository.reconcileStaleOperations(new Date().toISOString());
     const active = url.searchParams.get("state") === "active";
     const companyId = url.searchParams.get("companyId") || undefined;
+    const configuredReviewStaleAfterHours = Number(
+      process.env.CI_REVIEW_STALE_AFTER_HOURS ?? 24,
+    );
+    const reviewStaleAfterHours = Number.isFinite(configuredReviewStaleAfterHours)
+      ? Math.min(720, Math.max(1, configuredReviewStaleAfterHours))
+      : 24;
     return NextResponse.json({
       operations: await repository.listOperations({ active, companyId }),
+      reviewStaleAfterHours,
       executionModel: "request_owned",
       note: "Operations are durable, but work runs inside the initiating request in this deployment.",
     });
