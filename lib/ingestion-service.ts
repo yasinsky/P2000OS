@@ -13,7 +13,7 @@ export interface UsageRepository {
   findRate(provider: string, model: string, timestamp: string): Promise<RateDefinition | null>;
   findExchangeRate(timestamp: string): Promise<number | null>;
   storeEvent(payload: UsageEventPayload, calculation: ReturnType<typeof calculateCost>, rate: RateDefinition | null, options?: TrustedIngestionOptions): Promise<StoredIngestionResult>;
-  createIssue(input: { type: string; title: string; description: string; project: string; provider: string; workflow: string; eventId: string; suggestedAction: string; source?: string }): Promise<void>;
+  createIssue(input: { type: string; title: string; description: string; project: string; provider: string; model?: string; workflow: string; eventId: string; suggestedAction: string; source?: string }): Promise<void>;
 }
 
 export async function ingestUsageEvent(
@@ -55,6 +55,7 @@ export async function ingestUsageEvent(
       description: "The usage event was saved, but its cost remains unresolved.",
       project: payload.project,
       provider: payload.provider,
+      model: payload.model,
       workflow: payload.workflow,
       eventId: stored.id,
       suggestedAction: "Create or verify a rate version effective on or before the event timestamp.",

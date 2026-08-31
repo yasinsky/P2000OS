@@ -54,8 +54,10 @@ export default async function CostsPage({ searchParams }: { searchParams: Search
       <MetricCard
         label="Confirmed cost"
         value={money(current.summary.confirmed)}
-        delta={comparison ? <><ChangeBadge current={current.summary.confirmed} comparison={comparison.summary.confirmed} /><span>{versus}</span></> : <span>{current.summary.confirmedEvents} provider-reported events</span>}
-        explanation="Sum of provider-reported costs stored separately from estimates."
+        delta={current.summary.confirmedEvents
+          ? comparison ? <><ChangeBadge current={current.summary.confirmed} comparison={comparison.summary.confirmed} /><span>{versus}</span></> : <span>{current.summary.confirmedEvents} reconciled events</span>
+          : <span>No provider/invoice reconciliation yet — not “no spend”</span>}
+        explanation="Confirmed cost remains $0 until provider-reported or invoice reconciliation is wired and completed; use the estimated total for current spend visibility."
       />
       <MetricCard
         label="Cost / successful op."
@@ -97,7 +99,7 @@ export default async function CostsPage({ searchParams }: { searchParams: Search
     <Section title="Estimated vs. confirmed" description="Confidence levels stay separate">
       <div className="confidence-comparison">
         <div><Badge tone="warning">Estimated</Badge><strong>{money(current.summary.estimated)}</strong><p>Calculated from normalized usage and linked rate versions.</p></div>
-        <div><Badge tone="positive">Confirmed</Badge><strong>{money(current.summary.confirmed)}</strong><p>Provider-reported costs stored for reconciliation.</p></div>
+        <div><Badge tone="positive">Confirmed</Badge><strong>{money(current.summary.confirmed)}</strong><p>No provider-reported or invoice reconciliation exists yet, so this stays $0 until that is wired up; it does not mean there was no spend.</p></div>
         <div><Badge tone={current.summary.unresolvedEvents ? "danger" : "positive"}>Unresolved</Badge><strong>{current.summary.unresolvedEvents} {current.summary.unresolvedEvents === 1 ? "event" : "events"}</strong><p>Excluded from totals until an active rate is assigned.</p></div>
       </div>
     </Section>

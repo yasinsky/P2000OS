@@ -9,9 +9,11 @@ export type UsageEvent = {
   projectName: string;
   module: string;
   workflow: string;
+  workflowLabel?: string;
   task: string;
   provider: string;
   providerName: string;
+  providerLogoUrl?: string | null;
   model: string;
   environment: string;
   inputTokens: number;
@@ -51,6 +53,8 @@ export type RateDefinition = {
   id: string;
   provider: string;
   providerName: string;
+  providerStatus?: string;
+  providerLogoUrl?: string | null;
   model: string;
   name: string;
   billingUnit: string;
@@ -81,6 +85,12 @@ export type Issue = {
   eventTimestamp?: string | null;
   model?: string | null;
   detectedAt: string;
+  occurrenceCount?: number;
+  linkedEvents?: Array<{
+    id: string;
+    timestamp: string;
+    model: string;
+  }>;
   status: "open" | "acknowledged" | "resolved" | "ignored";
   suggestedAction: string;
   technicalDetails: string;
@@ -90,6 +100,7 @@ export type Subscription = {
   id: string;
   name: string;
   provider: string | null;
+  providerLogoUrl?: string | null;
   purpose: string;
   category: string;
   monthlyCost: number;
