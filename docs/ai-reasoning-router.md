@@ -124,7 +124,7 @@ calls when `AI_ROUTER_ENABLE_MOCK_PROVIDER=true`.
 
 ## Policy, filtering, and scoring
 
-New runs store policy version `2.2.0`. Historical records retain their original version when policy changes later.
+New runs store policy version `2.3.0`. Historical records retain their original version when policy changes later.
 
 Hard rules run before scoring and cannot be overridden. They cover disabled or ineffective models, global/module/task exclusions, missing adapters, task/capability mismatch, tools, vision, JSON Schema, citations, context and output limits, sensitivity policy, required confidential-provider approval, missing or excessive cost estimates, workflow budget, latency, and unavailable providers.
 
@@ -139,7 +139,7 @@ Quality tiers cap behavior:
 
 ## Execution, validation, and failure semantics
 
-The plan fixes the primary model and fallback order before the first invocation. It enforces a hard maximum of three total attempts, plus per-model, distinct-model, cumulative-cost, and cumulative-latency limits. Same-model retry is allowed only for timeout, rate limit, or temporary provider/server failure. Authentication/authorization failure, deterministic request rejection, refusal, invalid provider response, and repeated non-transient failure move directly to the planned fallback when eligible. JSON/schema repair or a token-limit-specific bounded adjustment is allowed only when the existing output is substantively usable.
+The plan fixes the primary model and fallback order before the first invocation. The highest-scoring eligible model remains primary; the first fallback prefers a different provider when one is eligible, then preserves score order within the remaining candidates. This prevents a second model profile from the same failing provider from displacing the cross-provider backup. The controller enforces a hard maximum of three total attempts, plus per-model, distinct-model, cumulative-cost, and cumulative-latency limits. Same-model retry is allowed only for timeout, rate limit, or temporary provider/server failure. Authentication/authorization failure, deterministic request rejection, refusal, invalid provider response, and repeated non-transient failure move directly to the planned fallback when eligible. JSON/schema repair or a token-limit-specific bounded adjustment is allowed only when the existing output is substantively usable.
 
 Validation order is provider status, parsing, non-empty content, a practical JSON Schema subset, required fields, deterministic length/value/citation rules, and registered custom validators. Failures normalize to timeout, rate limit, temporary provider failure, authentication failure, request rejection, refusal, incomplete/token-limited output, invalid provider response, invalid JSON, schema failure, or deterministic module validation. Semantic validation has an explicit quality-and-budget gate, but no model-based semantic validator is registered. Unsupported or exhausted tasks return `unresolved` with stable public failure semantics.
 

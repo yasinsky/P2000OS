@@ -7,14 +7,17 @@ import {
 import { ModelConcurrencyManager } from "../lib/ai-routing/concurrency-manager";
 import type {
   AiTaskRequest,
+  CandidateScore,
   ModelProfile,
   PerformanceEvidence,
   RoutingScoreWeights,
 } from "../lib/ai-routing/contracts";
 import {
   createModelProfile,
+  createProviderModelProfiles,
   StaticModelRegistry,
 } from "../lib/ai-routing/model-registry";
+import { createExecutionPlan } from "../lib/ai-routing/execution-planner";
 import {
   ModulePolicyRegistry,
 } from "../lib/ai-routing/module-policy-registry";
@@ -349,6 +352,59 @@ test("candidate scoring is reproducible from identical inputs", async () => {
   assert.deepEqual(first, second);
 });
 
+test("fallback planning prefers provider diversity over a second model from the primary provider", () => {
+  const candidate = (
+    providerId: string,
+    modelId: string,
+    totalScore: number,
+  ) => ({
+    providerId,
+    modelId,
+    eligible: true,
+    exclusionReasons: [],
+    componentScores: {
+      capabilityFit: 1,
+      expectedQuality: 1,
+      historicalSuccess: 1,
+      structuredOutputReliability: 1,
+      costEfficiency: 1,
+      latencyFit: 1,
+      operationalReliability: 1,
+      modulePreference: 1,
+      explorationValue: 0,
+    },
+    estimatedCostUsd: 0.01,
+    totalScore,
+  }) satisfies CandidateScore;
+  const candidates = [
+    candidate("openai", "primary", 0.99),
+    candidate("openai", "same-provider-backup", 0.98),
+    candidate("anthropic", "provider-diverse-backup", 0.9),
+  ];
+  const normalizedTask = normalizeTaskRequest(
+    task({ taskId: "provider-diverse-plan" }),
+    routingPolicyV1,
+    new ModulePolicyRegistry().get("competitor-intelligence"),
+  );
+
+  const plan = createExecutionPlan(
+    normalizedTask.task,
+    candidates,
+    normalizedTask.retryPolicy,
+  );
+
+  assert.deepEqual(plan.selectedCandidate, {
+    providerId: "openai",
+    modelId: "primary",
+  });
+  assert.deepEqual(plan.fallbackCandidates, [
+    {
+      providerId: "anthropic",
+      modelId: "provider-diverse-backup",
+    },
+  ]);
+});
+
 test("execution completes on the first attempt and reports exactly one telemetry event", async () => {
   const { router, telemetry } = makeRouter();
   const result = await router.execute(task({ taskId: "first-attempt" }));
@@ -452,6 +508,69 @@ test("a deterministic provider response failure moves to fallback and preserves 
   assert.equal(result.attempts[0].providerRequestId, "req-safe-123");
   assert.equal(result.attempts[0].responseCategory, "invalid_provider_response");
   assert.ok((result.attempts[0].safeErrorMessage?.length ?? 0) <= 300);
+});
+
+test("a production-shaped ComPete request reaches the Anthropic fallback after an OpenAI invalid response", async () => {
+  const repository = new InMemoryRoutingRepository();
+  const telemetry = new TelemetrySpy();
+  const openai = new DeterministicMockProvider("openai", [
+    {
+      status: "invalid_response",
+      rawOutput: undefined,
+      errorCode: "PROVIDER_RESPONSE_INVALID",
+    },
+  ]);
+  const anthropic = new DeterministicMockProvider("anthropic", [
+    {
+      status: "success",
+      rawOutput: { ok: true },
+    },
+  ]);
+  const modelProfiles = createProviderModelProfiles({
+    OPENAI_API_KEY: "configured-for-test",
+    ANTHROPIC_API_KEY: "configured-for-test",
+  });
+  const router = new SharedAiReasoningRouter({
+    policy: routingPolicyV1,
+    models: new StaticModelRegistry(modelProfiles),
+    modulePolicies: new ModulePolicyRegistry(),
+    adapters: new ProviderAdapterRegistry([openai, anthropic]),
+    repository,
+    telemetry,
+    now: () => new Date("2026-08-31T12:00:00Z"),
+  });
+
+  const result = await router.execute(
+    task({
+      taskId: "compete-production-fallback",
+      taskKind: "research_synthesis",
+      qualityTier: "high",
+      latencyPreference: "background",
+      expectedOutputTokens: 3_200,
+      maxLatencyMs: 240_000,
+      retryPolicyOverride: {
+        maxTotalAttempts: 3,
+        maxAttemptsPerModel: 2,
+        maxDistinctModels: 2,
+        allowSameModelRetry: false,
+        allowFallbackModel: true,
+        allowQualityEscalation: false,
+        allowRepairAttempt: true,
+        preferFallbackOnTimeout: true,
+      },
+    }),
+  );
+
+  assert.equal(result.status, "completed");
+  assert.deepEqual(
+    result.attempts.map(({ providerId, attemptType }) => ({ providerId, attemptType })),
+    [
+      { providerId: "openai", attemptType: "primary" },
+      { providerId: "anthropic", attemptType: "fallback" },
+    ],
+  );
+  assert.equal(openai.invocations.length, 1);
+  assert.equal(anthropic.invocations.length, 1);
 });
 
 test("Competitive Intelligence receives three total attempts while unrelated defaults stay lower", () => {

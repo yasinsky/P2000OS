@@ -13,6 +13,35 @@ export class NoEligibleModelError extends Error {
   }
 }
 
+function selectFallbacks(
+  primary: CandidateScore,
+  eligible: CandidateScore[],
+  limit: number,
+) {
+  const remaining = eligible.filter(
+    (candidate) =>
+      candidate.providerId !== primary.providerId ||
+      candidate.modelId !== primary.modelId,
+  );
+  const selected: CandidateScore[] = [];
+  const representedProviders = new Set([primary.providerId]);
+
+  while (selected.length < limit && remaining.length > 0) {
+    const providerDiverseIndex = remaining.findIndex(
+      (candidate) => !representedProviders.has(candidate.providerId),
+    );
+    const [candidate] = remaining.splice(
+      providerDiverseIndex >= 0 ? providerDiverseIndex : 0,
+      1,
+    );
+    if (!candidate) break;
+    selected.push(candidate);
+    representedProviders.add(candidate.providerId);
+  }
+
+  return selected;
+}
+
 export function createExecutionPlan(
   task: NormalizedAiTaskRequest,
   candidates: CandidateScore[],
@@ -22,15 +51,17 @@ export function createExecutionPlan(
   const primary = eligible[0];
   if (!primary) throw new NoEligibleModelError(candidates);
   const fallbackLimit = Math.max(0, retryPolicy.maxDistinctModels - 1);
-  const fallbackCandidates = retryPolicy.allowFallbackModel
-    ? eligible
-        .slice(1, 1 + fallbackLimit)
-        .map(({ providerId, modelId }) => ({ providerId, modelId }))
+  const selectedFallbacks = retryPolicy.allowFallbackModel
+    ? selectFallbacks(primary, eligible, fallbackLimit)
     : [];
-  const maximumPlannedCostUsd = [
-    primary,
-    ...eligible.slice(1, 1 + fallbackCandidates.length),
-  ].reduce((sum, candidate) => sum + (candidate.estimatedCostUsd ?? 0), 0);
+  const fallbackCandidates = selectedFallbacks.map(({ providerId, modelId }) => ({
+    providerId,
+    modelId,
+  }));
+  const maximumPlannedCostUsd = [primary, ...selectedFallbacks].reduce(
+    (sum, candidate) => sum + (candidate.estimatedCostUsd ?? 0),
+    0,
+  );
   const requirements = [
     task.taskKind.replaceAll("_", " "),
     task.outputFormat !== "text" ? `${task.outputFormat} output` : null,
@@ -38,6 +69,9 @@ export function createExecutionPlan(
     `the ${task.qualityTier} quality tier`,
   ].filter(Boolean);
   const excludedCount = candidates.length - eligible.length;
+  const plannedProviderCount = new Set(
+    [primary, ...selectedFallbacks].map((candidate) => candidate.providerId),
+  ).size;
   const serializableValidationPlan = { ...task.validation };
   delete serializableValidationPlan.customValidator;
 
@@ -59,6 +93,6 @@ export function createExecutionPlan(
     routingExplanation:
       `Selected ${primary.providerId}/${primary.modelId} as the highest-scoring eligible model ` +
       `for ${requirements.join(", ")}. ${excludedCount} candidate(s) were excluded by hard rules; ` +
-      `${fallbackCandidates.length} fallback(s) were fixed before execution.`,
+      `${fallbackCandidates.length} fallback(s) across ${plannedProviderCount} provider(s) were fixed before execution.`,
   };
 }
