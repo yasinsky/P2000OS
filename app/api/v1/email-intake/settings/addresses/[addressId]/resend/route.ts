@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { createAndSendAddressVerification } from "@/lib/supabase/email-intake";
+import { createAndSendAddressVerification, normalizeEmail } from "@/lib/supabase/email-intake";
 import { PostmarkSendError } from "@/lib/postmark/send";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +31,19 @@ export async function POST(request: Request, { params }: { params: Promise<{ add
   }
   if (address.disabled_at) {
     return NextResponse.json({ error: "This address is disabled." }, { status: 400 });
+  }
+
+  // Addresses added before auto-verification existed may still be pending
+  // even though they match the account's already-authenticated email.
+  if (user.email && normalizeEmail(user.email) === normalizeEmail(address.email_raw)) {
+    const { error: verifyError } = await supabase
+      .from("ei_verified_email_addresses")
+      .update({ is_verified: true, verified_at: new Date().toISOString() })
+      .eq("id", address.id);
+    if (verifyError) {
+      return NextResponse.json({ error: "Could not auto-verify this address." }, { status: 500 });
+    }
+    return NextResponse.json({ status: "verified" });
   }
 
   try {

@@ -37,6 +37,19 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: message }, { status: 400 });
   }
 
+  // The account's own sign-in email is already proven by Supabase Auth (OTP/
+  // password + Cloudflare Access); no separate click-through email is needed.
+  if (user.email && normalizeEmail(user.email) === emailNormalized) {
+    const { error: verifyError } = await supabase
+      .from("ei_verified_email_addresses")
+      .update({ is_verified: true, verified_at: new Date().toISOString() })
+      .eq("id", inserted.id);
+    if (verifyError) {
+      return NextResponse.json({ id: inserted.id, warning: "Could not auto-verify this address." }, { status: 202 });
+    }
+    return NextResponse.json({ id: inserted.id, autoVerified: true }, { status: 201 });
+  }
+
   try {
     await createAndSendAddressVerification(supabase, {
       userId: user.id,

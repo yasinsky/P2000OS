@@ -34,6 +34,10 @@
 		// the deployed Worker environment; keep_vars preserves values omitted here.
 		"APP_BASE_URL": "https://app.pmm.zone",
 		"NEXT_PUBLIC_SUPABASE_URL": "https://juthcbvtxstrjhpziiru.supabase.co",
+		// Server/browser Supabase clients (lib/supabase/server.ts, client.ts,
+		// middleware.ts) read this directly; the publishable key format below
+		// is accepted here too, so both entries carry the same current value.
+		"NEXT_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_pr-hLDIkJP9xKLcOSySMsQ_L2Bk8Ivs",
 		"EMAIL_INTAKE_ACCESS_BRIDGE_ENABLED": "false",
 		"SUPABASE_PUBLISHABLE_KEY": "sb_publishable_pr-hLDIkJP9xKLcOSySMsQ_L2Bk8Ivs",
 		"SUPABASE_BRIDGE_JWT_TTL_SECONDS": "120"

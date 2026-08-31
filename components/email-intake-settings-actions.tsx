@@ -167,9 +167,15 @@ export function AddVerifiedAddressForm() {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ email }),
         });
-        const result = (await response.json()) as { error?: string; warning?: string };
+        const result = (await response.json()) as { error?: string; warning?: string; autoVerified?: boolean };
         if (!response.ok) throw new Error(result.error ?? "Could not add this address.");
-        setMessage(result.warning ? `Address added, but ${result.warning}` : "Verification email sent - check your inbox.");
+        setMessage(
+          result.autoVerified
+            ? "Address verified automatically - it matches your account email."
+            : result.warning
+              ? `Address added, but ${result.warning}`
+              : "Verification email sent - check your inbox.",
+        );
         setEmail("");
         router.refresh();
       } catch (error) {
