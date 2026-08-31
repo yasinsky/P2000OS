@@ -74,7 +74,7 @@ function retryPolicy(
 }
 
 export const routingPolicyV1: RoutingPolicy = {
-  version: "2.2.0",
+  version: "2.3.0",
   hardMaxTotalAttempts: 3,
   absoluteMaxCostUsd: 2,
   absoluteMaxLatencyMs: 240_000,
