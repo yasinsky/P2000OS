@@ -7,7 +7,11 @@ description: >
 tools:
   - read
   - search
-  - terminal
+  - search/codebase
+  - web
+  - tavily/*
+  - notion/*
+  - github/*
 ---
 
 # Role
