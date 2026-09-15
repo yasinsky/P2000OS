@@ -13,7 +13,7 @@ import type {
 import { CI_PROFILE_SCAN_QUOTA_SCOPE } from "../../../lib/ai-routing/quota-advisor";
 import { getServerAiQuotaAdvisor } from "../../../lib/ai-routing/service";
 
-export const metadata: Metadata = { title: "Companies · ComPete" };
+export const metadata: Metadata = { title: "Companies · Market Signals" };
 export const revalidate = 30;
 
 const importantCategories: Record<CiOrganisationCategory, CiTaxonomySlug[]> = {
@@ -96,7 +96,7 @@ export default async function CompaniesPage({
   return (
     <div className="page-stack ci-page">
       <PageHeader
-        eyebrow="ComPete · Portfolio"
+        eyebrow="Market Signals · Portfolio"
         title="Companies under watch"
         description={category === "competitor"
           ? "Monitor up to 10 active competitors. Archiving stops monitoring without deleting evidence or history."

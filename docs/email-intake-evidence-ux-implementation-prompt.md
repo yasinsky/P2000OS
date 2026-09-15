@@ -243,7 +243,7 @@ After parsing and visual generation, enqueue a bounded preliminary job. It
 uses no open-web research. Gather deterministic context first:
 
 - sender/domain and remembered patterns;
-- known ComPete organisation/category match candidates;
+- known Market Signals organisation/category match candidates;
 - MIME/list headers, link domains, attachment manifest, dates/deadlines;
 - exact/near duplicate and likely sequence/campaign relationships;
 - visual template/change/completeness signals;
@@ -296,7 +296,7 @@ Add canonical defaults in `lib/email-intake/frameworks/defaults/`:
 - `commercial-offer.md`
 
 Each has validated YAML front matter and Markdown instructions. Seed them from
-the existing competitor analysis, current PMM/ComPete context, and the plan's
+the existing competitor analysis, current PMM/Market Signals context, and the plan's
 category requirements. Include declared placeholders and explicit TODO
 comments for user-determined rules. At minimum support:
 
@@ -389,7 +389,7 @@ authorization.
 
 ### Connected context and research
 
-Introduce `PmmEvidenceEnvelope` plus Email Intake/Supabase and ComPete/D1
+Introduce `PmmEvidenceEnvelope` plus Email Intake/Supabase and Market Signals/D1
 adapters. Add a context broker that retrieves authorized candidates, keeps
 source systems distinct, re-ranks by entity/topic/time/category, and returns
 typed citations. Persist source-system/source-ID references rather than

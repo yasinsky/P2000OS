@@ -1,21 +1,8 @@
 import Link from "next/link";
 
 const plannedModules = [
-  {
-    number: "04 / 06",
-    title: "Pricing Intelligence",
-    description: "Track market pricing, packaging, and positioning shifts.",
-  },
-  {
-    number: "05 / 06",
-    title: "Changelog Intelligence",
-    description: "Turn product updates into a reliable stream of market signals.",
-  },
-  {
-    number: "06 / 06",
-    title: "Battlecards",
-    description: "Equip teams with concise, current competitive guidance.",
-  },
+  { number: "02 / 03", title: "Personas", description: "Build shared understanding of your buyers, their needs, and motivations." },
+  { number: "03 / 03", title: "CJM", description: "Map customer journeys, touchpoints, and opportunities to improve the experience." },
 ] as const;
 
 export default function Home() {
@@ -46,30 +33,31 @@ export default function Home() {
       <section className="os-module-section" aria-labelledby="os-modules-title">
         <div className="os-section-bar">
           <h2 id="os-modules-title">Modules</h2>
-          <p>03 available / 03 planned</p>
+          <p>01 available / 02 planned</p>
         </div>
 
         <div className="os-primary-grid">
           <Link
             className="os-module-card os-module-card--available"
             href="/competitive-intelligence"
-            aria-label="Open Competitor Intelligence"
+            aria-label="Open Market Signals"
           >
             <div className="os-module-topline">
-              <span className="os-module-id">01 / 06</span>
+              <span className="os-module-id">01 / 03</span>
               <span className="os-status os-status--available">Available</span>
             </div>
 
             <div className="os-module-copy">
               <p className="os-module-kicker">Signals into action</p>
-              <h3>Competitor Intelligence</h3>
+              <h3>Market Signals</h3>
               <p>
                 Monitor competitors, identify meaningful changes, and turn
-                public evidence into actionable product marketing briefs.
+                public evidence and preserved emails into actionable marketing briefs.
               </p>
             </div>
 
-            <div className="os-capabilities" aria-label="Competitor Intelligence capabilities">
+            <div className="os-capabilities" aria-label="Market Signals capabilities">
+              <span>Email Intake</span>
               <span>Evidence library</span>
               <span>Ranked insights</span>
               <span>Competitive briefs</span>
@@ -81,70 +69,6 @@ export default function Home() {
             </div>
           </Link>
 
-          <Link
-            className="os-module-card os-module-card--available"
-            href="/ai-cost-center"
-            aria-label="Open AI Cost Lab"
-          >
-            <div className="os-module-topline">
-              <span className="os-module-id">02 / 06</span>
-              <span className="os-status os-status--available">Available</span>
-            </div>
-
-            <div className="os-module-copy">
-              <p className="os-module-kicker">Cost, quality, and control</p>
-              <h3>AI Cost Lab</h3>
-              <p>
-                Track AI usage, compare providers and models, control budgets,
-                and balance product quality against cost.
-              </p>
-            </div>
-
-            <div
-              className="os-capabilities"
-              aria-label="AI Cost Lab capabilities"
-            >
-              <span>Usage ledger</span>
-              <span>Model router</span>
-              <span>Cost dashboard</span>
-            </div>
-
-            <div className="os-module-footer">
-              <span className="os-open-module">Open module</span>
-              <span className="os-arrow-button" aria-hidden="true">↗</span>
-            </div>
-          </Link>
-
-          <Link
-            className="os-module-card os-module-card--available os-module-card--email"
-            href="/email-intake"
-            aria-label="Open Email Intake"
-          >
-            <div className="os-module-topline">
-              <span className="os-module-id">03 / 06</span>
-              <span className="os-status os-status--available">Available</span>
-            </div>
-
-            <div className="os-module-copy">
-              <p className="os-module-kicker">Source into evidence</p>
-              <h3>Email Intake</h3>
-              <p>
-                Preserve forwarded emails, separate commentary from source
-                language, review uncertain fields, and retrieve trusted evidence.
-              </p>
-            </div>
-
-            <div className="os-capabilities" aria-label="Email Intake capabilities">
-              <span>Source preservation</span>
-              <span>Review queue</span>
-              <span>Traceable search</span>
-            </div>
-
-            <div className="os-module-footer">
-              <span className="os-open-module">Open module</span>
-              <span className="os-arrow-button" aria-hidden="true">↗</span>
-            </div>
-          </Link>
         </div>
       </section>
 

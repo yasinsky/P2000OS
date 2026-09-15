@@ -7,8 +7,9 @@ export function smokeRoutes(env) {
   }
   return [
     ["/", "PMM OS"],
-    ["/email-intake/sign-in", "Email"],
+    ["/email-intake/sign-in", "Sign in to manage your inbound address"],
     ["/settings", "Cost &amp; currency"],
+    ["/competitive-intelligence/issues", "Issue Center"],
     ["/competitive-intelligence/companies", "Companies under watch"],
     [`/competitive-intelligence/companies/${encodeURIComponent(env.SMOKE_COMPANY_ID)}`, "Company profile"],
     [`/competitive-intelligence/evidence/${encodeURIComponent(env.SMOKE_EVIDENCE_ID)}`, "Normalized readable text"],

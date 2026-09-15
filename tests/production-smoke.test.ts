@@ -5,7 +5,7 @@ import { checkPage, smokeRoutes } from "../scripts/smoke-production.mjs";
 test("production smoke requires real detail records and covers all affected routes", () => {
   assert.throws(() => smokeRoutes({}), /SMOKE_COMPANY_ID/);
   const routes = smokeRoutes({ SMOKE_COMPANY_ID: "company", SMOKE_EVIDENCE_ID: "evidence", SMOKE_EMAIL_ID: "email" });
-  assert.equal(routes.length, 7);
+  assert.equal(routes.length, 8);
   assert.ok(routes.some(([path]) => path === "/email-intake/emails/email"));
 });
 

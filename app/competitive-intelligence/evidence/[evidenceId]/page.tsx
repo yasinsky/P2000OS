@@ -13,7 +13,7 @@ import { getCiRepository } from "../../../../lib/competitive-intelligence/reposi
 import { CI_EVIDENCE_PROPOSAL_QUOTA_SCOPE } from "../../../../lib/ai-routing/quota-advisor";
 import { getServerAiQuotaAdvisor } from "../../../../lib/ai-routing/service";
 
-export const metadata: Metadata = { title: "Evidence detail · ComPete" };
+export const metadata: Metadata = { title: "Evidence detail · Market Signals" };
 export const revalidate = 30;
 
 export default async function EvidenceDetailPage({ params }: { params: Promise<{ evidenceId: string }> }) {
