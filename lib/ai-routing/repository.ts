@@ -66,6 +66,7 @@ export class InMemoryRoutingRepository implements RoutingRepository {
       record: {
         taskId: input.task.taskId,
         moduleId: input.task.moduleId,
+        frameworkId: input.task.frameworkId,
         taskKind: input.task.taskKind,
         qualityTier: input.task.qualityTier,
         policyVersion: input.policyVersion,
@@ -190,6 +191,7 @@ function average(values: number[]) {
 
 export function safeConstraints(task: NormalizedAiTaskRequest): Record<string, unknown> {
   return {
+    frameworkId: task.frameworkId,
     taskKind: task.taskKind,
     outputFormat: task.outputFormat,
     qualityTier: task.qualityTier,

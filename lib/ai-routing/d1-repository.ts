@@ -41,16 +41,17 @@ export class D1RoutingRepository implements RoutingRepository {
     await this.db
       .prepare(
         `INSERT INTO ai_task_runs (
-          task_id, project_id, module_id, workflow_id, task_kind, output_format,
+          task_id, project_id, module_id, framework_id, workflow_id, task_kind, output_format,
           quality_tier, policy_version, normalized_constraints_json, candidates_json,
           execution_plan_json, selected_provider_id, selected_model_id, feedback_token_hash,
           created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         input.task.taskId,
         input.task.projectId,
         input.task.moduleId,
+        input.task.frameworkId ?? null,
         input.task.workflowId,
         input.task.taskKind,
         input.task.outputFormat,
@@ -257,6 +258,7 @@ export class D1RoutingRepository implements RoutingRepository {
     return {
       taskId,
       moduleId: String(run.module_id),
+      frameworkId: run.framework_id ? String(run.framework_id) : undefined,
       taskKind: run.task_kind as TaskKind,
       qualityTier: run.quality_tier as QualityTier,
       policyVersion: String(run.policy_version),

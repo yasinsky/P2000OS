@@ -26,6 +26,9 @@ declare module "cloudflare:workers" {
   export const env: {
     DB: D1Database;
     INGESTION_API_KEY?: string;
+    NEXT_PUBLIC_SUPABASE_URL?: string;
+    NEXT_PUBLIC_SUPABASE_ANON_KEY?: string;
+    SUPABASE_PUBLISHABLE_KEY?: string;
     POLICY_AUD: string;
     TEAM_DOMAIN: string;
     [key: string]: unknown;
@@ -42,6 +45,8 @@ declare namespace NodeJS {
     readonly EMAIL_INTAKE_ACCESS_BRIDGE_ENABLED?: string;
     /** Existing Supabase project URL; safe to expose, but validated server-side. */
     readonly NEXT_PUBLIC_SUPABASE_URL?: string;
+    /** Legacy-named public credential used by the existing SSR clients. */
+    readonly NEXT_PUBLIC_SUPABASE_ANON_KEY?: string;
     /** New-format public credential used with the short-lived mapped-user JWT. */
     readonly SUPABASE_PUBLISHABLE_KEY?: string;
     /** Dedicated new-format elevated credential; resolver-only and server-side. */

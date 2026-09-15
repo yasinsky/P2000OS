@@ -165,6 +165,51 @@ test("eligibility excludes missing vision, context, sensitivity, blocked models,
   }
 });
 
+test("candidate selection applies calibrated scope quotas before hard task ceilings", async () => {
+  const adapters = new ProviderAdapterRegistry([
+    new DeterministicMockProvider("mock"),
+  ]);
+  const taskKindCandidates = await evaluateCandidates(
+    normalized(),
+    profiles(),
+    {
+      policy: routingPolicyV1,
+      adapters,
+      performance: noEvidence,
+      quotaAdvisor: {
+        async checkQuota(scopeType, scopeId) {
+          assert.equal(scopeType, "task_kind");
+          assert.equal(scopeId, "competitor-intelligence:extraction");
+          return { allowed: false, failureCategory: "TASK_BUDGET_EXCEEDED" };
+        },
+      },
+    },
+  );
+  assert.ok(taskKindCandidates.every((candidate) =>
+    candidate.exclusionReasons.includes("TASK_BUDGET_EXCEEDED")
+  ));
+
+  const frameworkCandidates = await evaluateCandidates(
+    normalized({ frameworkId: "competitor-intelligence:profile-scan" }),
+    profiles(),
+    {
+      policy: routingPolicyV1,
+      adapters,
+      performance: noEvidence,
+      quotaAdvisor: {
+        async checkQuota(scopeType, scopeId) {
+          assert.equal(scopeType, "framework");
+          assert.equal(scopeId, "competitor-intelligence:profile-scan");
+          return { allowed: false, failureCategory: "WORKFLOW_BUDGET_EXCEEDED" };
+        },
+      },
+    },
+  );
+  assert.ok(frameworkCandidates.every((candidate) =>
+    candidate.exclusionReasons.includes("WORKFLOW_BUDGET_EXCEEDED")
+  ));
+});
+
 test("no eligible model returns a stored, explainable unresolved result", async () => {
   const { router, repository, adapter } = makeRouter();
   const result = await router.execute(task({ dataSensitivity: "restricted" }));

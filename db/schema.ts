@@ -179,6 +179,7 @@ export const aiTaskRuns = sqliteTable("ai_task_runs", {
   taskId: text("task_id").primaryKey(),
   projectId: text("project_id").notNull(),
   moduleId: text("module_id").notNull(),
+  frameworkId: text("framework_id"),
   workflowId: text("workflow_id").notNull(),
   taskKind: text("task_kind").notNull(),
   outputFormat: text("output_format").notNull(),
@@ -199,6 +200,7 @@ export const aiTaskRuns = sqliteTable("ai_task_runs", {
   completedAt: text("completed_at"),
 }, (table) => [
   index("ai_task_runs_module_kind_idx").on(table.moduleId, table.taskKind),
+  index("ai_task_runs_framework_idx").on(table.frameworkId),
   index("ai_task_runs_model_idx").on(table.selectedProviderId, table.selectedModelId),
   index("ai_task_runs_created_idx").on(table.createdAt),
 ]);
@@ -233,6 +235,25 @@ export const aiTaskAttempts = sqliteTable("ai_task_attempts", {
 }, (table) => [
   uniqueIndex("ai_task_attempts_task_number_idx").on(table.taskId, table.attemptNumber),
   index("ai_task_attempts_performance_idx").on(table.providerId, table.modelId),
+  index("ai_task_attempts_completed_idx").on(table.completedAt),
+]);
+
+export const aiQuotaScopes = sqliteTable("ai_quota_scopes", {
+  id: text("id").primaryKey(),
+  scopeType: text("scope_type", { enum: ["framework", "task_kind"] }).notNull(),
+  scopeId: text("scope_id").notNull(),
+  windowHours: integer("window_hours").notNull().default(24),
+  quotaUsdMicros: integer("quota_usd_micros"),
+  suggestedUsdMicros: integer("suggested_usd_micros"),
+  suggestedAt: text("suggested_at"),
+  sampleSizeAtSuggestion: integer("sample_size_at_suggestion"),
+  calibrationState: text("calibration_state", {
+    enum: ["calibrating", "suggested", "accepted", "custom"],
+  }).notNull().default("calibrating"),
+  suggestionDismissedUntil: text("suggestion_dismissed_until"),
+  ...timestamps,
+}, (table) => [
+  uniqueIndex("ai_quota_scopes_scope_idx").on(table.scopeType, table.scopeId),
 ]);
 
 export const aiTaskFeedback = sqliteTable("ai_task_feedback", {

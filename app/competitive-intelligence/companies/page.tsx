@@ -10,6 +10,8 @@ import type {
   CiOrganisationCategory,
   CiTaxonomySlug,
 } from "../../../lib/competitive-intelligence/types";
+import { CI_PROFILE_SCAN_QUOTA_SCOPE } from "../../../lib/ai-routing/quota-advisor";
+import { getServerAiQuotaAdvisor } from "../../../lib/ai-routing/service";
 
 export const metadata: Metadata = { title: "Companies · ComPete" };
 export const revalidate = 30;
@@ -64,9 +66,16 @@ export default async function CompaniesPage({
     ? "industry_governance"
     : "competitor";
   const repository = getCiRepository();
-  const [companies, counts] = await Promise.all([
+  const [companies, counts, scanCostAdvice] = await Promise.all([
     repository.listCompanyPortfolio({ category, includeArchived: showArchived }),
     repository.countActiveCompaniesByCategory(),
+    getServerAiQuotaAdvisor().getActionCostAdvice({
+      scopeType: "framework",
+      scopeId: CI_PROFILE_SCAN_QUOTA_SCOPE,
+      moduleId: "competitor-intelligence",
+      taskKind: "extraction",
+      ceilingUsd: 0.2,
+    }),
   ]);
   const activeCount = companies.filter((company) => company.status === "active").length;
   const scannedCompanyIds = companies
@@ -96,6 +105,7 @@ export default async function CompaniesPage({
         companies={companies}
         scannedCompanyIds={scannedCompanyIds}
         showArchived={showArchived}
+        scanCostAdvice={scanCostAdvice}
       />
 
       <Section title={`Portfolio · ${activeCount}${category === "competitor" ? "/10" : ""} active`}>

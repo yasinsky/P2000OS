@@ -23,6 +23,11 @@ import type { RoutingRepository } from "./repository";
 import { SharedAiReasoningRouter } from "./router";
 import { routingPolicyV1, type RoutingPolicy } from "./routing-policy";
 import { ModelConcurrencyManager } from "./concurrency-manager";
+import {
+  AiQuotaAdvisor,
+  D1AiQuotaAdvisorRepository,
+  type QuotaChecker,
+} from "./quota-advisor";
 
 export function createAiReasoningRouter(options: {
   models: ModelRegistry;
@@ -33,6 +38,7 @@ export function createAiReasoningRouter(options: {
   modulePolicies?: ModulePolicyRegistry;
   healthMonitor?: ProviderHealthMonitor;
   concurrency?: ModelConcurrencyManager;
+  quotaAdvisor?: QuotaChecker;
 }) {
   const healthMonitor = options.healthMonitor;
   return new SharedAiReasoningRouter({
@@ -45,10 +51,12 @@ export function createAiReasoningRouter(options: {
     providerHealth: healthMonitor?.values,
     providerHealthMonitor: healthMonitor,
     concurrency: options.concurrency,
+    quotaAdvisor: options.quotaAdvisor,
   });
 }
 
 let serverRouter: SharedAiReasoningRouter | undefined;
+let serverQuotaAdvisor: AiQuotaAdvisor | undefined;
 let serverComponents:
   | {
       modelCount: number;
@@ -102,6 +110,7 @@ export function getServerAiRouter() {
     providerHealth: healthMonitor.values,
     providerHealthMonitor: healthMonitor,
     concurrency,
+    quotaAdvisor: getServerAiQuotaAdvisor(),
   });
   serverComponents = {
     modelCount: profiles.length,
@@ -110,6 +119,16 @@ export function getServerAiRouter() {
     concurrency,
   };
   return serverRouter;
+}
+
+export function getServerAiQuotaAdvisor() {
+  if (!serverQuotaAdvisor) {
+    serverQuotaAdvisor = new AiQuotaAdvisor(
+      new D1AiQuotaAdvisorRepository(env.DB),
+      routingPolicyV1.absoluteMaxCostUsd,
+    );
+  }
+  return serverQuotaAdvisor;
 }
 
 export async function getAiRouterHealth() {
@@ -159,5 +178,6 @@ export async function getAiRouterHealth() {
 
 export function resetServerAiRouterForTests() {
   serverRouter = undefined;
+  serverQuotaAdvisor = undefined;
   serverComponents = undefined;
 }

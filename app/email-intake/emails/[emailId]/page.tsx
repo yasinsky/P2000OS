@@ -6,6 +6,8 @@ import { EmailIntakeReviewTools } from "../../../../components/email-intake-revi
 import { Confidence, EmailStatus, formatEmailDate } from "../../../../components/email-intake-ui";
 import { Badge, PageHeader, Section } from "../../../../components/ui";
 import { getSupabaseEmailIntakeRepository } from "../../../../lib/email-intake/supabase-repository";
+import { taskKindScopeId } from "../../../../lib/ai-routing/quota-advisor";
+import { getServerAiQuotaAdvisor } from "../../../../lib/ai-routing/service";
 
 export const metadata: Metadata = { title: "Email Detail · Email Intake" };
 export const dynamic = "force-dynamic";
@@ -22,11 +24,18 @@ export default async function EmailDetailPage({ params }: { params: Promise<{ em
   if (!repository.authenticated) redirect("/email-intake/sign-in");
   const email = await repository.getEmail(emailId);
   if (!email) notFound();
-  const [notes, comments, analyses, chat] = await Promise.all([
+  const [notes, comments, analyses, chat, copilotCostAdvice] = await Promise.all([
     repository.listNoteEntries(emailId),
     repository.listBodyComments(emailId),
     repository.listAnalyses(emailId),
     repository.listChatMessages(emailId),
+    getServerAiQuotaAdvisor().getActionCostAdvice({
+      scopeType: "task_kind",
+      scopeId: taskKindScopeId("email-intake", "reasoning"),
+      moduleId: "email-intake",
+      taskKind: "reasoning",
+      ceilingUsd: 0.05,
+    }),
   ]);
   return (
     <div className="page-stack email-intake-page">
@@ -50,6 +59,7 @@ export default async function EmailDetailPage({ params }: { params: Promise<{ em
         initialAnalyses={analyses}
         initialChat={chat}
         initialSenderPatterns={email.senderPatterns}
+        copilotCostAdvice={copilotCostAdvice}
       />
       <details className="email-provenance-drawer">
         <summary><span>Provenance &amp; processing</span><small>Parser candidates, immutable IDs, jobs, and correction history</small></summary>

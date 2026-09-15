@@ -134,6 +134,25 @@ test("single-user Evidence UX keeps Supabase auth, auth.uid RLS, and the bridge 
   assert.match(betaGate, /auth\.uid\(\)/);
 });
 
+test("Email Intake sign-in receives runtime Supabase config and recovers from send failures", async () => {
+  const [page, form, browserClient] = await Promise.all([
+    readFile("app/email-intake/sign-in/page.tsx", "utf8"),
+    readFile("components/email-intake-sign-in-form.tsx", "utf8"),
+    readFile("lib/supabase/client.ts", "utf8"),
+  ]);
+
+  assert.match(page, /env\.NEXT_PUBLIC_SUPABASE_URL/);
+  assert.match(page, /env\.NEXT_PUBLIC_SUPABASE_ANON_KEY\s*\?\?\s*env\.SUPABASE_PUBLISHABLE_KEY/);
+  assert.match(page, /dynamic = "force-dynamic"/);
+  assert.match(page, /supabaseConfig=\{getSupabaseBrowserConfig\(\)\}/);
+  assert.doesNotMatch(form, /process\.env/);
+  assert.match(form, /await supabase\.auth\.signInWithOtp/);
+  assert.match(form, /catch \(signInError\)/);
+  assert.match(form, /setStatus\("error"\)/);
+  assert.match(browserClient, /createSupabaseBrowserClient\(config: SupabaseBrowserConfig\)/);
+  assert.doesNotMatch(browserClient, /process\.env\.NEXT_PUBLIC_SUPABASE/);
+});
+
 test("correction RPC is tenant-scoped and preserves null old values", async () => {
   const migration = await readFile("supabase/migrations/20260804212000_email_intake_owner_corrections.sql", "utf8");
   assert.match(migration, /user_id = auth\.uid\(\)/);

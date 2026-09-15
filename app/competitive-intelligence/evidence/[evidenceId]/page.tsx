@@ -10,6 +10,8 @@ import { formatCiDate } from "../../../../components/competitive-intelligence-ui
 import { EvidenceProfileProposalForm } from "../../../../components/competitive-intelligence-recovery-actions";
 import { Badge, Section } from "../../../../components/ui";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
+import { CI_EVIDENCE_PROPOSAL_QUOTA_SCOPE } from "../../../../lib/ai-routing/quota-advisor";
+import { getServerAiQuotaAdvisor } from "../../../../lib/ai-routing/service";
 
 export const metadata: Metadata = { title: "Evidence detail · ComPete" };
 export const revalidate = 30;
@@ -19,7 +21,16 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
   const repository = getCiRepository();
   const evidence = await repository.getEvidence(evidenceId);
   if (!evidence) notFound();
-  const annotations = await repository.listAnnotations("evidence", evidenceId);
+  const [annotations, proposalCostAdvice] = await Promise.all([
+    repository.listAnnotations("evidence", evidenceId),
+    getServerAiQuotaAdvisor().getActionCostAdvice({
+      scopeType: "framework",
+      scopeId: CI_EVIDENCE_PROPOSAL_QUOTA_SCOPE,
+      moduleId: "competitor-intelligence",
+      taskKind: "extraction",
+      ceilingUsd: 0.2,
+    }),
+  ]);
   const searchGrounded =
     evidence.metadata.acquisition === "search_grounded_discovery";
   const searchCitations = Array.isArray(evidence.metadata.citations)
@@ -155,7 +166,7 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
             ? <div className="empty-state"><strong>Secondary report</strong><p>Profile changes derived from this report are created only by the linked company scan and remain subject to scan review.</p></div>
             : evidence.companyStatus === "archived"
             ? <div className="empty-state"><strong>Archived company is read-only</strong><p>Restore the company before starting a profile proposal.</p></div>
-            : <EvidenceProfileProposalForm evidenceId={evidence.id} annotations={annotations} />}
+            : <EvidenceProfileProposalForm evidenceId={evidence.id} annotations={annotations} costAdvice={proposalCostAdvice} />}
         </div>
       </Section>
       <Section title="Escaped original" description="Stored original shown as inert text. Scripts and markup are never executed.">

@@ -20,6 +20,7 @@ import type { ModulePolicyRegistry } from "./module-policy-registry";
 import type { CustomValidator } from "./output-validator";
 import type { ProviderHealthMonitor } from "./provider-health";
 import type { ModelConcurrencyManager } from "./concurrency-manager";
+import type { QuotaChecker } from "./quota-advisor";
 import {
   hashFeedbackToken,
   type RoutingRepository,
@@ -47,6 +48,7 @@ export interface AiReasoningRouterDependencies {
   customValidators?: Map<string, CustomValidator>;
   providerHealthMonitor?: ProviderHealthMonitor;
   concurrency?: ModelConcurrencyManager;
+  quotaAdvisor?: QuotaChecker;
   now?: () => Date;
 }
 
@@ -139,6 +141,7 @@ export class SharedAiReasoningRouter implements AiReasoningRouter {
         performance: this.dependencies.repository,
         providerHealth: this.dependencies.providerHealth,
         concurrency: this.dependencies.concurrency,
+        quotaAdvisor: this.dependencies.quotaAdvisor,
         now,
       },
     );

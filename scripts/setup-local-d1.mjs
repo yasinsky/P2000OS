@@ -20,7 +20,7 @@ const files = [
   resolve(root, "drizzle/0012_compete_review_flexibility.sql"),
   resolve(root, "drizzle/0013_offboard_scrapingbee.sql"),
   resolve(root, "drizzle/0014_organisation_categories_and_recognition.sql"),
-  resolve(root, "drizzle/0015_cost_lab_issue_deduplication.sql"),
+  resolve(root, "drizzle/0015_ai_quota_scopes.sql"),
 ];
 
 for (const file of files) {
@@ -198,7 +198,7 @@ for (const file of files) {
     );
     if (probe.status === 0 && /"ready"\s*:\s*1/.test(probe.stdout)) continue;
   }
-  if (file.endsWith("0015_cost_lab_issue_deduplication.sql")) {
+  if (file.endsWith("0015_ai_quota_scopes.sql")) {
     const probe = spawnSync(
       process.execPath,
       [
@@ -212,7 +212,7 @@ for (const file of files) {
         "--persist-to",
         resolve(root, ".wrangler/state"),
         "--command",
-        "SELECT COUNT(*) AS ready FROM pragma_table_info('issues') WHERE name = 'occurrence_count'",
+        "SELECT COUNT(*) AS ready FROM pragma_table_info('ai_task_runs') WHERE name = 'framework_id'",
         "--json",
       ],
       {

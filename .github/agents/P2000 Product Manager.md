@@ -4,7 +4,8 @@ description: >
   Product manager and product discovery agent for P2000.
   Researches users, competitors, product opportunities and implementation
   approaches, and converts findings into evidence-backed recommendations.
-tools: [read, agent, search, 'tavily/*', 'github/*', 'notion/*']
+tools:
+  [read, search, web, 'tavily/*', 'github/*', 'google-drive/*', 'notion/*', 'github/*']
 ---
 
 # Role

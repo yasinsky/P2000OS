@@ -18,6 +18,8 @@ import type {
 import type { CiRecognitionCandidate, CiRecognitionResult } from "../lib/competitive-intelligence/recognition";
 import { CI_REJECTION_REASONS, CI_TAXONOMY } from "../lib/competitive-intelligence/types";
 import { CompanyLogo } from "./company-logo";
+import type { AiActionCostAdvice } from "../lib/ai-routing/quota-advisor";
+import { AiActionCostHint, NoAiCostHint } from "./ai-quota-advisor";
 
 type ActionResult = {
   error?: string;
@@ -290,11 +292,13 @@ export function PortfolioActions({
   companies,
   scannedCompanyIds,
   showArchived,
+  scanCostAdvice,
 }: {
   category: CiOrganisationCategory;
   companies: CiCompany[];
   scannedCompanyIds: string[];
   showArchived: boolean;
+  scanCostAdvice: AiActionCostAdvice;
 }) {
   const [open, setOpen] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -316,7 +320,7 @@ export function PortfolioActions({
       </div>
       <div className="ci-actions-menu">
         <button className="button primary" type="button" onClick={() => setOpen(true)}>Add company</button>
-        <ScanUnscannedCompanies companies={companies} scannedCompanyIds={scannedCompanyIds} />
+        <ScanUnscannedCompanies companies={companies} scannedCompanyIds={scannedCompanyIds} costAdvice={scanCostAdvice} />
         <a className="button secondary" href={showArchived
           ? `/competitive-intelligence/companies?category=${category}`
           : `/competitive-intelligence/companies?category=${category}&showArchived=1`}>
@@ -484,10 +488,12 @@ export function CompanyProfileScanAction({
   companyId,
   hasScans,
   disabled = false,
+  costAdvice,
 }: {
   companyId: string;
   hasScans: boolean;
   disabled?: boolean;
+  costAdvice: AiActionCostAdvice;
 }) {
   const { act, pending, message, tone } = useApiAction();
   const trigger = hasScans ? "manual" : "initial";
@@ -513,6 +519,7 @@ export function CompanyProfileScanAction({
             ? "Refresh company scan"
             : "Run initial scan"}
       </button>
+      <AiActionCostHint advice={costAdvice} detail="up to 2 AI tasks per scan" />
       <StatusMessage message={message} tone={tone} />
     </div>
   );
@@ -578,9 +585,11 @@ export function CompanyFactDiscoveryForm({
 export function ScanUnscannedCompanies({
   companies,
   scannedCompanyIds,
+  costAdvice,
 }: {
   companies: CiCompany[];
   scannedCompanyIds: string[];
+  costAdvice: AiActionCostAdvice;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
@@ -647,6 +656,10 @@ export function ScanUnscannedCompanies({
       >
         {pending ? `Scanning ${eligible.length}…` : `Scan unscanned companies (${eligible.length})`}
       </button>
+      <AiActionCostHint
+        advice={costAdvice}
+        detail={`up to ${eligible.length * 2} AI tasks across this batch`}
+      />
       <StatusMessage message={progress} tone={tone} />
     </div>
   );
@@ -950,6 +963,7 @@ export function CompanyProfileReview({
         >
           {pending ? "Applying…" : "Apply selected changes"}
         </button>
+        <NoAiCostHint>Review apply · no AI cost</NoAiCostHint>
         {!complete ? <span className="ci-form-help">Review every suggestion first.</span> : null}
         <StatusMessage message={message} tone={tone} />
       </div>
