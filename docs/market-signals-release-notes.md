@@ -1,7 +1,7 @@
 ## 15 September 2026 · Market Signals workspace consolidation
 
 **Source baseline:** [commit `14e06bd`](https://github.com/yasinsky/P2000OS/commit/14e06bd7b08f6d5f1741ad37dccdad55fe8023c3) — Consolidate PMM modules under Market Signals.
-**Status:** committed, pushed, and locally verified; not merged or deployed. [Pull request #28](https://github.com/yasinsky/P2000OS/pull/28).
+**Status:** committed, locally verified, and merged via [pull request #28](https://github.com/yasinsky/P2000OS/pull/28) on 15 September 2026. Deployment is not verified.
 
 ### What changed
 - Renamed ComPete and the Competitor Intelligence module card to Market Signals while retaining all `/competitive-intelligence` routes and internal identifiers.
