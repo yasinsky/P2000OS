@@ -4,6 +4,8 @@ import {
   EmailReviewError,
   getAuthenticatedEmailReviewRepository,
 } from "@/lib/email-intake/review-service";
+import { getCompetitiveIntelligenceService } from "@/lib/competitive-intelligence/service";
+import { shouldCaptureEmailIntelligence } from "@/lib/email-intake/ci-projection";
 
 export const dynamic = "force-dynamic";
 
@@ -11,8 +13,27 @@ export async function POST(_request: Request, { params }: { params: Promise<{ em
   try {
     const { emailId } = await params;
     const repository = await getAuthenticatedEmailReviewRepository();
-    if (!await repository.getEmail(emailId)) throw new EmailReviewError("Email not found.", 404);
-    return NextResponse.json(await regenerateEmailAnalysis(emailId, { repository }));
+    const email = await repository.getEmail(emailId);
+    if (!email) throw new EmailReviewError("Email not found.", 404);
+    const result = await regenerateEmailAnalysis(emailId, { repository });
+    if (result.status === "completed" && shouldCaptureEmailIntelligence(email.matchedCompany)) {
+      try {
+        await getCompetitiveIntelligenceService().captureEmailIntelligence({
+          companyId: email.matchedCompany!.companyId,
+          subject: email.subject || "Forwarded email",
+          originalSenderName: email.originalSenderName,
+          originalSenderEmail: email.originalSenderEmail,
+          publishedAt: email.sentAt,
+          analysis: result.output,
+        });
+      } catch (ciError) {
+        // Best-effort: the analysis itself succeeded and must still be
+        // returned; projecting it into CI evidence is a non-blocking side
+        // effect and a failure here must not fail this response.
+        console.error("Email intelligence CI capture failed after analysis regeneration.", ciError);
+      }
+    }
+    return NextResponse.json(result);
   } catch (error) {
     if (error instanceof EmailReviewError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
