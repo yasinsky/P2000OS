@@ -29,13 +29,25 @@ export default async function EmailDetailPage({ params }: { params: Promise<{ em
     repository.listBodyComments(emailId),
     repository.listAnalyses(emailId),
     repository.listChatMessages(emailId),
-    getServerAiQuotaAdvisor().getActionCostAdvice({
-      scopeType: "task_kind",
-      scopeId: taskKindScopeId("email-intake", "reasoning"),
-      moduleId: "email-intake",
-      taskKind: "reasoning",
-      ceilingUsd: 0.05,
-    }),
+    (async () => {
+      try {
+        return await getServerAiQuotaAdvisor().getActionCostAdvice({
+            scopeType: "task_kind",
+            scopeId: taskKindScopeId("email-intake", "reasoning"),
+            moduleId: "email-intake",
+            taskKind: "reasoning",
+            ceilingUsd: 0.05,
+          });
+      } catch (error) {
+        console.warn({
+          component: "ai_quota_advisor",
+          event: "page_widget_unavailable",
+          page: "app/email-intake/emails/[emailId]/page.tsx",
+          message: error instanceof Error ? error.message : "Unknown quota advisor error",
+        });
+        return null;
+      }
+    })(),
   ]);
   return (
     <div className="page-stack email-intake-page">

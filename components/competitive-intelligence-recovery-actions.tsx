@@ -189,7 +189,7 @@ export function EvidenceProfileProposalForm({
 }: {
   evidenceId: string;
   annotations: Array<{ id: string; body: string }>;
-  costAdvice: AiActionCostAdvice;
+  costAdvice: AiActionCostAdvice | null;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);

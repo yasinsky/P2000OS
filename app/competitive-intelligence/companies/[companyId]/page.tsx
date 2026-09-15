@@ -47,13 +47,25 @@ export default async function CompanyPage({
     repository.listCompanyProfileRevisions(companyId),
     repository.listProfileProposals({ companyId }),
     repository.listCompanyKnowledgeItems(companyId),
-    getServerAiQuotaAdvisor().getActionCostAdvice({
-      scopeType: "framework",
-      scopeId: CI_PROFILE_SCAN_QUOTA_SCOPE,
-      moduleId: "competitor-intelligence",
-      taskKind: "extraction",
-      ceilingUsd: 0.2,
-    }),
+    (async () => {
+      try {
+        return await getServerAiQuotaAdvisor().getActionCostAdvice({
+            scopeType: "framework",
+            scopeId: CI_PROFILE_SCAN_QUOTA_SCOPE,
+            moduleId: "competitor-intelligence",
+            taskKind: "extraction",
+            ceilingUsd: 0.2,
+          });
+      } catch (error) {
+        console.warn({
+          component: "ai_quota_advisor",
+          event: "page_widget_unavailable",
+          page: "app/competitive-intelligence/companies/[companyId]/page.tsx",
+          message: error instanceof Error ? error.message : "Unknown quota advisor error",
+        });
+        return null;
+      }
+    })(),
   ]);
   const latestScan = scans[0] ?? null;
   const reviewScan = query.scan

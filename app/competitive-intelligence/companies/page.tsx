@@ -69,13 +69,25 @@ export default async function CompaniesPage({
   const [companies, counts, scanCostAdvice] = await Promise.all([
     repository.listCompanyPortfolio({ category, includeArchived: showArchived }),
     repository.countActiveCompaniesByCategory(),
-    getServerAiQuotaAdvisor().getActionCostAdvice({
-      scopeType: "framework",
-      scopeId: CI_PROFILE_SCAN_QUOTA_SCOPE,
-      moduleId: "competitor-intelligence",
-      taskKind: "extraction",
-      ceilingUsd: 0.2,
-    }),
+    (async () => {
+      try {
+        return await getServerAiQuotaAdvisor().getActionCostAdvice({
+            scopeType: "framework",
+            scopeId: CI_PROFILE_SCAN_QUOTA_SCOPE,
+            moduleId: "competitor-intelligence",
+            taskKind: "extraction",
+            ceilingUsd: 0.2,
+          });
+      } catch (error) {
+        console.warn({
+          component: "ai_quota_advisor",
+          event: "page_widget_unavailable",
+          page: "app/competitive-intelligence/companies/page.tsx",
+          message: error instanceof Error ? error.message : "Unknown quota advisor error",
+        });
+        return null;
+      }
+    })(),
   ]);
   const activeCount = companies.filter((company) => company.status === "active").length;
   const scannedCompanyIds = companies

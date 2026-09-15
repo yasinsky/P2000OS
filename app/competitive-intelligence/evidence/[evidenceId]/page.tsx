@@ -23,13 +23,25 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
   if (!evidence) notFound();
   const [annotations, proposalCostAdvice] = await Promise.all([
     repository.listAnnotations("evidence", evidenceId),
-    getServerAiQuotaAdvisor().getActionCostAdvice({
-      scopeType: "framework",
-      scopeId: CI_EVIDENCE_PROPOSAL_QUOTA_SCOPE,
-      moduleId: "competitor-intelligence",
-      taskKind: "extraction",
-      ceilingUsd: 0.2,
-    }),
+    (async () => {
+      try {
+        return await getServerAiQuotaAdvisor().getActionCostAdvice({
+            scopeType: "framework",
+            scopeId: CI_EVIDENCE_PROPOSAL_QUOTA_SCOPE,
+            moduleId: "competitor-intelligence",
+            taskKind: "extraction",
+            ceilingUsd: 0.2,
+          });
+      } catch (error) {
+        console.warn({
+          component: "ai_quota_advisor",
+          event: "page_widget_unavailable",
+          page: "app/competitive-intelligence/evidence/[evidenceId]/page.tsx",
+          message: error instanceof Error ? error.message : "Unknown quota advisor error",
+        });
+        return null;
+      }
+    })(),
   ]);
   const searchGrounded =
     evidence.metadata.acquisition === "search_grounded_discovery";

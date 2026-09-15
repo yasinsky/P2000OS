@@ -298,7 +298,7 @@ export function PortfolioActions({
   companies: CiCompany[];
   scannedCompanyIds: string[];
   showArchived: boolean;
-  scanCostAdvice: AiActionCostAdvice;
+  scanCostAdvice: AiActionCostAdvice | null;
 }) {
   const [open, setOpen] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -493,7 +493,7 @@ export function CompanyProfileScanAction({
   companyId: string;
   hasScans: boolean;
   disabled?: boolean;
-  costAdvice: AiActionCostAdvice;
+  costAdvice: AiActionCostAdvice | null;
 }) {
   const { act, pending, message, tone } = useApiAction();
   const trigger = hasScans ? "manual" : "initial";
@@ -589,7 +589,7 @@ export function ScanUnscannedCompanies({
 }: {
   companies: CiCompany[];
   scannedCompanyIds: string[];
-  costAdvice: AiActionCostAdvice;
+  costAdvice: AiActionCostAdvice | null;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
