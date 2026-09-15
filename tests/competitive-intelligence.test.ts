@@ -77,6 +77,11 @@ import {
   assessBriefReadiness,
   buildInsufficientBrief,
 } from "../lib/competitive-intelligence/brief-readiness";
+import {
+  isBriefNotReady,
+  parseWhatChangedHeadlines,
+  stripBriefSections,
+} from "../lib/competitive-intelligence/stakeholder-brief";
 
 test("scan reviews may rebase onto the explicitly reviewed latest company version", () => {
   const scanVersion = "2026-08-30T09:00:00.000Z";
@@ -1175,6 +1180,60 @@ test("brief Phase 0 rejects sparse or stale inputs without a completed-looking r
   assert.match(content, /did not run or spend on an AI model/i);
   assert.doesNotMatch(content, /## What changed/);
   assert.doesNotMatch(content, /## Risks and opportunities/);
+});
+
+test("stakeholder briefing helpers strip provenance, detect readiness, and read headline bullets from the frozen brief text", () => {
+  const readyMarkdown = [
+    "# Lucanet competitive brief",
+    "",
+    "Generated 2026-08-31T12:00:00.000Z. Evidence and analysis remain versioned in PMM OS.",
+    "",
+    "## Company snapshot",
+    "",
+    "Lucanet is monitored through 3 captured evidence versions.",
+    "",
+    "## What changed",
+    "",
+    "- **New pricing tier announced** — Lucanet added an enterprise tier with usage-based billing.",
+    "- **Partnership with Acme** — Lucanet integrated with Acme's platform.",
+    "",
+    "## Why it matters",
+    "",
+    "- Pricing pressure on our enterprise segment.",
+    "",
+    "## Risks and opportunities",
+    "",
+    "- Risk: enterprise deals may stall pending a competing offer.",
+    "",
+    "## Recommended follow-up",
+    "",
+    "- Brief sales on the new tier before the next enterprise renewal.",
+    "",
+    "## Sources",
+    "",
+    "- [Pricing page](https://example.com/pricing) — evidence `ev-1`, retrieved 2026-08-30",
+    "",
+    "## Provenance",
+    "",
+    "- Active insights used: insight-1, insight-2",
+    "- Evidence versions used: ev-1, ev-2, ev-3",
+    "- Brief composition: deterministic PMM OS template v1.0.0",
+  ].join("\n");
+
+  assert.equal(isBriefNotReady({ title: "Lucanet competitive brief" }), false);
+  assert.equal(isBriefNotReady({ title: "Lucanet competitive brief — not ready" }), true);
+
+  const stripped = stripBriefSections(readyMarkdown, ["Provenance"]);
+  assert.doesNotMatch(stripped, /## Provenance/);
+  assert.doesNotMatch(stripped, /Active insights used/);
+  assert.match(stripped, /## Sources/);
+  assert.match(stripped, /## Recommended follow-up/);
+
+  const headlines = parseWhatChangedHeadlines(readyMarkdown);
+  assert.deepEqual(headlines, [
+    { title: "New pricing tier announced", summary: "Lucanet added an enterprise tier with usage-based billing." },
+    { title: "Partnership with Acme", summary: "Lucanet integrated with Acme's platform." },
+  ]);
 });
 
 test("company identity guardrails accept verified company and matched social URLs only", () => {
