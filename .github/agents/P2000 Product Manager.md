@@ -5,13 +5,7 @@ description: >
   Researches users, competitors, product opportunities and implementation
   approaches, and converts findings into evidence-backed recommendations.
 tools:
-  - read
-  - search
-  - search/codebase
-  - web
-  - tavily/*
-  - notion/*
-  - github/*
+  [read, search, web, 'tavily/*', 'github/*', 'google-drive/*', 'notion/*', 'github/*']
 ---
 
 # Role

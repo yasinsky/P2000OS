@@ -10,6 +10,7 @@ import type {
 } from "./contracts";
 import type { RoutingPolicy } from "./routing-policy";
 import type { ModelConcurrencyManager } from "./concurrency-manager";
+import { quotaScopeForTask, type QuotaChecker } from "./quota-advisor";
 
 export interface PerformanceEvidenceReader {
   getPerformanceEvidence(
@@ -25,6 +26,7 @@ export interface CandidateSelectionDependencies {
   performance: PerformanceEvidenceReader;
   providerHealth?: Map<string, ProviderHealth>;
   concurrency?: ModelConcurrencyManager;
+  quotaAdvisor?: QuotaChecker;
   now?: Date;
 }
 
@@ -56,6 +58,7 @@ function exclusionReasons(
   model: ModelProfile,
   dependencies: CandidateSelectionDependencies,
   estimatedCostUsd?: number,
+  quotaFailureCategory?: "TASK_BUDGET_EXCEEDED" | "WORKFLOW_BUDGET_EXCEEDED",
 ) {
   const reasons: string[] = [];
   const { policy, adapters, providerHealth } = dependencies;
@@ -127,6 +130,7 @@ function exclusionReasons(
       reasons.push("CONFIDENTIAL_DATA_PROVIDER_NOT_APPROVED");
     }
   }
+  if (quotaFailureCategory) reasons.push(quotaFailureCategory);
   if (estimatedCostUsd != null && estimatedCostUsd > task.maxCostUsd) {
     reasons.push("TASK_BUDGET_EXCEEDED");
   }
@@ -253,14 +257,43 @@ export async function evaluateCandidates(
   dependencies: CandidateSelectionDependencies,
 ): Promise<CandidateScore[]> {
   const now = dependencies.now ?? new Date();
-  const preliminary = models.map((model) => {
+  const preliminary = await Promise.all(models.map(async (model) => {
     const estimatedCostUsd = estimateModelCostUsd(task, model);
+    let quotaFailureCategory:
+      | "TASK_BUDGET_EXCEEDED"
+      | "WORKFLOW_BUDGET_EXCEEDED"
+      | undefined;
+    if (dependencies.quotaAdvisor && estimatedCostUsd != null) {
+      const scope = quotaScopeForTask(task);
+      try {
+        const check = await dependencies.quotaAdvisor.checkQuota(
+          scope.scopeType,
+          scope.scopeId,
+          estimatedCostUsd,
+        );
+        quotaFailureCategory = check.failureCategory;
+      } catch (error) {
+        console.error(JSON.stringify({
+          component: "ai_quota_advisor",
+          scopeType: scope.scopeType,
+          scopeId: scope.scopeId,
+          status: "check_failed",
+          message: error instanceof Error ? error.message : "Unknown quota check error",
+        }));
+      }
+    }
     return {
       model,
       estimatedCostUsd,
-      reasons: exclusionReasons(task, model, dependencies, estimatedCostUsd),
+      reasons: exclusionReasons(
+        task,
+        model,
+        dependencies,
+        estimatedCostUsd,
+        quotaFailureCategory,
+      ),
     };
-  });
+  }));
   const eligibleCosts = preliminary
     .filter((item) => item.reasons.length === 0 && item.estimatedCostUsd != null)
     .map((item) => item.estimatedCostUsd as number);

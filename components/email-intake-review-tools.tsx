@@ -14,6 +14,8 @@ import type {
   EmailIntakeSenderPattern,
 } from "../lib/email-intake/types";
 import { Badge, Section } from "./ui";
+import type { AiActionCostAdvice } from "../lib/ai-routing/quota-advisor";
+import { AiActionCostHint } from "./ai-quota-advisor";
 
 type CommentDraft = {
   quotedText: string;
@@ -143,6 +145,7 @@ export function EmailIntakeReviewTools({
   initialAnalyses,
   initialChat,
   initialSenderPatterns,
+  copilotCostAdvice,
 }: {
   emailId: string;
   subject: string;
@@ -154,6 +157,7 @@ export function EmailIntakeReviewTools({
   initialAnalyses: EmailIntakeAnalysis[];
   initialChat: EmailIntakeChatMessage[];
   initialSenderPatterns: EmailIntakeSenderPattern[];
+  copilotCostAdvice: AiActionCostAdvice;
 }) {
   const router = useRouter();
   const bodyRef = useRef<HTMLPreElement>(null);
@@ -483,6 +487,7 @@ export function EmailIntakeReviewTools({
           <form className="email-chat-form email-copilot-form" onSubmit={sendChat}>
             <label htmlFor={`email-copilot-${emailId}`}>Ask about this source</label>
             <div><input id={`email-copilot-${emailId}`} name="message" maxLength={2000} required placeholder="What is supported by this email?" /><button className="button primary" type="submit" disabled={chatPending}>{chatPending ? "Thinking…" : "Ask"}</button></div>
+            <AiActionCostHint advice={copilotCostAdvice} />
           </form>
           {senderPatterns.length ? (
             <details className="email-sender-patterns">

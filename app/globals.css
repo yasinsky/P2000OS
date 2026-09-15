@@ -412,6 +412,26 @@ code, pre { font-family: "SFMono-Regular", Consolas, monospace; }
 .toggle-list select { width: 160px; margin: 0; }
 .settings-actions { display: flex; justify-content: flex-end; align-items: center; gap: 12px; }
 .save-confirmation { color: var(--accent); font-size: 11px; font-weight: 700; }
+.ai-action-advice { display: grid; gap: 7px; min-width: 0; }
+.ai-cost-hint { color: var(--muted); font-size: 9px; font-weight: 700; line-height: 1.35; }
+.ai-cost-hint--free { color: var(--accent-dark); }
+.ai-quota-suggestion { display: grid; gap: 9px; max-width: 620px; padding: 11px 12px; border: 1px solid #b8d9ce; border-radius: 9px; background: #eff8f5; }
+.ai-quota-suggestion p { margin: 0; color: #31584d; font-size: 10px; line-height: 1.5; }
+.ai-quota-actions, .ai-quota-customize, .ai-quota-row-actions, .ai-quota-edit { display: flex; flex-wrap: wrap; align-items: end; gap: 7px; }
+.ai-quota-actions .button, .ai-quota-customize .button, .ai-quota-row-actions .button, .ai-quota-edit .button { min-height: 30px; padding: 6px 9px; font-size: 9px; }
+.ai-quota-customize label, .ai-quota-edit label { color: var(--muted); font-size: 8px; font-weight: 750; }
+.ai-quota-customize label span, .ai-quota-edit label span { display: block; margin-bottom: 4px; }
+.ai-quota-customize input, .ai-quota-edit input { width: 120px; height: 30px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 7px; background: #fff; color: var(--ink); font: inherit; }
+.ai-quota-error, .ai-quota-row-message { margin: 0; color: #a23931; font-size: 9px; font-weight: 700; }
+.ai-quota-settings-list { display: grid; gap: 8px; }
+.ai-quota-row { display: grid; grid-template-columns: minmax(160px, 1.4fr) auto minmax(130px, .8fr) auto; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 9px; background: #fbfcfc; }
+.ai-quota-identity strong, .ai-quota-identity small, .ai-quota-value span, .ai-quota-value strong { display: block; }
+.ai-quota-identity strong { text-transform: capitalize; font-size: 11px; }
+.ai-quota-identity small { margin-top: 3px; color: var(--faint); font-size: 8px; }
+.ai-quota-value span { color: var(--muted); font-size: 8px; }
+.ai-quota-value strong { margin-top: 3px; font-size: 10px; }
+.ai-quota-edit, .ai-quota-row-message { grid-column: 1 / -1; }
+.ci-actions-panel .ai-cost-hint { color: #d8e5df; }
 
 @media (max-width: 1120px) {
   .metrics-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
@@ -447,6 +467,8 @@ code, pre { font-family: "SFMono-Regular", Consolas, monospace; }
   .component-table > div { grid-template-columns: 1fr auto; }
   .component-table > div span:nth-child(2), .component-table > div span:nth-child(3) { display: none; }
   .settings-section { grid-template-columns: 1fr; gap: 18px; }
+  .ai-quota-row { grid-template-columns: 1fr auto; }
+  .ai-quota-value, .ai-quota-row-actions { grid-column: 1 / -1; }
   .issue-card { grid-template-columns: 30px 1fr; }
   .issue-actions { grid-column: 2; }
   .issue-body dl { flex-direction: column; gap: 8px; }
@@ -1684,6 +1706,7 @@ body:has(.os-shell) {
 .email-chat-list article > p { margin: 5px 0 0; color: #3f4d48; font-size: 10px; line-height: 1.55; white-space: pre-wrap; }
 .email-chat-list article > .button { margin-top: 8px; }
 .email-chat-form { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 12px; }
+.email-chat-form.email-copilot-form { grid-template-columns: 1fr; }
 .email-chat-form input { min-width: 0; height: 38px; padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 8px; color: var(--ink); background: white; font-size: 10px; outline: none; }
 .email-chat-form input:focus { border-color: #72aab5; box-shadow: 0 0 0 3px rgb(35 108 131 / 10%); }
 

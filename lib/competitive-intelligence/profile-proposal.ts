@@ -1,4 +1,5 @@
 import type { AiReasoningRouter } from "../ai-routing/router";
+import { CI_EVIDENCE_PROPOSAL_QUOTA_SCOPE } from "../ai-routing/quota-advisor";
 import { getServerAiRouter } from "../ai-routing/service";
 import type { D1CompetitiveIntelligenceRepository } from "./repository";
 import {
@@ -120,6 +121,7 @@ export async function runEvidenceProfileProposal(
       taskId,
       projectId: "pmm-os",
       moduleId: CI_MODULE_ID,
+      frameworkId: CI_EVIDENCE_PROPOSAL_QUOTA_SCOPE,
       workflowId,
       workflowContext: {
         workflowId,

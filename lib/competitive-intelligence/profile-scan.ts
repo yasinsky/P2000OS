@@ -1,4 +1,5 @@
 import type { AiReasoningRouter } from "../ai-routing/router";
+import { CI_PROFILE_SCAN_QUOTA_SCOPE } from "../ai-routing/quota-advisor";
 import {
   acquirePublicDocument,
   type AcquiredDocument,
@@ -1818,6 +1819,7 @@ export async function analyzeCompanyProfileEvidence(input: {
       taskId,
       projectId: "pmm-os",
       moduleId: CI_MODULE_ID,
+      frameworkId: CI_PROFILE_SCAN_QUOTA_SCOPE,
       workflowId,
       workflowContext: {
         workflowId,
@@ -1925,6 +1927,7 @@ export async function analyzeCompanyProfileEvidence(input: {
         taskId: `${taskId}-knowledge`,
         projectId: "pmm-os",
         moduleId: CI_MODULE_ID,
+        frameworkId: CI_PROFILE_SCAN_QUOTA_SCOPE,
         workflowId,
         workflowContext: {
           workflowId,

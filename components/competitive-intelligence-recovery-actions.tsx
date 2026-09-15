@@ -8,6 +8,8 @@ import type {
   CiOperationalIssue,
   CiProfileProposalRun,
 } from "../lib/competitive-intelligence/types";
+import type { AiActionCostAdvice } from "../lib/ai-routing/quota-advisor";
+import { AiActionCostHint, NoAiCostHint } from "./ai-quota-advisor";
 import { CI_REJECTION_REASONS } from "../lib/competitive-intelligence/types";
 
 async function post(endpoint: string, body: Record<string, unknown>) {
@@ -183,9 +185,11 @@ export function ArchivedSnapshotForm({ issue }: { issue: CiOperationalIssue }) {
 export function EvidenceProfileProposalForm({
   evidenceId,
   annotations,
+  costAdvice,
 }: {
   evidenceId: string;
   annotations: Array<{ id: string; body: string }>;
+  costAdvice: AiActionCostAdvice;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
@@ -245,6 +249,7 @@ export function EvidenceProfileProposalForm({
       <button type="submit" className="button primary" disabled={pending}>
         {pending ? "Proposing…" : "Propose profile update"}
       </button>
+      <AiActionCostHint advice={costAdvice} />
       {message ? <p role="status">{message}</p> : null}
     </form>
   );
@@ -351,6 +356,7 @@ export function EvidenceProfileProposalReview({
         <button type="button" className="button primary" disabled={!complete || pending} onClick={submit}>
           {pending ? "Applying review…" : "Apply complete review"}
         </button>
+        <NoAiCostHint>Review apply · no AI cost</NoAiCostHint>
         {message ? <p role="status">{message}</p> : null}
       </div>
     </div>

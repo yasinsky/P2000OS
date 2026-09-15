@@ -95,6 +95,8 @@ export interface AiTaskRequest<TInput = unknown> {
   taskId: string;
   projectId?: string;
   moduleId: string;
+  /** Stable workload/framework tag when module + generic task kind is ambiguous. */
+  frameworkId?: string;
   workflowId?: string;
   workflowContext?: AiWorkflowContext;
   taskKind: TaskKind;
@@ -410,6 +412,7 @@ export interface AiTaskFeedback {
 export interface RoutingDecisionRecord {
   taskId: string;
   moduleId: string;
+  frameworkId?: string;
   taskKind: TaskKind;
   qualityTier: QualityTier;
   policyVersion: string;

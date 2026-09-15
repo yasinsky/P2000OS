@@ -1,0 +1,244 @@
+"use client";
+
+import { useState } from "react";
+import type {
+  AiActionCostAdvice,
+  AiQuotaDecision,
+  AiQuotaScopeView,
+} from "../lib/ai-routing/quota-advisor";
+
+function money(value: number) {
+  return `$${value < 0.01 ? value.toFixed(3) : value.toFixed(2)}`;
+}
+
+function scopeName(scope: AiQuotaScopeView) {
+  return scope.scopeId
+    .replace(/^[^:]+:/, "")
+    .replaceAll("_", " ")
+    .replaceAll("-", " ");
+}
+
+async function patchDecision(
+  scope: AiQuotaScopeView,
+  decision: AiQuotaDecision,
+  customAmountUsd?: number,
+) {
+  const response = await fetch(
+    `/api/internal/ai-quotas/${encodeURIComponent(scope.scopeId)}`,
+    {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        scopeType: scope.scopeType,
+        decision,
+        ...(decision === "custom" ? { customAmountUsd } : {}),
+      }),
+    },
+  );
+  const result = await response.json() as { scope?: AiQuotaScopeView; error?: string };
+  if (!response.ok || !result.scope) {
+    throw new Error(result.error ?? "The quota decision could not be saved.");
+  }
+  return result.scope;
+}
+
+export function NoAiCostHint({ children = "No AI cost" }: { children?: string }) {
+  return <span className="ai-cost-hint ai-cost-hint--free">{children}</span>;
+}
+
+export function AiActionCostHint({
+  advice,
+  detail,
+}: {
+  advice: AiActionCostAdvice;
+  detail?: string;
+}) {
+  const [scope, setScope] = useState(advice.quota);
+  const [customizing, setCustomizing] = useState(false);
+  const [customAmount, setCustomAmount] = useState(
+    String(scope.suggestedUsd ?? scope.quotaUsd ?? ""),
+  );
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function decide(decision: AiQuotaDecision) {
+    const value = Number(customAmount);
+    if (decision === "custom" && (!Number.isFinite(value) || value <= 0)) {
+      setError("Enter a positive USD amount.");
+      return;
+    }
+    setPending(true);
+    setError(null);
+    try {
+      setScope(await patchDecision(
+        scope,
+        decision,
+        decision === "custom" ? value : undefined,
+      ));
+      setCustomizing(false);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "The quota decision could not be saved.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="ai-action-advice">
+      <span className="ai-cost-hint">
+        {advice.estimate.basis === "historical" && advice.estimate.estimateUsd != null
+          ? `Est. ${money(advice.estimate.estimateUsd)} · ${advice.estimate.sampleSize} recent task${advice.estimate.sampleSize === 1 ? "" : "s"}`
+          : `Up to ${money(advice.ceilingUsd)} · no history yet`}
+        {detail ? ` · ${detail}` : ""}
+      </span>
+      {scope.suggestionAvailable && scope.suggestedUsd != null ? (
+        <aside className="ai-quota-suggestion" aria-label="AI quota suggestion">
+          <p>
+            Based on your last {scope.recentPricedSampleSize} tasks
+            {scope.averageCostUsd != null ? ` (avg ${money(scope.averageCostUsd)}` : ""}
+            {scope.p90CostUsd != null ? `, up to ${money(scope.p90CostUsd)})` : scope.averageCostUsd != null ? ")" : ""},
+            {" "}we suggest a {scope.windowHours}h quota of {money(scope.suggestedUsd)} for {scopeName(scope)}.
+          </p>
+          {customizing ? (
+            <div className="ai-quota-customize">
+              <label>
+                <span>USD / {scope.windowHours}h</span>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={customAmount}
+                  onChange={(event) => setCustomAmount(event.target.value)}
+                />
+              </label>
+              <button className="button primary" type="button" disabled={pending} onClick={() => void decide("custom")}>Save</button>
+              <button className="button quiet" type="button" disabled={pending} onClick={() => setCustomizing(false)}>Cancel</button>
+            </div>
+          ) : (
+            <div className="ai-quota-actions">
+              <button className="button primary" type="button" disabled={pending} onClick={() => void decide("accept")}>Accept</button>
+              <button className="button secondary" type="button" disabled={pending} onClick={() => setCustomizing(true)}>Customize</button>
+              <button className="button quiet" type="button" disabled={pending} onClick={() => void decide("dismiss")}>Not now</button>
+            </div>
+          )}
+          {error ? <span className="ai-quota-error" role="status">{error}</span> : null}
+        </aside>
+      ) : null}
+    </div>
+  );
+}
+
+function stateLabel(scope: AiQuotaScopeView) {
+  if (scope.calibrationState === "calibrating") {
+    return scope.sampleSize < 4
+      ? `Calibrating · ${scope.sampleSize}/4 samples`
+      : `Calibrating · ${scope.recentPricedSampleSize}/4 recent priced · ${scope.sampleSize} total`;
+  }
+  if (scope.calibrationState === "suggested" && !scope.suggestionAvailable) {
+    return "Suggested · snoozed";
+  }
+  return scope.calibrationState[0].toUpperCase() + scope.calibrationState.slice(1);
+}
+
+function QuotaSettingsRow({ initialScope }: { initialScope: AiQuotaScopeView }) {
+  const [scope, setScope] = useState(initialScope);
+  const [customAmount, setCustomAmount] = useState(
+    String(scope.quotaUsd ?? scope.suggestedUsd ?? ""),
+  );
+  const [customizing, setCustomizing] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function decide(decision: AiQuotaDecision) {
+    const value = Number(customAmount);
+    if (decision === "custom" && (!Number.isFinite(value) || value <= 0)) {
+      setMessage("Enter a positive USD amount.");
+      return;
+    }
+    setPending(true);
+    setMessage(null);
+    try {
+      const updated = await patchDecision(
+        scope,
+        decision,
+        decision === "custom" ? value : undefined,
+      );
+      setScope(updated);
+      setCustomAmount(String(updated.quotaUsd ?? updated.suggestedUsd ?? ""));
+      setCustomizing(false);
+      setMessage(decision === "dismiss" ? "Suggestion snoozed." : "Quota saved.");
+    } catch (caught) {
+      setMessage(caught instanceof Error ? caught.message : "The quota could not be saved.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const editable = scope.calibrationState === "accepted" || scope.calibrationState === "custom";
+  return (
+    <div className="ai-quota-row">
+      <div className="ai-quota-identity">
+        <strong>{scopeName(scope)}</strong>
+        <small>{scope.scopeType.replace("_", " ")} · {scope.scopeId}</small>
+      </div>
+      <span className={`badge badge-${scope.calibrationState === "calibrating" ? "neutral" : "info"}`}>
+        {stateLabel(scope)}
+      </span>
+      <div className="ai-quota-value">
+        <span>Current / suggested</span>
+        <strong>
+          {scope.quotaUsd != null
+            ? `${money(scope.quotaUsd)} / ${scope.windowHours}h`
+            : scope.suggestedUsd != null
+              ? `${money(scope.suggestedUsd)} / ${scope.windowHours}h`
+              : "Waiting for history"}
+        </strong>
+      </div>
+      <div className="ai-quota-row-actions">
+        {scope.suggestionAvailable ? (
+          <>
+            <button className="button primary" type="button" disabled={pending} onClick={() => void decide("accept")}>Accept</button>
+            <button className="button secondary" type="button" disabled={pending} onClick={() => setCustomizing(true)}>Customize</button>
+            <button className="button quiet" type="button" disabled={pending} onClick={() => void decide("dismiss")}>Not now</button>
+          </>
+        ) : editable ? (
+          <button className="button secondary" type="button" disabled={pending} onClick={() => setCustomizing(true)}>Edit quota</button>
+        ) : null}
+      </div>
+      {customizing ? (
+        <div className="ai-quota-edit">
+          <label><span>USD / {scope.windowHours}h</span><input type="number" min="0.01" step="0.01" value={customAmount} onChange={(event) => setCustomAmount(event.target.value)} /></label>
+          <button className="button primary" type="button" disabled={pending} onClick={() => void decide("custom")}>Save</button>
+          <button className="button quiet" type="button" disabled={pending} onClick={() => setCustomizing(false)}>Cancel</button>
+        </div>
+      ) : null}
+      {message ? <p className="ai-quota-row-message" role="status">{message}</p> : null}
+    </div>
+  );
+}
+
+export function AiTaskQuotaSettings({ scopes }: { scopes: AiQuotaScopeView[] }) {
+  return (
+    <section className="settings-section">
+      <div>
+        <h2>AI task quotas</h2>
+        <p>Calibrated 24-hour controls for frameworks and task kinds. Global monthly budget settings are unchanged.</p>
+      </div>
+      {scopes.length ? (
+        <div className="ai-quota-settings-list">
+          {scopes.map((scope) => (
+            <QuotaSettingsRow
+              key={`${scope.scopeType}:${scope.scopeId}`}
+              initialScope={scope}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="empty-state">
+          <strong>No AI task history yet</strong>
+          <p>Scopes appear here after their first routed task. The existing hard safety ceilings still apply.</p>
+        </div>
+      )}
+    </section>
+  );
+}

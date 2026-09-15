@@ -12,6 +12,7 @@ const taskRequestShape = z.object({
   taskId: z.string().min(3).max(160),
   projectId: z.string().min(1).max(80).optional(),
   moduleId: z.string().min(1).max(120),
+  frameworkId: z.string().min(1).max(160).optional(),
   workflowId: z.string().min(1).max(160).optional(),
   taskKind: z.enum(taskKinds),
   input: z.unknown(),
