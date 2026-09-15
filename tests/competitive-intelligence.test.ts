@@ -26,11 +26,13 @@ import type { CiEvidenceDetail } from "../lib/competitive-intelligence/types";
 import {
   normalizePublicUrl,
   companyProfile,
+  isReviewedCompanyVersionCurrent,
   mergeCompanyProfileSuggestion,
   nextUpdatedAt,
   prepareCompanyProfileUpdate,
   slugifyCompany,
 } from "../lib/competitive-intelligence/validation";
+
 import {
   analyzeCompanyProfileEvidence,
   buildCompanyProfileEvidenceSpans,
@@ -75,6 +77,23 @@ import {
   assessBriefReadiness,
   buildInsufficientBrief,
 } from "../lib/competitive-intelligence/brief-readiness";
+
+test("scan reviews may rebase onto the explicitly reviewed latest company version", () => {
+  const scanVersion = "2026-08-30T09:00:00.000Z";
+  const latestVersion = "2026-08-31T10:00:00.000Z";
+  assert.equal(
+    isReviewedCompanyVersionCurrent(latestVersion, scanVersion, latestVersion),
+    true,
+  );
+  assert.equal(
+    isReviewedCompanyVersionCurrent(latestVersion, scanVersion, scanVersion),
+    false,
+  );
+  assert.equal(
+    isReviewedCompanyVersionCurrent(latestVersion, scanVersion, undefined),
+    false,
+  );
+});
 
 test("organisation migration assigns every existing company to competitors without reseeding organisations", async () => {
   const sql = await readFile(new URL("../drizzle/0014_organisation_categories_and_recognition.sql", import.meta.url), "utf8");

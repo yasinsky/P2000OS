@@ -154,10 +154,26 @@ export const issues = sqliteTable("issues", {
   workflow: text("workflow"),
   suggestedAction: text("suggested_action").notNull(),
   technicalDetailsJson: text("technical_details_json").notNull().default("{}"),
+  fingerprint: text("fingerprint"),
+  occurrenceCount: integer("occurrence_count").notNull().default(1),
   status: text("status").notNull().default("open"),
   detectedAt: text("detected_at").notNull(),
   resolvedAt: text("resolved_at"),
-});
+}, (table) => [
+  index("issues_status_fingerprint_idx").on(table.status, table.fingerprint),
+  uniqueIndex("issues_open_fingerprint_unique_idx")
+    .on(table.fingerprint)
+    .where(sql`${table.status} = 'open' AND ${table.fingerprint} IS NOT NULL`),
+]);
+
+export const issueUsageEvents = sqliteTable("issue_usage_events", {
+  issueId: text("issue_id").notNull().references(() => issues.id),
+  usageEventId: text("usage_event_id").notNull().references(() => usageEvents.id),
+  linkedAt: text("linked_at").notNull(),
+}, (table) => [
+  uniqueIndex("issue_usage_events_unique_idx").on(table.issueId, table.usageEventId),
+  index("issue_usage_events_issue_idx").on(table.issueId, table.linkedAt),
+]);
 
 export const aiTaskRuns = sqliteTable("ai_task_runs", {
   taskId: text("task_id").primaryKey(),

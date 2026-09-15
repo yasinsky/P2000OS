@@ -38,6 +38,7 @@ import {
   boundedText,
   companyProfile,
   hasCompanyProfileInput,
+  isReviewedCompanyVersionCurrent,
   nextUpdatedAt,
   normalizeCompanyProfile,
   normalizePublicUrl,
@@ -904,9 +905,13 @@ export class CompetitiveIntelligenceService {
     const profileSuggestions = scan.suggestions.filter(
       (suggestion) => suggestion.status === "pending",
     );
-    if (profileSuggestions.length && company.updatedAt !== scan.companyUpdatedAt) {
+    if (profileSuggestions.length && !isReviewedCompanyVersionCurrent(
+      company.updatedAt,
+      scan.companyUpdatedAt,
+      input.companyUpdatedAt,
+    )) {
       throw new CiValidationError(
-        "The company changed after this scan. Review the suggestions against the latest profile.",
+        "The company changed again while this review was open. Refresh the latest profile and review every suggestion again.",
         "COMPANY_SCAN_REVIEW_CONFLICT",
         409,
       );
@@ -937,11 +942,11 @@ export class CompetitiveIntelligenceService {
         ...decisions.filter((decision) => decision.applied).map((decision) => decision.fieldName),
       ]),
     ];
-    const updatedAt = nextUpdatedAt(this.now(), scan.companyUpdatedAt);
+    const updatedAt = nextUpdatedAt(this.now(), company.updatedAt);
     await this.repository.applyCompanyProfileReview({
       companyId,
       scanId,
-      expectedUpdatedAt: scan.companyUpdatedAt,
+      expectedUpdatedAt: company.updatedAt,
       updatedAt,
       revisionId: this.id(),
       before: companyProfile(company),

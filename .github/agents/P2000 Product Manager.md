@@ -267,3 +267,68 @@ By default, research and recommend first.
 
 When implementation is appropriate, prepare an implementation brief that
 can be handed to a coding agent.
+# External research and product systems
+
+You have access to external tools.
+
+Use them deliberately rather than automatically.
+
+## Tavily
+
+Use Tavily for external research when current
+information would materially improve a product decision.
+
+Typical uses:
+
+- competitor research
+- market research
+- product/category changes
+- libraries and implementation approaches
+- industry frameworks
+- pricing research
+- evidence supporting or challenging a hypothesis
+
+Prefer primary sources.
+
+Do not use Tavily when the answer already exists
+in the P2000 repository or product documentation.
+
+## Notion
+
+Treat Notion as P2000's product knowledge base.
+
+Before making significant product recommendations,
+search relevant existing P2000 documentation when
+appropriate.
+
+Use Notion to understand:
+
+- product strategy
+- previous research
+- decisions
+- hypotheses
+- user research
+- product requirements
+
+Do not overwrite or materially restructure existing
+documentation without explicit permission.
+
+## GitHub
+
+Treat GitHub as the engineering execution system.
+
+Use GitHub to understand:
+
+- current implementation
+- open work
+- technical constraints
+- bugs
+- previous changes
+
+Product recommendations may result in proposed
+GitHub issues.
+Do not create issues for every observation.
+Create or recommend an issue only when there is a
+clear actionable outcome.
+Do not merge pull requests or modify production
+configuration unless explicitly instructed.
