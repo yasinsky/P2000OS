@@ -157,7 +157,7 @@ export function EmailIntakeReviewTools({
   initialAnalyses: EmailIntakeAnalysis[];
   initialChat: EmailIntakeChatMessage[];
   initialSenderPatterns: EmailIntakeSenderPattern[];
-  copilotCostAdvice: AiActionCostAdvice;
+  copilotCostAdvice: AiActionCostAdvice | null;
 }) {
   const router = useRouter();
   const bodyRef = useRef<HTMLPreElement>(null);

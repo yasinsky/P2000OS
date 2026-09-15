@@ -15,7 +15,19 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
   const asOf = new Date(selection.current.endExclusive.getTime() - 1);
   const [{ budget, exchangeRate }, quotas] = await Promise.all([
     getCostLabDetail({ budget: true, exchangeRate: true }, asOf),
-    getServerAiQuotaAdvisor().listScopes(),
+    (async () => {
+      try {
+        return await getServerAiQuotaAdvisor().listScopes();
+      } catch (error) {
+        console.warn({
+          component: "ai_quota_advisor",
+          event: "page_widget_unavailable",
+          page: "app/settings/page.tsx",
+          message: error instanceof Error ? error.message : "Unknown quota advisor error",
+        });
+        return null;
+      }
+    })(),
   ]);
   return <div className="page-stack"><PageHeader eyebrow="Connected configuration" title="Settings" description={`Budget, exchange-rate, and calibrated AI task controls effective at the end of ${selection.current.label}.`} /><SettingsForm budget={budget} exchangeRate={exchangeRate} quotas={quotas} /></div>;
 }

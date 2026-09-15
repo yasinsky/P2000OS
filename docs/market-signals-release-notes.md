@@ -1,0 +1,26 @@
+## 15 September 2026 · Market Signals workspace consolidation
+
+**Source baseline:** local commit `14e06bd7b08f6d5f1741ad37dccdad55fe8023c3` — Consolidate PMM modules under Market Signals.
+**Status:** committed and locally verified; not merged or deployed. GitHub publication is pending repository access.
+
+### What changed
+- Renamed ComPete and the Competitor Intelligence module card to Market Signals while retaining all `/competitive-intelligence` routes and internal identifiers.
+- Integrated Email Intake into the Market Signals navigation, status chip, and task bar. Inbox, Evidence, Issues, and Settings remain accessible on their existing email routes.
+- Removed the Cost Lab tile, navigation, dashboards at `/ai-cost-center`, `/usage`, `/costs`, `/providers`, `/tools`, and `/issues`, and five unused dashboard components.
+- Simplified the picker to one available module, Market Signals, with Personas and CJM planned.
+- Updated production smoke coverage to use the surviving Market Signals Issue Center.
+
+### Why it was done
+Market monitoring and preserved email evidence belong in one workspace. Retiring the separate cost dashboard simplifies navigation while retaining the infrastructure needed for cost enforcement and future product work.
+
+### Goal and user value
+Users can move between market intelligence and email evidence through one module, with a clearer module picker and continuous task visibility.
+
+### Verification and release boundary
+- Build and lint passed; all 256 existing tests passed. The subsequent smoke-route adjustment passed both focused smoke tests.
+- Local HTTP checks returned 200 for the hub and Market Signals overview, and 404 for all six retired dashboard routes.
+- Unauthenticated email routes retained their sign-in redirects and rendered Market Signals branding and email tabs. Authenticated email flows and production smoke were not exercised.
+- AI routing, cost calculation, rate selection, cost data/metrics/telemetry helpers, budgets and task telemetry tables/writes, usage-event APIs, and existing cost/budget settings remain intact.
+- Email capture, parsing, preservation, Supabase functions, APIs, and Phase 4 safe previews are unchanged. The Delivery-record artifact fix remains parked.
+- This change adds no Framework Management or Quota Advisor UI and does not rename paths to `/market-signals`.
+

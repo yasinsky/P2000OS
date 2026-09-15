@@ -95,7 +95,7 @@ gating remain unchanged.
 
 ### What changed
 
-- Added review lifecycle actions, automatic ComPete company suggestions with explicit confirm/dismiss decisions, and reusable sender-specific interpretation patterns.
+- Added review lifecycle actions, automatic Market Signals company suggestions with explicit confirm/dismiss decisions, and reusable sender-specific interpretation patterns.
 - Added an owner-authorized raw-delivery screenshot path that is isolated from the canonical parsed preview and preserved MIME.
 - Kept company suggestions reversible and user-confirmed; matching evidence and decisions remain auditable.
 

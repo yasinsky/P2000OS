@@ -3,7 +3,7 @@ import { InsightCard } from "../../../components/competitive-intelligence-ui";
 import { PageHeader, Section } from "../../../components/ui";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 
-export const metadata: Metadata = { title: "Insights · ComPete" };
+export const metadata: Metadata = { title: "Insights · Market Signals" };
 export const revalidate = 30;
 
 export default async function InsightsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -19,7 +19,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
   return (
     <div className="page-stack ci-page">
       <PageHeader
-        eyebrow="ComPete · Insights"
+        eyebrow="Market Signals · Insights"
         title="Signals ranked for product marketing"
         description="Every insight passed structured evidence-reference validation. The final score is deterministic and fully visible."
       />

@@ -41,13 +41,13 @@ export async function generateMetadata(): Promise<Metadata> {
     openGraph: {
       type: "website",
       title: "PMM OS — Product Marketing Operating System",
-      description: "Competitor intelligence, AI cost control, and the next generation of PMM workflows.",
+      description: "Market Signals, preserved email evidence, and the next generation of PMM workflows.",
       images: [{ url: image, width: 1731, height: 909, alt: "PMM OS — Product Marketing Operating System" }],
     },
     twitter: {
       card: "summary_large_image",
       title: "PMM OS — Product Marketing Operating System",
-      description: "Competitor intelligence, AI cost control, and the next generation of PMM workflows.",
+      description: "Market Signals, preserved email evidence, and the next generation of PMM workflows.",
       images: [image],
     },
   };

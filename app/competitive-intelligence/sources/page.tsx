@@ -5,7 +5,7 @@ import { SourceStatus, formatCiDate } from "../../../components/competitive-inte
 import { Badge, PageHeader, Section } from "../../../components/ui";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 
-export const metadata: Metadata = { title: "Sources · ComPete" };
+export const metadata: Metadata = { title: "Sources · Market Signals" };
 export const revalidate = 30;
 
 export default async function SourcesPage({
@@ -18,7 +18,7 @@ export default async function SourcesPage({
   return (
     <div className="page-stack ci-page">
       <PageHeader
-        eyebrow="ComPete · Sources"
+        eyebrow="Market Signals · Sources"
         title="Monitoring sources and retrieval health"
         description="Public HTML and plain text are supported in v1. Authenticated, binary, social API, and oversized sources are recorded as explicit review states."
       />

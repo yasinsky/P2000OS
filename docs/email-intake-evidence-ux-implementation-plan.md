@@ -208,7 +208,7 @@ output must include:
 - missing context and human-review reasons;
 - selected secondary framework and its exact version.
 
-Use deterministic signals first: known ComPete organisation category/domain,
+Use deterministic signals first: known Market Signals organisation category/domain,
 sender history, MIME/list headers, attachment types, link domains, exact/near
 duplicates, and visual hashes. The model receives those typed signals and
 returns a strictly validated structured classification. A human correction is
@@ -280,7 +280,7 @@ Every secondary analysis may emit zero or more evidence items with:
 - analysis run, framework version, source checksum, and created-at provenance.
 
 Introduce a small `PmmEvidenceEnvelope` contract and adapters for Email Intake
-(Supabase) and ComPete (D1). A context broker retrieves related records from
+(Supabase) and Market Signals (D1). A context broker retrieves related records from
 both stores, re-ranks them, and persists typed references rather than creating
 cross-database foreign keys. This enables connected analysis without forcing a
 risky database consolidation in this project.
@@ -444,7 +444,7 @@ concepts:
 - generalized secondary analysis runs with category/framework/input hashes;
 - common evidence items and typed evidence source links;
 - context facts and proposed/confirmed chat actions;
-- federated evidence references to Email Intake, ComPete, and external
+- federated evidence references to Email Intake, Market Signals, and external
   research without cross-store foreign keys;
 - job types for visual reconstruction, preliminary scan, research, secondary
   analysis, evidence projection, and backfill.
@@ -531,7 +531,7 @@ is inspectable.
 
 - Make chat the primary context/correction/analysis interface with confirmed
   typed actions.
-- Retrieve related email, ComPete, and research evidence with citations.
+- Retrieve related email, Market Signals, and research evidence with citations.
 - Add the Evidence view with hybrid retrieval, facets, source previews, and
   traceability back to email/attachment/visual regions.
 - Move manual forms and processing history into the provenance drawer.

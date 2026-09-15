@@ -10,7 +10,7 @@ import { ScoreBreakdown, formatCiDate } from "../../../../components/competitive
 import { Badge, Section } from "../../../../components/ui";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
 
-export const metadata: Metadata = { title: "Insight detail · ComPete" };
+export const metadata: Metadata = { title: "Insight detail · Market Signals" };
 export const revalidate = 30;
 
 function List({ items, empty = "None recorded" }: { items: string[]; empty?: string }) {

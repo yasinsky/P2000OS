@@ -651,7 +651,7 @@ body:has(.os-shell) {
 
 .os-primary-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   min-height: 465px;
   gap: 12px;
 }
@@ -866,7 +866,7 @@ body:has(.os-shell) {
 
 .os-planned-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -1287,7 +1287,7 @@ body:has(.os-shell) {
   .ci-source-table > div:not(.ci-empty-wide) { grid-template-columns: 1fr; }
 }
 
-/* ComPete organisation portfolio */
+/* Market Signals organisation portfolio */
 .ci-portfolio-tabs { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: #f3f6f4; }
 .ci-portfolio-tabs a { display: flex; min-height: 38px; align-items: center; gap: 9px; padding: 0 13px; border-radius: 7px; color: var(--muted); font-size: 10px; font-weight: 750; }
 .ci-portfolio-tabs a.active { color: var(--accent-dark); background: white; box-shadow: 0 1px 4px rgb(26 48 41 / 8%); }
@@ -1511,7 +1511,7 @@ body:has(.os-shell) {
 .email-boundary-grid p { margin: 0; color: var(--muted); font-size: 9px; line-height: 1.5; }
 .email-roadmap { display: grid; }
 
-/* Generic module release-notes styling, shared by Email Intake, ComPete, and Cost Lab. */
+/* Generic module release-notes styling, shared by Email Intake, Market Signals, and Cost Lab. */
 .release-note-banner { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid #c9e1d9; border-radius: 10px; background: #eef8f4; }
 .release-note-banner strong { font-size: 11px; }
 .release-note-list { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 26px; margin: 0; padding: 0; list-style: none; }

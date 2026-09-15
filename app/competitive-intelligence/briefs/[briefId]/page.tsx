@@ -6,7 +6,7 @@ import { BriefContent, formatCiDate } from "../../../../components/competitive-i
 import { Badge } from "../../../../components/ui";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
 
-export const metadata: Metadata = { title: "Competitive brief · ComPete" };
+export const metadata: Metadata = { title: "Competitive brief · Market Signals" };
 export const revalidate = 30;
 
 export default async function BriefDetailPage({ params }: { params: Promise<{ briefId: string }> }) {

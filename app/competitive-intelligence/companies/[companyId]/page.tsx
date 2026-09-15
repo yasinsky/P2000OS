@@ -24,7 +24,7 @@ import { getCiRepository } from "../../../../lib/competitive-intelligence/reposi
 import { CI_PROFILE_SCAN_QUOTA_SCOPE } from "../../../../lib/ai-routing/quota-advisor";
 import { getServerAiQuotaAdvisor } from "../../../../lib/ai-routing/service";
 
-export const metadata: Metadata = { title: "Company · ComPete" };
+export const metadata: Metadata = { title: "Company · Market Signals" };
 export const revalidate = 30;
 
 export default async function CompanyPage({
@@ -47,13 +47,25 @@ export default async function CompanyPage({
     repository.listCompanyProfileRevisions(companyId),
     repository.listProfileProposals({ companyId }),
     repository.listCompanyKnowledgeItems(companyId),
-    getServerAiQuotaAdvisor().getActionCostAdvice({
-      scopeType: "framework",
-      scopeId: CI_PROFILE_SCAN_QUOTA_SCOPE,
-      moduleId: "competitor-intelligence",
-      taskKind: "extraction",
-      ceilingUsd: 0.2,
-    }),
+    (async () => {
+      try {
+        return await getServerAiQuotaAdvisor().getActionCostAdvice({
+            scopeType: "framework",
+            scopeId: CI_PROFILE_SCAN_QUOTA_SCOPE,
+            moduleId: "competitor-intelligence",
+            taskKind: "extraction",
+            ceilingUsd: 0.2,
+          });
+      } catch (error) {
+        console.warn({
+          component: "ai_quota_advisor",
+          event: "page_widget_unavailable",
+          page: "app/competitive-intelligence/companies/[companyId]/page.tsx",
+          message: error instanceof Error ? error.message : "Unknown quota advisor error",
+        });
+        return null;
+      }
+    })(),
   ]);
   const latestScan = scans[0] ?? null;
   const reviewScan = query.scan
@@ -88,7 +100,7 @@ export default async function CompanyPage({
     <div className="page-stack ci-page">
       <div className="back-row"><Link href={`/competitive-intelligence/companies${company.category === "industry_governance" ? "?category=industry_governance" : ""}`}>← Companies</Link></div>
       <PageHeader
-        eyebrow={`ComPete · ${company.status}`}
+        eyebrow={`Market Signals · ${company.status}`}
         title={company.name}
         description={company.notes || "Evidence-backed competitor profile. Facts and interpretations remain traceable to immutable sources."}
         actions={

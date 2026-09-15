@@ -46,7 +46,11 @@ export function NoAiCostHint({ children = "No AI cost" }: { children?: string })
   return <span className="ai-cost-hint ai-cost-hint--free">{children}</span>;
 }
 
-export function AiActionCostHint({
+export function AiActionCostHint({ advice, detail }: { advice: AiActionCostAdvice | null; detail?: string }) {
+  return advice ? <AvailableAiActionCostHint advice={advice} detail={detail} /> : null;
+}
+
+function AvailableAiActionCostHint({
   advice,
   detail,
 }: {
