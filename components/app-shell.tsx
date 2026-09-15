@@ -7,6 +7,7 @@ import { CompetitiveIntelligenceTaskBar } from "./competitive-intelligence-task-
 
 const competitiveNavigation = [
   { href: "/competitive-intelligence", label: "Overview", mark: "⌂", exact: true },
+  { href: "/competitive-intelligence/briefing", label: "Briefing", mark: "◆" },
   { href: "/competitive-intelligence/companies", label: "Companies", mark: "◎" },
   { href: "/competitive-intelligence/evidence", label: "Evidence", mark: "▤" },
   { href: "/competitive-intelligence/insights", label: "Insights", mark: "↗" },
@@ -37,6 +38,13 @@ export function AppShell({
   const competitive = pathname === "/competitive-intelligence" || pathname.startsWith("/competitive-intelligence/")
     || pathname === "/email-intake" || pathname.startsWith("/email-intake/");
   if (!competitive && pathname !== "/settings") return <>{children}</>;
+  const isBriefingMode =
+    pathname === "/competitive-intelligence/briefing"
+    || pathname.startsWith("/competitive-intelligence/briefing/")
+    || /^\/competitive-intelligence\/companies\/[^/]+\/briefing$/.test(pathname);
+  const navItems = isBriefingMode
+    ? competitiveNavigation.filter((item) => item.label === "Overview" || item.label === "Briefing")
+    : competitiveNavigation;
   const moduleHref = "/competitive-intelligence";
   const moduleName = "Market Signals";
   const moduleMark = "MS";
@@ -50,8 +58,10 @@ export function AppShell({
           <span><strong>{moduleName}</strong><small>{moduleTagline}</small></span>
         </Link>
         <nav className="primary-nav" aria-label="Primary navigation">
-          {competitiveNavigation.map((item) => {
-            const active = "exact" in item && item.exact ? pathname === item.href : pathname.startsWith(item.href);
+          {navItems.map((item) => {
+            const active = item.label === "Briefing"
+              ? isBriefingMode
+              : "exact" in item && item.exact ? pathname === item.href : pathname.startsWith(item.href);
             return <Link key={item.href} href={item.href} className={active ? "nav-link active" : "nav-link"}><span aria-hidden="true">{item.mark}</span>{item.label}</Link>;
           })}
         </nav>
@@ -66,7 +76,7 @@ export function AppShell({
           <div className="mobile-brand"><span className="brand-mark">{moduleMark}</span><strong>{moduleName}</strong></div>
           <div className="topbar-status"><span className={moduleCurrent ? "status-dot" : "status-dot status-dot-warning"} />{moduleCurrent ? "Evidence repository connected" : "Evidence repository unavailable"}</div>
         </header>
-        {competitive ? <CompetitiveIntelligenceTaskBar /> : null}
+        {competitive && !isBriefingMode ? <CompetitiveIntelligenceTaskBar /> : null}
         <main className="main-content">
           {pathname.startsWith("/email-intake") ? (
             <nav className="ci-portfolio-tabs" aria-label="Email Intake navigation">
