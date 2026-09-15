@@ -323,7 +323,7 @@ export default async function CompanyPage({
         </Section>
         <Section title="Add monitoring source">
           {company.status === "active"
-            ? <AddSourceForm companyId={company.id} />
+            ? <AddSourceForm companyId={company.id} category={company.category} />
             : <div className="empty-state"><strong>Archived · read-only</strong><p>Restore the company before adding a source.</p></div>}
         </Section>
       </div>

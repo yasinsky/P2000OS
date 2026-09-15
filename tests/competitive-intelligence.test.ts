@@ -1182,6 +1182,35 @@ test("brief Phase 0 rejects sparse or stale inputs without a completed-looking r
   assert.doesNotMatch(content, /## Risks and opportunities/);
 });
 
+test("industry-governance briefs additionally require at least one official-source evidence record", () => {
+  const now = new Date("2026-08-31T12:00:00.000Z");
+  const evidence = [
+    { normalizedHash: "hash-1", publishedAt: null, retrievedAt: "2026-08-01T00:00:00.000Z", isOfficialSource: false },
+    { normalizedHash: "hash-2", publishedAt: null, retrievedAt: "2026-08-15T00:00:00.000Z", isOfficialSource: false },
+  ];
+  const insights = [{ id: "insight-1" }];
+
+  const withoutCategory = assessBriefReadiness(evidence, insights, now);
+  assert.equal(withoutCategory.status, "ready");
+
+  const asCompetitor = assessBriefReadiness(evidence, insights, now, "competitor");
+  assert.equal(asCompetitor.status, "ready");
+
+  const asGovernanceUnofficial = assessBriefReadiness(evidence, insights, now, "industry_governance");
+  assert.equal(asGovernanceUnofficial.status, "insufficient");
+  assert.match(asGovernanceUnofficial.missing.join(" "), /official source/i);
+  assert.equal(asGovernanceUnofficial.officialEvidenceCount, 0);
+
+  const asGovernanceOfficial = assessBriefReadiness(
+    [...evidence, { normalizedHash: "hash-3", publishedAt: null, retrievedAt: "2026-08-20T00:00:00.000Z", isOfficialSource: true }],
+    insights,
+    now,
+    "industry_governance",
+  );
+  assert.equal(asGovernanceOfficial.status, "ready");
+  assert.equal(asGovernanceOfficial.officialEvidenceCount, 1);
+});
+
 test("stakeholder briefing helpers strip provenance, detect readiness, and read headline bullets from the frozen brief text", () => {
   const readyMarkdown = [
     "# Lucanet competitive brief",
@@ -1936,6 +1965,7 @@ function evidenceFixture(): CiEvidenceDetail {
     previousEvidenceId: null,
     processingStatus: "deterministic_completed",
     categories: ["Pricing", "Launch"],
+    isOfficialSource: false,
     author: null,
     language: "en",
     originalContent: "Acme launched a new enterprise pricing tier for security teams.",
@@ -2039,4 +2069,73 @@ test("AI output validation requires exact stored evidence IDs and excerpts", () 
     }, evidenceFixture()),
     null,
   );
+});
+
+test("AI output validation parses compliance fields for industry-governance evidence and defaults them to null otherwise", () => {
+  const baseInsight = {
+    title: "New reporting deadline announced",
+    summary: "The regulator set a new quarterly filing deadline.",
+    categories: ["publication"],
+    strategicImportance: 40,
+    relevance: 60,
+    confidence: 90,
+    novelty: 50,
+    evidenceQuality: 85,
+    facts: [],
+    observations: [],
+    assumptions: [],
+    implications: [],
+    risks: [],
+    opportunities: [],
+    recommendedActions: [],
+    rationale: "The bulletin states the new deadline explicitly.",
+    evidenceRefs: [{
+      evidenceId: "evidence-1",
+      excerpt: "enterprise pricing tier for security teams",
+      claim: "The bulletin sets a new filing deadline.",
+    }],
+  };
+  const withCompliance = validateStructuredAnalysisOutput({
+    companyOverview: { summary: "Regulator update.", topFacts: [] },
+    insights: [{
+      ...baseInsight,
+      effectiveDate: "2027-01-01",
+      jurisdiction: "European Union",
+      applicability: "All regulated payment providers",
+      complianceType: "mandatory",
+      detectedLanguage: "French",
+    }],
+  }, evidenceFixture());
+  assert.ok(withCompliance);
+  assert.deepEqual(
+    {
+      effectiveDate: withCompliance.insights[0].effectiveDate,
+      jurisdiction: withCompliance.insights[0].jurisdiction,
+      applicability: withCompliance.insights[0].applicability,
+      complianceType: withCompliance.insights[0].complianceType,
+      detectedLanguage: withCompliance.insights[0].detectedLanguage,
+    },
+    {
+      effectiveDate: "2027-01-01",
+      jurisdiction: "European Union",
+      applicability: "All regulated payment providers",
+      complianceType: "mandatory",
+      detectedLanguage: "French",
+    },
+  );
+
+  const withoutCompliance = validateStructuredAnalysisOutput({
+    companyOverview: { summary: "Competitor update.", topFacts: [] },
+    insights: [baseInsight],
+  }, evidenceFixture());
+  assert.ok(withoutCompliance);
+  assert.equal(withoutCompliance.insights[0].effectiveDate, null);
+  assert.equal(withoutCompliance.insights[0].complianceType, null);
+
+  const withInvalidComplianceType = validateStructuredAnalysisOutput({
+    companyOverview: { summary: "Competitor update.", topFacts: [] },
+    insights: [{ ...baseInsight, complianceType: "not-a-real-type" }],
+  }, evidenceFixture());
+  assert.ok(withInvalidComplianceType);
+  assert.equal(withInvalidComplianceType.insights[0].complianceType, null);
 });

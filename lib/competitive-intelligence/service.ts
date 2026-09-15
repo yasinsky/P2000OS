@@ -1278,6 +1278,7 @@ export class CompetitiveIntelligenceService {
       url: rawUrl,
       canonicalUrl,
       enabled: true,
+      isOfficialSource: input.isOfficialSource === true || input.isOfficialSource === "true" || input.isOfficialSource === "on",
       cadenceHours: cadence,
       etag: null,
       lastModified: null,
@@ -1358,6 +1359,7 @@ export class CompetitiveIntelligenceService {
       normalizedContent,
       originalHash: await sha256(originalContent),
       normalizedHash,
+      isOfficialSource: input.isOfficialSource === true || input.isOfficialSource === "true" || input.isOfficialSource === "on",
       metadata: { acquisition: "user_submitted_text" },
     });
     return { evidenceId, duplicateOfId };
@@ -1738,6 +1740,7 @@ export class CompetitiveIntelligenceService {
         normalizedContent: acquired.normalizedContent,
         originalHash: acquired.originalHash,
         normalizedHash: acquired.normalizedHash,
+        isOfficialSource: source.isOfficialSource,
         metadata: {
           acquisition: "public_source",
           http_status: acquired.httpStatus,
@@ -1984,7 +1987,7 @@ export class CompetitiveIntelligenceService {
       this.repository.listEvidence({ companyId, limit: 20 }),
     ]);
     const generatedAt = this.now().toISOString();
-    const readiness = assessBriefReadiness(evidence, insights, this.now());
+    const readiness = assessBriefReadiness(evidence, insights, this.now(), company.category);
     const sources = evidence
       .filter((item) => item.originalUrl)
       .map((item) =>

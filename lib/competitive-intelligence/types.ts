@@ -352,6 +352,7 @@ export interface CiSource {
   url: string;
   canonicalUrl: string;
   enabled: boolean;
+  isOfficialSource: boolean;
   cadenceHours: number;
   etag: string | null;
   lastModified: string | null;
@@ -381,6 +382,7 @@ export interface CiEvidenceSummary {
   previousEvidenceId: string | null;
   processingStatus: string;
   categories: string[];
+  isOfficialSource: boolean;
   companyStatus?: CiCompany["status"];
   reviewedAt?: string | null;
   profileLinkedAt?: string | null;
@@ -509,6 +511,11 @@ export interface CiInsight {
   modelId: string | null;
   policyVersion: string | null;
   taskId: string | null;
+  effectiveDate: string | null;
+  jurisdiction: string | null;
+  applicability: string | null;
+  complianceType: "mandatory" | "guidance" | "consultation" | "informational" | null;
+  detectedLanguage: string | null;
 }
 
 export interface CiBrief {
@@ -551,6 +558,11 @@ export interface CiAnalysisOutput {
     opportunities: string[];
     recommendedActions: string[];
     rationale: string;
+    effectiveDate: string | null;
+    jurisdiction: string | null;
+    applicability: string | null;
+    complianceType: "mandatory" | "guidance" | "consultation" | "informational" | null;
+    detectedLanguage: string | null;
     evidenceRefs: Array<{
       evidenceId: string;
       excerpt: string;
