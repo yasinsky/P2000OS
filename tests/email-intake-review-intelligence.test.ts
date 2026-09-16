@@ -3,7 +3,11 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import type { AiReasoningRouter } from "../lib/ai-routing/router";
 import { regenerateEmailAnalysis } from "../lib/email-intake/analysis";
-import { buildEmailAnalysisTaskOptions, validateEmailAnalysisOutput } from "../lib/email-intake/analysis-output";
+import {
+  buildEmailAnalysisPart1TaskOptions,
+  buildEmailAnalysisPart2TaskOptions,
+  validateEmailAnalysisOutput,
+} from "../lib/email-intake/analysis-output";
 import { validateEmailChatOutput } from "../lib/email-intake/chat";
 import { extractHtmlEvidence } from "../lib/email-intake/raw-evidence";
 import { buildEmailSemanticSegments } from "../lib/email-intake/semantic-index";
@@ -58,13 +62,19 @@ test("competitive analysis validation accepts only exact evidence quotes", () =>
   }, sources), null);
 });
 
-test("competitive extraction reserves sufficient output and falls back immediately on timeout", () => {
-  const options = buildEmailAnalysisTaskOptions({ body: "Evidence", note: "", comment: "" });
-  assert.equal(options.qualityTier, "high");
-  assert.equal(options.expectedOutputTokens, 12_000);
-  assert.equal(options.retryPolicyOverride.maxTotalAttempts, 2);
-  assert.equal(options.retryPolicyOverride.maxAttemptsPerModel, 1);
-  assert.equal(options.retryPolicyOverride.preferFallbackOnTimeout, true);
+test("competitive extraction is split into two layers, each reserving sufficient output and falling back immediately on timeout", () => {
+  const sources = { body: "Evidence", note: "", comment: "" };
+  const part1 = buildEmailAnalysisPart1TaskOptions();
+  const part2 = buildEmailAnalysisPart2TaskOptions(sources);
+  for (const options of [part1, part2]) {
+    assert.equal(options.qualityTier, "high");
+    assert.equal(options.maxLatencyMs, 240_000);
+    assert.equal(options.retryPolicyOverride.maxTotalAttempts, 2);
+    assert.equal(options.retryPolicyOverride.maxAttemptsPerModel, 1);
+    assert.equal(options.retryPolicyOverride.preferFallbackOnTimeout, true);
+  }
+  assert.equal(part1.expectedOutputTokens, 4_000);
+  assert.equal(part2.expectedOutputTokens, 8_000);
 });
 
 test("raw HTML evidence and semantic sections remain independent", async () => {
@@ -189,11 +199,13 @@ test("comment and note review writes are validated and idempotent", async () => 
 
 test("analysis versions form a supersedes chain and unresolved attempts preserve completed output", async () => {
   const stored: Array<Record<string, unknown>> = [];
+  const full = competitiveOutput();
+  // regenerateEmailAnalysis now runs two sequential calls per attempt (layer 1: brief/raw/business,
+  // layer 2: evidence/narrative/graph). The first analysis run succeeds on both layers; the second
+  // fails outright on layer 1, so only one output is consumed for it.
   const outputs: Array<{ status: "completed" | "failed"; output?: Record<string, unknown> }> = [
-    {
-      status: "completed",
-      output: competitiveOutput() as unknown as Record<string, unknown>,
-    },
+    { status: "completed", output: { executiveBrief: full.executiveBrief, rawExtraction: full.rawExtraction, businessInterpretation: full.businessInterpretation } as unknown as Record<string, unknown> },
+    { status: "completed", output: { evidenceObjects: full.evidenceObjects, narrative: full.narrative, knowledgeGraph: full.knowledgeGraph } as unknown as Record<string, unknown> },
     { status: "failed" },
   ];
   const repository = {
