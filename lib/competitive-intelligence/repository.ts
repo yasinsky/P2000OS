@@ -209,6 +209,7 @@ function mapEvidence(row: Row): CiEvidenceSummary {
 
 function mapInsight(row: Row): CiInsight {
   return {
+    companyCategory: (text(row.companyCategory) ?? "competitor") as CiCompany["category"],
     id: String(row.id),
     companyId: String(row.companyId),
     companyName: String(row.companyName),
@@ -282,7 +283,7 @@ const insightSelect = `
     i.evidence_quality AS evidenceQuality, i.feedback_score AS feedbackScore,
     i.final_score AS finalScore, i.ranking_policy_version AS rankingPolicyVersion,
     i.categories_json AS categoriesJson, i.rationale, i.status, i.version,
-    i.generated_at AS generatedAt, a.provider_id AS providerId,
+    i.generated_at AS generatedAt, c.category AS companyCategory, a.provider_id AS providerId,
     a.model_id AS modelId, a.policy_version AS policyVersion, a.task_id AS taskId,
     i.effective_date AS effectiveDate, i.jurisdiction, i.applicability,
     i.compliance_type AS complianceType, i.detected_language AS detectedLanguage
@@ -1421,8 +1422,10 @@ export class D1CompetitiveIntelligenceRepository {
     return row ? String(row.id) : null;
   }
 
-  async insertEvidence(input: EvidenceInsert) {
-    await this.db.prepare(`
+  async insertEvidence(input: EvidenceInsert): Promise<void>;
+  async insertEvidence(input: EvidenceInsert, skipExisting: true): Promise<boolean>;
+  async insertEvidence(input: EvidenceInsert, skipExisting = false): Promise<void | boolean> {
+    const result = await this.db.prepare(`
       INSERT INTO ci_evidence (
         id, company_id, source_id, version_number, previous_evidence_id,
         duplicate_of_id, original_url, canonical_url, title, author, language,
@@ -1430,6 +1433,7 @@ export class D1CompetitiveIntelligenceRepository {
         normalized_content, original_hash, normalized_hash, metadata_json, created_at,
         is_official_source
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ${skipExisting ? "ON CONFLICT(id) DO NOTHING" : ""}
     `).bind(
       input.id,
       input.companyId,
@@ -1453,6 +1457,7 @@ export class D1CompetitiveIntelligenceRepository {
       input.retrievedAt,
       input.isOfficialSource ? 1 : 0,
     ).run();
+    if (skipExisting) return Number(result.meta.changes) > 0;
   }
 
   async recordSourceCheck(input: SourceCheckInsert, nextDueAt: string) {
@@ -1660,6 +1665,7 @@ export class D1CompetitiveIntelligenceRepository {
         WHERE ec.evidence_id = e.id) AS categories,
       e.author, e.language, e.original_content AS originalContent,
       e.normalized_content AS normalizedContent, e.original_hash AS originalHash,
+      e.is_official_source AS isOfficialSource, c.category AS companyCategory,
       e.metadata_json AS metadataJson, s.label AS sourceLabel
       FROM ci_evidence e
       JOIN ci_companies c ON c.id = e.company_id
@@ -1696,6 +1702,7 @@ export class D1CompetitiveIntelligenceRepository {
     ]);
     return {
       ...mapEvidence(row),
+      companyCategory: (text(row.companyCategory) ?? "competitor") as CiCompany["category"],
       author: text(row.author),
       language: text(row.language),
       originalContent: String(row.originalContent),

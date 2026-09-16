@@ -76,15 +76,17 @@ export function InsightCard({ insight }: { insight: CiInsight }) {
 }
 
 export function ScoreBreakdown({ insight }: { insight: CiInsight }) {
-  const scores = [
-    ["Strategic importance", insight.strategicImportance],
+  const governance = insight.companyCategory === "industry_governance" || Boolean(insight.complianceType);
+  const scores: Array<[string, number]> = [
+    // "Strategic importance" is competitor framing; for governance it ranks but is not shown.
+    ...(governance ? [] : [["Strategic importance", insight.strategicImportance] as [string, number]]),
     ["PMM relevance", insight.relevance],
     ["Confidence", insight.confidence],
     ["Evidence quality", insight.evidenceQuality],
     ["Novelty", insight.novelty],
     ["Recency", insight.recency],
     ["User feedback", insight.feedbackScore],
-  ] as const;
+  ];
   return (
     <div className="ci-score-breakdown">
       {scores.map(([label, value]) => (

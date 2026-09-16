@@ -499,13 +499,17 @@ export class SupabaseEmailIntakeRepository {
     }));
   }
 
-  async listAnalyses(emailId: string): Promise<EmailIntakeAnalysis[]> {
+  async listAnalyses(emailId: string, options: { completedOnly?: boolean } = {}): Promise<EmailIntakeAnalysis[]> {
     if (!this.userId) return [];
-    const { data, error } = await this.supabase.from("ei_email_analyses")
+    let query = this.supabase.from("ei_email_analyses")
       .select("id,version,status,output,confidence,unresolved_reason,supersedes_id,generated_at")
       .eq("email_id", emailId)
       .eq("user_id", this.userId)
-      .eq("schema_version", "email-ci-schema-v2")
+      .eq("schema_version", "email-ci-schema-v2");
+    // Filter before the UI history limit so failed retries cannot hide the
+    // latest completed analysis from a later company confirmation.
+    if (options.completedOnly) query = query.eq("status", "completed").not("output", "is", null);
+    const { data, error } = await query
       .order("version", { ascending: false })
       .limit(5);
     requireNoError(error, "AI summaries could not be loaded.");
@@ -838,6 +842,20 @@ export class SupabaseEmailIntakeRepository {
       .select("id")
       .maybeSingle();
     requireNoError(error, "The company match could not be saved.");
+    return Boolean(data);
+  }
+
+  async updateConfirmedCompanyEvidence(emailId: string, companyId: string, evidenceId: string) {
+    if (!this.userId) return false;
+    const { data, error } = await this.supabase.from("ei_emails")
+      .update({ matched_company_evidence_id: evidenceId })
+      .eq("id", emailId)
+      .eq("user_id", this.userId)
+      .eq("matched_company_id", companyId)
+      .eq("matched_company_status", "confirmed")
+      .select("id")
+      .maybeSingle();
+    requireNoError(error, "The company evidence link could not be refreshed.");
     return Boolean(data);
   }
 

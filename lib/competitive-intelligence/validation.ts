@@ -133,6 +133,11 @@ export function boundedText(
   return text;
 }
 
+// HTML form fields arrive as "on"/"true"; JSON API callers send real booleans.
+export function isTruthyFlag(value: unknown) {
+  return value === true || value === 1 || value === "true" || value === "on" || value === "1";
+}
+
 export function stringList(value: unknown, maxItems = 20) {
   const values = Array.isArray(value)
     ? value

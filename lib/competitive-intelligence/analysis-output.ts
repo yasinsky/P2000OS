@@ -1,5 +1,6 @@
 import { normalizeEvidenceText } from "./content";
 import {
+  CI_COMPLIANCE_TYPES,
   CI_TAXONOMY,
   type CiAnalysisOutput,
   type CiEvidenceDetail,
@@ -106,6 +107,27 @@ export const ciStructuredAnalysisSchema = {
   },
 } as const;
 
+// Preserve the competitor contract; governance excludes commercial opportunities.
+const governanceInsightProperties = { ...ciStructuredAnalysisSchema.properties.insights.items.properties };
+Reflect.deleteProperty(governanceInsightProperties, "opportunities");
+export const ciGovernanceAnalysisSchema = {
+  ...ciStructuredAnalysisSchema,
+  properties: {
+    ...ciStructuredAnalysisSchema.properties,
+    insights: {
+      ...ciStructuredAnalysisSchema.properties.insights,
+      items: {
+        ...ciStructuredAnalysisSchema.properties.insights.items,
+        required: ciStructuredAnalysisSchema.properties.insights.items.required.filter((field) => field !== "opportunities"),
+        properties: {
+          ...governanceInsightProperties,
+          complianceType: { type: "string", enum: CI_COMPLIANCE_TYPES.map(([slug]) => slug) },
+        },
+      },
+    },
+  },
+};
+
 function stringArray(value: unknown, max = 10) {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
@@ -119,6 +141,7 @@ export function validateStructuredAnalysisOutput(
   value: unknown,
   evidence: CiEvidenceDetail,
 ): CiAnalysisOutput | null {
+  const governance = evidence.companyCategory === "industry_governance";
   if (!value || typeof value !== "object") return null;
   const candidate = value as Record<string, unknown>;
   const overview = candidate.companyOverview as Record<string, unknown> | undefined;
@@ -178,13 +201,14 @@ export function validateStructuredAnalysisOutput(
         })
       : null;
     const facts = claims(item.facts);
-    const complianceTypes = ["mandatory", "guidance", "consultation", "informational"];
+    const complianceTypes: string[] = CI_COMPLIANCE_TYPES.map(([slug]) => slug);
     const nullableText = (value: unknown, max: number) =>
       typeof value === "string" ? value.trim().slice(0, max) || null : null;
     if (
       typeof item.title !== "string" ||
       typeof item.summary !== "string" ||
       typeof item.rationale !== "string" ||
+      (governance && !complianceTypes.includes(item.complianceType as string)) ||
       !facts ||
       !evidenceRefs ||
       evidenceRefs.length === 0 ||
@@ -206,7 +230,7 @@ export function validateStructuredAnalysisOutput(
       assumptions: stringArray(item.assumptions),
       implications: stringArray(item.implications),
       risks: stringArray(item.risks),
-      opportunities: stringArray(item.opportunities),
+      opportunities: governance ? [] : stringArray(item.opportunities),
       recommendedActions: stringArray(item.recommendedActions),
       rationale: item.rationale.trim(),
       effectiveDate: nullableText(item.effectiveDate, 40),
@@ -226,9 +250,12 @@ export function validateStructuredAnalysisOutput(
 }
 
 export function buildEvidenceAnalysisTaskOptions(evidence: CiEvidenceDetail) {
+  const schema = evidence.companyCategory === "industry_governance"
+    ? ciGovernanceAnalysisSchema
+    : ciStructuredAnalysisSchema;
   return {
     outputFormat: "structured" as const,
-    outputSchema: ciStructuredAnalysisSchema,
+    outputSchema: schema,
     qualityTier: "high" as const,
     expectedOutputTokens: 3_200,
     latencyPreference: "background" as const,
@@ -250,7 +277,7 @@ export function buildEvidenceAnalysisTaskOptions(evidence: CiEvidenceDetail) {
       minFallbackReserveMs: 120_000,
     },
     validation: {
-      schema: ciStructuredAnalysisSchema,
+      schema,
       requiredFields: ["companyOverview", "insights"],
       requireNonEmpty: true,
       customValidator: (output: unknown) => ({

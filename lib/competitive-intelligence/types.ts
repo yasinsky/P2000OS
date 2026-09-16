@@ -3,6 +3,16 @@ export const CI_PIPELINE_VERSION = "2.0.0";
 export const CI_ANALYSIS_VERSION = "2.0.0";
 export const CI_ANALYSIS_SCHEMA_VERSION = "1.0.0";
 export const CI_ANALYSIS_INSTRUCTION_VERSION = "1.0.0";
+export const CI_GOVERNANCE_ANALYSIS_SCHEMA_VERSION = "1.1.0";
+export const CI_GOVERNANCE_ANALYSIS_INSTRUCTION_VERSION = "1.1.0";
+
+export const CI_COMPLIANCE_TYPES = [
+  ["mandatory", "Mandatory"],
+  ["guidance", "Guidance"],
+  ["consultation", "Consultation"],
+  ["informational", "Informational"],
+] as const;
+export type CiComplianceType = (typeof CI_COMPLIANCE_TYPES)[number][0];
 export const CI_PROFILE_SCAN_VERSION = "2.2.0";
 export const CI_PROFILE_SCAN_SCHEMA_VERSION = "1.3.0";
 export const CI_PROFILE_SCAN_INSTRUCTION_VERSION = "1.1.0";
@@ -435,6 +445,7 @@ export interface CiProfileProposalRun {
 }
 
 export interface CiEvidenceDetail extends CiEvidenceSummary {
+  companyCategory?: CiOrganisationCategory;
   author: string | null;
   language: string | null;
   originalContent: string;
@@ -471,6 +482,7 @@ export interface CiEvidenceDetail extends CiEvidenceSummary {
 }
 
 export interface CiInsight {
+  companyCategory?: CiOrganisationCategory;
   id: string;
   companyId: string;
   companyName: string;
@@ -514,7 +526,7 @@ export interface CiInsight {
   effectiveDate: string | null;
   jurisdiction: string | null;
   applicability: string | null;
-  complianceType: "mandatory" | "guidance" | "consultation" | "informational" | null;
+  complianceType: CiComplianceType | null;
   detectedLanguage: string | null;
 }
 
@@ -561,7 +573,7 @@ export interface CiAnalysisOutput {
     effectiveDate: string | null;
     jurisdiction: string | null;
     applicability: string | null;
-    complianceType: "mandatory" | "guidance" | "consultation" | "informational" | null;
+    complianceType: CiComplianceType | null;
     detectedLanguage: string | null;
     evidenceRefs: Array<{
       evidenceId: string;

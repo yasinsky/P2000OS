@@ -4,15 +4,21 @@ import type {
   EmailIntakeCompanyMatch,
 } from "./types";
 
-// listAnalyses returns up to 5 rows ordered version DESC. A later version can
-// be "unresolved" (output: null) even when an earlier version completed
+// A later version can be "unresolved" (output: null) even when an earlier version completed
 // successfully — for example because the confidential-provider approval gate
 // was closed when the retry ran. Pick the latest *completed* analysis, not
 // just the first row, so a failed retry never hides a usable prior analysis.
+export function selectCompletedAnalysis<T extends Pick<EmailIntakeAnalysis, "status" | "output"> & { version?: number }>(
+  analyses: T[],
+): T | null {
+  return analyses.filter((analysis) => analysis.status === "completed" && analysis.output)
+    .sort((a, b) => (b.version ?? 0) - (a.version ?? 0))[0] ?? null;
+}
+
 export function selectCompletedAnalysisOutput(
-  analyses: Pick<EmailIntakeAnalysis, "status" | "output">[],
+  analyses: Array<Pick<EmailIntakeAnalysis, "status" | "output"> & { version?: number }>,
 ): EmailIntakeAnalysisOutput | null {
-  return analyses.find((analysis) => analysis.status === "completed")?.output ?? null;
+  return selectCompletedAnalysis(analyses)?.output ?? null;
 }
 
 // CI evidence capture — whether triggered by a confirmed company match or by

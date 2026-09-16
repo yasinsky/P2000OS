@@ -11,6 +11,8 @@ import {
   CI_ANALYSIS_INSTRUCTION_VERSION,
   CI_ANALYSIS_SCHEMA_VERSION,
   CI_ANALYSIS_VERSION,
+  CI_GOVERNANCE_ANALYSIS_INSTRUCTION_VERSION,
+  CI_GOVERNANCE_ANALYSIS_SCHEMA_VERSION,
   CI_MODULE_ID,
   CI_PIPELINE_VERSION,
   CI_TAXONOMY,
@@ -238,7 +240,10 @@ export async function processEvidence(
   const evidence = await repository.getEvidence(evidenceId);
   if (!evidence) throw new Error("Evidence not found");
   const company = await repository.getCompany(evidence.companyId);
-  const isGovernance = company?.category === "industry_governance";
+  evidence.companyCategory = company?.category ?? evidence.companyCategory ?? "competitor";
+  const isGovernance = evidence.companyCategory === "industry_governance";
+  const instructionVersion = isGovernance ? CI_GOVERNANCE_ANALYSIS_INSTRUCTION_VERSION : CI_ANALYSIS_INSTRUCTION_VERSION;
+  const schemaVersion = isGovernance ? CI_GOVERNANCE_ANALYSIS_SCHEMA_VERSION : CI_ANALYSIS_SCHEMA_VERSION;
   const startedAt = now().toISOString();
   const classifications = classifyEvidenceText(evidence.normalizedContent);
   await repository.replaceDeterministicClassifications(
@@ -266,7 +271,7 @@ export async function processEvidence(
     taskKind: "research_synthesis",
     input: {
       company: evidence.companyName,
-      organisationCategory: company?.category ?? "competitor",
+      organisationCategory: evidence.companyCategory,
       evidence: {
         id: evidence.id,
         title: evidence.title,
@@ -274,6 +279,7 @@ export async function processEvidence(
         publishedAt: evidence.publishedAt,
         retrievedAt: evidence.retrievedAt,
         categories: classifications.map((item) => item.slug),
+        officialSource: evidence.isOfficialSource,
         text: evidence.normalizedContent,
       },
       allowedTaxonomy: CI_TAXONOMY.map(([slug, label]) => ({ slug, label })),
@@ -281,9 +287,9 @@ export async function processEvidence(
     instructions: isGovernance
       ? [
           "Analyze this single public industry-governance evidence item (a regulator, standards body, or industry association update) for a product marketing team tracking compliance-relevant change.",
-          "Do not use competitive-positioning framing — leave opportunities empty when nothing genuinely applies.",
-          "For each insight, populate effectiveDate, jurisdiction, applicability (who or what this affects), and complianceType (mandatory, guidance, consultation, or informational) whenever the evidence states or clearly implies them; otherwise use null for that field.",
-          "If the evidence is written in a language other than English, set detectedLanguage to that language, but still write facts, summaries, and every other field of your analysis in English. If the evidence is already in English, set detectedLanguage to null.",
+          "Do not generate opportunities or use commercial or competitive-positioning framing. Report compliance obligations, deadlines, and consequences. The strategicImportance score measures compliance impact for ranking only.",
+          "For each insight, populate effectiveDate, jurisdiction, and applicability (who or what this affects) only when supported by the evidence; otherwise use null. Classify complianceType as mandatory, guidance, consultation, or informational; do not infer a binding obligation from informational material.",
+          "Report the source language in detectedLanguage using its English name. Write analysis in English, but copy evidence excerpts exactly in the original source language.",
           "Separate verified facts, observations, assumptions, implications, risks, and recommended actions.",
           "Create only meaningful, unique insights. It is valid to return an empty insights array.",
           "Every fact and insight must reference the supplied evidence ID and copy a short exact excerpt from the supplied text.",
@@ -302,8 +308,8 @@ export async function processEvidence(
     ...buildEvidenceAnalysisTaskOptions(evidence),
     metadata: {
       evidence_id: evidence.id,
-      instruction_version: CI_ANALYSIS_INSTRUCTION_VERSION,
-      schema_version: CI_ANALYSIS_SCHEMA_VERSION,
+      instruction_version: instructionVersion,
+      schema_version: schemaVersion,
     },
   });
 
@@ -331,8 +337,8 @@ export async function processEvidence(
       status: "unresolved",
       output: {},
       confidence: 0,
-      instructionVersion: CI_ANALYSIS_INSTRUCTION_VERSION,
-      schemaVersion: CI_ANALYSIS_SCHEMA_VERSION,
+      instructionVersion,
+      schemaVersion,
       analysisVersion: CI_ANALYSIS_VERSION,
       policyVersion: result.routing.policyVersion,
       providerId: result.selectedProviderId ?? null,
@@ -384,8 +390,8 @@ export async function processEvidence(
     status: "completed",
     output: parsed,
     confidence,
-    instructionVersion: CI_ANALYSIS_INSTRUCTION_VERSION,
-    schemaVersion: CI_ANALYSIS_SCHEMA_VERSION,
+    instructionVersion,
+    schemaVersion,
     analysisVersion: CI_ANALYSIS_VERSION,
     policyVersion: result.routing.policyVersion,
     providerId: result.selectedProviderId ?? null,

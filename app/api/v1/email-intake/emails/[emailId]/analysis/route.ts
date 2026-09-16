@@ -18,14 +18,20 @@ export async function POST(_request: Request, { params }: { params: Promise<{ em
     const result = await regenerateEmailAnalysis(emailId, { repository });
     if (result.status === "completed" && shouldCaptureEmailIntelligence(email.matchedCompany)) {
       try {
-        await getCompetitiveIntelligenceService().captureEmailIntelligence({
-          companyId: email.matchedCompany!.companyId,
-          subject: email.subject || "Forwarded email",
-          originalSenderName: email.originalSenderName,
-          originalSenderEmail: email.originalSenderEmail,
-          publishedAt: email.sentAt,
-          analysis: result.output,
-        });
+        const currentEmail = await repository.getEmail(emailId);
+        if (currentEmail?.matchedCompany && shouldCaptureEmailIntelligence(currentEmail.matchedCompany)) {
+          const { evidenceId } = await getCompetitiveIntelligenceService().captureEmailIntelligence({
+            companyId: currentEmail.matchedCompany.companyId,
+            emailId,
+            analysisId: result.analysisId,
+            subject: email.subject || "Forwarded email",
+            originalSenderName: email.originalSenderName,
+            originalSenderEmail: email.originalSenderEmail,
+            publishedAt: email.sentAt,
+            analysis: result.output,
+          });
+          await repository.updateConfirmedCompanyEvidence(emailId, currentEmail.matchedCompany.companyId, evidenceId);
+        }
       } catch (ciError) {
         // Best-effort: the analysis itself succeeded and must still be
         // returned; projecting it into CI evidence is a non-blocking side

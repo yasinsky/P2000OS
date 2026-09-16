@@ -39,6 +39,7 @@ import {
   companyProfile,
   hasCompanyProfileInput,
   isReviewedCompanyVersionCurrent,
+  isTruthyFlag,
   nextUpdatedAt,
   normalizeCompanyProfile,
   normalizePublicUrl,
@@ -59,6 +60,7 @@ import type { EmailIntakeAnalysisOutput } from "../email-intake/types";
 import {
   buildEmailIntelligenceEvidenceMetadata,
   renderEmailIntelligenceEvidenceContent,
+  redactEmailIntelligenceText,
 } from "./email-intelligence-evidence";
 
 function isRetryableProfileScanFailure(code: string | null | undefined) {
@@ -1261,7 +1263,8 @@ export class CompetitiveIntelligenceService {
   }
 
   async createSource(companyId: string, input: Record<string, unknown>) {
-    if (!await this.repository.getCompany(companyId)) {
+    const company = await this.repository.getCompany(companyId);
+    if (!company) {
       throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
     }
     const rawUrl = boundedText(input.url, "Source URL", {
@@ -1283,7 +1286,7 @@ export class CompetitiveIntelligenceService {
       url: rawUrl,
       canonicalUrl,
       enabled: true,
-      isOfficialSource: input.isOfficialSource === true || input.isOfficialSource === "true" || input.isOfficialSource === "on",
+      isOfficialSource: company.category === "industry_governance" && isTruthyFlag(input.isOfficialSource),
       cadenceHours: cadence,
       etag: null,
       lastModified: null,
@@ -1298,8 +1301,11 @@ export class CompetitiveIntelligenceService {
     return this.repository.createSource(source);
   }
 
-  private async persistAndProcessEvidence(input: EvidenceInsert) {
-    await this.repository.insertEvidence(input);
+  private async persistAndProcessEvidence(input: EvidenceInsert, skipExisting = false) {
+    const inserted = skipExisting
+      ? await this.repository.insertEvidence(input, true)
+      : await this.repository.insertEvidence(input);
+    if (inserted === false) return input.id;
     const classifications = classifyEvidenceText(input.normalizedContent);
     await this.repository.replaceDeterministicClassifications(
       input.id,
@@ -1330,10 +1336,12 @@ export class CompetitiveIntelligenceService {
 
   async capturePlainText(input: Record<string, unknown>) {
     const companyId = boundedText(input.companyId, "Company", { required: true });
-    if (!await this.repository.getCompany(companyId)) {
+    const company = await this.repository.getCompany(companyId);
+    if (!company) {
       throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
     }
-    const originalContent = boundedText(input.content, "Evidence text", {
+    const emailId = boundedText(input.emailId, "Email", { max: 100 });
+    const originalContent = boundedText(emailId && typeof input.content === "string" ? redactEmailIntelligenceText(input.content) : input.content, "Evidence text", {
       required: true,
       max: 1_000_000,
     });
@@ -1346,7 +1354,7 @@ export class CompetitiveIntelligenceService {
     );
     const now = this.now().toISOString();
     const evidenceId = await this.persistAndProcessEvidence({
-      id: this.id(),
+      id: emailId ? `email-text-${await sha256(JSON.stringify([companyId, emailId]))}` : this.id(),
       companyId,
       sourceId: null,
       versionNumber: 1,
@@ -1354,8 +1362,8 @@ export class CompetitiveIntelligenceService {
       duplicateOfId,
       originalUrl: originalUrl ? normalizePublicUrl(originalUrl) : null,
       canonicalUrl: originalUrl ? normalizePublicUrl(originalUrl) : null,
-      title: boundedText(input.title, "Title", { required: true, max: 300 }),
-      author: boundedText(input.author, "Author", { max: 200 }) || null,
+      title: boundedText(emailId && typeof input.title === "string" ? redactEmailIntelligenceText(input.title) : input.title, "Title", { required: true, max: 300 }),
+      author: boundedText(emailId && typeof input.author === "string" ? redactEmailIntelligenceText(input.author) : input.author, "Author", { max: 200 }) || null,
       language: boundedText(input.language, "Language", { max: 30 }) || null,
       mediaType: "text/plain",
       publishedAt: boundedText(input.publishedAt, "Publication date", { max: 40 }) || null,
@@ -1364,14 +1372,16 @@ export class CompetitiveIntelligenceService {
       normalizedContent,
       originalHash: await sha256(originalContent),
       normalizedHash,
-      isOfficialSource: input.isOfficialSource === true || input.isOfficialSource === "true" || input.isOfficialSource === "on",
-      metadata: { acquisition: "user_submitted_text" },
-    });
+      isOfficialSource: company.category === "industry_governance" && isTruthyFlag(input.isOfficialSource),
+      metadata: { acquisition: "user_submitted_text", ...(emailId ? { emailId } : {}) },
+    }, Boolean(emailId));
     return { evidenceId, duplicateOfId };
   }
 
   async captureEmailIntelligence(input: {
     companyId: string;
+    emailId: string;
+    analysisId: string | null;
     subject: string;
     originalSenderName: string | null;
     originalSenderEmail: string | null;
@@ -1390,8 +1400,11 @@ export class CompetitiveIntelligenceService {
       normalizedHash,
     );
     const now = this.now().toISOString();
+    const metadata = buildEmailIntelligenceEvidenceMetadata(input.analysis, { emailId: input.emailId, analysisId: input.analysisId });
+    // A completed analysis is projected once, including concurrent retries. New analyses remain append-only.
+    const projectionVersion = input.analysisId ?? await sha256(JSON.stringify(metadata));
     const evidenceId = await this.persistAndProcessEvidence({
-      id: this.id(),
+      id: `email-analysis-${await sha256(JSON.stringify([companyId, input.emailId, projectionVersion]))}`,
       companyId,
       sourceId: null,
       versionNumber: 1,
@@ -1399,8 +1412,8 @@ export class CompetitiveIntelligenceService {
       duplicateOfId,
       originalUrl: null,
       canonicalUrl: null,
-      title: input.subject || "Forwarded email intelligence",
-      author: input.originalSenderName || input.originalSenderEmail || null,
+      title: redactEmailIntelligenceText(input.subject || "Forwarded email intelligence", input.analysis.rawExtraction.links),
+      author: redactEmailIntelligenceText(input.originalSenderName || input.originalSenderEmail || "", input.analysis.rawExtraction.links) || null,
       language: null,
       mediaType: "text/plain",
       publishedAt: input.publishedAt,
@@ -1409,8 +1422,8 @@ export class CompetitiveIntelligenceService {
       normalizedContent,
       originalHash: await sha256(originalContent),
       normalizedHash,
-      metadata: buildEmailIntelligenceEvidenceMetadata(input.analysis),
-    });
+      metadata,
+    }, true);
     return { evidenceId, duplicateOfId };
   }
 
@@ -2036,6 +2049,7 @@ export class CompetitiveIntelligenceService {
       this.repository.listEvidence({ companyId, limit: 20 }),
     ]);
     const generatedAt = this.now().toISOString();
+    const governance = company.category === "industry_governance";
     const readiness = assessBriefReadiness(evidence, insights, this.now(), company.category);
     const sources = evidence
       .filter((item) => item.originalUrl)
@@ -2072,13 +2086,13 @@ export class CompetitiveIntelligenceService {
         ? topInsights.flatMap((insight) => insight.implications).slice(0, 6).map((item) => `- ${item}`)
         : ["- Analysis is pending or unresolved; review the captured evidence before acting."]),
       "",
-      "## Risks and opportunities",
+      governance ? "## Compliance risks" : "## Risks and opportunities",
       "",
       ...topInsights.flatMap((insight) => [
         ...insight.risks.map((risk) => `- Risk: ${risk}`),
-        ...insight.opportunities.map((opportunity) => `- Opportunity: ${opportunity}`),
+        ...(governance ? [] : insight.opportunities.map((opportunity) => `- Opportunity: ${opportunity}`)),
       ]).slice(0, 8),
-      ...(topInsights.length ? [] : ["- No ranked risks or opportunities are available yet."]),
+      ...(topInsights.length ? [] : [governance ? "- No ranked compliance risks are available yet." : "- No ranked risks or opportunities are available yet."]),
       "",
       "## Recommended follow-up",
       "",
