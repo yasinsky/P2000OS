@@ -12,7 +12,6 @@ import type {
   CiCompanyProfileScan,
   CiEvidenceDetail,
   CiEvidenceSummary,
-  CiGovernanceInsightFields,
   CiInsight,
   CiOperation,
   CiOperationalIssue,
@@ -162,8 +161,8 @@ function mapSource(row: Row): CiSource {
     label: String(row.label),
     url: String(row.url),
     canonicalUrl: String(row.canonicalUrl),
-    isOfficialSource: Boolean(row.isOfficialSource),
     enabled: Boolean(row.enabled),
+    isOfficialSource: Boolean(row.isOfficialSource),
     cadenceHours: number(row.cadenceHours, 168),
     etag: text(row.etag),
     lastModified: text(row.lastModified),
@@ -210,6 +209,7 @@ function mapEvidence(row: Row): CiEvidenceSummary {
 
 function mapInsight(row: Row): CiInsight {
   return {
+    companyCategory: (text(row.companyCategory) ?? "competitor") as CiCompany["category"],
     id: String(row.id),
     companyId: String(row.companyId),
     companyName: String(row.companyName),
@@ -237,16 +237,16 @@ function mapInsight(row: Row): CiInsight {
     status: String(row.status) as CiInsight["status"],
     version: number(row.version, 1),
     generatedAt: String(row.generatedAt),
-    effectiveDate: text(row.effectiveDate),
-    jurisdiction: text(row.jurisdiction),
-    applicability: text(row.applicability),
-    complianceType: text(row.complianceType) as CiInsight["complianceType"],
-    detectedLanguage: text(row.detectedLanguage),
     evidence: [],
     providerId: text(row.providerId),
     modelId: text(row.modelId),
     policyVersion: text(row.policyVersion),
     taskId: text(row.taskId),
+    effectiveDate: text(row.effectiveDate),
+    jurisdiction: text(row.jurisdiction),
+    applicability: text(row.applicability),
+    complianceType: text(row.complianceType) as CiInsight["complianceType"],
+    detectedLanguage: text(row.detectedLanguage),
   };
 }
 
@@ -256,9 +256,9 @@ const evidenceSelect = `
     e.original_url AS originalUrl, e.canonical_url AS canonicalUrl,
     e.media_type AS mediaType, e.published_at AS publishedAt,
     e.retrieved_at AS retrievedAt, e.normalized_hash AS normalizedHash,
+    e.is_official_source AS isOfficialSource,
     e.duplicate_of_id AS duplicateOfId,
     e.previous_evidence_id AS previousEvidenceId, c.status AS companyStatus,
-    e.is_official_source AS isOfficialSource,
     ws.reviewed_at AS reviewedAt, ws.profile_linked_at AS profileLinkedAt,
     (SELECT pr.status FROM ci_processing_runs pr WHERE pr.evidence_id = e.id
       ORDER BY pr.started_at DESC LIMIT 1) AS processingStatus,
@@ -283,10 +283,10 @@ const insightSelect = `
     i.evidence_quality AS evidenceQuality, i.feedback_score AS feedbackScore,
     i.final_score AS finalScore, i.ranking_policy_version AS rankingPolicyVersion,
     i.categories_json AS categoriesJson, i.rationale, i.status, i.version,
-    i.generated_at AS generatedAt, a.provider_id AS providerId,
+    i.generated_at AS generatedAt, c.category AS companyCategory, a.provider_id AS providerId,
+    a.model_id AS modelId, a.policy_version AS policyVersion, a.task_id AS taskId,
     i.effective_date AS effectiveDate, i.jurisdiction, i.applicability,
-    i.compliance_type AS complianceType, i.detected_language AS detectedLanguage,
-    a.model_id AS modelId, a.policy_version AS policyVersion, a.task_id AS taskId
+    i.compliance_type AS complianceType, i.detected_language AS detectedLanguage
   FROM ci_insights i
   JOIN ci_companies c ON c.id = i.company_id
   JOIN ci_analyses a ON a.id = i.analysis_id
@@ -364,8 +364,8 @@ export interface EvidenceInsert {
   normalizedContent: string;
   originalHash: string;
   normalizedHash: string;
-  isOfficialSource?: boolean;
   metadata: Record<string, unknown>;
+  isOfficialSource?: boolean;
 }
 
 export interface SourceCheckInsert {
@@ -1308,8 +1308,8 @@ export class D1CompetitiveIntelligenceRepository {
       await this.db.prepare(`
         INSERT INTO ci_sources (
           id, company_id, source_type, label, url, canonical_url, enabled,
-          cadence_hours, etag, last_modified, last_checked_at, next_due_at,
-          latest_status, is_official_source, created_at, updated_at
+          is_official_source, cadence_hours, etag, last_modified,
+          last_checked_at, next_due_at, latest_status, created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).bind(
         source.id,
@@ -1319,13 +1319,13 @@ export class D1CompetitiveIntelligenceRepository {
         source.url,
         source.canonicalUrl,
         source.enabled ? 1 : 0,
+        source.isOfficialSource ? 1 : 0,
         source.cadenceHours,
         source.etag,
         source.lastModified,
         source.lastCheckedAt,
         source.nextDueAt,
         source.latestStatus,
-        source.isOfficialSource ? 1 : 0,
         source.createdAt,
         source.updatedAt,
       ).run();
@@ -1422,15 +1422,18 @@ export class D1CompetitiveIntelligenceRepository {
     return row ? String(row.id) : null;
   }
 
-  async insertEvidence(input: EvidenceInsert) {
-    await this.db.prepare(`
+  async insertEvidence(input: EvidenceInsert): Promise<void>;
+  async insertEvidence(input: EvidenceInsert, skipExisting: true): Promise<boolean>;
+  async insertEvidence(input: EvidenceInsert, skipExisting = false): Promise<void | boolean> {
+    const result = await this.db.prepare(`
       INSERT INTO ci_evidence (
         id, company_id, source_id, version_number, previous_evidence_id,
         duplicate_of_id, original_url, canonical_url, title, author, language,
         media_type, published_at, retrieved_at, original_content,
-        normalized_content, original_hash, normalized_hash, is_official_source,
-        metadata_json, created_at
+        normalized_content, original_hash, normalized_hash, metadata_json, created_at,
+        is_official_source
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ${skipExisting ? "ON CONFLICT(id) DO NOTHING" : ""}
     `).bind(
       input.id,
       input.companyId,
@@ -1450,10 +1453,11 @@ export class D1CompetitiveIntelligenceRepository {
       input.normalizedContent,
       input.originalHash,
       input.normalizedHash,
-      input.isOfficialSource ? 1 : 0,
       JSON.stringify(input.metadata),
       input.retrievedAt,
+      input.isOfficialSource ? 1 : 0,
     ).run();
+    if (skipExisting) return Number(result.meta.changes) > 0;
   }
 
   async recordSourceCheck(input: SourceCheckInsert, nextDueAt: string) {
@@ -1698,9 +1702,9 @@ export class D1CompetitiveIntelligenceRepository {
     ]);
     return {
       ...mapEvidence(row),
+      companyCategory: (text(row.companyCategory) ?? "competitor") as CiCompany["category"],
       author: text(row.author),
       language: text(row.language),
-      companyCategory: (text(row.companyCategory) ?? "competitor") as CiEvidenceDetail["companyCategory"],
       originalContent: String(row.originalContent),
       normalizedContent: String(row.normalizedContent),
       originalHash: String(row.originalHash),
@@ -1830,8 +1834,12 @@ export class D1CompetitiveIntelligenceRepository {
     categories: string[];
     rationale: string;
     generatedAt: string;
-    governance?: CiGovernanceInsightFields | null;
     evidence: Array<{ evidenceId: string; excerpt: string; claim: string }>;
+    effectiveDate?: string | null;
+    jurisdiction?: string | null;
+    applicability?: string | null;
+    complianceType?: string | null;
+    detectedLanguage?: string | null;
   }) {
     const statements: D1PreparedStatement[] = [
       this.db.prepare(`
@@ -1841,9 +1849,9 @@ export class D1CompetitiveIntelligenceRepository {
           opportunities_json, recommended_actions_json, strategic_importance,
           relevance, confidence, novelty, recency, evidence_quality,
           feedback_score, final_score, ranking_policy_version, categories_json,
-          rationale, effective_date, jurisdiction, applicability,
-          compliance_type, detected_language, status, version, generated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 1, ?)
+          rationale, status, version, generated_at, effective_date, jurisdiction,
+          applicability, compliance_type, detected_language
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?, ?, ?, ?, ?)
       `).bind(
         input.id,
         input.companyId,
@@ -1868,12 +1876,12 @@ export class D1CompetitiveIntelligenceRepository {
         input.rankingPolicyVersion,
         JSON.stringify(input.categories),
         input.rationale,
-        input.governance?.effectiveDate ?? null,
-        input.governance?.jurisdiction ?? null,
-        input.governance?.applicability ?? null,
-        input.governance?.complianceType ?? null,
-        input.governance?.detectedLanguage ?? null,
         input.generatedAt,
+        input.effectiveDate ?? null,
+        input.jurisdiction ?? null,
+        input.applicability ?? null,
+        input.complianceType ?? null,
+        input.detectedLanguage ?? null,
       ),
     ];
     for (const evidence of input.evidence) {

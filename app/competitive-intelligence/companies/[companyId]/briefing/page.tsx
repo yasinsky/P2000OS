@@ -1,0 +1,78 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { StakeholderHeadlineCard } from "../../../../../components/competitive-intelligence-stakeholder-ui";
+import { BriefContent, formatCiDate } from "../../../../../components/competitive-intelligence-ui";
+import { PageHeader, Section } from "../../../../../components/ui";
+import { getCiRepository } from "../../../../../lib/competitive-intelligence/repository";
+import {
+  isBriefNotReady,
+  parseWhatChangedHeadlines,
+  stripBriefSections,
+} from "../../../../../lib/competitive-intelligence/stakeholder-brief";
+
+export const metadata: Metadata = { title: "Briefing · Market Signals" };
+export const revalidate = 30;
+
+export default async function CompanyBriefingPage({
+  params,
+}: {
+  params: Promise<{ companyId: string }>;
+}) {
+  const { companyId } = await params;
+  const repository = getCiRepository();
+  const company = await repository.getCompany(companyId);
+  if (!company) notFound();
+  const [briefs, insights] = await Promise.all([
+    repository.listBriefs(companyId),
+    repository.listInsights({ companyId, limit: 5 }),
+  ]);
+  const brief = briefs.find((item) => item.status === "active") ?? briefs[0] ?? null;
+  const insightByTitle = new Map(insights.map((insight) => [insight.title, insight]));
+
+  return (
+    <div className="page-stack ci-page">
+      <PageHeader
+        eyebrow="Market Signals · Briefing"
+        title={company.name}
+        description="What changed, why it matters, and what to do about it."
+      />
+      {!brief ? (
+        <div className="empty-state ci-empty-wide">
+          <strong>No briefing yet</strong>
+          <p>A competitive brief has not been generated for {company.name} yet.</p>
+        </div>
+      ) : isBriefNotReady(brief) ? (
+        <div className="empty-state ci-empty-wide">
+          <strong>Not enough evidence yet</strong>
+          <p>There isn&apos;t enough recent, distinct evidence to support a reliable briefing for {company.name} yet.</p>
+        </div>
+      ) : (
+        <>
+          {parseWhatChangedHeadlines(brief.contentMarkdown).length ? (
+            <Section title="Headline signals" description={`As of ${formatCiDate(brief.generatedAt)}`}>
+              <div className="ci-card-grid">
+                {parseWhatChangedHeadlines(brief.contentMarkdown).map((headline) => (
+                  <StakeholderHeadlineCard
+                    key={headline.title}
+                    headline={headline}
+                    insight={insightByTitle.get(headline.title) ?? null}
+                  />
+                ))}
+              </div>
+            </Section>
+          ) : null}
+          <BriefContent markdown={stripBriefSections(brief.contentMarkdown, ["Provenance"])} />
+          <div className="page-actions">
+            <Link className="button secondary" href={`/competitive-intelligence/briefs/${brief.id}`}>
+              View full brief &amp; sources
+            </Link>
+            <Link className="button secondary" href={`/competitive-intelligence/companies/${company.id}`}>
+              Open full company workspace
+            </Link>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSupabaseEmailIntakeRepository } from "@/lib/email-intake/supabase-repository";
 import { getCompetitiveIntelligenceService } from "@/lib/competitive-intelligence/service";
-import { captureEmailEvidenceForCompany } from "@/lib/email-intake/ci-bridge";
+import { selectCompletedAnalysis } from "@/lib/email-intake/ci-projection";
 
 export const dynamic = "force-dynamic";
 
@@ -25,18 +25,28 @@ export async function POST(
     return NextResponse.json({ status: "dismissed" });
   }
 
-  const analyses = await repository.listAnalyses(emailId);
-  const enriched = await captureEmailEvidenceForCompany({
-    email,
-    companyId: email.matchedCompany.companyId,
-    analyses,
-  });
-  const { evidenceId } = enriched ?? await getCompetitiveIntelligenceService().capturePlainText({
-    companyId: email.matchedCompany.companyId,
-    title: email.subject || "Forwarded email",
-    content: email.bodyText || "",
-    author: email.originalSenderName || email.originalSenderEmail || undefined,
-  });
+  const completedAnalysis = selectCompletedAnalysis(
+    await repository.listAnalyses(emailId, { completedOnly: true }),
+  );
+  const ciService = getCompetitiveIntelligenceService();
+  const { evidenceId } = completedAnalysis?.output
+    ? await ciService.captureEmailIntelligence({
+        companyId: email.matchedCompany.companyId,
+        emailId,
+        analysisId: completedAnalysis.id,
+        subject: email.subject || "Forwarded email",
+        originalSenderName: email.originalSenderName,
+        originalSenderEmail: email.originalSenderEmail,
+        publishedAt: email.sentAt,
+        analysis: completedAnalysis.output,
+      })
+    : await ciService.capturePlainText({
+        companyId: email.matchedCompany.companyId,
+        title: email.subject || "Forwarded email",
+        content: email.bodyText || "",
+        author: email.originalSenderName || email.originalSenderEmail || undefined,
+        emailId,
+      });
   await repository.decideCompanyMatch(emailId, "confirmed", evidenceId);
-  return NextResponse.json({ status: "confirmed", evidenceId, enriched: Boolean(enriched) });
+  return NextResponse.json({ status: "confirmed", evidenceId, enriched: Boolean(completedAnalysis?.output) });
 }

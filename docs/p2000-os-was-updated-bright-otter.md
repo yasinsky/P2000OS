@@ -1,5 +1,7 @@
 # Market Signals decision-support program
 
+> Historical planning record preserved from PR #37. At recovery onto main `cdf3c54`, stakeholder briefing, initial governance analysis, rich email projection, tracking-link redaction, and two-stage email analysis had already shipped. The repaired PR extends those current implementations and keeps migration `0016_industry_governance_analysis.sql` unchanged. Future phases below remain plans, outside this recovery.
+
 ## Program 2: Email multi-layer analysis (new — see bottom of file)
 
 Phases D1–D3 below, appended after live production testing of Phase C surfaced a real bug (large marketing emails blow both the analysis latency budget and the chat cost budget) plus a genuine product gap (text-only analysis misses layout/visual signal, and links get read as noise instead of as their own evidence). Jump to "## Program 2" near the end of this file for the full plan; the original Program 1 status below is unchanged and already shipped/in-review.

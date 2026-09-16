@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
+import { createElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ScoreBreakdown } from "../components/competitive-intelligence-ui";
+import { loadCiService, loadServerModule } from "./helpers/server-module";
 import {
   acquirePublicDocument,
   createFirecrawlRenderer,
@@ -17,11 +21,6 @@ import {
   buildEvidenceAnalysisTaskOptions,
   validateStructuredAnalysisOutput,
 } from "../lib/competitive-intelligence/analysis-output";
-import {
-  buildEmailIntelligenceMetadata,
-  renderEmailIntelligenceContent,
-} from "../lib/competitive-intelligence/email-intelligence";
-import { latestCompletedAnalysis } from "../lib/email-intake/ci-bridge";
 import {
   compareRankedInsights,
   rankInsight,
@@ -82,6 +81,11 @@ import {
   assessBriefReadiness,
   buildInsufficientBrief,
 } from "../lib/competitive-intelligence/brief-readiness";
+import {
+  isBriefNotReady,
+  parseWhatChangedHeadlines,
+  stripBriefSections,
+} from "../lib/competitive-intelligence/stakeholder-brief";
 
 test("scan reviews may rebase onto the explicitly reviewed latest company version", () => {
   const scanVersion = "2026-08-30T09:00:00.000Z";
@@ -1182,39 +1186,87 @@ test("brief Phase 0 rejects sparse or stale inputs without a completed-looking r
   assert.doesNotMatch(content, /## Risks and opportunities/);
 });
 
-test("industry governance briefs additionally require an official source", () => {
+test("industry-governance briefs additionally require at least one official-source evidence record", () => {
+  const now = new Date("2026-08-31T12:00:00.000Z");
   const evidence = [
-    {
-      normalizedHash: "hash-a",
-      publishedAt: null,
-      retrievedAt: "2026-08-20T00:00:00.000Z",
-      isOfficialSource: false,
-    },
-    {
-      normalizedHash: "hash-b",
-      publishedAt: null,
-      retrievedAt: "2026-08-25T00:00:00.000Z",
-      isOfficialSource: false,
-    },
+    { normalizedHash: "hash-1", publishedAt: null, retrievedAt: "2026-08-01T00:00:00.000Z", isOfficialSource: false },
+    { normalizedHash: "hash-2", publishedAt: null, retrievedAt: "2026-08-15T00:00:00.000Z", isOfficialSource: false },
   ];
   const insights = [{ id: "insight-1" }];
-  const now = new Date("2026-08-31T12:00:00.000Z");
 
-  assert.equal(assessBriefReadiness(evidence, insights, now).status, "ready");
+  const withoutCategory = assessBriefReadiness(evidence, insights, now);
+  assert.equal(withoutCategory.status, "ready");
 
-  const governance = assessBriefReadiness(evidence, insights, now, "industry_governance");
-  assert.equal(governance.status, "insufficient");
-  assert.equal(governance.officialEvidenceCount, 0);
-  assert.match(governance.missing[0], /official source/i);
+  const asCompetitor = assessBriefReadiness(evidence, insights, now, "competitor");
+  assert.equal(asCompetitor.status, "ready");
 
-  const withOfficial = assessBriefReadiness(
-    [evidence[0], { ...evidence[1], isOfficialSource: true }],
+  const asGovernanceUnofficial = assessBriefReadiness(evidence, insights, now, "industry_governance");
+  assert.equal(asGovernanceUnofficial.status, "insufficient");
+  assert.match(asGovernanceUnofficial.missing.join(" "), /official source/i);
+  assert.equal(asGovernanceUnofficial.officialEvidenceCount, 0);
+
+  const asGovernanceOfficial = assessBriefReadiness(
+    [...evidence, { normalizedHash: "hash-3", publishedAt: null, retrievedAt: "2026-08-20T00:00:00.000Z", isOfficialSource: true }],
     insights,
     now,
     "industry_governance",
   );
-  assert.equal(withOfficial.status, "ready");
-  assert.equal(withOfficial.officialEvidenceCount, 1);
+  assert.equal(asGovernanceOfficial.status, "ready");
+  assert.equal(asGovernanceOfficial.officialEvidenceCount, 1);
+});
+
+test("stakeholder briefing helpers strip provenance, detect readiness, and read headline bullets from the frozen brief text", () => {
+  const readyMarkdown = [
+    "# Lucanet competitive brief",
+    "",
+    "Generated 2026-08-31T12:00:00.000Z. Evidence and analysis remain versioned in PMM OS.",
+    "",
+    "## Company snapshot",
+    "",
+    "Lucanet is monitored through 3 captured evidence versions.",
+    "",
+    "## What changed",
+    "",
+    "- **New pricing tier announced** — Lucanet added an enterprise tier with usage-based billing.",
+    "- **Partnership with Acme** — Lucanet integrated with Acme's platform.",
+    "",
+    "## Why it matters",
+    "",
+    "- Pricing pressure on our enterprise segment.",
+    "",
+    "## Risks and opportunities",
+    "",
+    "- Risk: enterprise deals may stall pending a competing offer.",
+    "",
+    "## Recommended follow-up",
+    "",
+    "- Brief sales on the new tier before the next enterprise renewal.",
+    "",
+    "## Sources",
+    "",
+    "- [Pricing page](https://example.com/pricing) — evidence `ev-1`, retrieved 2026-08-30",
+    "",
+    "## Provenance",
+    "",
+    "- Active insights used: insight-1, insight-2",
+    "- Evidence versions used: ev-1, ev-2, ev-3",
+    "- Brief composition: deterministic PMM OS template v1.0.0",
+  ].join("\n");
+
+  assert.equal(isBriefNotReady({ title: "Lucanet competitive brief" }), false);
+  assert.equal(isBriefNotReady({ title: "Lucanet competitive brief — not ready" }), true);
+
+  const stripped = stripBriefSections(readyMarkdown, ["Provenance"]);
+  assert.doesNotMatch(stripped, /## Provenance/);
+  assert.doesNotMatch(stripped, /Active insights used/);
+  assert.match(stripped, /## Sources/);
+  assert.match(stripped, /## Recommended follow-up/);
+
+  const headlines = parseWhatChangedHeadlines(readyMarkdown);
+  assert.deepEqual(headlines, [
+    { title: "New pricing tier announced", summary: "Lucanet added an enterprise tier with usage-based billing." },
+    { title: "Partnership with Acme", summary: "Lucanet integrated with Acme's platform." },
+  ]);
 });
 
 test("company identity guardrails accept verified company and matched social URLs only", () => {
@@ -1898,9 +1950,7 @@ test("ranking is clamped, reproducible for an injected clock, and tie-broken sta
   assert.deepEqual(rows.map((row) => row.id), ["a", "b"]);
 });
 
-function evidenceFixture(
-  overrides: Partial<CiEvidenceDetail> = {},
-): CiEvidenceDetail {
+function evidenceFixture(overrides: Partial<CiEvidenceDetail> = {}): CiEvidenceDetail {
   return {
     id: "evidence-1",
     companyId: "company-1",
@@ -1920,7 +1970,6 @@ function evidenceFixture(
     processingStatus: "deterministic_completed",
     categories: ["Pricing", "Launch"],
     isOfficialSource: false,
-    companyCategory: "competitor",
     author: null,
     language: "en",
     originalContent: "Acme launched a new enterprise pricing tier for security teams.",
@@ -2027,6 +2076,75 @@ test("AI output validation requires exact stored evidence IDs and excerpts", () 
   );
 });
 
+test("AI output validation parses compliance fields for industry-governance evidence and defaults them to null otherwise", () => {
+  const baseInsight = {
+    title: "New reporting deadline announced",
+    summary: "The regulator set a new quarterly filing deadline.",
+    categories: ["publication"],
+    strategicImportance: 40,
+    relevance: 60,
+    confidence: 90,
+    novelty: 50,
+    evidenceQuality: 85,
+    facts: [],
+    observations: [],
+    assumptions: [],
+    implications: [],
+    risks: [],
+    opportunities: [],
+    recommendedActions: [],
+    rationale: "The bulletin states the new deadline explicitly.",
+    evidenceRefs: [{
+      evidenceId: "evidence-1",
+      excerpt: "enterprise pricing tier for security teams",
+      claim: "The bulletin sets a new filing deadline.",
+    }],
+  };
+  const withCompliance = validateStructuredAnalysisOutput({
+    companyOverview: { summary: "Regulator update.", topFacts: [] },
+    insights: [{
+      ...baseInsight,
+      effectiveDate: "2027-01-01",
+      jurisdiction: "European Union",
+      applicability: "All regulated payment providers",
+      complianceType: "mandatory",
+      detectedLanguage: "French",
+    }],
+  }, evidenceFixture());
+  assert.ok(withCompliance);
+  assert.deepEqual(
+    {
+      effectiveDate: withCompliance.insights[0].effectiveDate,
+      jurisdiction: withCompliance.insights[0].jurisdiction,
+      applicability: withCompliance.insights[0].applicability,
+      complianceType: withCompliance.insights[0].complianceType,
+      detectedLanguage: withCompliance.insights[0].detectedLanguage,
+    },
+    {
+      effectiveDate: "2027-01-01",
+      jurisdiction: "European Union",
+      applicability: "All regulated payment providers",
+      complianceType: "mandatory",
+      detectedLanguage: "French",
+    },
+  );
+
+  const withoutCompliance = validateStructuredAnalysisOutput({
+    companyOverview: { summary: "Competitor update.", topFacts: [] },
+    insights: [baseInsight],
+  }, evidenceFixture());
+  assert.ok(withoutCompliance);
+  assert.equal(withoutCompliance.insights[0].effectiveDate, null);
+  assert.equal(withoutCompliance.insights[0].complianceType, null);
+
+  const withInvalidComplianceType = validateStructuredAnalysisOutput({
+    companyOverview: { summary: "Competitor update.", topFacts: [] },
+    insights: [{ ...baseInsight, complianceType: "not-a-real-type" }],
+  }, evidenceFixture());
+  assert.ok(withInvalidComplianceType);
+  assert.equal(withInvalidComplianceType.insights[0].complianceType, null);
+});
+
 test("industry governance analysis swaps competitor framing for compliance framing", () => {
   const insightSchemaOf = (evidence: CiEvidenceDetail) =>
     (buildEvidenceAnalysisTaskOptions(evidence).outputSchema as unknown as {
@@ -2043,7 +2161,7 @@ test("industry governance analysis swaps competitor framing for compliance frami
 
   const competitorSchema = insightSchemaOf(evidenceFixture());
   assert.ok(competitorSchema.required.includes("opportunities"));
-  assert.ok(!competitorSchema.required.includes("complianceType"));
+  assert.ok("opportunities" in competitorSchema.properties);
 
   const output = {
     companyOverview: {
@@ -2088,7 +2206,10 @@ test("industry governance analysis swaps competitor framing for compliance frami
   };
   const parsed = validateStructuredAnalysisOutput(output, governanceEvidence);
   assert.ok(parsed);
-  assert.deepEqual(parsed.insights[0].governance, {
+  assert.deepEqual(Object.fromEntries(
+    ["effectiveDate", "jurisdiction", "applicability", "complianceType", "detectedLanguage"]
+      .map((field) => [field, parsed.insights[0][field as keyof typeof parsed.insights[0]]]),
+  ), {
     effectiveDate: "2027-01-01",
     jurisdiction: "European Union",
     applicability: "Entities operating enterprise security teams.",
@@ -2106,60 +2227,118 @@ test("industry governance analysis swaps competitor framing for compliance frami
   );
 });
 
-test("email intelligence evidence renders the analysis and keeps structured metadata", () => {
-  const analysis = {
-    executiveBrief: {
-      whatHappened: "Tangelo announced a compliance module.",
-      whyItMatters: "It overlaps with our reporting narrative.",
-      genuinelyNew: "First explicit compliance positioning.",
-      whatToTrack: ["Pricing page changes", "Partner announcements"],
-      strategySignal: "Moving from finance tooling into compliance.",
-      confidence: 0.82,
-      uncertainty: null,
-    },
-    businessInterpretation: { funnelStage: { value: "awareness" } },
-    evidenceObjects: [{
-      evidenceType: "positioning_statement",
-      normalizedTitle: "Compliance-first reporting",
-      description: "Positions the product around regulatory reporting.",
-      supportingQuote: "built for regulatory reporting from day one",
-      confidence: 0.9,
-      claimNature: "explicit",
-    }],
-    narrative: { changeType: "new_theme" },
-    knowledgeGraph: { nodes: [{ id: "n1" }], edges: [] },
-  };
-  const content = renderEmailIntelligenceContent({ subject: "Tangelo update", analysis });
-  assert.match(content, /^# Tangelo update/);
-  assert.match(content, /## Why it matters/);
-  assert.match(content, /- Pricing page changes/);
-  assert.match(content, /> built for regulatory reporting from day one/);
-  assert.doesNotMatch(content, /uncertainty/i);
-
-  const metadata = buildEmailIntelligenceMetadata({
-    emailId: "email-1",
-    analysisId: "analysis-1",
-    analysis,
+test("governance processing sends compliance instructions and preserves routing, retries, and failure provenance", async () => {
+  const { processEvidence } = loadServerModule<typeof import("../lib/competitive-intelligence/analysis")>(
+    "lib/competitive-intelligence/analysis.ts", { "./repository": {}, "../ai-routing/service": {} },
+  );
+  const saved: Array<Record<string, unknown>> = [];
+  const runs: Array<Record<string, unknown>> = [];
+  let request: Record<string, unknown> = {};
+  const result = await processEvidence("evidence-1", {
+    repository: {
+      getEvidence: async () => evidenceFixture({ isOfficialSource: true }),
+      getCompany: async () => ({ category: "industry_governance" }),
+      replaceDeterministicClassifications: async () => {},
+      nextAnalysisVersion: async () => 1,
+      latestAnalysisForEvidence: async () => null,
+      insertAnalysis: async (input: Record<string, unknown>) => { saved.push(input); },
+      insertProcessingRun: async (input: Record<string, unknown>) => { runs.push(input); },
+    } as never,
+    router: { execute: async (input: Record<string, unknown>) => {
+      request = input;
+      return { status: "unresolved", taskId: "task-1", unresolvedReason: "Provider timed out", failureCode: "PROVIDER_TIMEOUT", attempts: [{}, {}], routing: { policyVersion: "policy-1" } };
+    } } as never,
   });
-  assert.equal(metadata.acquisition, "email_intake_analysis");
-  assert.equal(metadata.email_id, "email-1");
-  assert.equal(metadata.email_analysis_id, "analysis-1");
-  assert.deepEqual(metadata.evidence_objects, analysis.evidenceObjects);
-  assert.deepEqual(metadata.knowledge_graph, analysis.knowledgeGraph);
+  assert.match(String(request.instructions), /Do not generate opportunities/);
+  assert.match(String(request.instructions), /obligations, deadlines, and consequences/);
+  assert.match(String(request.instructions), /original source language/);
+  const input = request.input as { evidence: { officialSource: boolean }; organisationCategory: string };
+  assert.equal(input.evidence.officialSource, true);
+  assert.equal(input.organisationCategory, "industry_governance");
+  const options = buildEvidenceAnalysisTaskOptions(evidenceFixture());
+  assert.equal(request.maxLatencyMs, options.maxLatencyMs);
+  assert.equal(request.maxCostUsd, options.maxCostUsd);
+  assert.deepEqual(request.retryPolicyOverride, options.retryPolicyOverride);
+  assert.equal(request.qualityTier, options.qualityTier);
+  assert.equal(saved[0].unresolvedReason, "Provider timed out");
+  assert.equal(saved[0].schemaVersion, "1.1.0");
+  assert.equal(runs[0].errorCode, "PROVIDER_TIMEOUT");
+  assert.equal(result.attemptCount, 2);
 });
 
-test("email intelligence bridge only fires for the latest completed analysis", () => {
-  assert.equal(latestCompletedAnalysis([]), null);
-  assert.equal(
-    latestCompletedAnalysis([
-      { id: "a", version: 1, status: "unresolved", output: null, confidence: null, unresolvedReason: "x", supersedesId: null, generatedAt: "2026-01-01" },
-    ]),
-    null,
+test("official flags are accepted for governance sources and evidence while competitor captures remain ordinary", async () => {
+  const sources: Array<Record<string, unknown>> = [];
+  const evidence: Array<Record<string, unknown>> = [];
+  let category = "industry_governance";
+  const Service = loadCiService();
+  const service = new Service({ repository: {
+    getCompany: async () => ({ id: "company-1", category }),
+    createSource: async (input: Record<string, unknown>) => { sources.push(input); return input; },
+    findEvidenceByHash: async () => null,
+    insertEvidence: async (input: Record<string, unknown>) => { evidence.push(input); },
+    replaceDeterministicClassifications: async () => {},
+    insertProcessingRun: async () => {},
+  } as never });
+  await service.createSource("company-1", { url: "https://regulator.example.com/update", isOfficialSource: "on" });
+  await service.capturePlainText({ companyId: "company-1", title: "Rule", content: "Official reporting duty.", isOfficialSource: true });
+  assert.equal(sources[0].isOfficialSource, true);
+  assert.equal(evidence[0].isOfficialSource, true);
+  category = "competitor";
+  await service.createSource("company-1", { url: "https://competitor.example.com/update", isOfficialSource: true });
+  await service.capturePlainText({ companyId: "company-1", title: "Launch", content: "New product.", isOfficialSource: "on" });
+  assert.equal(sources[1].isOfficialSource, false);
+  assert.equal(evidence[1].isOfficialSource, false);
+});
+
+test("governance insight UI hides commercial labels even when legacy compliance fields are empty", async () => {
+  const insight = {
+    id: "insight-1", companyName: "Authority", companyCategory: "industry_governance", title: "Reporting duty", summary: "New requirements",
+    rationale: "An official rule", status: "active", evidence: [], facts: [], observations: [], assumptions: [], risks: [],
+    opportunities: ["Legacy commercial opportunity"], implications: [], recommendedActions: [], categories: [],
+    complianceType: null, strategicImportance: 80, relevance: 90, confidence: 90, evidenceQuality: 90, novelty: 70, recency: 90, feedbackScore: 50,
+  };
+  const child = (props: { children?: ReactNode; title?: string }) => createElement("section", null, props.title, props.children);
+  const page = loadServerModule<{ default: (props: { params: Promise<{ insightId: string }> }) => Promise<ReactNode> }>(
+    "app/competitive-intelligence/insights/[insightId]/page.tsx", {
+      "next/link": { __esModule: true, default: child },
+      "next/navigation": { notFound: () => { throw new Error("not found"); } },
+      "../../../../lib/competitive-intelligence/repository": { getCiRepository: () => ({ getInsight: async () => insight, listAnnotations: async () => [] }) },
+      "../../../../components/competitive-intelligence-actions": { AnnotationForm: child, ApiActionButton: child, InsightFeedbackForm: child },
+      "../../../../components/competitive-intelligence-ui": { ScoreBreakdown, formatCiDate: () => "date" },
+      "../../../../components/ui": { Badge: child, Section: child },
+    },
   );
-  const completed = latestCompletedAnalysis([
-    { id: "a", version: 1, status: "completed", output: { executiveBrief: {} } as never, confidence: 0.8, unresolvedReason: null, supersedesId: null, generatedAt: "2026-01-01" },
-    { id: "b", version: 3, status: "completed", output: { executiveBrief: {} } as never, confidence: 0.9, unresolvedReason: null, supersedesId: "a", generatedAt: "2026-02-01" },
-    { id: "c", version: 4, status: "unresolved", output: null, confidence: null, unresolvedReason: "x", supersedesId: "b", generatedAt: "2026-03-01" },
-  ]);
-  assert.equal(completed?.id, "b");
+  const html = renderToStaticMarkup(await page.default({ params: Promise.resolve({ insightId: "insight-1" }) }));
+  assert.match(html, /Compliance details/);
+  assert.match(html, /Compliance implications/);
+  assert.doesNotMatch(html, /Opportunities|Strategic importance|Legacy commercial opportunity/);
+  const competitor = renderToStaticMarkup(createElement(ScoreBreakdown, { insight: { ...insight, companyCategory: "competitor" } as never }));
+  assert.match(competitor, /Strategic importance/);
+});
+
+test("governance briefs omit legacy opportunities while preserving competitor brief sections", async () => {
+  let category = "industry_governance";
+  let content = "";
+  const Service = loadCiService();
+  const service = new Service({
+    now: () => new Date("2026-09-16T12:00:00Z"),
+    repository: {
+      getCompany: async () => ({ id: "company-1", name: "Authority", category }),
+      listInsights: async () => [{ id: "insight-1", title: "Rule", summary: "New duty", implications: ["Update reporting"], risks: ["Filing penalties"], opportunities: ["Legacy opportunity"], recommendedActions: ["Review scope"] }],
+      listEvidence: async () => ["a", "b"].map((hash) => ({ id: hash, normalizedHash: hash, retrievedAt: "2026-09-15", isOfficialSource: true })),
+      nextBriefVersion: async () => 1,
+      latestBrief: async () => null,
+      insertBrief: async (input: { contentMarkdown: string }) => { content = input.contentMarkdown; },
+    } as never,
+  });
+  const generator = service as unknown as { performGenerateBrief: (id: string) => Promise<unknown> };
+  await generator.performGenerateBrief("company-1");
+  assert.match(content, /## Compliance risks/);
+  assert.match(content, /Filing penalties/);
+  assert.doesNotMatch(content, /opportunit/i);
+  category = "competitor";
+  await generator.performGenerateBrief("company-1");
+  assert.match(content, /## Risks and opportunities/);
+  assert.match(content, /Legacy opportunity/);
+  assert.match(content, /## Provenance/);
 });

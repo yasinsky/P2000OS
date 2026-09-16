@@ -22,6 +22,7 @@ export default async function InsightDetailPage({ params }: { params: Promise<{ 
   const repository = getCiRepository();
   const insight = await repository.getInsight(insightId);
   if (!insight) notFound();
+  const governance = insight.companyCategory === "industry_governance" || Boolean(insight.complianceType);
   const annotations = await repository.listAnnotations("insight", insightId);
   return (
     <div className="page-stack ci-page">
@@ -37,19 +38,7 @@ export default async function InsightDetailPage({ params }: { params: Promise<{ 
       <div className="ci-two-column ci-two-column--wide">
         <Section title="Why this matters" description="Concise evidence-grounded rationale, not hidden reasoning.">
           <p className="ci-lead-copy">{insight.rationale}</p>
-          {insight.complianceType ? (
-            <>
-              <h3 className="ci-subheading">Compliance framing</h3>
-              <dl className="detail-list">
-                <div><dt>Compliance type</dt><dd>{insight.complianceType}</dd></div>
-                <div><dt>Effective date</dt><dd>{insight.effectiveDate ?? "Not stated in the source"}</dd></div>
-                <div><dt>Jurisdiction</dt><dd>{insight.jurisdiction ?? "Not stated in the source"}</dd></div>
-                <div><dt>Applies to</dt><dd>{insight.applicability ?? "Not stated in the source"}</dd></div>
-                <div><dt>Source language</dt><dd>{insight.detectedLanguage ?? "Not detected"}</dd></div>
-              </dl>
-            </>
-          ) : null}
-          <h3 className="ci-subheading">Strategic implications</h3>
+          <h3 className="ci-subheading">{governance ? "Compliance implications" : "Strategic implications"}</h3>
           <List items={insight.implications} />
           <h3 className="ci-subheading">Recommended follow-up</h3>
           <List items={insight.recommendedActions} />
@@ -76,7 +65,19 @@ export default async function InsightDetailPage({ params }: { params: Promise<{ 
         <Section title="Observations"><List items={insight.observations} /></Section>
         <Section title="Assumptions"><List items={insight.assumptions} empty="No assumptions declared" /></Section>
         <Section title="Risks"><List items={insight.risks} /></Section>
-        {insight.complianceType ? null : <Section title="Opportunities"><List items={insight.opportunities} /></Section>}
+        {governance ? (
+          <Section title="Compliance details">
+            <dl className="detail-list">
+              <div><dt>Type</dt><dd>{insight.complianceType ?? "Not stated"}</dd></div>
+              <div><dt>Effective date</dt><dd>{insight.effectiveDate ?? "Not stated"}</dd></div>
+              <div><dt>Jurisdiction</dt><dd>{insight.jurisdiction ?? "Not stated"}</dd></div>
+              <div><dt>Applicability</dt><dd>{insight.applicability ?? "Not stated"}</dd></div>
+              {insight.detectedLanguage ? <div><dt>Source language</dt><dd>{insight.detectedLanguage} (analyzed and reported in English)</dd></div> : null}
+            </dl>
+          </Section>
+        ) : (
+          <Section title="Opportunities"><List items={insight.opportunities} /></Section>
+        )}
         <Section title="Categories"><div className="ci-tag-row">{insight.categories.map((category) => <span key={category}>{category.replaceAll("-", " ")}</span>)}</div></Section>
       </div>
       <Section title="Generation provenance">

@@ -76,7 +76,7 @@ export function InsightCard({ insight }: { insight: CiInsight }) {
 }
 
 export function ScoreBreakdown({ insight }: { insight: CiInsight }) {
-  const governance = Boolean(insight.complianceType);
+  const governance = insight.companyCategory === "industry_governance" || Boolean(insight.complianceType);
   const scores: Array<[string, number]> = [
     // "Strategic importance" is competitor framing; for governance it ranks but is not shown.
     ...(governance ? [] : [["Strategic importance", insight.strategicImportance] as [string, number]]),

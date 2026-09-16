@@ -210,6 +210,11 @@ export function validateAnalysisOutput(
       opportunities: stringArray(item.opportunities),
       recommendedActions: stringArray(item.recommendedActions),
       rationale: item.rationale.trim(),
+      effectiveDate: null,
+      jurisdiction: null,
+      applicability: null,
+      complianceType: null,
+      detectedLanguage: null,
       evidenceRefs: evidenceRefs as CiAnalysisOutput["insights"][number]["evidenceRefs"],
     });
   }
@@ -234,7 +239,11 @@ export async function processEvidence(
   const id = dependencies.id ?? (() => crypto.randomUUID());
   const evidence = await repository.getEvidence(evidenceId);
   if (!evidence) throw new Error("Evidence not found");
-  const governance = evidence.companyCategory === "industry_governance";
+  const company = await repository.getCompany(evidence.companyId);
+  evidence.companyCategory = company?.category ?? evidence.companyCategory ?? "competitor";
+  const isGovernance = evidence.companyCategory === "industry_governance";
+  const instructionVersion = isGovernance ? CI_GOVERNANCE_ANALYSIS_INSTRUCTION_VERSION : CI_ANALYSIS_INSTRUCTION_VERSION;
+  const schemaVersion = isGovernance ? CI_GOVERNANCE_ANALYSIS_SCHEMA_VERSION : CI_ANALYSIS_SCHEMA_VERSION;
   const startedAt = now().toISOString();
   const classifications = classifyEvidenceText(evidence.normalizedContent);
   await repository.replaceDeterministicClassifications(
@@ -262,7 +271,7 @@ export async function processEvidence(
     taskKind: "research_synthesis",
     input: {
       company: evidence.companyName,
-      companyCategory: evidence.companyCategory,
+      organisationCategory: evidence.companyCategory,
       evidence: {
         id: evidence.id,
         title: evidence.title,
@@ -275,36 +284,32 @@ export async function processEvidence(
       },
       allowedTaxonomy: CI_TAXONOMY.map(([slug, label]) => ({ slug, label })),
     },
-    instructions: (governance
+    instructions: isGovernance
       ? [
-          "Analyze this single public industry-governance evidence item (regulator, standards body, or similar authority) for the teams that must comply with it.",
-          "Detect the source language yourself, analyze and write every field in English regardless of the input language, and report the detected language in detectedLanguage using its English name.",
-          "For each insight report the compliance framing: effectiveDate (the date the requirement takes effect, empty string when the source does not state one), jurisdiction (the territory or market it binds), applicability (who and what it affects), and complianceType (mandatory, guidance, consultation, or informational).",
-          "Do not frame governance material as commercial opportunity or competitive positioning. Report obligations, deadlines, and consequences.",
+          "Analyze this single public industry-governance evidence item (a regulator, standards body, or industry association update) for a product marketing team tracking compliance-relevant change.",
+          "Do not generate opportunities or use commercial or competitive-positioning framing. Report compliance obligations, deadlines, and consequences. The strategicImportance score measures compliance impact for ranking only.",
+          "For each insight, populate effectiveDate, jurisdiction, and applicability (who or what this affects) only when supported by the evidence; otherwise use null. Classify complianceType as mandatory, guidance, consultation, or informational; do not infer a binding obligation from informational material.",
+          "Report the source language in detectedLanguage using its English name. Write analysis in English, but copy evidence excerpts exactly in the original source language.",
           "Separate verified facts, observations, assumptions, implications, risks, and recommended actions.",
           "Create only meaningful, unique insights. It is valid to return an empty insights array.",
-          "Every fact and insight must reference the supplied evidence ID and copy a short exact excerpt from the supplied text, in the original source language.",
+          "Every fact and insight must reference the supplied evidence ID and copy a short exact excerpt from the supplied text.",
           "Use only allowed taxonomy slugs. Scores must be integers from 0 to 100.",
           "Provide concise user-facing rationale, never hidden reasoning or chain-of-thought.",
-        ]
+        ].join(" ")
       : [
           "Analyze this single public competitor evidence item for a product marketing team.",
           "Separate verified facts, observations, assumptions, implications, risks, opportunities, and recommended actions.",
           "Create only meaningful, unique insights. It is valid to return an empty insights array.",
           "Every fact and insight must reference the supplied evidence ID and copy a short exact excerpt from the supplied text.",
           "Use only allowed taxonomy slugs. Scores must be integers from 0 to 100.",
+          "Set effectiveDate, jurisdiction, applicability, and complianceType to null — they only apply to industry-governance evidence. Set detectedLanguage to null unless the evidence is written in a language other than English, in which case name that language but still write your entire analysis in English.",
           "Provide concise user-facing rationale, never hidden reasoning or chain-of-thought.",
-        ]).join(" "),
+        ].join(" "),
     ...buildEvidenceAnalysisTaskOptions(evidence),
     metadata: {
       evidence_id: evidence.id,
-      company_category: evidence.companyCategory,
-      instruction_version: governance
-        ? CI_GOVERNANCE_ANALYSIS_INSTRUCTION_VERSION
-        : CI_ANALYSIS_INSTRUCTION_VERSION,
-      schema_version: governance
-        ? CI_GOVERNANCE_ANALYSIS_SCHEMA_VERSION
-        : CI_ANALYSIS_SCHEMA_VERSION,
+      instruction_version: instructionVersion,
+      schema_version: schemaVersion,
     },
   });
 
@@ -332,12 +337,8 @@ export async function processEvidence(
       status: "unresolved",
       output: {},
       confidence: 0,
-      instructionVersion: governance
-        ? CI_GOVERNANCE_ANALYSIS_INSTRUCTION_VERSION
-        : CI_ANALYSIS_INSTRUCTION_VERSION,
-      schemaVersion: governance
-        ? CI_GOVERNANCE_ANALYSIS_SCHEMA_VERSION
-        : CI_ANALYSIS_SCHEMA_VERSION,
+      instructionVersion,
+      schemaVersion,
       analysisVersion: CI_ANALYSIS_VERSION,
       policyVersion: result.routing.policyVersion,
       providerId: result.selectedProviderId ?? null,
@@ -389,12 +390,8 @@ export async function processEvidence(
     status: "completed",
     output: parsed,
     confidence,
-    instructionVersion: governance
-      ? CI_GOVERNANCE_ANALYSIS_INSTRUCTION_VERSION
-      : CI_ANALYSIS_INSTRUCTION_VERSION,
-    schemaVersion: governance
-      ? CI_GOVERNANCE_ANALYSIS_SCHEMA_VERSION
-      : CI_ANALYSIS_SCHEMA_VERSION,
+    instructionVersion,
+    schemaVersion,
     analysisVersion: CI_ANALYSIS_VERSION,
     policyVersion: result.routing.policyVersion,
     providerId: result.selectedProviderId ?? null,
@@ -443,7 +440,11 @@ export async function processEvidence(
       rankingPolicyVersion: ranking.policyVersion,
       categories: insight.categories,
       rationale: insight.rationale,
-      governance: insight.governance ?? null,
+      effectiveDate: insight.effectiveDate,
+      jurisdiction: insight.jurisdiction,
+      applicability: insight.applicability,
+      complianceType: insight.complianceType,
+      detectedLanguage: insight.detectedLanguage,
       generatedAt,
       evidence: insight.evidenceRefs,
     });

@@ -3,9 +3,7 @@ import {
   CI_COMPLIANCE_TYPES,
   CI_TAXONOMY,
   type CiAnalysisOutput,
-  type CiComplianceType,
   type CiEvidenceDetail,
-  type CiOrganisationCategory,
 } from "./types";
 
 const evidenceClaimSchema = {
@@ -19,110 +17,116 @@ const evidenceClaimSchema = {
   },
 };
 
-const sharedInsightProperties = {
-  title: { type: "string", minLength: 1, maxLength: 180 },
-  summary: { type: "string", minLength: 1, maxLength: 1_200 },
-  categories: { type: "array", maxItems: 8, items: { type: "string" } },
-  strategicImportance: { type: "number", minimum: 0, maximum: 100 },
-  relevance: { type: "number", minimum: 0, maximum: 100 },
-  confidence: { type: "number", minimum: 0, maximum: 100 },
-  novelty: { type: "number", minimum: 0, maximum: 100 },
-  evidenceQuality: { type: "number", minimum: 0, maximum: 100 },
-  facts: { type: "array", maxItems: 10, items: evidenceClaimSchema },
-  observations: { type: "array", maxItems: 10, items: { type: "string" } },
-  assumptions: { type: "array", maxItems: 10, items: { type: "string" } },
-  implications: { type: "array", maxItems: 10, items: { type: "string" } },
-  risks: { type: "array", maxItems: 10, items: { type: "string" } },
-  recommendedActions: { type: "array", maxItems: 10, items: { type: "string" } },
-  rationale: { type: "string", minLength: 1, maxLength: 1_000 },
-  evidenceRefs: {
-    type: "array",
-    minItems: 1,
-    maxItems: 10,
-    items: {
+export const ciStructuredAnalysisSchema = {
+  type: "object",
+  required: ["companyOverview", "insights"],
+  additionalProperties: false,
+  properties: {
+    companyOverview: {
       type: "object",
-      required: ["evidenceId", "excerpt", "claim"],
+      required: ["summary", "topFacts"],
       additionalProperties: false,
       properties: {
-        evidenceId: { type: "string" },
-        excerpt: { type: "string", minLength: 1, maxLength: 1_000 },
-        claim: { type: "string", minLength: 1, maxLength: 800 },
+        summary: { type: "string", minLength: 1, maxLength: 2_000 },
+        topFacts: { type: "array", maxItems: 10, items: evidenceClaimSchema },
       },
     },
-  },
-};
-
-const sharedRequiredInsightFields = [
-  "title",
-  "summary",
-  "categories",
-  "strategicImportance",
-  "relevance",
-  "confidence",
-  "novelty",
-  "evidenceQuality",
-  "facts",
-  "observations",
-  "assumptions",
-  "implications",
-  "risks",
-  "recommendedActions",
-  "rationale",
-  "evidenceRefs",
-];
-
-// Unknown governance values are returned as empty strings rather than null so the schema
-// stays compatible with providers that reject nullable types in strict JSON-schema mode.
-const governanceInsightProperties = {
-  effectiveDate: { type: "string", maxLength: 60 },
-  jurisdiction: { type: "string", maxLength: 200 },
-  applicability: { type: "string", maxLength: 1_000 },
-  complianceType: {
-    type: "string",
-    enum: CI_COMPLIANCE_TYPES.map(([slug]) => slug),
-  },
-  detectedLanguage: { type: "string", maxLength: 60 },
-};
-
-function buildAnalysisSchema(category: CiOrganisationCategory) {
-  const governance = category === "industry_governance";
-  return {
-    type: "object",
-    required: ["companyOverview", "insights"],
-    additionalProperties: false,
-    properties: {
-      companyOverview: {
+    insights: {
+      type: "array",
+      maxItems: 5,
+      items: {
         type: "object",
-        required: ["summary", "topFacts"],
+        required: [
+          "title",
+          "summary",
+          "categories",
+          "strategicImportance",
+          "relevance",
+          "confidence",
+          "novelty",
+          "evidenceQuality",
+          "facts",
+          "observations",
+          "assumptions",
+          "implications",
+          "risks",
+          "opportunities",
+          "recommendedActions",
+          "rationale",
+          "effectiveDate",
+          "jurisdiction",
+          "applicability",
+          "complianceType",
+          "detectedLanguage",
+          "evidenceRefs",
+        ],
         additionalProperties: false,
         properties: {
-          summary: { type: "string", minLength: 1, maxLength: 2_000 },
-          topFacts: { type: "array", maxItems: 10, items: evidenceClaimSchema },
-        },
-      },
-      insights: {
-        type: "array",
-        maxItems: 5,
-        items: {
-          type: "object",
-          required: governance
-            ? [...sharedRequiredInsightFields, ...Object.keys(governanceInsightProperties)]
-            : [...sharedRequiredInsightFields, "opportunities"],
-          additionalProperties: false,
-          properties: governance
-            ? { ...sharedInsightProperties, ...governanceInsightProperties }
-            : {
-                ...sharedInsightProperties,
-                opportunities: { type: "array", maxItems: 10, items: { type: "string" } },
+          title: { type: "string", minLength: 1, maxLength: 180 },
+          summary: { type: "string", minLength: 1, maxLength: 1_200 },
+          categories: { type: "array", maxItems: 8, items: { type: "string" } },
+          strategicImportance: { type: "number", minimum: 0, maximum: 100 },
+          relevance: { type: "number", minimum: 0, maximum: 100 },
+          confidence: { type: "number", minimum: 0, maximum: 100 },
+          novelty: { type: "number", minimum: 0, maximum: 100 },
+          evidenceQuality: { type: "number", minimum: 0, maximum: 100 },
+          facts: { type: "array", maxItems: 10, items: evidenceClaimSchema },
+          observations: { type: "array", maxItems: 10, items: { type: "string" } },
+          assumptions: { type: "array", maxItems: 10, items: { type: "string" } },
+          implications: { type: "array", maxItems: 10, items: { type: "string" } },
+          risks: { type: "array", maxItems: 10, items: { type: "string" } },
+          opportunities: { type: "array", maxItems: 10, items: { type: "string" } },
+          recommendedActions: { type: "array", maxItems: 10, items: { type: "string" } },
+          rationale: { type: "string", minLength: 1, maxLength: 1_000 },
+          effectiveDate: { type: ["string", "null"], maxLength: 40 },
+          jurisdiction: { type: ["string", "null"], maxLength: 200 },
+          applicability: { type: ["string", "null"], maxLength: 500 },
+          complianceType: {
+            type: ["string", "null"],
+            enum: ["mandatory", "guidance", "consultation", "informational", null],
+          },
+          detectedLanguage: { type: ["string", "null"], maxLength: 40 },
+          evidenceRefs: {
+            type: "array",
+            minItems: 1,
+            maxItems: 10,
+            items: {
+              type: "object",
+              required: ["evidenceId", "excerpt", "claim"],
+              additionalProperties: false,
+              properties: {
+                evidenceId: { type: "string" },
+                excerpt: { type: "string", minLength: 1, maxLength: 1_000 },
+                claim: { type: "string", minLength: 1, maxLength: 800 },
               },
+            },
+          },
         },
       },
     },
-  };
-}
+  },
+} as const;
 
-export const ciStructuredAnalysisSchema = buildAnalysisSchema("competitor");
-export const ciGovernanceAnalysisSchema = buildAnalysisSchema("industry_governance");
+// Preserve the competitor contract; governance excludes commercial opportunities.
+const governanceInsightProperties = { ...ciStructuredAnalysisSchema.properties.insights.items.properties };
+Reflect.deleteProperty(governanceInsightProperties, "opportunities");
+export const ciGovernanceAnalysisSchema = {
+  ...ciStructuredAnalysisSchema,
+  properties: {
+    ...ciStructuredAnalysisSchema.properties,
+    insights: {
+      ...ciStructuredAnalysisSchema.properties.insights,
+      items: {
+        ...ciStructuredAnalysisSchema.properties.insights.items,
+        required: ciStructuredAnalysisSchema.properties.insights.items.required.filter((field) => field !== "opportunities"),
+        properties: {
+          ...governanceInsightProperties,
+          complianceType: { type: "string", enum: CI_COMPLIANCE_TYPES.map(([slug]) => slug) },
+        },
+      },
+    },
+  },
+};
 
 function stringArray(value: unknown, max = 10) {
   return Array.isArray(value)
@@ -131,26 +135,6 @@ function stringArray(value: unknown, max = 10) {
         .filter(Boolean)
         .slice(0, max)
     : [];
-}
-
-function optionalText(value: unknown, max: number) {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed ? trimmed.slice(0, max) : null;
-}
-
-function governanceFields(item: Record<string, unknown>) {
-  const complianceType = CI_COMPLIANCE_TYPES.some(([slug]) => slug === item.complianceType)
-    ? item.complianceType as CiComplianceType
-    : null;
-  if (!complianceType) return null;
-  return {
-    effectiveDate: optionalText(item.effectiveDate, 60),
-    jurisdiction: optionalText(item.jurisdiction, 200),
-    applicability: optionalText(item.applicability, 1_000),
-    complianceType,
-    detectedLanguage: optionalText(item.detectedLanguage, 60),
-  };
 }
 
 export function validateStructuredAnalysisOutput(
@@ -217,12 +201,14 @@ export function validateStructuredAnalysisOutput(
         })
       : null;
     const facts = claims(item.facts);
-    const parsedGovernance = governance ? governanceFields(item) : null;
+    const complianceTypes: string[] = CI_COMPLIANCE_TYPES.map(([slug]) => slug);
+    const nullableText = (value: unknown, max: number) =>
+      typeof value === "string" ? value.trim().slice(0, max) || null : null;
     if (
       typeof item.title !== "string" ||
       typeof item.summary !== "string" ||
       typeof item.rationale !== "string" ||
-      (governance && !parsedGovernance) ||
+      (governance && !complianceTypes.includes(item.complianceType as string)) ||
       !facts ||
       !evidenceRefs ||
       evidenceRefs.length === 0 ||
@@ -247,8 +233,14 @@ export function validateStructuredAnalysisOutput(
       opportunities: governance ? [] : stringArray(item.opportunities),
       recommendedActions: stringArray(item.recommendedActions),
       rationale: item.rationale.trim(),
+      effectiveDate: nullableText(item.effectiveDate, 40),
+      jurisdiction: nullableText(item.jurisdiction, 200),
+      applicability: nullableText(item.applicability, 500),
+      complianceType: complianceTypes.includes(item.complianceType as string)
+        ? item.complianceType as CiAnalysisOutput["insights"][number]["complianceType"]
+        : null,
+      detectedLanguage: nullableText(item.detectedLanguage, 40),
       evidenceRefs: evidenceRefs as CiAnalysisOutput["insights"][number]["evidenceRefs"],
-      ...(parsedGovernance ? { governance: parsedGovernance } : {}),
     });
   }
   return {
@@ -290,9 +282,8 @@ export function buildEvidenceAnalysisTaskOptions(evidence: CiEvidenceDetail) {
       requireNonEmpty: true,
       customValidator: (output: unknown) => ({
         passed: validateStructuredAnalysisOutput(output, evidence) !== null,
-        message: evidence.companyCategory === "industry_governance"
-          ? "Output must use the stored evidence ID, exact source excerpts, valid scores, the controlled taxonomy, and a recognised compliance type."
-          : "Output must use the stored evidence ID, exact source excerpts, valid scores, and the controlled taxonomy.",
+        message:
+          "Output must use the stored evidence ID, exact source excerpts, valid scores, and the controlled taxonomy.",
       }),
     },
   };

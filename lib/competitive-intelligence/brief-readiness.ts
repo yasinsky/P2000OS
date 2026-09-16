@@ -1,16 +1,13 @@
-import type {
-  CiEvidenceSummary,
-  CiInsight,
-  CiOrganisationCategory,
-} from "./types";
+import type { CiEvidenceSummary, CiInsight, CiOrganisationCategory } from "./types";
 
 export const CI_BRIEF_MIN_DISTINCT_EVIDENCE = 2;
 export const CI_BRIEF_MAX_EVIDENCE_AGE_DAYS = 90;
 
 export function assessBriefReadiness(
   evidence: Array<
-    Pick<CiEvidenceSummary, "normalizedHash" | "publishedAt" | "retrievedAt"> &
-      Partial<Pick<CiEvidenceSummary, "isOfficialSource">>
+    Pick<CiEvidenceSummary, "normalizedHash" | "publishedAt" | "retrievedAt"> & {
+      isOfficialSource?: boolean;
+    }
   >,
   insights: Array<Pick<CiInsight, "id">>,
   now: Date,
@@ -24,6 +21,7 @@ export function assessBriefReadiness(
     const timestamp = new Date(item.publishedAt ?? item.retrievedAt).getTime();
     return Number.isFinite(timestamp) && timestamp >= cutoff;
   }).length;
+  const officialEvidenceCount = evidence.filter((item) => item.isOfficialSource).length;
   const missing: string[] = [];
   if (distinctEvidenceCount < CI_BRIEF_MIN_DISTINCT_EVIDENCE) {
     missing.push(
@@ -38,10 +36,9 @@ export function assessBriefReadiness(
   if (!insights.length) {
     missing.push("At least one completed evidence-backed insight is required.");
   }
-  const officialEvidenceCount = evidence.filter((item) => item.isOfficialSource).length;
   if (category === "industry_governance" && !officialEvidenceCount) {
     missing.push(
-      "At least one evidence record from an official source (regulator, standards body, or similar) is required for an industry governance brief.",
+      "At least one evidence record flagged as an official source (regulator, standards body, or similar) is required for an industry-governance brief.",
     );
   }
   return {
