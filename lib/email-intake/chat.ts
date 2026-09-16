@@ -1,5 +1,5 @@
 import type { AiReasoningRouter } from "../ai-routing/router";
-import { buildEmailAnalysisSources } from "./analysis";
+import { buildEmailAnalysisSources, loadRawArtifacts } from "./analysis";
 import { normalizeEmailAddress } from "./parser";
 import {
   getSupabaseEmailIntakeRepository,
@@ -63,7 +63,7 @@ type EmailChatRepository = Pick<
   | "listChatMessages"
   | "insertChatMessage"
   | "listSenderPatternsForSender"
->;
+> & Partial<Pick<SupabaseEmailIntakeRepository, "getRawSource">>;
 
 export function validateEmailChatOutput(value: unknown, corpus: string): EmailChatOutput | null {
   if (!value || typeof value !== "object") return null;
@@ -115,18 +115,19 @@ export async function submitEmailChatTurn(
   const repository = dependencies.repository ?? await getSupabaseEmailIntakeRepository();
   const router = dependencies.router ?? (await import("../ai-routing/service")).getServerAiRouter();
   const id = dependencies.id ?? (() => crypto.randomUUID());
-  const [email, notes, comments, history] = await Promise.all([
+  const [email, notes, comments, history, rawArtifacts] = await Promise.all([
     repository.getEmail(emailId),
     repository.listNoteEntries(emailId),
     repository.listBodyComments(emailId),
     repository.listChatMessages(emailId),
+    loadRawArtifacts(repository, emailId),
   ]);
   if (!email) throw new Error("Email not found.");
   const existingPatterns = email.originalSenderEmail
     ? await repository.listSenderPatternsForSender(normalizeEmailAddress(email.originalSenderEmail))
     : [];
 
-  const sources = buildEmailAnalysisSources({ email, notes, comments });
+  const sources = buildEmailAnalysisSources({ email, notes, comments, links: rawArtifacts.links });
   const corpus = `${sources.body}\n${sources.note}\n${sources.comment}`;
   const userMessage = await repository.insertChatMessage({
     emailId,

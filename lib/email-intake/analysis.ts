@@ -7,6 +7,7 @@ import {
   validateEmailAnalysisOutput,
 } from "./analysis-output";
 import { extractPreservedEmailArtifacts, type EmailRawArtifactInput } from "./raw-evidence";
+import { redactLinksForAnalysis } from "./link-redaction";
 import { buildEmailSemanticSegments } from "./semantic-index";
 import {
   getSupabaseEmailIntakeRepository,
@@ -17,6 +18,7 @@ import type {
   EmailIntakeBodyComment,
   EmailIntakeDetail,
   EmailIntakeNoteEntry,
+  EmailIntakeRawLink,
   EmailIntakeSemanticSegment,
 } from "./types";
 
@@ -25,19 +27,30 @@ type EmailAnalysisRepository = Pick<
   "getEmail" | "listNoteEntries" | "listBodyComments" | "listAnalyses" | "nextAnalysisVersion" | "insertAnalysis"
 > & Partial<Pick<SupabaseEmailIntakeRepository, "getRawSource" | "listPriorCompanyAnalyses" | "persistAnalysisArtifacts">>;
 
+// sources.body is the AI-facing body: every deterministic link's own URL is
+// excluded (see link-redaction.ts) so a body dominated by long ESP
+// tracking-redirect URLs doesn't blow the analysis latency budget or the
+// chat cost estimate on pure token bloat. The stored, preserved raw source
+// is never touched by this — only what gets sent to the model.
 export function buildEmailAnalysisSources(input: {
   email: Pick<EmailIntakeDetail, "bodyText">;
   notes: EmailIntakeNoteEntry[];
   comments: EmailIntakeBodyComment[];
+  links?: EmailIntakeRawLink[];
 }): EmailAnalysisSourceText {
+  const rawBody = input.email.bodyText ?? "";
+  const body = input.links?.length ? redactLinksForAnalysis(rawBody, input.links).text : rawBody;
   return {
-    body: input.email.bodyText ?? "",
+    body,
     note: input.notes.map((note) => note.noteText).join("\n\n"),
     comment: input.comments.map((comment) => `${comment.quotedText}\n${comment.commentText}`).join("\n\n"),
   };
 }
 
-async function loadRawArtifacts(repository: EmailAnalysisRepository, emailId: string): Promise<EmailRawArtifactInput> {
+export async function loadRawArtifacts(
+  repository: { getRawSource?: SupabaseEmailIntakeRepository["getRawSource"] },
+  emailId: string,
+): Promise<EmailRawArtifactInput> {
   if (!repository.getRawSource) return { links: [], images: [], attachments: [] };
   try {
     const raw = await repository.getRawSource(emailId);
@@ -109,7 +122,7 @@ export async function regenerateEmailAnalysis(
   const companyHistory = repository.listPriorCompanyAnalyses
     ? await repository.listPriorCompanyAnalyses({ emailId, senderEmail: email.originalSenderEmail, limit: 12 })
     : [];
-  const sources = buildEmailAnalysisSources({ email, notes, comments });
+  const sources = buildEmailAnalysisSources({ email, notes, comments, links: rawArtifacts.links });
   const taskId = id();
   const workflowId = `email-intake-competitive-analysis-${emailId}`;
   const result = await router.execute<Record<string, unknown>, EmailIntakeAnalysisOutput>({
