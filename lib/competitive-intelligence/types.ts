@@ -1,8 +1,19 @@
 export const CI_MODULE_ID = "competitor-intelligence";
 export const CI_PIPELINE_VERSION = "2.0.0";
 export const CI_ANALYSIS_VERSION = "2.0.0";
-export const CI_ANALYSIS_SCHEMA_VERSION = "1.0.0";
-export const CI_ANALYSIS_INSTRUCTION_VERSION = "1.0.0";
+export const CI_ANALYSIS_SCHEMA_VERSION = "1.1.0";
+export const CI_ANALYSIS_INSTRUCTION_VERSION = "1.1.0";
+export const CI_GOVERNANCE_ANALYSIS_SCHEMA_VERSION = "1.0.0";
+export const CI_GOVERNANCE_ANALYSIS_INSTRUCTION_VERSION = "1.0.0";
+
+export const CI_COMPLIANCE_TYPES = [
+  ["mandatory", "Mandatory"],
+  ["guidance", "Guidance"],
+  ["consultation", "Consultation"],
+  ["informational", "Informational"],
+] as const;
+
+export type CiComplianceType = (typeof CI_COMPLIANCE_TYPES)[number][0];
 export const CI_PROFILE_SCAN_VERSION = "2.2.0";
 export const CI_PROFILE_SCAN_SCHEMA_VERSION = "1.3.0";
 export const CI_PROFILE_SCAN_INSTRUCTION_VERSION = "1.1.0";
@@ -351,6 +362,7 @@ export interface CiSource {
   label: string;
   url: string;
   canonicalUrl: string;
+  isOfficialSource: boolean;
   enabled: boolean;
   cadenceHours: number;
   etag: string | null;
@@ -381,6 +393,7 @@ export interface CiEvidenceSummary {
   previousEvidenceId: string | null;
   processingStatus: string;
   categories: string[];
+  isOfficialSource: boolean;
   companyStatus?: CiCompany["status"];
   reviewedAt?: string | null;
   profileLinkedAt?: string | null;
@@ -435,6 +448,7 @@ export interface CiProfileProposalRun {
 export interface CiEvidenceDetail extends CiEvidenceSummary {
   author: string | null;
   language: string | null;
+  companyCategory: CiOrganisationCategory;
   originalContent: string;
   normalizedContent: string;
   originalHash: string;
@@ -496,6 +510,11 @@ export interface CiInsight {
   status: "active" | "superseded" | "corrected" | "dismissed";
   version: number;
   generatedAt: string;
+  effectiveDate: string | null;
+  jurisdiction: string | null;
+  applicability: string | null;
+  complianceType: CiComplianceType | null;
+  detectedLanguage: string | null;
   evidence: Array<{
     id: string;
     title: string;
@@ -529,6 +548,14 @@ export interface CiEvidenceClaim {
   excerpt: string;
 }
 
+export interface CiGovernanceInsightFields {
+  effectiveDate: string | null;
+  jurisdiction: string | null;
+  applicability: string | null;
+  complianceType: CiComplianceType | null;
+  detectedLanguage: string | null;
+}
+
 export interface CiAnalysisOutput {
   companyOverview: {
     summary: string;
@@ -556,6 +583,7 @@ export interface CiAnalysisOutput {
       excerpt: string;
       claim: string;
     }>;
+    governance?: CiGovernanceInsightFields;
   }>;
 }
 

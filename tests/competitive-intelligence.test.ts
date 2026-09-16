@@ -18,6 +18,11 @@ import {
   validateStructuredAnalysisOutput,
 } from "../lib/competitive-intelligence/analysis-output";
 import {
+  buildEmailIntelligenceMetadata,
+  renderEmailIntelligenceContent,
+} from "../lib/competitive-intelligence/email-intelligence";
+import { latestCompletedAnalysis } from "../lib/email-intake/ci-bridge";
+import {
   compareRankedInsights,
   rankInsight,
   recencyScore,
@@ -1177,6 +1182,41 @@ test("brief Phase 0 rejects sparse or stale inputs without a completed-looking r
   assert.doesNotMatch(content, /## Risks and opportunities/);
 });
 
+test("industry governance briefs additionally require an official source", () => {
+  const evidence = [
+    {
+      normalizedHash: "hash-a",
+      publishedAt: null,
+      retrievedAt: "2026-08-20T00:00:00.000Z",
+      isOfficialSource: false,
+    },
+    {
+      normalizedHash: "hash-b",
+      publishedAt: null,
+      retrievedAt: "2026-08-25T00:00:00.000Z",
+      isOfficialSource: false,
+    },
+  ];
+  const insights = [{ id: "insight-1" }];
+  const now = new Date("2026-08-31T12:00:00.000Z");
+
+  assert.equal(assessBriefReadiness(evidence, insights, now).status, "ready");
+
+  const governance = assessBriefReadiness(evidence, insights, now, "industry_governance");
+  assert.equal(governance.status, "insufficient");
+  assert.equal(governance.officialEvidenceCount, 0);
+  assert.match(governance.missing[0], /official source/i);
+
+  const withOfficial = assessBriefReadiness(
+    [evidence[0], { ...evidence[1], isOfficialSource: true }],
+    insights,
+    now,
+    "industry_governance",
+  );
+  assert.equal(withOfficial.status, "ready");
+  assert.equal(withOfficial.officialEvidenceCount, 1);
+});
+
 test("company identity guardrails accept verified company and matched social URLs only", () => {
   const profile = companyProfile({
     ...companyFixture(),
@@ -1858,7 +1898,9 @@ test("ranking is clamped, reproducible for an injected clock, and tie-broken sta
   assert.deepEqual(rows.map((row) => row.id), ["a", "b"]);
 });
 
-function evidenceFixture(): CiEvidenceDetail {
+function evidenceFixture(
+  overrides: Partial<CiEvidenceDetail> = {},
+): CiEvidenceDetail {
   return {
     id: "evidence-1",
     companyId: "company-1",
@@ -1877,6 +1919,8 @@ function evidenceFixture(): CiEvidenceDetail {
     previousEvidenceId: null,
     processingStatus: "deterministic_completed",
     categories: ["Pricing", "Launch"],
+    isOfficialSource: false,
+    companyCategory: "competitor",
     author: null,
     language: "en",
     originalContent: "Acme launched a new enterprise pricing tier for security teams.",
@@ -1887,6 +1931,7 @@ function evidenceFixture(): CiEvidenceDetail {
     archiveProvenance: null,
     checks: [],
     stages: [],
+    ...overrides,
   };
 }
 
@@ -1980,4 +2025,141 @@ test("AI output validation requires exact stored evidence IDs and excerpts", () 
     }, evidenceFixture()),
     null,
   );
+});
+
+test("industry governance analysis swaps competitor framing for compliance framing", () => {
+  const insightSchemaOf = (evidence: CiEvidenceDetail) =>
+    (buildEvidenceAnalysisTaskOptions(evidence).outputSchema as unknown as {
+      properties: { insights: { items: { required: string[]; properties: Record<string, unknown> } } };
+    }).properties.insights.items;
+
+  const governanceEvidence = evidenceFixture({ companyCategory: "industry_governance" });
+  const insightSchema = insightSchemaOf(governanceEvidence);
+  assert.ok(insightSchema.required.includes("complianceType"));
+  assert.ok(insightSchema.required.includes("effectiveDate"));
+  assert.ok(insightSchema.required.includes("detectedLanguage"));
+  assert.ok(!insightSchema.required.includes("opportunities"));
+  assert.ok(!("opportunities" in insightSchema.properties));
+
+  const competitorSchema = insightSchemaOf(evidenceFixture());
+  assert.ok(competitorSchema.required.includes("opportunities"));
+  assert.ok(!competitorSchema.required.includes("complianceType"));
+
+  const output = {
+    companyOverview: {
+      summary: "The authority published a new enterprise pricing rule.",
+      topFacts: [{
+        statement: "A new tier was published.",
+        evidenceId: "evidence-1",
+        excerpt: "launched a new enterprise pricing tier",
+      }],
+    },
+    insights: [{
+      title: "New enterprise reporting duty",
+      summary: "Affected entities must report from the effective date.",
+      categories: ["regulatory-announcement"],
+      strategicImportance: 80,
+      relevance: 85,
+      confidence: 90,
+      novelty: 70,
+      evidenceQuality: 85,
+      facts: [{
+        statement: "A new enterprise pricing tier was launched.",
+        evidenceId: "evidence-1",
+        excerpt: "new enterprise pricing tier",
+      }],
+      observations: ["Scope is stated explicitly."],
+      assumptions: [],
+      implications: ["Reporting processes must be updated."],
+      risks: ["Non-compliance penalties."],
+      recommendedActions: ["Confirm in-scope entities."],
+      rationale: "The source states the duty and its effective date.",
+      evidenceRefs: [{
+        evidenceId: "evidence-1",
+        excerpt: "enterprise pricing tier for security teams",
+        claim: "The duty applies to security teams.",
+      }],
+      effectiveDate: "2027-01-01",
+      jurisdiction: "European Union",
+      applicability: "Entities operating enterprise security teams.",
+      complianceType: "mandatory",
+      detectedLanguage: "German",
+    }],
+  };
+  const parsed = validateStructuredAnalysisOutput(output, governanceEvidence);
+  assert.ok(parsed);
+  assert.deepEqual(parsed.insights[0].governance, {
+    effectiveDate: "2027-01-01",
+    jurisdiction: "European Union",
+    applicability: "Entities operating enterprise security teams.",
+    complianceType: "mandatory",
+    detectedLanguage: "German",
+  });
+  assert.deepEqual(parsed.insights[0].opportunities, []);
+
+  assert.equal(
+    validateStructuredAnalysisOutput({
+      ...output,
+      insights: [{ ...output.insights[0], complianceType: "strategic" }],
+    }, governanceEvidence),
+    null,
+  );
+});
+
+test("email intelligence evidence renders the analysis and keeps structured metadata", () => {
+  const analysis = {
+    executiveBrief: {
+      whatHappened: "Tangelo announced a compliance module.",
+      whyItMatters: "It overlaps with our reporting narrative.",
+      genuinelyNew: "First explicit compliance positioning.",
+      whatToTrack: ["Pricing page changes", "Partner announcements"],
+      strategySignal: "Moving from finance tooling into compliance.",
+      confidence: 0.82,
+      uncertainty: null,
+    },
+    businessInterpretation: { funnelStage: { value: "awareness" } },
+    evidenceObjects: [{
+      evidenceType: "positioning_statement",
+      normalizedTitle: "Compliance-first reporting",
+      description: "Positions the product around regulatory reporting.",
+      supportingQuote: "built for regulatory reporting from day one",
+      confidence: 0.9,
+      claimNature: "explicit",
+    }],
+    narrative: { changeType: "new_theme" },
+    knowledgeGraph: { nodes: [{ id: "n1" }], edges: [] },
+  };
+  const content = renderEmailIntelligenceContent({ subject: "Tangelo update", analysis });
+  assert.match(content, /^# Tangelo update/);
+  assert.match(content, /## Why it matters/);
+  assert.match(content, /- Pricing page changes/);
+  assert.match(content, /> built for regulatory reporting from day one/);
+  assert.doesNotMatch(content, /uncertainty/i);
+
+  const metadata = buildEmailIntelligenceMetadata({
+    emailId: "email-1",
+    analysisId: "analysis-1",
+    analysis,
+  });
+  assert.equal(metadata.acquisition, "email_intake_analysis");
+  assert.equal(metadata.email_id, "email-1");
+  assert.equal(metadata.email_analysis_id, "analysis-1");
+  assert.deepEqual(metadata.evidence_objects, analysis.evidenceObjects);
+  assert.deepEqual(metadata.knowledge_graph, analysis.knowledgeGraph);
+});
+
+test("email intelligence bridge only fires for the latest completed analysis", () => {
+  assert.equal(latestCompletedAnalysis([]), null);
+  assert.equal(
+    latestCompletedAnalysis([
+      { id: "a", version: 1, status: "unresolved", output: null, confidence: null, unresolvedReason: "x", supersedesId: null, generatedAt: "2026-01-01" },
+    ]),
+    null,
+  );
+  const completed = latestCompletedAnalysis([
+    { id: "a", version: 1, status: "completed", output: { executiveBrief: {} } as never, confidence: 0.8, unresolvedReason: null, supersedesId: null, generatedAt: "2026-01-01" },
+    { id: "b", version: 3, status: "completed", output: { executiveBrief: {} } as never, confidence: 0.9, unresolvedReason: null, supersedesId: "a", generatedAt: "2026-02-01" },
+    { id: "c", version: 4, status: "unresolved", output: null, confidence: null, unresolvedReason: "x", supersedesId: "b", generatedAt: "2026-03-01" },
+  ]);
+  assert.equal(completed?.id, "b");
 });

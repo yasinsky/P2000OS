@@ -309,6 +309,7 @@ export const ciSources = sqliteTable("ci_sources", {
   label: text("label").notNull(),
   url: text("url").notNull(),
   canonicalUrl: text("canonical_url").notNull(),
+  isOfficialSource: integer("is_official_source", { mode: "boolean" }).notNull().default(false),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   cadenceHours: integer("cadence_hours").notNull().default(168),
   etag: text("etag"),
@@ -343,6 +344,7 @@ export const ciEvidence = sqliteTable("ci_evidence", {
   normalizedContent: text("normalized_content").notNull(),
   originalHash: text("original_hash").notNull(),
   normalizedHash: text("normalized_hash").notNull(),
+  isOfficialSource: integer("is_official_source", { mode: "boolean" }).notNull().default(false),
   metadataJson: text("metadata_json").notNull().default("{}"),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [
@@ -461,6 +463,11 @@ export const ciInsights = sqliteTable("ci_insights", {
   version: integer("version").notNull().default(1),
   supersedesId: text("supersedes_id"),
   generatedAt: text("generated_at").notNull(),
+  effectiveDate: text("effective_date"),
+  jurisdiction: text("jurisdiction"),
+  applicability: text("applicability"),
+  complianceType: text("compliance_type"),
+  detectedLanguage: text("detected_language"),
 }, (table) => [
   index("ci_insights_company_score_idx").on(table.companyId, table.status, table.finalScore),
 ]);

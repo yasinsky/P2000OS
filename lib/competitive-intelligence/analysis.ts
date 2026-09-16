@@ -11,6 +11,8 @@ import {
   CI_ANALYSIS_INSTRUCTION_VERSION,
   CI_ANALYSIS_SCHEMA_VERSION,
   CI_ANALYSIS_VERSION,
+  CI_GOVERNANCE_ANALYSIS_INSTRUCTION_VERSION,
+  CI_GOVERNANCE_ANALYSIS_SCHEMA_VERSION,
   CI_MODULE_ID,
   CI_PIPELINE_VERSION,
   CI_TAXONOMY,
@@ -232,6 +234,7 @@ export async function processEvidence(
   const id = dependencies.id ?? (() => crypto.randomUUID());
   const evidence = await repository.getEvidence(evidenceId);
   if (!evidence) throw new Error("Evidence not found");
+  const governance = evidence.companyCategory === "industry_governance";
   const startedAt = now().toISOString();
   const classifications = classifyEvidenceText(evidence.normalizedContent);
   await repository.replaceDeterministicClassifications(
@@ -259,6 +262,7 @@ export async function processEvidence(
     taskKind: "research_synthesis",
     input: {
       company: evidence.companyName,
+      companyCategory: evidence.companyCategory,
       evidence: {
         id: evidence.id,
         title: evidence.title,
@@ -266,23 +270,41 @@ export async function processEvidence(
         publishedAt: evidence.publishedAt,
         retrievedAt: evidence.retrievedAt,
         categories: classifications.map((item) => item.slug),
+        officialSource: evidence.isOfficialSource,
         text: evidence.normalizedContent,
       },
       allowedTaxonomy: CI_TAXONOMY.map(([slug, label]) => ({ slug, label })),
     },
-    instructions: [
-      "Analyze this single public competitor evidence item for a product marketing team.",
-      "Separate verified facts, observations, assumptions, implications, risks, opportunities, and recommended actions.",
-      "Create only meaningful, unique insights. It is valid to return an empty insights array.",
-      "Every fact and insight must reference the supplied evidence ID and copy a short exact excerpt from the supplied text.",
-      "Use only allowed taxonomy slugs. Scores must be integers from 0 to 100.",
-      "Provide concise user-facing rationale, never hidden reasoning or chain-of-thought.",
-    ].join(" "),
+    instructions: (governance
+      ? [
+          "Analyze this single public industry-governance evidence item (regulator, standards body, or similar authority) for the teams that must comply with it.",
+          "Detect the source language yourself, analyze and write every field in English regardless of the input language, and report the detected language in detectedLanguage using its English name.",
+          "For each insight report the compliance framing: effectiveDate (the date the requirement takes effect, empty string when the source does not state one), jurisdiction (the territory or market it binds), applicability (who and what it affects), and complianceType (mandatory, guidance, consultation, or informational).",
+          "Do not frame governance material as commercial opportunity or competitive positioning. Report obligations, deadlines, and consequences.",
+          "Separate verified facts, observations, assumptions, implications, risks, and recommended actions.",
+          "Create only meaningful, unique insights. It is valid to return an empty insights array.",
+          "Every fact and insight must reference the supplied evidence ID and copy a short exact excerpt from the supplied text, in the original source language.",
+          "Use only allowed taxonomy slugs. Scores must be integers from 0 to 100.",
+          "Provide concise user-facing rationale, never hidden reasoning or chain-of-thought.",
+        ]
+      : [
+          "Analyze this single public competitor evidence item for a product marketing team.",
+          "Separate verified facts, observations, assumptions, implications, risks, opportunities, and recommended actions.",
+          "Create only meaningful, unique insights. It is valid to return an empty insights array.",
+          "Every fact and insight must reference the supplied evidence ID and copy a short exact excerpt from the supplied text.",
+          "Use only allowed taxonomy slugs. Scores must be integers from 0 to 100.",
+          "Provide concise user-facing rationale, never hidden reasoning or chain-of-thought.",
+        ]).join(" "),
     ...buildEvidenceAnalysisTaskOptions(evidence),
     metadata: {
       evidence_id: evidence.id,
-      instruction_version: CI_ANALYSIS_INSTRUCTION_VERSION,
-      schema_version: CI_ANALYSIS_SCHEMA_VERSION,
+      company_category: evidence.companyCategory,
+      instruction_version: governance
+        ? CI_GOVERNANCE_ANALYSIS_INSTRUCTION_VERSION
+        : CI_ANALYSIS_INSTRUCTION_VERSION,
+      schema_version: governance
+        ? CI_GOVERNANCE_ANALYSIS_SCHEMA_VERSION
+        : CI_ANALYSIS_SCHEMA_VERSION,
     },
   });
 
@@ -310,8 +332,12 @@ export async function processEvidence(
       status: "unresolved",
       output: {},
       confidence: 0,
-      instructionVersion: CI_ANALYSIS_INSTRUCTION_VERSION,
-      schemaVersion: CI_ANALYSIS_SCHEMA_VERSION,
+      instructionVersion: governance
+        ? CI_GOVERNANCE_ANALYSIS_INSTRUCTION_VERSION
+        : CI_ANALYSIS_INSTRUCTION_VERSION,
+      schemaVersion: governance
+        ? CI_GOVERNANCE_ANALYSIS_SCHEMA_VERSION
+        : CI_ANALYSIS_SCHEMA_VERSION,
       analysisVersion: CI_ANALYSIS_VERSION,
       policyVersion: result.routing.policyVersion,
       providerId: result.selectedProviderId ?? null,
@@ -363,8 +389,12 @@ export async function processEvidence(
     status: "completed",
     output: parsed,
     confidence,
-    instructionVersion: CI_ANALYSIS_INSTRUCTION_VERSION,
-    schemaVersion: CI_ANALYSIS_SCHEMA_VERSION,
+    instructionVersion: governance
+      ? CI_GOVERNANCE_ANALYSIS_INSTRUCTION_VERSION
+      : CI_ANALYSIS_INSTRUCTION_VERSION,
+    schemaVersion: governance
+      ? CI_GOVERNANCE_ANALYSIS_SCHEMA_VERSION
+      : CI_ANALYSIS_SCHEMA_VERSION,
     analysisVersion: CI_ANALYSIS_VERSION,
     policyVersion: result.routing.policyVersion,
     providerId: result.selectedProviderId ?? null,
@@ -413,6 +443,7 @@ export async function processEvidence(
       rankingPolicyVersion: ranking.policyVersion,
       categories: insight.categories,
       rationale: insight.rationale,
+      governance: insight.governance ?? null,
       generatedAt,
       evidence: insight.evidenceRefs,
     });

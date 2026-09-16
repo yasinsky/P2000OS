@@ -971,7 +971,7 @@ export function CompanyProfileReview({
   );
 }
 
-export function AddSourceForm({ companyId }: { companyId: string }) {
+export function AddSourceForm({ companyId, category }: { companyId: string; category?: CiCompany["category"] }) {
   const { act, pending, message, tone } = useApiAction();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1013,6 +1013,12 @@ export function AddSourceForm({ companyId }: { companyId: string }) {
           <option value="720">Monthly</option>
         </select>
       </label>
+      {category === "industry_governance" ? (
+        <label className="ci-checkbox-field">
+          <input type="checkbox" name="isOfficialSource" value="true" />
+          <span>This is an official source — regulator, standards body, or similar</span>
+        </label>
+      ) : null}
       <div className="ci-form-footer">
         <button type="submit" className="button primary" disabled={pending}>
           {pending ? "Adding…" : "Add source"}
@@ -1025,6 +1031,9 @@ export function AddSourceForm({ companyId }: { companyId: string }) {
 
 export function AddEvidenceForm({ companies }: { companies: CiCompany[] }) {
   const { act, pending, message, tone } = useApiAction();
+  const [companyId, setCompanyId] = useState("");
+  const governance =
+    companies.find((company) => company.id === companyId)?.category === "industry_governance";
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -1045,7 +1054,12 @@ export function AddEvidenceForm({ companies }: { companies: CiCompany[] }) {
       <div className="ci-field-grid">
         <label>
           <span>Company</span>
-          <select name="companyId" required defaultValue="">
+          <select
+            name="companyId"
+            required
+            value={companyId}
+            onChange={(event) => setCompanyId(event.target.value)}
+          >
             <option value="" disabled>Select company</option>
             {companies.map((company) => (
               <option key={company.id} value={company.id}>{company.name}</option>
@@ -1078,6 +1092,12 @@ export function AddEvidenceForm({ companies }: { companies: CiCompany[] }) {
       <p className="ci-form-help">
         The original is stored append-only. Cleaning and classification create derived records without changing it.
       </p>
+      {governance ? (
+        <label className="ci-checkbox-field">
+          <input type="checkbox" name="isOfficialSource" value="true" />
+          <span>This is an official source — regulator, standards body, or similar</span>
+        </label>
+      ) : null}
       <div className="ci-form-footer">
         <button type="submit" className="button primary" disabled={pending || companies.length === 0}>
           {pending ? "Capturing…" : "Capture evidence"}

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSupabaseEmailIntakeRepository } from "@/lib/email-intake/supabase-repository";
 import { getCompetitiveIntelligenceService } from "@/lib/competitive-intelligence/service";
+import { captureEmailEvidenceForCompany } from "@/lib/email-intake/ci-bridge";
 
 export const dynamic = "force-dynamic";
 
@@ -24,12 +25,18 @@ export async function POST(
     return NextResponse.json({ status: "dismissed" });
   }
 
-  const { evidenceId } = await getCompetitiveIntelligenceService().capturePlainText({
+  const analyses = await repository.listAnalyses(emailId);
+  const enriched = await captureEmailEvidenceForCompany({
+    email,
+    companyId: email.matchedCompany.companyId,
+    analyses,
+  });
+  const { evidenceId } = enriched ?? await getCompetitiveIntelligenceService().capturePlainText({
     companyId: email.matchedCompany.companyId,
     title: email.subject || "Forwarded email",
     content: email.bodyText || "",
     author: email.originalSenderName || email.originalSenderEmail || undefined,
   });
   await repository.decideCompanyMatch(emailId, "confirmed", evidenceId);
-  return NextResponse.json({ status: "confirmed", evidenceId });
+  return NextResponse.json({ status: "confirmed", evidenceId, enriched: Boolean(enriched) });
 }

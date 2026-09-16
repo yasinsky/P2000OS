@@ -1,12 +1,20 @@
-import type { CiEvidenceSummary, CiInsight } from "./types";
+import type {
+  CiEvidenceSummary,
+  CiInsight,
+  CiOrganisationCategory,
+} from "./types";
 
 export const CI_BRIEF_MIN_DISTINCT_EVIDENCE = 2;
 export const CI_BRIEF_MAX_EVIDENCE_AGE_DAYS = 90;
 
 export function assessBriefReadiness(
-  evidence: Array<Pick<CiEvidenceSummary, "normalizedHash" | "publishedAt" | "retrievedAt">>,
+  evidence: Array<
+    Pick<CiEvidenceSummary, "normalizedHash" | "publishedAt" | "retrievedAt"> &
+      Partial<Pick<CiEvidenceSummary, "isOfficialSource">>
+  >,
   insights: Array<Pick<CiInsight, "id">>,
   now: Date,
+  category: CiOrganisationCategory = "competitor",
 ) {
   const distinctEvidenceCount = new Set(
     evidence.map((item) => item.normalizedHash).filter(Boolean),
@@ -30,10 +38,17 @@ export function assessBriefReadiness(
   if (!insights.length) {
     missing.push("At least one completed evidence-backed insight is required.");
   }
+  const officialEvidenceCount = evidence.filter((item) => item.isOfficialSource).length;
+  if (category === "industry_governance" && !officialEvidenceCount) {
+    missing.push(
+      "At least one evidence record from an official source (regulator, standards body, or similar) is required for an industry governance brief.",
+    );
+  }
   return {
     status: missing.length ? "insufficient" as const : "ready" as const,
     distinctEvidenceCount,
     recentEvidenceCount,
+    officialEvidenceCount,
     insightCount: insights.length,
     missing,
   };

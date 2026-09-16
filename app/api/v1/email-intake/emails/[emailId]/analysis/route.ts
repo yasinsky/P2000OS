@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { regenerateEmailAnalysis } from "@/lib/email-intake/analysis";
+import { captureEmailEvidenceForCompany } from "@/lib/email-intake/ci-bridge";
 import {
   EmailReviewError,
   getAuthenticatedEmailReviewRepository,
@@ -11,8 +12,17 @@ export async function POST(_request: Request, { params }: { params: Promise<{ em
   try {
     const { emailId } = await params;
     const repository = await getAuthenticatedEmailReviewRepository();
-    if (!await repository.getEmail(emailId)) throw new EmailReviewError("Email not found.", 404);
-    return NextResponse.json(await regenerateEmailAnalysis(emailId, { repository }));
+    const email = await repository.getEmail(emailId);
+    if (!email) throw new EmailReviewError("Email not found.", 404);
+    const result = await regenerateEmailAnalysis(emailId, { repository });
+    if (result.status === "completed" && email.matchedCompany?.status === "confirmed") {
+      await captureEmailEvidenceForCompany({
+        email,
+        companyId: email.matchedCompany.companyId,
+        analyses: await repository.listAnalyses(emailId),
+      });
+    }
+    return NextResponse.json(result);
   } catch (error) {
     if (error instanceof EmailReviewError) {
       return NextResponse.json({ error: error.message }, { status: error.status });

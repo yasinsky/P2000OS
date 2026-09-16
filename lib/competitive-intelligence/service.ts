@@ -39,8 +39,8 @@ import {
   companyProfile,
   hasCompanyProfileInput,
   isReviewedCompanyVersionCurrent,
-  nextUpdatedAt,
-  normalizeCompanyProfile,
+  isTruthyFlag,
+  nextUpdatedAt,  normalizeCompanyProfile,
   normalizePublicUrl,
   prepareCompanyProfileUpdate,
   slugifyCompany,
@@ -55,6 +55,11 @@ import {
   assessBriefReadiness,
   buildInsufficientBrief,
 } from "./brief-readiness";
+import {
+  buildEmailIntelligenceMetadata,
+  renderEmailIntelligenceContent,
+  type EmailIntelligenceAnalysis,
+} from "./email-intelligence";
 
 function isRetryableProfileScanFailure(code: string | null | undefined) {
   return code !== "PROVIDER_REQUEST_REJECTED" &&
@@ -1256,7 +1261,8 @@ export class CompetitiveIntelligenceService {
   }
 
   async createSource(companyId: string, input: Record<string, unknown>) {
-    if (!await this.repository.getCompany(companyId)) {
+    const company = await this.repository.getCompany(companyId);
+    if (!company) {
       throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
     }
     const rawUrl = boundedText(input.url, "Source URL", {
@@ -1277,6 +1283,8 @@ export class CompetitiveIntelligenceService {
       label,
       url: rawUrl,
       canonicalUrl,
+      isOfficialSource:
+        company.category === "industry_governance" && isTruthyFlag(input.isOfficialSource),
       enabled: true,
       cadenceHours: cadence,
       etag: null,
@@ -1324,7 +1332,8 @@ export class CompetitiveIntelligenceService {
 
   async capturePlainText(input: Record<string, unknown>) {
     const companyId = boundedText(input.companyId, "Company", { required: true });
-    if (!await this.repository.getCompany(companyId)) {
+    const company = await this.repository.getCompany(companyId);
+    if (!company) {
       throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
     }
     const originalContent = boundedText(input.content, "Evidence text", {
@@ -1358,7 +1367,58 @@ export class CompetitiveIntelligenceService {
       normalizedContent,
       originalHash: await sha256(originalContent),
       normalizedHash,
+      isOfficialSource:
+        company.category === "industry_governance" && isTruthyFlag(input.isOfficialSource),
       metadata: { acquisition: "user_submitted_text" },
+    });
+    return { evidenceId, duplicateOfId };
+  }
+
+  async captureEmailIntelligence(input: {
+    companyId: string;
+    emailId: string;
+    analysisId?: string | null;
+    subject: string;
+    author?: string | null;
+    publishedAt?: string | null;
+    analysis: EmailIntelligenceAnalysis;
+  }) {
+    if (!await this.repository.getCompany(input.companyId)) {
+      throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
+    }
+    const subject = boundedText(input.subject, "Title", { max: 300 }) || "Forwarded email";
+    const originalContent = renderEmailIntelligenceContent({ subject, analysis: input.analysis });
+    const normalizedContent = normalizeEvidenceText(originalContent);
+    const normalizedHash = await sha256(normalizedContent);
+    const duplicateOfId = await this.repository.findEvidenceByHash(
+      input.companyId,
+      normalizedHash,
+    );
+    const now = this.now().toISOString();
+    const evidenceId = await this.persistAndProcessEvidence({
+      id: this.id(),
+      companyId: input.companyId,
+      sourceId: null,
+      versionNumber: 1,
+      previousEvidenceId: null,
+      duplicateOfId,
+      originalUrl: null,
+      canonicalUrl: null,
+      title: subject,
+      author: boundedText(input.author, "Author", { max: 200 }) || null,
+      language: null,
+      mediaType: "text/markdown",
+      publishedAt: boundedText(input.publishedAt, "Publication date", { max: 40 }) || null,
+      retrievedAt: now,
+      originalContent,
+      normalizedContent,
+      originalHash: await sha256(originalContent),
+      normalizedHash,
+      metadata: buildEmailIntelligenceMetadata({
+        emailId: input.emailId,
+        analysisId: input.analysisId ?? null,
+        analysis: input.analysis,
+      }),
     });
     return { evidenceId, duplicateOfId };
   }
@@ -1738,6 +1798,7 @@ export class CompetitiveIntelligenceService {
         normalizedContent: acquired.normalizedContent,
         originalHash: acquired.originalHash,
         normalizedHash: acquired.normalizedHash,
+        isOfficialSource: source.isOfficialSource,
         metadata: {
           acquisition: "public_source",
           http_status: acquired.httpStatus,
@@ -1984,7 +2045,7 @@ export class CompetitiveIntelligenceService {
       this.repository.listEvidence({ companyId, limit: 20 }),
     ]);
     const generatedAt = this.now().toISOString();
-    const readiness = assessBriefReadiness(evidence, insights, this.now());
+    const readiness = assessBriefReadiness(evidence, insights, this.now(), company.category);
     const sources = evidence
       .filter((item) => item.originalUrl)
       .map((item) =>
