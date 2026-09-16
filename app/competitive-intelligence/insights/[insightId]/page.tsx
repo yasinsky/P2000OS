@@ -64,7 +64,19 @@ export default async function InsightDetailPage({ params }: { params: Promise<{ 
         <Section title="Observations"><List items={insight.observations} /></Section>
         <Section title="Assumptions"><List items={insight.assumptions} empty="No assumptions declared" /></Section>
         <Section title="Risks"><List items={insight.risks} /></Section>
-        <Section title="Opportunities"><List items={insight.opportunities} /></Section>
+        {insight.complianceType ? (
+          <Section title="Compliance details">
+            <dl className="detail-list">
+              <div><dt>Type</dt><dd>{insight.complianceType}</dd></div>
+              <div><dt>Effective date</dt><dd>{insight.effectiveDate ?? "Not stated"}</dd></div>
+              <div><dt>Jurisdiction</dt><dd>{insight.jurisdiction ?? "Not stated"}</dd></div>
+              <div><dt>Applicability</dt><dd>{insight.applicability ?? "Not stated"}</dd></div>
+              {insight.detectedLanguage ? <div><dt>Source language</dt><dd>{insight.detectedLanguage} (analyzed and reported in English)</dd></div> : null}
+            </dl>
+          </Section>
+        ) : (
+          <Section title="Opportunities"><List items={insight.opportunities} /></Section>
+        )}
         <Section title="Categories"><div className="ci-tag-row">{insight.categories.map((category) => <span key={category}>{category.replaceAll("-", " ")}</span>)}</div></Section>
       </div>
       <Section title="Generation provenance">

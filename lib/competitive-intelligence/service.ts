@@ -55,6 +55,11 @@ import {
   assessBriefReadiness,
   buildInsufficientBrief,
 } from "./brief-readiness";
+import type { EmailIntakeAnalysisOutput } from "../email-intake/types";
+import {
+  buildEmailIntelligenceEvidenceMetadata,
+  renderEmailIntelligenceEvidenceContent,
+} from "./email-intelligence-evidence";
 
 function isRetryableProfileScanFailure(code: string | null | undefined) {
   return code !== "PROVIDER_REQUEST_REJECTED" &&
@@ -1278,6 +1283,7 @@ export class CompetitiveIntelligenceService {
       url: rawUrl,
       canonicalUrl,
       enabled: true,
+      isOfficialSource: input.isOfficialSource === true || input.isOfficialSource === "true" || input.isOfficialSource === "on",
       cadenceHours: cadence,
       etag: null,
       lastModified: null,
@@ -1358,7 +1364,52 @@ export class CompetitiveIntelligenceService {
       normalizedContent,
       originalHash: await sha256(originalContent),
       normalizedHash,
+      isOfficialSource: input.isOfficialSource === true || input.isOfficialSource === "true" || input.isOfficialSource === "on",
       metadata: { acquisition: "user_submitted_text" },
+    });
+    return { evidenceId, duplicateOfId };
+  }
+
+  async captureEmailIntelligence(input: {
+    companyId: string;
+    subject: string;
+    originalSenderName: string | null;
+    originalSenderEmail: string | null;
+    publishedAt: string | null;
+    analysis: EmailIntakeAnalysisOutput;
+  }) {
+    const companyId = input.companyId;
+    if (!await this.repository.getCompany(companyId)) {
+      throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
+    }
+    const originalContent = renderEmailIntelligenceEvidenceContent(input.analysis);
+    const normalizedContent = normalizeEvidenceText(originalContent);
+    const normalizedHash = await sha256(normalizedContent);
+    const duplicateOfId = await this.repository.findEvidenceByHash(
+      companyId,
+      normalizedHash,
+    );
+    const now = this.now().toISOString();
+    const evidenceId = await this.persistAndProcessEvidence({
+      id: this.id(),
+      companyId,
+      sourceId: null,
+      versionNumber: 1,
+      previousEvidenceId: null,
+      duplicateOfId,
+      originalUrl: null,
+      canonicalUrl: null,
+      title: input.subject || "Forwarded email intelligence",
+      author: input.originalSenderName || input.originalSenderEmail || null,
+      language: null,
+      mediaType: "text/plain",
+      publishedAt: input.publishedAt,
+      retrievedAt: now,
+      originalContent,
+      normalizedContent,
+      originalHash: await sha256(originalContent),
+      normalizedHash,
+      metadata: buildEmailIntelligenceEvidenceMetadata(input.analysis),
     });
     return { evidenceId, duplicateOfId };
   }
@@ -1738,6 +1789,7 @@ export class CompetitiveIntelligenceService {
         normalizedContent: acquired.normalizedContent,
         originalHash: acquired.originalHash,
         normalizedHash: acquired.normalizedHash,
+        isOfficialSource: source.isOfficialSource,
         metadata: {
           acquisition: "public_source",
           http_status: acquired.httpStatus,
@@ -1984,7 +2036,7 @@ export class CompetitiveIntelligenceService {
       this.repository.listEvidence({ companyId, limit: 20 }),
     ]);
     const generatedAt = this.now().toISOString();
-    const readiness = assessBriefReadiness(evidence, insights, this.now());
+    const readiness = assessBriefReadiness(evidence, insights, this.now(), company.category);
     const sources = evidence
       .filter((item) => item.originalUrl)
       .map((item) =>

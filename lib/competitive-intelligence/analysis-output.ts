@@ -52,6 +52,11 @@ export const ciStructuredAnalysisSchema = {
           "opportunities",
           "recommendedActions",
           "rationale",
+          "effectiveDate",
+          "jurisdiction",
+          "applicability",
+          "complianceType",
+          "detectedLanguage",
           "evidenceRefs",
         ],
         additionalProperties: false,
@@ -72,6 +77,14 @@ export const ciStructuredAnalysisSchema = {
           opportunities: { type: "array", maxItems: 10, items: { type: "string" } },
           recommendedActions: { type: "array", maxItems: 10, items: { type: "string" } },
           rationale: { type: "string", minLength: 1, maxLength: 1_000 },
+          effectiveDate: { type: ["string", "null"], maxLength: 40 },
+          jurisdiction: { type: ["string", "null"], maxLength: 200 },
+          applicability: { type: ["string", "null"], maxLength: 500 },
+          complianceType: {
+            type: ["string", "null"],
+            enum: ["mandatory", "guidance", "consultation", "informational", null],
+          },
+          detectedLanguage: { type: ["string", "null"], maxLength: 40 },
           evidenceRefs: {
             type: "array",
             minItems: 1,
@@ -165,6 +178,9 @@ export function validateStructuredAnalysisOutput(
         })
       : null;
     const facts = claims(item.facts);
+    const complianceTypes = ["mandatory", "guidance", "consultation", "informational"];
+    const nullableText = (value: unknown, max: number) =>
+      typeof value === "string" ? value.trim().slice(0, max) || null : null;
     if (
       typeof item.title !== "string" ||
       typeof item.summary !== "string" ||
@@ -193,6 +209,13 @@ export function validateStructuredAnalysisOutput(
       opportunities: stringArray(item.opportunities),
       recommendedActions: stringArray(item.recommendedActions),
       rationale: item.rationale.trim(),
+      effectiveDate: nullableText(item.effectiveDate, 40),
+      jurisdiction: nullableText(item.jurisdiction, 200),
+      applicability: nullableText(item.applicability, 500),
+      complianceType: complianceTypes.includes(item.complianceType as string)
+        ? item.complianceType as CiAnalysisOutput["insights"][number]["complianceType"]
+        : null,
+      detectedLanguage: nullableText(item.detectedLanguage, 40),
       evidenceRefs: evidenceRefs as CiAnalysisOutput["insights"][number]["evidenceRefs"],
     });
   }

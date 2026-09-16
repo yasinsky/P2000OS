@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSupabaseEmailIntakeRepository } from "@/lib/email-intake/supabase-repository";
 import { getCompetitiveIntelligenceService } from "@/lib/competitive-intelligence/service";
+import { selectCompletedAnalysisOutput } from "@/lib/email-intake/ci-projection";
 
 export const dynamic = "force-dynamic";
 
@@ -24,12 +25,25 @@ export async function POST(
     return NextResponse.json({ status: "dismissed" });
   }
 
-  const { evidenceId } = await getCompetitiveIntelligenceService().capturePlainText({
-    companyId: email.matchedCompany.companyId,
-    title: email.subject || "Forwarded email",
-    content: email.bodyText || "",
-    author: email.originalSenderName || email.originalSenderEmail || undefined,
-  });
+  const completedAnalysisOutput = selectCompletedAnalysisOutput(
+    await repository.listAnalyses(emailId),
+  );
+  const ciService = getCompetitiveIntelligenceService();
+  const { evidenceId } = completedAnalysisOutput
+    ? await ciService.captureEmailIntelligence({
+        companyId: email.matchedCompany.companyId,
+        subject: email.subject || "Forwarded email",
+        originalSenderName: email.originalSenderName,
+        originalSenderEmail: email.originalSenderEmail,
+        publishedAt: email.sentAt,
+        analysis: completedAnalysisOutput,
+      })
+    : await ciService.capturePlainText({
+        companyId: email.matchedCompany.companyId,
+        title: email.subject || "Forwarded email",
+        content: email.bodyText || "",
+        author: email.originalSenderName || email.originalSenderEmail || undefined,
+      });
   await repository.decideCompanyMatch(emailId, "confirmed", evidenceId);
   return NextResponse.json({ status: "confirmed", evidenceId });
 }
