@@ -208,6 +208,11 @@ export function validateAnalysisOutput(
       opportunities: stringArray(item.opportunities),
       recommendedActions: stringArray(item.recommendedActions),
       rationale: item.rationale.trim(),
+      effectiveDate: null,
+      jurisdiction: null,
+      applicability: null,
+      complianceType: null,
+      detectedLanguage: null,
       evidenceRefs: evidenceRefs as CiAnalysisOutput["insights"][number]["evidenceRefs"],
     });
   }
@@ -232,6 +237,8 @@ export async function processEvidence(
   const id = dependencies.id ?? (() => crypto.randomUUID());
   const evidence = await repository.getEvidence(evidenceId);
   if (!evidence) throw new Error("Evidence not found");
+  const company = await repository.getCompany(evidence.companyId);
+  const isGovernance = company?.category === "industry_governance";
   const startedAt = now().toISOString();
   const classifications = classifyEvidenceText(evidence.normalizedContent);
   await repository.replaceDeterministicClassifications(
@@ -259,6 +266,7 @@ export async function processEvidence(
     taskKind: "research_synthesis",
     input: {
       company: evidence.companyName,
+      organisationCategory: company?.category ?? "competitor",
       evidence: {
         id: evidence.id,
         title: evidence.title,
@@ -270,14 +278,27 @@ export async function processEvidence(
       },
       allowedTaxonomy: CI_TAXONOMY.map(([slug, label]) => ({ slug, label })),
     },
-    instructions: [
-      "Analyze this single public competitor evidence item for a product marketing team.",
-      "Separate verified facts, observations, assumptions, implications, risks, opportunities, and recommended actions.",
-      "Create only meaningful, unique insights. It is valid to return an empty insights array.",
-      "Every fact and insight must reference the supplied evidence ID and copy a short exact excerpt from the supplied text.",
-      "Use only allowed taxonomy slugs. Scores must be integers from 0 to 100.",
-      "Provide concise user-facing rationale, never hidden reasoning or chain-of-thought.",
-    ].join(" "),
+    instructions: isGovernance
+      ? [
+          "Analyze this single public industry-governance evidence item (a regulator, standards body, or industry association update) for a product marketing team tracking compliance-relevant change.",
+          "Do not use competitive-positioning framing — leave opportunities empty when nothing genuinely applies.",
+          "For each insight, populate effectiveDate, jurisdiction, applicability (who or what this affects), and complianceType (mandatory, guidance, consultation, or informational) whenever the evidence states or clearly implies them; otherwise use null for that field.",
+          "If the evidence is written in a language other than English, set detectedLanguage to that language, but still write facts, summaries, and every other field of your analysis in English. If the evidence is already in English, set detectedLanguage to null.",
+          "Separate verified facts, observations, assumptions, implications, risks, and recommended actions.",
+          "Create only meaningful, unique insights. It is valid to return an empty insights array.",
+          "Every fact and insight must reference the supplied evidence ID and copy a short exact excerpt from the supplied text.",
+          "Use only allowed taxonomy slugs. Scores must be integers from 0 to 100.",
+          "Provide concise user-facing rationale, never hidden reasoning or chain-of-thought.",
+        ].join(" ")
+      : [
+          "Analyze this single public competitor evidence item for a product marketing team.",
+          "Separate verified facts, observations, assumptions, implications, risks, opportunities, and recommended actions.",
+          "Create only meaningful, unique insights. It is valid to return an empty insights array.",
+          "Every fact and insight must reference the supplied evidence ID and copy a short exact excerpt from the supplied text.",
+          "Use only allowed taxonomy slugs. Scores must be integers from 0 to 100.",
+          "Set effectiveDate, jurisdiction, applicability, and complianceType to null — they only apply to industry-governance evidence. Set detectedLanguage to null unless the evidence is written in a language other than English, in which case name that language but still write your entire analysis in English.",
+          "Provide concise user-facing rationale, never hidden reasoning or chain-of-thought.",
+        ].join(" "),
     ...buildEvidenceAnalysisTaskOptions(evidence),
     metadata: {
       evidence_id: evidence.id,
@@ -413,6 +434,11 @@ export async function processEvidence(
       rankingPolicyVersion: ranking.policyVersion,
       categories: insight.categories,
       rationale: insight.rationale,
+      effectiveDate: insight.effectiveDate,
+      jurisdiction: insight.jurisdiction,
+      applicability: insight.applicability,
+      complianceType: insight.complianceType,
+      detectedLanguage: insight.detectedLanguage,
       generatedAt,
       evidence: insight.evidenceRefs,
     });
