@@ -9,8 +9,8 @@ import type {
   EmailIntakeRawExtraction,
 } from "./types";
 
-export const EMAIL_ANALYSIS_INSTRUCTION_VERSION = "email-ci-instructions-v2";
-export const EMAIL_ANALYSIS_SCHEMA_VERSION = "email-ci-schema-v2";
+export const EMAIL_ANALYSIS_INSTRUCTION_VERSION = "email-ci-instructions-v3";
+export const EMAIL_ANALYSIS_SCHEMA_VERSION = "email-ci-schema-v3";
 
 export type EmailAnalysisSourceText = { body: string; note: string; comment: string };
 
@@ -149,6 +149,38 @@ export const emailAnalysisOutputSchema = {
   },
 } as const;
 
+// Layer 1: fast, low-reasoning extraction (executive brief + verbatim raw fields + business
+// inference). Split from layer 2 so a single call never has to generate the full ~12k-token
+// combined payload at once - production testing showed that single large structured-output
+// call was the actual timeout bottleneck (output-generation time, not input size).
+export const emailAnalysisPart1Schema = {
+  type: "object",
+  required: ["executiveBrief", "rawExtraction", "businessInterpretation"],
+  additionalProperties: false,
+  properties: {
+    executiveBrief: emailAnalysisOutputSchema.properties.executiveBrief,
+    rawExtraction: emailAnalysisOutputSchema.properties.rawExtraction,
+    businessInterpretation: emailAnalysisOutputSchema.properties.businessInterpretation,
+  },
+} as const;
+
+// Layer 2: evidence objects, narrative, and knowledge graph - the largest and slowest part of
+// the output (up to 40 evidence objects and 50 nodes / 80 edges), each requiring exact-quote
+// grounding against the email body. Runs after layer 1 and receives its output as context.
+export const emailAnalysisPart2Schema = {
+  type: "object",
+  required: ["evidenceObjects", "narrative", "knowledgeGraph"],
+  additionalProperties: false,
+  properties: {
+    evidenceObjects: emailAnalysisOutputSchema.properties.evidenceObjects,
+    narrative: emailAnalysisOutputSchema.properties.narrative,
+    knowledgeGraph: emailAnalysisOutputSchema.properties.knowledgeGraph,
+  },
+} as const;
+
+export type EmailAnalysisPart1Output = Pick<EmailIntakeAnalysisOutput, "executiveBrief" | "rawExtraction" | "businessInterpretation">;
+export type EmailAnalysisPart2Output = Pick<EmailIntakeAnalysisOutput, "evidenceObjects" | "narrative" | "knowledgeGraph">;
+
 function object(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
@@ -205,18 +237,27 @@ function validateRawExtraction(value: unknown): EmailIntakeRawExtraction | null 
   };
 }
 
-export function validateEmailAnalysisOutput(value: unknown, sources: EmailAnalysisSourceText): EmailIntakeAnalysisOutput | null {
+export function validateEmailAnalysisPart1(value: unknown): EmailAnalysisPart1Output | null {
   const candidate = object(value); if (!candidate) return null;
-  const executive = object(candidate.executiveBrief); const business = object(candidate.businessInterpretation); const campaign = business && object(business.campaign); const narrative = object(candidate.narrative); const graph = object(candidate.knowledgeGraph);
+  const executive = object(candidate.executiveBrief); const business = object(candidate.businessInterpretation); const campaign = business && object(business.campaign);
   const rawExtraction = validateRawExtraction(candidate.rawExtraction);
-  if (!executive || !business || !campaign || !narrative || !graph || !rawExtraction) return null;
+  if (!executive || !business || !campaign || !rawExtraction) return null;
   const whatHappened = string(executive.whatHappened); const whyItMatters = string(executive.whyItMatters); const genuinelyNewBrief = string(executive.genuinelyNew); const whatToTrack = stringArray(executive.whatToTrack, 6); const strategySignal = string(executive.strategySignal); const executiveConfidence = score(executive.confidence); const executiveUncertainty = string(executive.uncertainty, true);
   if (!whatHappened || !whyItMatters || !genuinelyNewBrief || !whatToTrack || !strategySignal || executiveConfidence === undefined || executiveUncertainty === undefined) return null;
   const campaignResult: Record<string, EmailIntakeConfidenceInference> = {};
   for (const key of Object.keys(campaignProperties)) { const parsed = inference(campaign[key]); if (!parsed) return null; campaignResult[key] = parsed; }
   const funnelStage = inference(business.funnelStage); const targetPersonas = personas(business.targetPersonas); const targetIndustries = inferenceArray(business.targetIndustries); const buyingCommittee = inferenceArray(business.buyingCommittee); const customerMaturity = inference(business.customerMaturity); const businessGoals = inferenceArray(business.businessGoals); const messagingStrategy = inference(business.messagingStrategy); const positioningStrategy = inference(business.positioningStrategy); const competitiveNarrative = inference(business.competitiveNarrative); const likelyInternalKpi = inference(business.likelyInternalKpi);
   if (!funnelStage || !targetPersonas || !targetIndustries || !buyingCommittee || !customerMaturity || !businessGoals || !messagingStrategy || !positioningStrategy || !competitiveNarrative || !likelyInternalKpi) return null;
-  if (!Array.isArray(candidate.evidenceObjects)) return null;
+  return {
+    executiveBrief: { whatHappened, whyItMatters, genuinelyNew: genuinelyNewBrief, whatToTrack, strategySignal, confidence: executiveConfidence, uncertainty: executiveUncertainty }, rawExtraction,
+    businessInterpretation: { campaign: campaignResult as unknown as EmailIntakeAnalysisOutput["businessInterpretation"]["campaign"], funnelStage, targetPersonas, targetIndustries, buyingCommittee, customerMaturity, businessGoals, messagingStrategy, positioningStrategy, competitiveNarrative, likelyInternalKpi },
+  };
+}
+
+export function validateEmailAnalysisPart2(value: unknown, sources: EmailAnalysisSourceText): EmailAnalysisPart2Output | null {
+  const candidate = object(value); if (!candidate) return null;
+  const narrative = object(candidate.narrative); const graph = object(candidate.knowledgeGraph);
+  if (!narrative || !graph || !Array.isArray(candidate.evidenceObjects)) return null;
   const evidenceObjects: EmailIntakeEvidenceObject[] = [];
   for (const item of candidate.evidenceObjects.slice(0, 40)) {
     const raw = object(item); if (!raw) return null;
@@ -235,23 +276,53 @@ export function validateEmailAnalysisOutput(value: unknown, sources: EmailAnalys
   const nodeIds = new Set(nodes.map((node) => node.id)); const edges: EmailIntakeKnowledgeGraphEdge[] = [];
   for (const item of graph.edges.slice(0, 80)) { const raw = object(item); const sourceId = raw && string(raw.sourceId); const targetId = raw && string(raw.targetId); const relationship = raw && string(raw.relationship); const confidenceValue = raw ? score(raw.confidence) : undefined; const evidenceQuote = raw && string(raw.evidenceQuote, true); if (!raw || !sourceId || !targetId || !relationship || confidenceValue === undefined || evidenceQuote === undefined || !nodeIds.has(sourceId) || !nodeIds.has(targetId) || (evidenceQuote && !exactQuote(evidenceQuote, sources.body))) return null; edges.push({ sourceId, targetId, relationship, confidence: confidenceValue, evidenceQuote }); }
   return {
-    executiveBrief: { whatHappened, whyItMatters, genuinelyNew: genuinelyNewBrief, whatToTrack, strategySignal, confidence: executiveConfidence, uncertainty: executiveUncertainty }, rawExtraction,
-    businessInterpretation: { campaign: campaignResult as unknown as EmailIntakeAnalysisOutput["businessInterpretation"]["campaign"], funnelStage, targetPersonas, targetIndustries, buyingCommittee, customerMaturity, businessGoals, messagingStrategy, positioningStrategy, competitiveNarrative, likelyInternalKpi },
     evidenceObjects, narrative: { changeType, whatChanged, genuinelyNew, reinforcedThemes, priorEmailIds, timeline, confidence: narrativeConfidence, uncertainty: narrativeUncertainty }, knowledgeGraph: { nodes, edges },
   };
 }
 
-export function buildEmailAnalysisTaskOptions(sources: EmailAnalysisSourceText) {
+// Preserved as a combined validator (both parts must be present in the same object) for callers
+// that already have a full merged output - e.g. tests, and regenerateEmailAnalysis after it
+// merges the two layer results.
+export function validateEmailAnalysisOutput(value: unknown, sources: EmailAnalysisSourceText): EmailIntakeAnalysisOutput | null {
+  const part1 = validateEmailAnalysisPart1(value);
+  const part2 = validateEmailAnalysisPart2(value, sources);
+  if (!part1 || !part2) return null;
+  return { ...part1, ...part2 };
+}
+
+const PART_RETRY_POLICY = { maxTotalAttempts: 2, maxAttemptsPerModel: 1, maxDistinctModels: 2, allowSameModelRetry: false, allowFallbackModel: true, preferFallbackOnTimeout: true } as const;
+
+// maxLatencyMs matches the "high" quality tier's own cap (see routing-policy.ts) - the same
+// budget competitive-intelligence analysis already uses for comparable structured-extraction
+// complexity. Splitting the call in two means each half needs meaningfully less of that budget
+// in practice, but the ceiling is kept generous rather than tight, since a slow provider attempt
+// should get a real chance to finish instead of being cut off arbitrarily.
+export function buildEmailAnalysisPart1TaskOptions() {
   return {
-    outputFormat: "structured" as const, outputSchema: emailAnalysisOutputSchema,
-    qualityTier: "high" as const, expectedOutputTokens: 12_000,
+    outputFormat: "structured" as const, outputSchema: emailAnalysisPart1Schema,
+    qualityTier: "high" as const, expectedOutputTokens: 4_000,
     latencyPreference: "background" as const, dataSensitivity: "confidential" as const,
-    requiresJsonSchema: true, maxCostUsd: 0.2, maxLatencyMs: 180_000,
-    retryPolicyOverride: { maxTotalAttempts: 2, maxAttemptsPerModel: 1, maxDistinctModels: 2, allowSameModelRetry: false, allowFallbackModel: true, preferFallbackOnTimeout: true },
+    requiresJsonSchema: true, maxCostUsd: 0.1, maxLatencyMs: 240_000,
+    retryPolicyOverride: PART_RETRY_POLICY,
     validation: {
-      schema: emailAnalysisOutputSchema,
-      requiredFields: ["executiveBrief", "rawExtraction", "businessInterpretation", "evidenceObjects", "narrative", "knowledgeGraph"], requireNonEmpty: true,
-      customValidator: (output: unknown) => ({ passed: validateEmailAnalysisOutput(output, sources) !== null, message: "Competitive evidence and graph citations must quote exact current-email body text; every inference must carry bounded confidence and uncertainty." }),
+      schema: emailAnalysisPart1Schema,
+      requiredFields: ["executiveBrief", "rawExtraction", "businessInterpretation"], requireNonEmpty: true,
+      customValidator: (output: unknown) => ({ passed: validateEmailAnalysisPart1(output) !== null, message: "Raw extraction fields must be present (nullable where unknown) and every inference must carry bounded confidence and uncertainty." }),
+    },
+  };
+}
+
+export function buildEmailAnalysisPart2TaskOptions(sources: EmailAnalysisSourceText) {
+  return {
+    outputFormat: "structured" as const, outputSchema: emailAnalysisPart2Schema,
+    qualityTier: "high" as const, expectedOutputTokens: 8_000,
+    latencyPreference: "background" as const, dataSensitivity: "confidential" as const,
+    requiresJsonSchema: true, maxCostUsd: 0.15, maxLatencyMs: 240_000,
+    retryPolicyOverride: PART_RETRY_POLICY,
+    validation: {
+      schema: emailAnalysisPart2Schema,
+      requiredFields: ["evidenceObjects", "narrative", "knowledgeGraph"], requireNonEmpty: true,
+      customValidator: (output: unknown) => ({ passed: validateEmailAnalysisPart2(output, sources) !== null, message: "Competitive evidence and graph citations must quote exact current-email body text." }),
     },
   };
 }
