@@ -8,6 +8,8 @@ import {
   sanitizeFilename,
   sha256,
 } from "../lib/email-intake/parser";
+import { redactLinksForAnalysis } from "../lib/email-intake/link-redaction";
+import type { EmailIntakeRawLink } from "../lib/email-intake/types";
 
 const gmailForward = `Procurement objects to annual commitments. Keep this for packaging work.
 
@@ -81,4 +83,37 @@ test("source hashing and attachment filename sanitization are deterministic", as
   assert.equal(await sha256("source"), await sha256("source"));
   assert.equal(sanitizeFilename("../../Q3 plan<script>.pdf"), "Q3 plan_script_.pdf");
   assert.equal(sanitizeFilename(".."), "attachment");
+});
+
+function rawLink(url: string, label = ""): EmailIntakeRawLink {
+  return { url, label, trackedParameters: [] };
+}
+
+test("redactLinksForAnalysis replaces every occurrence of a link's own URL with a stable placeholder", () => {
+  const trackingUrl = "https://info.tangelo-software.com/e3t/Ctc/DN+113/d168fW04/VWrCZt6BfW-LW1rZsN_65-pvWW3Dl4Sm5yf3B9MyCDn25nR32W8wM7ks6lZ3pGW2-vcpf1jD9jz";
+  const body = `Read more here: ${trackingUrl}\n\nAnd again here: ${trackingUrl}\n\nA new enterprise pricing tier was introduced.`;
+  const { text, placeholders } = redactLinksForAnalysis(body, [rawLink(trackingUrl, "Read more")]);
+  assert.doesNotMatch(text, /info\.tangelo-software\.com\/e3t/);
+  assert.match(text, /\[link 1: info\.tangelo-software\.com\]/);
+  // both occurrences collapse to the same placeholder
+  assert.equal(text.match(/\[link 1: info\.tangelo-software\.com\]/g)?.length, 2);
+  assert.equal(placeholders.get("[link 1: info.tangelo-software.com]"), trackingUrl);
+  // prose text untouched, including the sentence with no link
+  assert.match(text, /A new enterprise pricing tier was introduced\./);
+});
+
+test("redactLinksForAnalysis leaves the body untouched when a link never appears in it", () => {
+  const body = "Plain text with no links at all.";
+  const { text, placeholders } = redactLinksForAnalysis(body, [rawLink("https://example.com/never-appears")]);
+  assert.equal(text, body);
+  assert.equal(placeholders.size, 0);
+});
+
+test("redactLinksForAnalysis indexes placeholders to match link order, for multiple distinct links", () => {
+  const first = "https://example.com/pricing?utm_source=newsletter";
+  const second = "https://example.com/blog/launch?utm_source=newsletter";
+  const body = `Pricing: ${first}\nBlog post: ${second}`;
+  const { text } = redactLinksForAnalysis(body, [rawLink(first), rawLink(second)]);
+  assert.match(text, /Pricing: \[link 1: example\.com\]/);
+  assert.match(text, /Blog post: \[link 2: example\.com\]/);
 });
