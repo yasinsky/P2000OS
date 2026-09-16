@@ -547,7 +547,7 @@ export function EmailIntakeReviewTools({
           </Section>
         </div>
         <div className="email-review-savebar">
-          <div><strong>Review changes</strong><span>Save never calls AI. Competitive analysis runs only on explicit request.</span></div>
+          <div><strong>Review changes</strong><span>Save never calls AI. Competitive analysis runs only on explicit request, and sends this email&apos;s content to the configured AI provider under its standard API terms — no enterprise DPA is in place.</span></div>
           <div><button className="button secondary" type="button" onClick={() => void save(false)} disabled={pending}>{pending ? "Saving…" : "Save context"}</button><button className="button primary" type="button" onClick={() => void save(true)} disabled={pending}>{pending ? "Analyzing…" : "Save and analyze intelligence"}</button></div>
         </div>
       </details>

@@ -175,6 +175,7 @@ export default async function EmailIntakeSettingsPage({ searchParams }: { search
             <li>Only verified addresses can forward mail that gets kept — anyone else&apos;s mail is quarantined and never processed.</li>
             <li>Everything you send is visible only to your own account. No other PMM OS user, and no one outside your organization, can read it.</li>
             <li>Attachments are checked by file type before they&apos;re stored — PDFs, plain text, and common images are accepted; executable or script-bearing files are rejected automatically.</li>
+            <li>Competitive-intelligence analysis, when explicitly run, sends that email&apos;s content to the configured AI provider under its standard API Terms of Service — there is no enterprise data-processing agreement in place. This is appropriate for personal, non-commercial use only; revisit before any commercial use.</li>
           </ul>
         </div>
       </Section>
