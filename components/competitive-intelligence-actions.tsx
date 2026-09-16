@@ -1004,12 +1004,6 @@ export function AddSourceForm({ companyId, category }: { companyId: string; cate
         <span>Public HTTP(S) URL</span>
         <input name="url" type="url" required placeholder="https://example.com/news" />
       </label>
-      {category === "industry_governance" ? (
-        <label className="ci-check">
-          <input name="isOfficialSource" type="checkbox" />
-          <span>This is an official source (regulator, standards body, or similar)</span>
-        </label>
-      ) : null}
       <label>
         <span>Check cadence</span>
         <select name="cadenceHours" defaultValue="168">
@@ -1019,6 +1013,12 @@ export function AddSourceForm({ companyId, category }: { companyId: string; cate
           <option value="720">Monthly</option>
         </select>
       </label>
+      {category === "industry_governance" ? (
+        <label className="ci-checkbox-field">
+          <input type="checkbox" name="isOfficialSource" value="true" />
+          <span>This is an official source — regulator, standards body, or similar</span>
+        </label>
+      ) : null}
       <div className="ci-form-footer">
         <button type="submit" className="button primary" disabled={pending}>
           {pending ? "Adding…" : "Add source"}
@@ -1032,7 +1032,8 @@ export function AddSourceForm({ companyId, category }: { companyId: string; cate
 export function AddEvidenceForm({ companies }: { companies: CiCompany[] }) {
   const { act, pending, message, tone } = useApiAction();
   const [companyId, setCompanyId] = useState("");
-  const selectedCompany = companies.find((company) => company.id === companyId);
+  const governance =
+    companies.find((company) => company.id === companyId)?.category === "industry_governance";
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -1088,15 +1089,15 @@ export function AddEvidenceForm({ companies }: { companies: CiCompany[] }) {
         <span>Original text</span>
         <textarea name="content" required rows={10} placeholder="Paste the unmodified public text here." />
       </label>
-      {selectedCompany?.category === "industry_governance" ? (
-        <label className="ci-check">
-          <input name="isOfficialSource" type="checkbox" />
-          <span>This is an official source (regulator, standards body, or similar)</span>
-        </label>
-      ) : null}
       <p className="ci-form-help">
         The original is stored append-only. Cleaning and classification create derived records without changing it.
       </p>
+      {governance ? (
+        <label className="ci-checkbox-field">
+          <input type="checkbox" name="isOfficialSource" value="true" />
+          <span>This is an official source — regulator, standards body, or similar</span>
+        </label>
+      ) : null}
       <div className="ci-form-footer">
         <button type="submit" className="button primary" disabled={pending || companies.length === 0}>
           {pending ? "Capturing…" : "Capture evidence"}
