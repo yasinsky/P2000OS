@@ -110,14 +110,14 @@ No email/Slack delivery — pull-only, same as Phase A. No new roles/permissions
 
 ---
 
-## Purge — small, independent cleanups (not blocking the above) — **NOT SHIPPED · lane: VS Code** (nav still labeled "Briefs" on `origin/main`; insight-annotations reader still confirmed absent)
+## Purge — small, independent cleanups (not blocking the above) — **NOT SHIPPED · lane: VS Code** (nav still labeled "Briefs" on `origin/main`; insight annotations are working functionality and excluded from deletion)
 
 Findings from the persona audit that are real but shouldn't hold up Phases 0/B/C:
 
 - **"Briefs" vs "Briefing" naming collision**: two nav items, easily confused by anyone but the PMM who built them. Recommend renaming the "Briefs" nav label (technical/audit view with provenance, copy/download) to something like "Brief Archive" — cheap, no functional change, removes the ambiguity. Not urgent enough to block Phase 0/B/C.
 - **Two competing "accept AI suggestion" UIs** on the company detail page (`CompanyProfileReview`/knowledge-candidate review vs. `EvidenceProfileProposalReview`) — reads as leftover scaffolding from iterative construction. Worth consolidating into one review queue eventually; scope it as its own small ticket, not part of this program.
 - **Quota Advisor cost hints and Task Bar remain visible if a stakeholder clicks "View full brief" / "Open full company workspace" from the Briefing page** — a real gap in Phase A's isolation. Recommendation: **accept this as-is.** Those links are an explicit, deliberate exit into the full PMM tool ("for anyone who wants to dig in"); building a second read-only detail view to preserve isolation one hop deeper is a much bigger lift for a cosmetic issue (a stakeholder seeing "Est. $0.04" once). Flagging this call explicitly in case the user disagrees.
-- **Insight annotations are write-only** (no reader found anywhere) — candidate to delete outright. Independent, low-risk, not bundled here.
+- **Insight annotations are working, user-visible functionality — retain them.** Verified on `main` (`82db03f`, 2026-09-17): `app/competitive-intelligence/insights/[insightId]/page.tsx:26` calls `repository.listAnnotations("insight", insightId)`, and lines 100–104 render the "Annotations" section and its form. `app/api/v1/competitive-intelligence/annotations/route.ts:11–13` explicitly accepts `entityType === "insight"`. The earlier write-only finding was incorrect; [Purge Feature sequence 2](https://app.notion.com/p/3dd6d162c0638128ae53c63f8e319bd5) is cancelled as invalid. Deleting this path would remove working functionality.
 - Task Bar, Issue Center, Sources, Settings, and inline Quota Advisor cost hints are confirmed PMM-operator-only by their own copy — no change needed for the PMM's own view; Phase A already hides them on the direct stakeholder path.
 
 ## Verification (each phase)
