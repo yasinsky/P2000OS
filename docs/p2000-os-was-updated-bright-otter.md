@@ -6,9 +6,13 @@
 
 Phases D1–D3 below, appended after live production testing of Phase C surfaced a real bug (large marketing emails blow both the analysis latency budget and the chat cost budget) plus a genuine product gap (text-only analysis misses layout/visual signal, and links get read as noise instead of as their own evidence). Jump to "## Program 2" near the end of this file for the full plan; the original Program 1 status below is unchanged and already shipped/in-review.
 
-## Status
+## Status (updated 2026-09-16)
 
-**Phase A (per-company stakeholder Briefing view) is shipped** — implemented, tested (257/257 passing), built, manually verified against a real generated brief, and open as a PR on `feature/stakeholder-briefing`. See "Phase A (done)" below for the record. Everything from here down is new work planned in this session.
+**Shipped on `main`:** Phase A (stakeholder Briefing view), Phase 0 (governance compliance-shaped analysis + official-source enforcement), Phase C (email → CI rich-evidence projection), D1 (tracking-link redaction + chat scoping) — confirmed by symbol search against `origin/main`, not just commit titles.
+
+**Remaining backlog, with execution lane:** Phase B — portfolio rollup (**Claude**), D2 — link-evidence capture (**Claude**), D3 — visual analysis (**VS Code**, pending a cheap validation step — see its section below), Purge — small cleanups (**VS Code**).
+
+See each phase heading below for its individual shipped/lane status and, where added, a PM/PMM value note.
 
 ## Context
 
@@ -29,7 +33,7 @@ Sequencing: **Phase 0 (governance) and Phase C (email enrichment) are independen
 
 ---
 
-## Phase 0 — Industry Governance: compliance-shaped analysis, official sources, multilingual handling
+## Phase 0 — Industry Governance: compliance-shaped analysis, official sources, multilingual handling — **SHIPPED** (`origin/main`: `complianceType`, `is_official_source`, migration `0016_industry_governance_analysis.sql`)
 
 **Design principle:** extend, don't fork. Reuse `CiInsight`/`ci_insights`, `ranking.ts`, and every existing UI/repository wiring. Add a handful of nullable columns and branch the AI prompt on `company.category` — no new table, no new insight type, no new ranking model.
 
@@ -59,7 +63,7 @@ No separate translation microservice, no per-language model routing, no new insi
 
 ---
 
-## Phase C — Project Email Intake's rich extraction into Competitive Intelligence
+## Phase C — Project Email Intake's rich extraction into Competitive Intelligence — **SHIPPED** (`origin/main`: `captureEmailIntelligence`, `lib/email-intake/ci-projection.ts`)
 
 **Key research finding that reshapes this from the original sketch:** company-match confirmation and the rich AI analysis (`regenerateEmailAnalysis`, triggered only by the explicit "Save and analyze intelligence" button) are **fully decoupled, independently-triggered actions** — neither depends on the other, and an email can have a confirmed match with zero analyses, or a completed analysis before any match is confirmed. The confidential-provider approval gate (`lib/ai-routing/candidate-selector.ts`) is also closed by default in `.env.example`, so in most deployments **no rich analysis will exist most of the time** — this must degrade to exactly today's behavior, not regress it.
 
@@ -77,9 +81,11 @@ No automatic company-match suggestion from analysis content (research confirmed 
 
 ---
 
-## Phase B — Portfolio-wide rollup
+## Phase B — Portfolio-wide rollup — **NOT SHIPPED · lane: Claude** (`listInsightsSince`, `groupTopInsightsByCompany` confirmed absent from `origin/main`)
 
-Ships after Phase 0 and Phase C are in reasonable shape.
+Ships after Phase 0 and Phase C are in reasonable shape. **Both are now shipped** (2026-09-16), so the governance exclusion below should be lifted as part of this phase, not carried forward as a caveat.
+
+**PM/PMM value note (added 2026-09-16):** the rollup is the artifact stakeholders will actually judge PMM OS by — its job is to make the *more urgent* item win attention regardless of whether it's a competitor move or a compliance deadline. That only works if governance and competitor insights are visually distinguishable in the same ranked list, not just technically present. DoD addition: a stakeholder with zero context can tell, for each top-strip item, whether it's a competitor move or a compliance obligation, without opening it.
 
 ### 1. Repository: recency-filtered cross-company query
 
@@ -96,7 +102,7 @@ Recommendation (stated, not re-asked): **promote this to replace the current bar
 Layout, per the locked decision:
 - **Top-signals strip**: top ~5 insights across the whole portfolio in the period (`listInsightsSince` + `groupTopInsightsByCompany(insights, 1)`, sorted by `finalScore`), rendered with the existing `StakeholderHeadlineCard` — construct its `headline` prop directly from `{ title: insight.title, summary: insight.summary }` (no markdown parsing needed here, unlike Phase A's per-brief cards).
 - **Company-grouped list** below: `listInsightsSince` + `groupTopInsightsByCompany(insights, 2)`, one section per company (company name heading + its capped insights + a link into that company's briefing page).
-- **Industry Governance insights**: include them once Phase 0 ships (they'll have sensible fields by then); until Phase 0 lands, exclude `industry_governance`-category companies from the rollup query entirely rather than show broken output — a simple `category` filter, removed once Phase 0 is done.
+- **Industry Governance insights**: ~~include them once Phase 0 ships (they'll have sensible fields by then); until Phase 0 lands, exclude `industry_governance`-category companies from the rollup query entirely rather than show broken output~~ **Phase 0 has shipped — include `industry_governance`-category companies in the rollup from the start**, rendering their compliance fields (mandatory/guidance/consultation, jurisdiction, effective date) with distinct visual treatment in both the top-signals strip and company-grouped list, not the competitor `opportunities`/`strategicImportance` framing. No temporary category filter needed.
 
 ### Non-goals
 
@@ -104,7 +110,7 @@ No email/Slack delivery — pull-only, same as Phase A. No new roles/permissions
 
 ---
 
-## Purge — small, independent cleanups (not blocking the above)
+## Purge — small, independent cleanups (not blocking the above) — **NOT SHIPPED · lane: VS Code** (nav still labeled "Briefs" on `origin/main`; insight-annotations reader still confirmed absent)
 
 Findings from the persona audit that are real but shouldn't hold up Phases 0/B/C:
 
@@ -148,7 +154,7 @@ Decisions locked with the user:
 
 Sequencing: **D1 (text-layer fix + chat scoping) → D2 (link evidence capture) → D3 (visual analysis, router-level)**. D1 alone fixes the reported production bug; D2 and D3 are the product-gap extensions the user asked for on top of it.
 
-## Phase D1 — Stop sending raw tracking URLs to the AI; scope chat to something smaller
+## Phase D1 — Stop sending raw tracking URLs to the AI; scope chat to something smaller — **SHIPPED** (`origin/main`: `lib/email-intake/link-redaction.ts`)
 
 **New pure module**: `lib/email-intake/link-redaction.ts`
 
@@ -169,7 +175,9 @@ For each link in the already-existing, already-capped-at-30 `EmailIntakeRawLink[
 
 No schema changes, no new AI task kind, no budget increases needed — this directly targets the actual token bloat rather than raising limits to compensate for it.
 
-## Phase D2 — Capture real destination content behind email links as its own evidence
+## Phase D2 — Capture real destination content behind email links as its own evidence — **NOT SHIPPED · lane: Claude** (`classifyEmailLink`, `ei_email_link_evidence` confirmed absent from `origin/main`)
+
+**PM/PMM value note (added 2026-09-16):** the underlying gap (real destination links either bloating the prompt or contributing nothing once redacted by D1) is a reproduced production finding, not an inferred one — same evidence tier as D1. Business value: grows CI's evidence volume/freshness (README's own stated pillars) at zero additional operator effort, since the operator is already forwarding the email. PMM framing: "PMM OS gets smarter about a company every time you forward an email about them" — no new workflow to adopt.
 
 **Deterministic link classifier** (the "rigid framework" — no AI judgment, explicit rules only): new pure function in `lib/email-intake/link-classification.ts`:
 
@@ -188,7 +196,9 @@ Deny → `tracking_noise` when: path contains `/unsubscribe`, `/preferences`, `/
 
 **Trigger**: runs automatically alongside "Save and analyze intelligence" (same button, per the "automatic" decision) — not a separate action.
 
-## Phase D3 — Visual analysis (deferred until D1/D2 ship; router-level, higher risk)
+## Phase D3 — Visual analysis (deferred until D1/D2 ship; router-level, higher risk) — **NOT SHIPPED · lane: VS Code · pending validation** (`runVisualAnalysis` confirmed absent from `origin/main`)
+
+**PM challenge (added 2026-09-16):** unlike D1/D2, this need was inferred from a code investigation, not from a reproduced failure or a user ask — no discovery-debt resolution exists yet. Recommended validation before scheduling build time: manually review 3–5 already-captured Safe Visual Record PNGs for real companies and check whether any contain a signal the existing text pipeline actually missed. If none do, deprioritize below Phase B/D2. If it proceeds: DoD is an operator can trigger visual analysis on an email with an existing Safe Visual Record and see structured layout/typography/branding output in its own UI section, with the full existing regression suite passing unchanged (zero blast radius on the shared provider adapters). Example user-value scenarios: a competitor's hero shifting from a feature list to an ROI calculator (invisible to text if image-rendered), a new brand color/logo ahead of an announced rebrand, or pricing-tier visual emphasis signaling a go-to-market shift a flat text list wouldn't show.
 
 Confirmed via research: the AI Reasoning Router has **no real multimodal support today**. `requiresVision` exists on `AiTaskRequest` (`lib/ai-routing/contracts.ts`) but is never set to `true` by any real caller; model `vision` capability is a synthetic proxy (`vision: isReasoning`) in `model-registry.ts`, not real; neither provider adapter (`lib/ai-providers/openai-provider.ts`, `anthropic-provider.ts`) builds an image content block — both only ever send text. This is a moderate lift across shared router code, not a flag flip.
 
