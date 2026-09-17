@@ -3,14 +3,10 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
 import type {
-  CiCompany,
-  CiCompanyFieldSuggestion,
   CiOperationalIssue,
-  CiProfileProposalRun,
 } from "../lib/competitive-intelligence/types";
 import type { AiActionCostAdvice } from "../lib/ai-routing/quota-advisor";
-import { AiActionCostHint, NoAiCostHint } from "./ai-quota-advisor";
-import { CI_REJECTION_REASONS } from "../lib/competitive-intelligence/types";
+import { AiActionCostHint } from "./ai-quota-advisor";
 
 async function post(endpoint: string, body: Record<string, unknown>) {
   window.dispatchEvent(new Event("ci-operations-refresh"));
@@ -23,10 +19,6 @@ async function post(endpoint: string, body: Record<string, unknown>) {
   window.dispatchEvent(new Event("ci-operations-refresh"));
   if (!response.ok) throw new Error(result.error ?? "The action could not be completed.");
   return result;
-}
-
-function valueText(value: unknown) {
-  return Array.isArray(value) ? value.join("\n") : String(value ?? "");
 }
 
 export function IssueResolutionAction({
@@ -252,113 +244,5 @@ export function EvidenceProfileProposalForm({
       <AiActionCostHint advice={costAdvice} />
       {message ? <p role="status">{message}</p> : null}
     </form>
-  );
-}
-
-export function EvidenceProfileProposalReview({
-  company,
-  proposal,
-}: {
-  company: CiCompany;
-  proposal: CiProfileProposalRun;
-}) {
-  const router = useRouter();
-  const suggestions = proposal.suggestions.filter((item) => item.status === "pending");
-  const [decisions, setDecisions] = useState<Record<string, "accept" | "edit" | "reject">>({});
-  const [edits, setEdits] = useState<Record<string, string>>({});
-  const [reasons, setReasons] = useState<Record<string, string>>({});
-  const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState("");
-  if (!suggestions.length) return null;
-  const complete = suggestions.every((suggestion) => (
-    decisions[suggestion.id] === "reject" ? Boolean(reasons[suggestion.id]) : Boolean(decisions[suggestion.id])
-  ));
-  const current = company as unknown as Record<string, unknown>;
-
-  async function submit() {
-    setPending(true);
-    setMessage("");
-    try {
-      await post(
-        `/api/v1/competitive-intelligence/companies/${company.id}/profile-proposals/${proposal.id}/review`,
-        {
-          decisions: suggestions.map((suggestion) => ({
-            suggestionId: suggestion.id,
-            decision: decisions[suggestion.id],
-            editedValue:
-              decisions[suggestion.id] === "edit"
-                ? edits[suggestion.id] ?? valueText(suggestion.suggestedValue)
-                : undefined,
-            reasonCode: decisions[suggestion.id] === "reject" ? reasons[suggestion.id] : undefined,
-          })),
-        },
-      );
-      setMessage("Complete review applied atomically and linked back to immutable evidence.");
-      router.refresh();
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Review failed.");
-    } finally {
-      setPending(false);
-    }
-  }
-
-  return (
-    <div className="ci-review-list">
-      {suggestions.map((suggestion: CiCompanyFieldSuggestion) => (
-        <article className="ci-review-card" key={suggestion.id}>
-          <div className="ci-review-heading">
-            <div><span>{suggestion.operation} · {suggestion.fieldName}</span><strong>{suggestion.confidence}% confidence</strong></div>
-            <p>{suggestion.rationale}</p>
-          </div>
-          <div className="ci-review-comparison">
-            <div><span>Current</span><pre>{valueText(current[suggestion.fieldName]) || "Not set"}</pre></div>
-            <div>
-              <span>Proposed</span>
-              {decisions[suggestion.id] === "edit"
-                ? <textarea value={edits[suggestion.id] ?? valueText(suggestion.suggestedValue)} onChange={(event) => setEdits((state) => ({ ...state, [suggestion.id]: event.target.value }))} />
-                : <pre>{valueText(suggestion.suggestedValue)}</pre>}
-            </div>
-          </div>
-          <div className="ci-review-evidence">
-            {suggestion.evidenceReferences.map((reference) => (
-              <div key={`${suggestion.id}-${reference.excerpt}`}>
-                <blockquote>“{reference.excerpt}”</blockquote>
-                <p>{reference.claim}</p>
-                <span><a href={`/competitive-intelligence/evidence/${reference.evidenceId}`}>Evidence</a>{" · "}<a href={reference.sourceUrl} target="_blank" rel="noreferrer">Source ↗</a></span>
-              </div>
-            ))}
-          </div>
-          <div className="ci-feedback-choice">
-            {(["accept", "edit", "reject"] as const).map((decision) => (
-              <button type="button" key={decision} className={decisions[suggestion.id] === decision ? "active" : ""} onClick={() => setDecisions((state) => ({ ...state, [suggestion.id]: decision }))}>
-                {decision}
-              </button>
-            ))}
-          </div>
-          {decisions[suggestion.id] === "reject" ? (
-            <label className="ci-reject-reason">
-              <span>Why reject?</span>
-              <select
-                value={reasons[suggestion.id] ?? ""}
-                onChange={(event) => setReasons((state) => ({ ...state, [suggestion.id]: event.target.value }))}
-                required
-              >
-                <option value="" disabled>Select a reason</option>
-                {CI_REJECTION_REASONS.map(([slug, label]) => (
-                  <option key={slug} value={slug}>{label}</option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-        </article>
-      ))}
-      <div className="ci-form-footer">
-        <button type="button" className="button primary" disabled={!complete || pending} onClick={submit}>
-          {pending ? "Applying review…" : "Apply complete review"}
-        </button>
-        <NoAiCostHint>Review apply · no AI cost</NoAiCostHint>
-        {message ? <p role="status">{message}</p> : null}
-      </div>
-    </div>
   );
 }
