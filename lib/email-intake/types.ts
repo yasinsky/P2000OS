@@ -141,6 +141,10 @@ export type EmailIntakeLinkEvidence = {
   category: "tracking" | "unsubscribe" | "unclassified" | "content" | "social";
   label: string | null;
   position: number;
+  contentType: string | null;
+  storedContentPath: string | null;
+  normalizedText: string | null;
+  fetchedAt: string | null;
 };
 
 export type EmailIntakeRawExtraction = {

@@ -215,6 +215,83 @@ function linkCategoryTone(category: EmailIntakeLinkEvidence["category"]) {
   return "neutral" as const;
 }
 
+function CaptureLinkContent({ emailId, link, onCaptured }: {
+  emailId: string;
+  link: EmailIntakeLinkEvidence;
+  onCaptured: (update: { contentType: string; storedContentPath: string; normalizedText: string; fetchedAt: string }) => void;
+}) {
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [signedUrl, setSignedUrl] = useState<string | null>(null);
+
+  function capture() {
+    setError(null);
+    startTransition(async () => {
+      try {
+        const response = await fetch(`/api/v1/email-intake/emails/${emailId}/links/${link.id}/capture`, { method: "POST" });
+        const result = await response.json() as {
+          contentType?: string;
+          storedContentPath?: string;
+          normalizedText?: string;
+          fetchedAt?: string;
+          error?: string;
+        };
+        if (!response.ok || !result.storedContentPath || !result.normalizedText || !result.contentType || !result.fetchedAt) {
+          throw new Error(result.error ?? "This link's content could not be captured.");
+        }
+        onCaptured({
+          contentType: result.contentType,
+          storedContentPath: result.storedContentPath,
+          normalizedText: result.normalizedText,
+          fetchedAt: result.fetchedAt,
+        });
+      } catch (captureError) {
+        setError(captureError instanceof Error ? captureError.message : "This link's content could not be captured.");
+      }
+    });
+  }
+
+  function openStoredDocument() {
+    setError(null);
+    startTransition(async () => {
+      try {
+        const response = await fetch(`/api/v1/email-intake/emails/${emailId}/links/${link.id}/capture/signed-link`, { method: "POST" });
+        const result = await response.json() as { url?: string; error?: string };
+        if (!response.ok || !result.url) throw new Error(result.error ?? "The stored document link could not be created.");
+        setSignedUrl(result.url);
+        window.open(result.url, "_blank", "noopener,noreferrer");
+      } catch (linkError) {
+        setError(linkError instanceof Error ? linkError.message : "The stored document link could not be created.");
+      }
+    });
+  }
+
+  if (!link.normalizedText) {
+    return (
+      <p className="email-link-capture">
+        <button className="button secondary" type="button" disabled={pending} onClick={capture}>
+          {pending ? "Capturing…" : "Capture"}
+        </button>
+        {error ? <span className="email-form-error" role="alert">{error}</span> : null}
+      </p>
+    );
+  }
+
+  const preview = link.normalizedText.length > 400 ? `${link.normalizedText.slice(0, 400)}…` : link.normalizedText;
+  return (
+    <div className="email-link-capture email-link-captured">
+      <p className="email-link-capture-preview">{preview}</p>
+      <p className="email-link-capture-meta">
+        <button className="button ghost" type="button" disabled={pending} onClick={openStoredDocument}>
+          {signedUrl ? "Open stored document again →" : "Open stored document →"}
+        </button>
+        {link.fetchedAt ? <small>Captured {new Date(link.fetchedAt).toLocaleString()}</small> : null}
+      </p>
+      {error ? <p className="email-form-error" role="alert">{error}</p> : null}
+    </div>
+  );
+}
+
 export function EmailLinkSection({ emailId, initialLinks }: { emailId: string; initialLinks: EmailIntakeLinkEvidence[] }) {
   const router = useRouter();
   const [links, setLinks] = useState(initialLinks);
@@ -261,6 +338,13 @@ export function EmailLinkSection({ emailId, initialLinks }: { emailId: string; i
             <details key={link.id}>
               <summary><span><strong>{link.label || link.rawUrl}</strong>{link.label ? <small>{link.rawUrl}</small> : null}</span><Badge tone={linkCategoryTone(link.category)}>{link.category}</Badge></summary>
               {link.resolvedUrl ? <p className="email-link-resolved"><small>Resolved to {new URL(link.resolvedUrl).hostname}</small></p> : null}
+              {link.category === "content"
+                ? <CaptureLinkContent
+                    emailId={emailId}
+                    link={link}
+                    onCaptured={(update) => setLinks((current) => current.map((row) => (row.id === link.id ? { ...row, ...update } : row)))}
+                  />
+                : null}
             </details>
           ))}
         </div>

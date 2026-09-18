@@ -1,3 +1,4 @@
+import { extractText, getDocumentProxy } from "unpdf";
 import {
   extractHtmlDocument,
   normalizeEvidenceText,
@@ -281,7 +282,10 @@ function normalizePublicFetchUrl(input: string) {
   return normalized.toString();
 }
 
-async function readBoundedText(response: Response, maxBytes: number) {
+// Exported (alongside readBoundedText, its string-decoding wrapper) so D2
+// Sequence 3's content capture can read a response's bytes without corrupting
+// binary formats like PDF the way decoding straight to a string would.
+export async function readBoundedBytes(response: Response, maxBytes: number): Promise<Uint8Array> {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) {
     throw new SourceAcquisitionError(
@@ -290,7 +294,7 @@ async function readBoundedText(response: Response, maxBytes: number) {
       response.status,
     );
   }
-  if (!response.body) return "";
+  if (!response.body) return new Uint8Array(0);
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -314,7 +318,11 @@ async function readBoundedText(response: Response, maxBytes: number) {
     merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder().decode(merged);
+  return merged;
+}
+
+async function readBoundedText(response: Response, maxBytes: number) {
+  return new TextDecoder().decode(await readBoundedBytes(response, maxBytes));
 }
 
 interface RobotsGroup {
@@ -659,4 +667,86 @@ export async function acquirePublicDocument(
     transport,
     providerCredits,
   };
+}
+
+// Separate from CI_FETCH_LIMITS.maxResponseBytes on purpose: that 1MB constant
+// is shared with general competitor collection, and D2 Sequence 3's captured
+// PDFs (spec sheets, decks) routinely exceed it.
+export const EMAIL_LINK_CONTENT_LIMITS = {
+  maxBytes: 8_000_000,
+} as const;
+
+export interface ClassifiedContentCapture {
+  finalUrl: string;
+  contentType: string;
+  bytes: Uint8Array;
+  normalizedText: string;
+  title: string;
+}
+
+// D2 Sequence 3's capture step: like acquirePublicDocument, but preserves raw
+// bytes (for Storage) and branches to PDF text extraction, instead of always
+// decoding straight to a string. Kept as its own function rather than widening
+// acquirePublicDocument, which stays HTML/plain-text-only for its existing
+// caller (competitor collection). Never renders via Firecrawl -- this is a
+// bounded evidence fetch, not a page render.
+export async function fetchClassifiedContent(
+  inputUrl: string,
+  options: { fetcher?: FetchLike } = {},
+): Promise<ClassifiedContentCapture> {
+  const { finalUrl, response } = await resolveRedirectChain(inputUrl, {
+    fetcher: options.fetcher,
+    renderer: null,
+  });
+
+  if (response.status === 401 || response.status === 403) {
+    throw new SourceAcquisitionError(
+      "The source requires authentication or blocks access.",
+      "AUTHENTICATION_REQUIRED",
+      response.status,
+    );
+  }
+  if (!response.ok) {
+    throw new SourceAcquisitionError(
+      `The source returned HTTP ${response.status}.`,
+      "SOURCE_HTTP_ERROR",
+      response.status,
+    );
+  }
+
+  const contentType = response.headers.get("content-type") ?? "application/octet-stream";
+  const bytes = await readBoundedBytes(response, EMAIL_LINK_CONTENT_LIMITS.maxBytes);
+  const hostnameTitle = new URL(finalUrl).hostname;
+
+  let normalizedText: string;
+  let title = hostnameTitle;
+  if (/^application\/pdf(?:;|$)/i.test(contentType)) {
+    // unpdf/PDF.js can transfer (detach) the buffer it's handed, so pass a
+    // copy -- `bytes` itself still needs to reach Storage intact afterward.
+    const pdf = await getDocumentProxy(bytes.slice());
+    const { text } = await extractText(pdf, { mergePages: true });
+    normalizedText = normalizeEvidenceText(text);
+  } else if (/^(text\/html|application\/xhtml\+xml)(?:;|$)/i.test(contentType)) {
+    const extracted = extractHtmlDocument(new TextDecoder().decode(bytes));
+    normalizedText = extracted.text;
+    title = extracted.title || hostnameTitle;
+  } else if (/^text\/plain(?:;|$)/i.test(contentType)) {
+    normalizedText = normalizeEvidenceText(new TextDecoder().decode(bytes));
+  } else {
+    throw new SourceAcquisitionError(
+      "This evidence format is not supported in v1.",
+      "UNSUPPORTED_CONTENT_TYPE",
+      response.status,
+    );
+  }
+
+  if (!normalizedText) {
+    throw new SourceAcquisitionError(
+      "No readable evidence text could be extracted.",
+      "EMPTY_EXTRACTED_CONTENT",
+      response.status,
+    );
+  }
+
+  return { finalUrl, contentType, bytes, normalizedText, title };
 }
