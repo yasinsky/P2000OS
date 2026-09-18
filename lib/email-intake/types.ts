@@ -133,6 +133,15 @@ export type EmailIntakeRawLink = {
   trackedParameters: string[];
 };
 
+export type EmailIntakeLinkEvidence = {
+  id: string;
+  rawUrl: string;
+  resolvedUrl: string | null;
+  category: "tracking" | "unsubscribe" | "unclassified";
+  label: string | null;
+  position: number;
+};
+
 export type EmailIntakeRawExtraction = {
   sender: string | null;
   company: string | null;

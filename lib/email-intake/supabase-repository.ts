@@ -14,6 +14,7 @@ import type {
   EmailIntakeDetail,
   EmailIntakeIngestionIssue,
   EmailIntakeJob,
+  EmailIntakeLinkEvidence,
   EmailIntakeListItem,
   EmailIntakeNoteEntry,
   EmailIntakeRawPreviewStatus,
@@ -496,6 +497,24 @@ export class SupabaseEmailIntakeRepository {
       isHidden: Boolean(row.is_hidden),
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
+    }));
+  }
+
+  async listEmailLinkEvidence(emailId: string): Promise<EmailIntakeLinkEvidence[]> {
+    if (!this.userId) return [];
+    const { data, error } = await this.supabase.from("ei_email_link_evidence")
+      .select("id,raw_url,resolved_url,category,label,position")
+      .eq("email_id", emailId)
+      .eq("user_id", this.userId)
+      .order("position", { ascending: true });
+    requireNoError(error, "Link evidence could not be loaded.");
+    return ((data ?? []) as Array<{ id: string; raw_url: string; resolved_url: string | null; category: EmailIntakeLinkEvidence["category"]; label: string | null; position: number }>).map((row) => ({
+      id: row.id,
+      rawUrl: row.raw_url,
+      resolvedUrl: row.resolved_url,
+      category: row.category,
+      label: row.label,
+      position: row.position,
     }));
   }
 

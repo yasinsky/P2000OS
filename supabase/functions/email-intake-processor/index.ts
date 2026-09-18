@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import PostalMime from "postal-mime";
 import {
   createDeduplicationFingerprint,
   parseForwardedEmail,
@@ -16,6 +17,7 @@ import {
 } from "../_shared/processor-logic.ts";
 import { computeEmailPreviewSourceChecksum } from "../_shared/email-preview.ts";
 import { maybeSendFirstUploadConfirmation, maybeSendHalfNeedsReviewNudge } from "../_shared/lifecycle-emails.ts";
+import { classifyEmailLink, extractLinksFromHtml } from "../_shared/link-evidence.ts";
 
 type SupabaseClient = ReturnType<typeof createClient>;
 
@@ -283,6 +285,40 @@ async function preserveAttachments(
   }
 }
 
+// D2 Sequence 1: every link in the raw email, extracted deterministically and
+// classified by shape alone (no live fetch). parseMimeMessage deliberately
+// discards the raw HTML (see mime-parser.ts), so this re-parses rawBytes with
+// PostalMime directly to recover it -- the same approach raw-evidence.ts and
+// scripts/harvest-email-links.mjs already use for the same reason. Best-effort:
+// a bug here must never fail email ingestion, so processClaimedJob wraps this
+// call in try/catch and only logs on failure.
+async function persistLinkEvidence(
+  supabase: SupabaseClient,
+  input: { emailId: string; userId: string; rawBytes: Uint8Array },
+) {
+  const { error: deleteError } = await supabase
+    .from("ei_email_link_evidence")
+    .delete()
+    .eq("email_id", input.emailId);
+  requireNoError(deleteError, "PERSISTENCE_FAILED", "Prior link evidence could not be refreshed.");
+
+  const parsed = await PostalMime.parse(input.rawBytes, { attachmentEncoding: "arraybuffer", rfc822Attachments: true });
+  const links = extractLinksFromHtml(parsed.html || "", parsed.text || "");
+  if (!links.length) return;
+
+  const { error: insertError } = await supabase.from("ei_email_link_evidence").insert(
+    links.map((link, index) => ({
+      email_id: input.emailId,
+      user_id: input.userId,
+      raw_url: link.url,
+      category: classifyEmailLink(link),
+      label: link.label,
+      position: index,
+    })),
+  );
+  requireNoError(insertError, "PERSISTENCE_FAILED", "Link evidence could not be persisted.");
+}
+
 async function processClaimedJob(
   supabase: SupabaseClient,
   job: ClaimedJob,
@@ -437,6 +473,18 @@ async function processClaimedJob(
     attachments: mime.attachments,
     rejectedAttachments: mime.rejectedAttachments,
   });
+
+  // Best-effort: link extraction must never fail the parse job.
+  try {
+    await persistLinkEvidence(supabase, { emailId, userId, rawBytes });
+  } catch (linkEvidenceError) {
+    logEvent("error", "email_intake_link_evidence_failed", {
+      job_id: job.id,
+      ingestion_id: ingestion.id,
+      email_id: emailId,
+      error: linkEvidenceError instanceof Error ? linkEvidenceError.message : String(linkEvidenceError),
+    });
+  }
 
   const completedAt = new Date().toISOString();
   const { error: ingestionCompleteError } = await supabase.from("ei_ingestions").update({
