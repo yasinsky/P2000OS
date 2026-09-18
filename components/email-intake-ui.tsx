@@ -47,7 +47,7 @@ export function EmailList({ emails, emptyTitle = "No captured emails yet", empty
           <span className={`email-row-mark email-row-mark--${email.parsingStatus}`} aria-hidden="true">{email.originalSenderName?.slice(0, 1).toUpperCase() || "@"}</span>
           <span className="email-row-copy">
             <span className="email-row-topline">
-              <strong>{email.subject || "Untitled forwarded email"}</strong>
+              <strong>{email.subject || email.bodySnippet || "Untitled forwarded email"}</strong>
               <time>{formatEmailDate(email.sentAt ?? email.receivedAt)}</time>
             </span>
             <span className="email-row-subline">

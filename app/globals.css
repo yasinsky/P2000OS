@@ -1126,6 +1126,7 @@ body:has(.os-shell) {
 .ci-timeline > div > span { position: relative; border-left: 1px solid #bfd3cc; }
 .ci-timeline > div > span::before { content: ""; position: absolute; top: 15px; left: -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .ci-timeline .ci-record-card { display: block; margin-bottom: 10px; }
+.ci-timeline-duplicates-note { margin: 10px 0 0; color: var(--faint); font-size: 9px; }
 
 .ci-evidence-text { max-height: 520px; margin: 0; padding: 14px; overflow: auto; border: 1px solid var(--border); border-radius: 9px; background: #f8faf9; color: #35443f; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; line-height: 1.6; white-space: pre-wrap; }
 .ci-detail-single { grid-template-columns: 1fr; }

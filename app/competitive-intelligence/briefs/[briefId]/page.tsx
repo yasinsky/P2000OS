@@ -5,6 +5,7 @@ import { CopyBriefButton } from "../../../../components/competitive-intelligence
 import { BriefContent, formatCiDate } from "../../../../components/competitive-intelligence-ui";
 import { Badge } from "../../../../components/ui";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
+import { isBriefNotReady } from "../../../../lib/competitive-intelligence/stakeholder-brief";
 
 export const metadata: Metadata = { title: "Competitive brief · Market Signals" };
 export const revalidate = 30;
@@ -22,10 +23,12 @@ export default async function BriefDetailPage({ params }: { params: Promise<{ br
           <h1>{brief.title}</h1>
           <p>Version {brief.version} · generated {formatCiDate(brief.generatedAt)} · {brief.evidenceCount} evidence sources</p>
         </div>
-        <div className="page-actions">
-          <CopyBriefButton markdown={brief.contentMarkdown} />
-          <a className="button primary" href={`/api/v1/competitive-intelligence/briefs/${brief.id}/download`}>Download .md</a>
-        </div>
+        {isBriefNotReady(brief) ? null : (
+          <div className="page-actions">
+            <CopyBriefButton markdown={brief.contentMarkdown} />
+            <a className="button primary" href={`/api/v1/competitive-intelligence/briefs/${brief.id}/download`}>Download .md</a>
+          </div>
+        )}
       </div>
       <BriefContent markdown={brief.contentMarkdown} />
     </div>

@@ -59,7 +59,14 @@ export default async function CompetitiveIntelligencePage() {
         <MetricCard label="Active companies" value={`${dashboard.activeCompanies} / 10`} delta={<span>{dashboard.activeSources} monitored sources</span>} explanation="Active companies in the MVP portfolio and their enabled public sources." />
         <MetricCard label="Evidence library" value={String(dashboard.evidenceCount)} delta={<span>{dashboard.recentEvidenceCount} captured in the last 7 days</span>} explanation="Immutable evidence versions. Unchanged checks do not create duplicate evidence." />
         <MetricCard label="Active insights" value={String(dashboard.activeInsights)} delta={<Link href="/competitive-intelligence/issues?category=analysis">{dashboard.unresolvedAnalyses} analysis tasks unresolved</Link>} explanation="Evidence-backed insights that passed structured validation and deterministic ranking." />
-        <MetricCard label="Source freshness" value={dashboard.latestCheck ? formatCiDate(dashboard.latestCheck.checkedAt) : "Not checked"} delta={<Badge tone={dashboard.latestCheck?.status === "captured" || dashboard.latestCheck?.status === "unchanged" ? "positive" : "neutral"}>{dashboard.latestCheck?.status ?? "No checks"}</Badge>} explanation="Most recent source-check result. Monitoring is on-demand until a scheduler invokes the internal due-scan endpoint." />
+        <MetricCard
+          label="Source freshness"
+          value={dashboard.activeSources === 0 ? "No sources yet" : dashboard.latestCheck ? formatCiDate(dashboard.latestCheck.checkedAt) : "Not checked"}
+          delta={dashboard.activeSources === 0
+            ? <Link className="text-link" href="/competitive-intelligence/sources">Add a source →</Link>
+            : <Badge tone={dashboard.latestCheck?.status === "captured" || dashboard.latestCheck?.status === "unchanged" ? "positive" : "neutral"}>{dashboard.latestCheck?.status ?? "No checks"}</Badge>}
+          explanation="Most recent source-check result. Monitoring is on-demand until a scheduler invokes the internal due-scan endpoint."
+        />
       </div>
       <div className="ci-overview-grid">
         <Section
