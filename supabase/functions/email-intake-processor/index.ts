@@ -17,7 +17,7 @@ import {
 } from "../_shared/processor-logic.ts";
 import { computeEmailPreviewSourceChecksum } from "../_shared/email-preview.ts";
 import { maybeSendFirstUploadConfirmation, maybeSendHalfNeedsReviewNudge } from "../_shared/lifecycle-emails.ts";
-import { classifyEmailLink, extractLinksFromHtml } from "../_shared/link-evidence.ts";
+import { classifyEmailLink, extractLinksFromHtml, isBrowserPreviewLabel } from "../_shared/link-evidence.ts";
 
 type SupabaseClient = ReturnType<typeof createClient>;
 
@@ -314,6 +314,7 @@ async function persistLinkEvidence(
       category: classifyEmailLink(link),
       label: link.label,
       position: index,
+      is_browser_preview: isBrowserPreviewLabel(link.label),
     })),
   );
   requireNoError(insertError, "PERSISTENCE_FAILED", "Link evidence could not be persisted.");

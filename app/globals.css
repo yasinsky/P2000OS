@@ -1467,6 +1467,10 @@ body:has(.os-shell) {
 .email-link-capture-preview { margin: 0 0 6px; padding: 9px; border: 1px solid var(--border); border-radius: 6px; background: #f7f7f8; font-size: 9px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .email-link-capture-meta { display: flex; align-items: center; gap: 9px; margin: 0; }
 .email-link-capture-meta small { color: var(--muted); font-size: 8px; }
+.email-link-badges { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.email-link-review { margin: 6px 0 0; }
+.email-link-dismissed { opacity: 0.55; }
+.email-link-dismissed summary strong { text-decoration: line-through; }
 .email-correction-panel { border-color: #d6d0e7; background: #faf8fe; }
 .email-correction-values { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 9px; }
 .email-correction-history > div { padding: 11px 0; border-top: 1px solid var(--border); }

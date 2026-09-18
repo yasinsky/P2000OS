@@ -145,6 +145,8 @@ export type EmailIntakeLinkEvidence = {
   storedContentPath: string | null;
   normalizedText: string | null;
   fetchedAt: string | null;
+  isBrowserPreview: boolean;
+  dismissedAt: string | null;
 };
 
 export type EmailIntakeRawExtraction = {
