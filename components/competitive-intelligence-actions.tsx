@@ -12,11 +12,11 @@ import {
 import type {
   CiCompany,
   CiCompanyKnowledgeCandidate,
-  CiCompanyProfileScan,
   CiOrganisationCategory,
 } from "../lib/competitive-intelligence/types";
 import type { CiRecognitionCandidate, CiRecognitionResult } from "../lib/competitive-intelligence/recognition";
 import { CI_REJECTION_REASONS, CI_TAXONOMY } from "../lib/competitive-intelligence/types";
+import type { CiProfileReviewGroup } from "../lib/competitive-intelligence/profile-review-queue";
 import { CompanyLogo } from "./company-logo";
 import type { AiActionCostAdvice } from "../lib/ai-routing/quota-advisor";
 import { AiActionCostHint, NoAiCostHint } from "./ai-quota-advisor";
@@ -696,17 +696,39 @@ function RejectionReasonSelect({
   );
 }
 
-export function CompanyProfileReview({
+export function CompanyProfileReviewQueue({
   company,
-  scan,
+  reviews,
 }: {
   company: CiCompany;
-  scan: CiCompanyProfileScan;
+  reviews: CiProfileReviewGroup[];
 }) {
+  return (
+    <div className="ci-review-list">
+      {reviews.map((review) => (
+        <CompanyProfileReview
+          key={`${review.kind}:${review.source.id}`}
+          company={company}
+          review={review}
+        />
+      ))}
+    </div>
+  );
+}
+
+function CompanyProfileReview({
+  company,
+  review,
+}: {
+  company: CiCompany;
+  review: CiProfileReviewGroup;
+}) {
+  const scan = review.kind === "scan" ? review.source : null;
+  const proposal = review.kind === "proposal" ? review.source : null;
   const router = useRouter();
   const { act, pending, message, tone } = useApiAction();
-  const suggestions = scan.suggestions.filter((item) => item.status === "pending");
-  const knowledgeCandidates = (scan.knowledgeCandidates ?? []).filter(
+  const suggestions = review.source.suggestions.filter((item) => item.status === "pending");
+  const knowledgeCandidates = (scan?.knowledgeCandidates ?? []).filter(
     (item) => item.status === "pending",
   );
   const [decisions, setDecisions] = useState<Record<string, "accept" | "edit" | "reject">>({});
@@ -745,9 +767,9 @@ export function CompanyProfileReview({
     ));
   function submit() {
     void act(
-      `/api/v1/competitive-intelligence/companies/${company.id}/profile-scans/${scan.id}/review`,
+      `/api/v1/competitive-intelligence/companies/${company.id}/${scan ? "profile-scans" : "profile-proposals"}/${review.source.id}/review`,
       {
-        companyUpdatedAt: company.updatedAt,
+        ...(scan ? { companyUpdatedAt: company.updatedAt } : {}),
         decisions: suggestions.map((item) => ({
           suggestionId: item.id,
           decision: decisions[item.id],
@@ -756,12 +778,12 @@ export function CompanyProfileReview({
               ? edits[item.id] ?? displayProfileValue(item.suggestedValue)
               : undefined,
           mergeMode:
-            decisions[item.id] !== "reject" && mergeModeEligibleFields.has(item.fieldName)
+            scan && decisions[item.id] !== "reject" && mergeModeEligibleFields.has(item.fieldName)
               ? mergeModes[item.id] ?? "add"
               : undefined,
           reasonCode: decisions[item.id] === "reject" ? reasons[item.id] : undefined,
         })),
-        knowledgeDecisions: knowledgeCandidates.map((item) => ({
+        ...(scan ? { knowledgeDecisions: knowledgeCandidates.map((item) => ({
           candidateId: item.id,
           decision: knowledgeDecisions[item.id],
           editedValue:
@@ -769,12 +791,12 @@ export function CompanyProfileReview({
               ? knowledgeEdits[item.id] ?? item.statement
               : undefined,
           reasonCode: knowledgeDecisions[item.id] === "reject" ? knowledgeReasons[item.id] : undefined,
-        })),
+        })) } : {}),
       },
       {
-        success: "Selected profile changes applied and review history preserved.",
+        success: "Review applied and evidence history preserved.",
         onFailure: (result) => {
-          if (result.code !== "COMPANY_SCAN_REVIEW_CONFLICT") return false;
+          if (result.code !== "COMPANY_SCAN_REVIEW_CONFLICT" && result.code !== "COMPANY_PROPOSAL_REVIEW_CONFLICT") return false;
           setConflicted(true);
           return true;
         },
@@ -782,15 +804,26 @@ export function CompanyProfileReview({
     );
   }
   return (
-    <div className="ci-review-list">
-      {scan.companyUpdatedAt !== company.updatedAt ? (
+    <div className="ci-review-list" role="group" aria-label={scan ? `Profile scan ${scan.id}` : `Evidence proposal ${proposal?.id}`}>
+      <div className="ci-record-topline">
+        <strong>{scan ? "Profile scan" : `Evidence proposal v${proposal?.version}`}</strong>
+        <span>{review.pendingCount} pending</span>
+        {proposal ? <a href={`/competitive-intelligence/evidence/${proposal.evidenceId}`}>View evidence →</a> : null}
+      </div>
+      {proposal && proposal.companyUpdatedAt !== company.updatedAt ? (
+        <div className="ci-review-version-notice ci-review-version-notice--conflict" role="alert">
+          <div><strong>This proposal needs an update</strong><p>The company changed after this proposal. Open its evidence and propose an update against the latest profile.</p></div>
+          <a className="button secondary" href={`/competitive-intelligence/evidence/${proposal.evidenceId}#profile-proposal`}>Open evidence</a>
+        </div>
+      ) : null}
+      {scan && scan.companyUpdatedAt !== company.updatedAt ? (
         <div className="ci-review-version-notice">
           <div><strong>Reviewing against the latest profile</strong><p>The company changed after this scan. Current values below are the latest version, and accepted suggestions will be merged into that version.</p></div>
         </div>
       ) : null}
       {conflicted ? (
         <div className="ci-review-version-notice ci-review-version-notice--conflict" role="alert">
-          <div><strong>The profile changed again while this review was open</strong><p>Refresh the current values, then review every suggestion again before applying.</p></div>
+          <div><strong>The profile changed again while this review was open</strong><p>{scan ? "Refresh the current values, then review every suggestion again before applying." : "Refresh the current values, then open the evidence to propose an updated review."}</p></div>
           <button type="button" className="button secondary" onClick={() => router.refresh()}>Refresh latest profile</button>
         </div>
       ) : null}
@@ -829,6 +862,7 @@ export function CompanyProfileReview({
           <div className="ci-fact-statement">
             {knowledgeDecisions[candidate.id] === "edit" ? (
               <textarea
+                aria-label="Edit knowledge fact"
                 value={knowledgeEdits[candidate.id] ?? candidate.statement}
                 onChange={(event) => setKnowledgeEdits((state) => ({
                   ...state,
@@ -856,6 +890,8 @@ export function CompanyProfileReview({
                 type="button"
                 key={decision}
                 className={knowledgeDecisions[candidate.id] === decision ? "active" : ""}
+                aria-pressed={knowledgeDecisions[candidate.id] === decision}
+                disabled={pending}
                 onClick={() => setKnowledgeDecisions((state) => ({
                   ...state,
                   [candidate.id]: decision,
@@ -891,6 +927,7 @@ export function CompanyProfileReview({
               <span>Proposed</span>
               {decisions[suggestion.id] === "edit" ? (
                 <textarea
+                  aria-label={`Edit ${suggestion.fieldName === "notes" ? "Context" : suggestion.fieldName}`}
                   value={edits[suggestion.id] ?? displayProfileValue(suggestion.suggestedValue)}
                   onChange={(event) => setEdits((state) => ({
                     ...state,
@@ -921,6 +958,8 @@ export function CompanyProfileReview({
                 type="button"
                 key={decision}
                 className={decisions[suggestion.id] === decision ? "active" : ""}
+                aria-pressed={decisions[suggestion.id] === decision}
+                disabled={pending}
                 onClick={() => setDecisions((state) => ({
                   ...state,
                   [suggestion.id]: decision,
@@ -936,7 +975,7 @@ export function CompanyProfileReview({
               onChange={(value) => setReasons((state) => ({ ...state, [suggestion.id]: value }))}
             />
           ) : null}
-          {(decisions[suggestion.id] === "accept" || decisions[suggestion.id] === "edit") &&
+          {scan && (decisions[suggestion.id] === "accept" || decisions[suggestion.id] === "edit") &&
             mergeModeEligibleFields.has(suggestion.fieldName) ? (
             <div className="ci-merge-mode-choice">
               <span>{suggestion.fieldName === "notes" ? "Add to Context, or replace it?" : "Add to the list, or replace it?"}</span>
@@ -958,13 +997,13 @@ export function CompanyProfileReview({
         <button
           type="button"
           className="button primary"
-          disabled={pending || !complete}
+          disabled={pending || !complete || conflicted || Boolean(proposal && proposal.companyUpdatedAt !== company.updatedAt)}
           onClick={submit}
         >
-          {pending ? "Applying…" : "Apply selected changes"}
+          {pending ? "Applying…" : "Apply review"}
         </button>
         <NoAiCostHint>Review apply · no AI cost</NoAiCostHint>
-        {!complete ? <span className="ci-form-help">Review every suggestion first.</span> : null}
+        {!complete ? <span className="ci-form-help">Review every item in this set first.</span> : null}
         <StatusMessage message={message} tone={tone} />
       </div>
     </div>

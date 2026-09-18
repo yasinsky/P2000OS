@@ -8,11 +8,11 @@ import {
   CompanyProfileForm,
   CompanyLogoForm,
   CompanyFactDiscoveryForm,
-  CompanyProfileReview,
+  CompanyProfileReviewQueue,
   CompanyProfileScanAction,
 } from "../../../../components/competitive-intelligence-actions";
 import { CompanyLogo } from "../../../../components/company-logo";
-import { EvidenceProfileProposalReview } from "../../../../components/competitive-intelligence-recovery-actions";
+import { companyProfileReviewQueue } from "../../../../lib/competitive-intelligence/profile-review-queue";
 import {
   EvidenceCard,
   InsightCard,
@@ -68,32 +68,8 @@ export default async function CompanyPage({
     })(),
   ]);
   const latestScan = scans[0] ?? null;
-  const reviewScan = query.scan
-    ? scans.find(
-        (scan) => scan.id === query.scan && scan.status === "pending_review",
-      ) ?? null
-    : scans.find((scan) => scan.status === "pending_review") ?? null;
-  const pendingSuggestions = scans.reduce(
-    (count, scan) =>
-      count + scan.suggestions.filter((suggestion) => suggestion.status === "pending").length,
-      0,
-  ) + scans.reduce(
-    (count, scan) => count + (scan.knowledgeCandidates ?? []).filter(
-      (candidate) => candidate.status === "pending",
-    ).length,
-      0,
-  ) + proposals.reduce(
-    (count, proposal) =>
-      count + proposal.suggestions.filter((suggestion) => suggestion.status === "pending").length,
-    0,
-  );
-  const pendingProposals = proposals.filter((proposal) => proposal.status === "pending_review");
-  const selectedProposal = query.proposal
-    ? pendingProposals.find((proposal) => proposal.id === query.proposal)
-    : null;
-  const orderedProposals = selectedProposal
-    ? [selectedProposal, ...pendingProposals.filter((proposal) => proposal.id !== selectedProposal.id)]
-    : pendingProposals;
+  const reviews = companyProfileReviewQueue(scans, proposals, query);
+  const pendingSuggestions = reviews.reduce((count, review) => count + review.pendingCount, 0);
   const collectedCount = latestScan?.evidence.filter((item) => item.evidenceId).length ?? 0;
   const failedCount = latestScan?.evidence.filter((item) => item.collectionStatus === "failed").length ?? 0;
   return (
@@ -244,13 +220,14 @@ export default async function CompanyPage({
           <div className="empty-state"><strong>Archived · read-only</strong><p>Restore the company before running targeted research.</p></div>
         )}
       </Section>
-      {reviewScan ? (
-        <div id="profile-scan-review">
+      {reviews.length ? (
+        <div id="profile-review">
+          <div id="profile-scan-review" />
           <Section
-            title={`Review enrichment · ${reviewScan.suggestions.filter((item) => item.status === "pending").length + (reviewScan.knowledgeCandidates ?? []).filter((item) => item.status === "pending").length} pending`}
-            description="Accept high-confidence facts in bulk, handle exceptions, and apply profile changes and knowledge items together."
+            title={`Review queue · ${pendingSuggestions} pending`}
+            description="Accept, edit, or reject profile suggestions and knowledge facts. Review every item in a set, then apply that review together."
           >
-            <CompanyProfileReview company={company} scan={reviewScan} />
+            <CompanyProfileReviewQueue company={company} reviews={reviews} />
           </Section>
         </div>
       ) : null}
@@ -283,22 +260,6 @@ export default async function CompanyPage({
           )}
         </div>
       </Section>
-      {orderedProposals.length ? (
-        <Section
-          title={`Evidence-backed profile review · ${pendingSuggestions} pending`}
-          description="Accept, edit, or reject every suggestion. The complete decision set applies atomically and retains evidence provenance."
-          className="ci-capture-panel"
-        >
-          <div id="profile-review" className="ci-review-list">
-            {orderedProposals.map((proposal) => (
-              <div key={proposal.id}>
-                <div className="ci-record-topline"><span>Evidence proposal v{proposal.version}</span><code>{proposal.id}</code></div>
-                <EvidenceProfileProposalReview company={company} proposal={proposal} />
-              </div>
-            ))}
-          </div>
-        </Section>
-      ) : null}
       <div className="ci-two-column ci-two-column--wide">
         <Section title="Monitored sources" description="Public HTML/text only in v1">
           <div className="ci-source-list">

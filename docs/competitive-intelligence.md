@@ -104,7 +104,9 @@ Requested URLs and redirect targets are normalized before and after fetch. Fragm
 
 Suggestions are limited to the existing controlled profile fields. Every item must cite the selected evidence ID, an exact stored excerpt, source URL, claim, rationale, and confidence. Unknown fields, invented excerpts, invalid URLs/operations, and out-of-company evidence are rejected deterministically. Empty valid suggestions complete honestly.
 
-Pending suggestions deep-link to the exact company scan or proposal review section. Accept/edit/reject decisions are complete and atomic with optimistic concurrency, a profile revision, router feedback, reviewed/profile-linked workflow state, and field-level provenance back to immutable evidence. Evidence and annotations remain unchanged and visible after review.
+Pending profile suggestions and knowledge candidates appear in one review queue on the company page. Scan and evidence-proposal sets share the same Accept, Edit, Reject, rejection-reason, and Apply review controls. Every pending scan and proposal is included; completed sets and resolved items do not contribute to the queue count. Existing `?scan=` / `?proposal=` links prioritize their set, and both `#profile-scan-review` and `#profile-review` anchors reach the queue.
+
+Each set still submits a complete decision list to its existing endpoint and applies atomically with optimistic concurrency, a profile revision, router feedback, reviewed/profile-linked workflow state, and field-level provenance back to immutable evidence. Evidence proposals appear first by default because they require their original company version; scans can be reviewed against the latest profile after a proposal is applied. A stale evidence proposal links back to its evidence to propose an update. Evidence and annotations remain unchanged and visible after review.
 
 ## Manual archived snapshot recovery
 

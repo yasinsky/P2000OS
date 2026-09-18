@@ -9,6 +9,7 @@ import { createElement, type ReactNode } from "react";
 import { Miniflare } from "miniflare";
 import * as quota from "../lib/ai-routing/quota-advisor";
 import { resolveCostPeriodSelection } from "../lib/cost-periods";
+import { companyProfileReviewQueue } from "../lib/competitive-intelligence/profile-review-queue";
 
 const require = createRequire(import.meta.url);
 const pages = [
@@ -52,6 +53,7 @@ function loadPage(path: string, advisor: () => unknown, seen: Record<string, unk
       if (id.endsWith("ai-routing/service")) return { getServerAiQuotaAdvisor: advisor };
       if (id.endsWith("ai-routing/quota-advisor")) return quota;
       if (id.endsWith("cost-periods")) return { resolveCostPeriodSelection };
+      if (id.endsWith("profile-review-queue")) return { companyProfileReviewQueue };
       if (id.endsWith("cost-lab-data")) return { getCostLabDetail: async () => ({ budget: null, exchangeRate: null }) };
       if (id.endsWith("/repository")) return { getCiRepository: () => repository };
       if (id.endsWith("/supabase-repository")) return { getSupabaseEmailIntakeRepository: async () => repository };
