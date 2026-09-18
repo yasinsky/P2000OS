@@ -1,0 +1,809 @@
+{
+  "_meta": {
+    "purpose": "D2 evidence step (Bet 6 — Richer Email Evidence via Link Capture): a real link corpus for building D2's tracking/content/unsubscribe/social classifier, drawn from actual captured emails instead of an imagined email structure.",
+    "generatedBy": "scripts/harvest-email-links.mjs",
+    "generatedAt": "2026-09-17",
+    "recordCount": 86,
+    "distinctSenderCount": 7,
+    "distinctSenders": [
+      "marketing@tangelo-software.com",
+      "news@marketing.usa.canyon.com",
+      "newsletter@mail.revolutionrace.com",
+      "noreply@mail.ica.se",
+      "rotem@tavily.com",
+      "what@members.babbel.com",
+      "workiva.com (brand identified from go.workiva.com links and forwarded content; original mailbox not recovered — forward preamble only exposed a relay address)"
+    ],
+    "categoryCounts": {
+      "tracking": 72,
+      "content": 4,
+      "unsubscribe": 10
+    },
+    "redaction": "Query-parameter VALUES are replaced with REDACTED (scheme, host, path, and parameter NAMES are kept) — consistent with lib/email-intake/link-redaction.ts's principle of never committing a link's real tracking payload, adapted for a static fixture (see script header for why the shipped function itself isn't reused as-is).",
+    "labelling": "category is a first-pass classification by Claude from URL/host structure and anchor text (see rules in scripts/harvest-email-links.mjs history / PR description). Per the story's lane split (\"Claude (extraction script) + human labelling\"), this is a draft for human review, not a verified ground truth."
+  },
+  "records": [
+    {
+      "emailId": "f74efc1d-6d38-48a6-9d39-7ed611dc6835",
+      "sender": "marketing@tangelo-software.com",
+      "subject": "Fwd: Tangelo Pulse — your insights on corporate reporting",
+      "label": "View in browser",
+      "url": "https://info.tangelo-software.com/e3t/Ctc/DN+113/d168fW04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "f74efc1d-6d38-48a6-9d39-7ed611dc6835",
+      "sender": "marketing@tangelo-software.com",
+      "subject": "Fwd: Tangelo Pulse — your insights on corporate reporting",
+      "label": null,
+      "url": "https://info.tangelo-software.com/e3t/Ctc/DN+113/d168fW04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "f74efc1d-6d38-48a6-9d39-7ed611dc6835",
+      "sender": "marketing@tangelo-software.com",
+      "subject": "Fwd: Tangelo Pulse — your insights on corporate reporting",
+      "label": null,
+      "url": "https://info.tangelo-software.com/e3t/Ctc/DN+113/d168fW04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "f74efc1d-6d38-48a6-9d39-7ed611dc6835",
+      "sender": "marketing@tangelo-software.com",
+      "subject": "Fwd: Tangelo Pulse — your insights on corporate reporting",
+      "label": null,
+      "url": "https://info.tangelo-software.com/e3t/Ctc/DN+113/d168fW04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "f74efc1d-6d38-48a6-9d39-7ed611dc6835",
+      "sender": "marketing@tangelo-software.com",
+      "subject": "Fwd: Tangelo Pulse — your insights on corporate reporting",
+      "label": "Learn more",
+      "url": "https://info.tangelo-software.com/e3t/Ctc/DN+113/d168fW04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "f74efc1d-6d38-48a6-9d39-7ed611dc6835",
+      "sender": "marketing@tangelo-software.com",
+      "subject": "Fwd: Tangelo Pulse — your insights on corporate reporting",
+      "label": null,
+      "url": "https://info.tangelo-software.com/e3t/Ctc/DN+113/d168fW04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "f74efc1d-6d38-48a6-9d39-7ed611dc6835",
+      "sender": "marketing@tangelo-software.com",
+      "subject": "Fwd: Tangelo Pulse — your insights on corporate reporting",
+      "label": null,
+      "url": "https://info.tangelo-software.com/e3t/Ctc/DN+113/d168fW04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "f74efc1d-6d38-48a6-9d39-7ed611dc6835",
+      "sender": "marketing@tangelo-software.com",
+      "subject": "Fwd: Tangelo Pulse — your insights on corporate reporting",
+      "label": "Watch the interview",
+      "url": "https://info.tangelo-software.com/e3t/Ctc/DN+113/d168fW04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "f74efc1d-6d38-48a6-9d39-7ed611dc6835",
+      "sender": "marketing@tangelo-software.com",
+      "subject": "Fwd: Tangelo Pulse — your insights on corporate reporting",
+      "label": "Book a meeting with me",
+      "url": "https://calendar.app.google/cJAmcGUxMoHm3RtW8",
+      "trackedParameters": [],
+      "category": "content"
+    },
+    {
+      "emailId": "f74efc1d-6d38-48a6-9d39-7ed611dc6835",
+      "sender": "marketing@tangelo-software.com",
+      "subject": "Fwd: Tangelo Pulse — your insights on corporate reporting",
+      "label": "100 Barangaroo Avenue, Sydney",
+      "url": "https://www.google.com/maps/search/REDACTED?entry=REDACTED&source=REDACTED",
+      "trackedParameters": [],
+      "category": "content"
+    },
+    {
+      "emailId": "f74efc1d-6d38-48a6-9d39-7ed611dc6835",
+      "sender": "marketing@tangelo-software.com",
+      "subject": "Fwd: Tangelo Pulse — your insights on corporate reporting",
+      "label": "ctrlprint.net",
+      "url": "http://ctrlprint.net/",
+      "trackedParameters": [],
+      "category": "content"
+    },
+    {
+      "emailId": "f74efc1d-6d38-48a6-9d39-7ed611dc6835",
+      "sender": "marketing@tangelo-software.com",
+      "subject": "Fwd: Tangelo Pulse — your insights on corporate reporting",
+      "label": null,
+      "url": "https://ctrlprint.us10.list-manage.com/subscribe?u=REDACTED&id=REDACTED",
+      "trackedParameters": [],
+      "category": "content"
+    },
+    {
+      "emailId": "b7da63d5-14d7-4c68-baa4-cc9a9660d68a",
+      "sender": "newsletter@mail.revolutionrace.com",
+      "subject": "Fwd: Fira Allemansrättens dag med oss 💚 ",
+      "label": null,
+      "url": "https://link.mail.revolutionrace.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "b7da63d5-14d7-4c68-baa4-cc9a9660d68a",
+      "sender": "newsletter@mail.revolutionrace.com",
+      "subject": "Fwd: Fira Allemansrättens dag med oss 💚 ",
+      "label": null,
+      "url": "https://link.mail.revolutionrace.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "b7da63d5-14d7-4c68-baa4-cc9a9660d68a",
+      "sender": "newsletter@mail.revolutionrace.com",
+      "subject": "Fwd: Fira Allemansrättens dag med oss 💚 ",
+      "label": "LÄS MER OM ALLEMANSRÄTTENS DAG",
+      "url": "https://link.mail.revolutionrace.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "b7da63d5-14d7-4c68-baa4-cc9a9660d68a",
+      "sender": "newsletter@mail.revolutionrace.com",
+      "subject": "Fwd: Fira Allemansrättens dag med oss 💚 ",
+      "label": null,
+      "url": "https://link.mail.revolutionrace.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "b7da63d5-14d7-4c68-baa4-cc9a9660d68a",
+      "sender": "newsletter@mail.revolutionrace.com",
+      "subject": "Fwd: Fira Allemansrättens dag med oss 💚 ",
+      "label": null,
+      "url": "https://link.mail.revolutionrace.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "b7da63d5-14d7-4c68-baa4-cc9a9660d68a",
+      "sender": "newsletter@mail.revolutionrace.com",
+      "subject": "Fwd: Fira Allemansrättens dag med oss 💚 ",
+      "label": null,
+      "url": "https://link.mail.revolutionrace.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "b7da63d5-14d7-4c68-baa4-cc9a9660d68a",
+      "sender": "newsletter@mail.revolutionrace.com",
+      "subject": "Fwd: Fira Allemansrättens dag med oss 💚 ",
+      "label": null,
+      "url": "https://link.mail.revolutionrace.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "b7da63d5-14d7-4c68-baa4-cc9a9660d68a",
+      "sender": "newsletter@mail.revolutionrace.com",
+      "subject": "Fwd: Fira Allemansrättens dag med oss 💚 ",
+      "label": null,
+      "url": "https://link.mail.revolutionrace.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "b7da63d5-14d7-4c68-baa4-cc9a9660d68a",
+      "sender": "newsletter@mail.revolutionrace.com",
+      "subject": "Fwd: Fira Allemansrättens dag med oss 💚 ",
+      "label": null,
+      "url": "https://link.mail.revolutionrace.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "b7da63d5-14d7-4c68-baa4-cc9a9660d68a",
+      "sender": "newsletter@mail.revolutionrace.com",
+      "subject": "Fwd: Fira Allemansrättens dag med oss 💚 ",
+      "label": "Till webbshoppen",
+      "url": "https://link.mail.revolutionrace.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "b7da63d5-14d7-4c68-baa4-cc9a9660d68a",
+      "sender": "newsletter@mail.revolutionrace.com",
+      "subject": "Fwd: Fira Allemansrättens dag med oss 💚 ",
+      "label": "Avprenumerera",
+      "url": "https://link.mail.revolutionrace.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&l=REDACTED&s=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "unsubscribe"
+    },
+    {
+      "emailId": "513bece0-255c-4514-8960-e2e8be88ba15",
+      "sender": "what@members.babbel.com",
+      "subject": "Fwd: 👩‍💼 Lifetime for 1 999 kr: Add Swedish to your skillset",
+      "label": "View in browser",
+      "url": "https://link.members.babbel.com/u/gm.php?prm=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "513bece0-255c-4514-8960-e2e8be88ba15",
+      "sender": "what@members.babbel.com",
+      "subject": "Fwd: 👩‍💼 Lifetime for 1 999 kr: Add Swedish to your skillset",
+      "label": null,
+      "url": "https://link.members.babbel.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "513bece0-255c-4514-8960-e2e8be88ba15",
+      "sender": "what@members.babbel.com",
+      "subject": "Fwd: 👩‍💼 Lifetime for 1 999 kr: Add Swedish to your skillset",
+      "label": "Back to Work Sale",
+      "url": "https://link.members.babbel.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "513bece0-255c-4514-8960-e2e8be88ba15",
+      "sender": "what@members.babbel.com",
+      "subject": "Fwd: 👩‍💼 Lifetime for 1 999 kr: Add Swedish to your skillset",
+      "label": "Take advantage of Lifetime for 1 999 kr, Dmitriy.",
+      "url": "https://link.members.babbel.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "513bece0-255c-4514-8960-e2e8be88ba15",
+      "sender": "what@members.babbel.com",
+      "subject": "Fwd: 👩‍💼 Lifetime for 1 999 kr: Add Swedish to your skillset",
+      "label": "Claim my discount",
+      "url": "https://link.members.babbel.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "513bece0-255c-4514-8960-e2e8be88ba15",
+      "sender": "what@members.babbel.com",
+      "subject": "Fwd: 👩‍💼 Lifetime for 1 999 kr: Add Swedish to your skillset",
+      "label": null,
+      "url": "https://link.members.babbel.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "513bece0-255c-4514-8960-e2e8be88ba15",
+      "sender": "what@members.babbel.com",
+      "subject": "Fwd: 👩‍💼 Lifetime for 1 999 kr: Add Swedish to your skillset",
+      "label": "Claim my discount",
+      "url": "https://link.members.babbel.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "513bece0-255c-4514-8960-e2e8be88ba15",
+      "sender": "what@members.babbel.com",
+      "subject": "Fwd: 👩‍💼 Lifetime for 1 999 kr: Add Swedish to your skillset",
+      "label": null,
+      "url": "https://link.members.babbel.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "513bece0-255c-4514-8960-e2e8be88ba15",
+      "sender": "what@members.babbel.com",
+      "subject": "Fwd: 👩‍💼 Lifetime for 1 999 kr: Add Swedish to your skillset",
+      "label": null,
+      "url": "https://link.members.babbel.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "513bece0-255c-4514-8960-e2e8be88ba15",
+      "sender": "what@members.babbel.com",
+      "subject": "Fwd: 👩‍💼 Lifetime for 1 999 kr: Add Swedish to your skillset",
+      "label": "Unsubscribe",
+      "url": "https://link.members.babbel.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "unsubscribe"
+    },
+    {
+      "emailId": "513bece0-255c-4514-8960-e2e8be88ba15",
+      "sender": "what@members.babbel.com",
+      "subject": "Fwd: 👩‍💼 Lifetime for 1 999 kr: Add Swedish to your skillset",
+      "label": "Manage All Preferences",
+      "url": "https://link.members.babbel.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "unsubscribe"
+    },
+    {
+      "emailId": "513bece0-255c-4514-8960-e2e8be88ba15",
+      "sender": "what@members.babbel.com",
+      "subject": "Fwd: 👩‍💼 Lifetime for 1 999 kr: Add Swedish to your skillset",
+      "label": "exclude",
+      "url": "https://link.members.babbel.com/u/nrd.php?p=REDACTED&ems_l=REDACTED&i=REDACTED&d=REDACTED&_esuh=REDACTED",
+      "trackedParameters": [],
+      "category": "unsubscribe"
+    },
+    {
+      "emailId": "9f272ef5-cd63-4f92-b033-2ed608b19517",
+      "sender": "workiva.com (brand identified from go.workiva.com links and forwarded content; original mailbox not recovered — forward preamble only exposed a relay address)",
+      "subject": "Fwd: Watch On-Demand Webinar: Changes to Income Statements Are Coming - Get Ready for IFRS 18 and ASU 2024-03",
+      "label": "click here",
+      "url": "http://go.workiva.com/v/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "9f272ef5-cd63-4f92-b033-2ed608b19517",
+      "sender": "workiva.com (brand identified from go.workiva.com links and forwarded content; original mailbox not recovered — forward preamble only exposed a relay address)",
+      "subject": "Fwd: Watch On-Demand Webinar: Changes to Income Statements Are Coming - Get Ready for IFRS 18 and ASU 2024-03",
+      "label": null,
+      "url": "http://go.workiva.com/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "9f272ef5-cd63-4f92-b033-2ed608b19517",
+      "sender": "workiva.com (brand identified from go.workiva.com links and forwarded content; original mailbox not recovered — forward preamble only exposed a relay address)",
+      "subject": "Fwd: Watch On-Demand Webinar: Changes to Income Statements Are Coming - Get Ready for IFRS 18 and ASU 2024-03",
+      "label": "IFRS 18",
+      "url": "http://go.workiva.com/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "9f272ef5-cd63-4f92-b033-2ed608b19517",
+      "sender": "workiva.com (brand identified from go.workiva.com links and forwarded content; original mailbox not recovered — forward preamble only exposed a relay address)",
+      "subject": "Fwd: Watch On-Demand Webinar: Changes to Income Statements Are Coming - Get Ready for IFRS 18 and ASU 2024-03",
+      "label": "ASU 2024-03",
+      "url": "http://go.workiva.com/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "9f272ef5-cd63-4f92-b033-2ed608b19517",
+      "sender": "workiva.com (brand identified from go.workiva.com links and forwarded content; original mailbox not recovered — forward preamble only exposed a relay address)",
+      "subject": "Fwd: Watch On-Demand Webinar: Changes to Income Statements Are Coming - Get Ready for IFRS 18 and ASU 2024-03",
+      "label": null,
+      "url": "http://go.workiva.com/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "9f272ef5-cd63-4f92-b033-2ed608b19517",
+      "sender": "workiva.com (brand identified from go.workiva.com links and forwarded content; original mailbox not recovered — forward preamble only exposed a relay address)",
+      "subject": "Fwd: Watch On-Demand Webinar: Changes to Income Statements Are Coming - Get Ready for IFRS 18 and ASU 2024-03",
+      "label": null,
+      "url": "http://go.workiva.com/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "9f272ef5-cd63-4f92-b033-2ed608b19517",
+      "sender": "workiva.com (brand identified from go.workiva.com links and forwarded content; original mailbox not recovered — forward preamble only exposed a relay address)",
+      "subject": "Fwd: Watch On-Demand Webinar: Changes to Income Statements Are Coming - Get Ready for IFRS 18 and ASU 2024-03",
+      "label": null,
+      "url": "http://go.workiva.com/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "9f272ef5-cd63-4f92-b033-2ed608b19517",
+      "sender": "workiva.com (brand identified from go.workiva.com links and forwarded content; original mailbox not recovered — forward preamble only exposed a relay address)",
+      "subject": "Fwd: Watch On-Demand Webinar: Changes to Income Statements Are Coming - Get Ready for IFRS 18 and ASU 2024-03",
+      "label": "info@workiva.com",
+      "url": "http://go.workiva.com/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "9f272ef5-cd63-4f92-b033-2ed608b19517",
+      "sender": "workiva.com (brand identified from go.workiva.com links and forwarded content; original mailbox not recovered — forward preamble only exposed a relay address)",
+      "subject": "Fwd: Watch On-Demand Webinar: Changes to Income Statements Are Coming - Get Ready for IFRS 18 and ASU 2024-03",
+      "label": "Privacy Policy",
+      "url": "http://go.workiva.com/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "9f272ef5-cd63-4f92-b033-2ed608b19517",
+      "sender": "workiva.com (brand identified from go.workiva.com links and forwarded content; original mailbox not recovered — forward preamble only exposed a relay address)",
+      "subject": "Fwd: Watch On-Demand Webinar: Changes to Income Statements Are Coming - Get Ready for IFRS 18 and ASU 2024-03",
+      "label": "https://www.workiva.com/en-nl/legal/email-preferences",
+      "url": "http://go.workiva.com/REDACTED",
+      "trackedParameters": [],
+      "category": "unsubscribe"
+    },
+    {
+      "emailId": "9f272ef5-cd63-4f92-b033-2ed608b19517",
+      "sender": "workiva.com (brand identified from go.workiva.com links and forwarded content; original mailbox not recovered — forward preamble only exposed a relay address)",
+      "subject": "Fwd: Watch On-Demand Webinar: Changes to Income Statements Are Coming - Get Ready for IFRS 18 and ASU 2024-03",
+      "label": null,
+      "url": "http://go.workiva.com/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "9f272ef5-cd63-4f92-b033-2ed608b19517",
+      "sender": "workiva.com (brand identified from go.workiva.com links and forwarded content; original mailbox not recovered — forward preamble only exposed a relay address)",
+      "subject": "Fwd: Watch On-Demand Webinar: Changes to Income Statements Are Coming - Get Ready for IFRS 18 and ASU 2024-03",
+      "label": null,
+      "url": "https://www.workiva.com/en-nl/legal/email-preferences",
+      "trackedParameters": [],
+      "category": "unsubscribe"
+    },
+    {
+      "emailId": "6d6c95e3-0f18-4afb-9ca5-54daaa61bb60",
+      "sender": "noreply@mail.ica.se",
+      "subject": "Fwd: Hej Dmitriy, information om din bonus och andra erbjudanden för dig.",
+      "label": "Visa i webbläsare",
+      "url": "https://tracking.ib38970.mail.ica.se/browserlink/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "6d6c95e3-0f18-4afb-9ca5-54daaa61bb60",
+      "sender": "noreply@mail.ica.se",
+      "subject": "Fwd: Hej Dmitriy, information om din bonus och andra erbjudanden för dig.",
+      "label": null,
+      "url": "https://tracking.ib38970.mail.ica.se/tracking/1/click/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "6d6c95e3-0f18-4afb-9ca5-54daaa61bb60",
+      "sender": "noreply@mail.ica.se",
+      "subject": "Fwd: Hej Dmitriy, information om din bonus och andra erbjudanden för dig.",
+      "label": "Se din bonus just nu",
+      "url": "https://tracking.ib38970.mail.ica.se/tracking/1/click/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "6d6c95e3-0f18-4afb-9ca5-54daaa61bb60",
+      "sender": "noreply@mail.ica.se",
+      "subject": "Fwd: Hej Dmitriy, information om din bonus och andra erbjudanden för dig.",
+      "label": null,
+      "url": "https://tracking.ib38970.mail.ica.se/tracking/1/click/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "6d6c95e3-0f18-4afb-9ca5-54daaa61bb60",
+      "sender": "noreply@mail.ica.se",
+      "subject": "Fwd: Hej Dmitriy, information om din bonus och andra erbjudanden för dig.",
+      "label": "Se dina erbjudanden",
+      "url": "https://tracking.ib38970.mail.ica.se/tracking/1/click/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "6d6c95e3-0f18-4afb-9ca5-54daaa61bb60",
+      "sender": "noreply@mail.ica.se",
+      "subject": "Fwd: Hej Dmitriy, information om din bonus och andra erbjudanden för dig.",
+      "label": null,
+      "url": "https://tracking.ib38970.mail.ica.se/tracking/1/click/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "6d6c95e3-0f18-4afb-9ca5-54daaa61bb60",
+      "sender": "noreply@mail.ica.se",
+      "subject": "Fwd: Hej Dmitriy, information om din bonus och andra erbjudanden för dig.",
+      "label": null,
+      "url": "https://tracking.ib38970.mail.ica.se/tracking/1/click/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "6d6c95e3-0f18-4afb-9ca5-54daaa61bb60",
+      "sender": "noreply@mail.ica.se",
+      "subject": "Fwd: Hej Dmitriy, information om din bonus och andra erbjudanden för dig.",
+      "label": "Läs senaste numret",
+      "url": "https://tracking.ib38970.mail.ica.se/tracking/1/click/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "6d6c95e3-0f18-4afb-9ca5-54daaa61bb60",
+      "sender": "noreply@mail.ica.se",
+      "subject": "Fwd: Hej Dmitriy, information om din bonus och andra erbjudanden för dig.",
+      "label": null,
+      "url": "https://tracking.ib38970.mail.ica.se/tracking/1/click/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "6d6c95e3-0f18-4afb-9ca5-54daaa61bb60",
+      "sender": "noreply@mail.ica.se",
+      "subject": "Fwd: Hej Dmitriy, information om din bonus och andra erbjudanden för dig.",
+      "label": null,
+      "url": "https://tracking.ib38970.mail.ica.se/tracking/1/click/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "6d6c95e3-0f18-4afb-9ca5-54daaa61bb60",
+      "sender": "noreply@mail.ica.se",
+      "subject": "Fwd: Hej Dmitriy, information om din bonus och andra erbjudanden för dig.",
+      "label": null,
+      "url": "https://tracking.ib38970.mail.ica.se/tracking/1/click/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "6d6c95e3-0f18-4afb-9ca5-54daaa61bb60",
+      "sender": "noreply@mail.ica.se",
+      "subject": "Fwd: Hej Dmitriy, information om din bonus och andra erbjudanden för dig.",
+      "label": "Klicka här för att stänga av dem.",
+      "url": "https://tracking.ib38970.mail.ica.se/tracking/1/click/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "89ca83c3-7bca-435c-84d5-82fcd324f324",
+      "sender": "rotem@tavily.com",
+      "subject": "Fwd: Welcome to Tavily 👋",
+      "label": null,
+      "url": "https://events.tavily.com/e3t/Ctc/DQ+113/d5kNrC04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "89ca83c3-7bca-435c-84d5-82fcd324f324",
+      "sender": "rotem@tavily.com",
+      "subject": "Fwd: Welcome to Tavily 👋",
+      "label": "quick start",
+      "url": "https://events.tavily.com/e3t/Ctc/DQ+113/d5kNrC04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "89ca83c3-7bca-435c-84d5-82fcd324f324",
+      "sender": "rotem@tavily.com",
+      "subject": "Fwd: Welcome to Tavily 👋",
+      "label": "Examples Hub",
+      "url": "https://events.tavily.com/e3t/Ctc/DQ+113/d5kNrC04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "89ca83c3-7bca-435c-84d5-82fcd324f324",
+      "sender": "rotem@tavily.com",
+      "subject": "Fwd: Welcome to Tavily 👋",
+      "label": "Tavily Search",
+      "url": "https://events.tavily.com/e3t/Ctc/DQ+113/d5kNrC04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "89ca83c3-7bca-435c-84d5-82fcd324f324",
+      "sender": "rotem@tavily.com",
+      "subject": "Fwd: Welcome to Tavily 👋",
+      "label": "Extract",
+      "url": "https://events.tavily.com/e3t/Ctc/DQ+113/d5kNrC04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "89ca83c3-7bca-435c-84d5-82fcd324f324",
+      "sender": "rotem@tavily.com",
+      "subject": "Fwd: Welcome to Tavily 👋",
+      "label": "Crawl",
+      "url": "https://events.tavily.com/e3t/Ctc/DQ+113/d5kNrC04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "89ca83c3-7bca-435c-84d5-82fcd324f324",
+      "sender": "rotem@tavily.com",
+      "subject": "Fwd: Welcome to Tavily 👋",
+      "label": "LangChain",
+      "url": "https://events.tavily.com/e3t/Ctc/DQ+113/d5kNrC04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "89ca83c3-7bca-435c-84d5-82fcd324f324",
+      "sender": "rotem@tavily.com",
+      "subject": "Fwd: Welcome to Tavily 👋",
+      "label": "n8n",
+      "url": "https://events.tavily.com/e3t/Ctc/DQ+113/d5kNrC04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "89ca83c3-7bca-435c-84d5-82fcd324f324",
+      "sender": "rotem@tavily.com",
+      "subject": "Fwd: Welcome to Tavily 👋",
+      "label": "reach out anytime",
+      "url": "https://events.tavily.com/e3t/Ctc/DQ+113/d5kNrC04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "89ca83c3-7bca-435c-84d5-82fcd324f324",
+      "sender": "rotem@tavily.com",
+      "subject": "Fwd: Welcome to Tavily 👋",
+      "label": null,
+      "url": "https://events.tavily.com/e3t/Ctc/DQ+113/d5kNrC04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "89ca83c3-7bca-435c-84d5-82fcd324f324",
+      "sender": "rotem@tavily.com",
+      "subject": "Fwd: Welcome to Tavily 👋",
+      "label": null,
+      "url": "https://events.tavily.com/e3t/Ctc/DQ+113/d5kNrC04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "89ca83c3-7bca-435c-84d5-82fcd324f324",
+      "sender": "rotem@tavily.com",
+      "subject": "Fwd: Welcome to Tavily 👋",
+      "label": null,
+      "url": "https://events.tavily.com/e3t/Ctc/DQ+113/d5kNrC04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "89ca83c3-7bca-435c-84d5-82fcd324f324",
+      "sender": "rotem@tavily.com",
+      "subject": "Fwd: Welcome to Tavily 👋",
+      "label": null,
+      "url": "https://events.tavily.com/e3t/Ctc/DQ+113/d5kNrC04/REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "89ca83c3-7bca-435c-84d5-82fcd324f324",
+      "sender": "rotem@tavily.com",
+      "subject": "Fwd: Welcome to Tavily 👋",
+      "label": "Unsubscribe",
+      "url": "https://events.tavily.com/hs/preferences-center/en/direct?data=REDACTED&utm_source=REDACTED&utm_medium=REDACTED&utm_content=REDACTED&_hsenc=REDACTED&_hsmi=REDACTED",
+      "trackedParameters": [
+        "utm_source",
+        "utm_medium",
+        "utm_content"
+      ],
+      "category": "unsubscribe"
+    },
+    {
+      "emailId": "89ca83c3-7bca-435c-84d5-82fcd324f324",
+      "sender": "rotem@tavily.com",
+      "subject": "Fwd: Welcome to Tavily 👋",
+      "label": "Manage preferences",
+      "url": "https://events.tavily.com/hs/preferences-center/en/page?data=REDACTED&utm_source=REDACTED&utm_medium=REDACTED&utm_content=REDACTED&_hsenc=REDACTED&_hsmi=REDACTED",
+      "trackedParameters": [
+        "utm_source",
+        "utm_medium",
+        "utm_content"
+      ],
+      "category": "unsubscribe"
+    },
+    {
+      "emailId": "394363ce-bf02-4f62-8235-6c8cf6c0afe6",
+      "sender": "news@marketing.usa.canyon.com",
+      "subject": "Fwd: New Grizl models have arrived",
+      "label": null,
+      "url": "https://click.marketing.usa.canyon.com/?qs=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "394363ce-bf02-4f62-8235-6c8cf6c0afe6",
+      "sender": "news@marketing.usa.canyon.com",
+      "subject": "Fwd: New Grizl models have arrived",
+      "label": null,
+      "url": "https://click.marketing.usa.canyon.com/?qs=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "394363ce-bf02-4f62-8235-6c8cf6c0afe6",
+      "sender": "news@marketing.usa.canyon.com",
+      "subject": "Fwd: New Grizl models have arrived",
+      "label": "View in browser",
+      "url": "https://click.marketing.usa.canyon.com/?qs=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "394363ce-bf02-4f62-8235-6c8cf6c0afe6",
+      "sender": "news@marketing.usa.canyon.com",
+      "subject": "Fwd: New Grizl models have arrived",
+      "label": null,
+      "url": "https://click.marketing.usa.canyon.com/?qs=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "394363ce-bf02-4f62-8235-6c8cf6c0afe6",
+      "sender": "news@marketing.usa.canyon.com",
+      "subject": "Fwd: New Grizl models have arrived",
+      "label": "Explore the Grizl",
+      "url": "https://click.marketing.usa.canyon.com/?qs=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "394363ce-bf02-4f62-8235-6c8cf6c0afe6",
+      "sender": "news@marketing.usa.canyon.com",
+      "subject": "Fwd: New Grizl models have arrived",
+      "label": null,
+      "url": "https://click.marketing.usa.canyon.com/?qs=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "394363ce-bf02-4f62-8235-6c8cf6c0afe6",
+      "sender": "news@marketing.usa.canyon.com",
+      "subject": "Fwd: New Grizl models have arrived",
+      "label": "Explore the Grizl",
+      "url": "https://click.marketing.usa.canyon.com/?qs=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "394363ce-bf02-4f62-8235-6c8cf6c0afe6",
+      "sender": "news@marketing.usa.canyon.com",
+      "subject": "Fwd: New Grizl models have arrived",
+      "label": null,
+      "url": "https://click.marketing.usa.canyon.com/?qs=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "394363ce-bf02-4f62-8235-6c8cf6c0afe6",
+      "sender": "news@marketing.usa.canyon.com",
+      "subject": "Fwd: New Grizl models have arrived",
+      "label": null,
+      "url": "https://click.marketing.usa.canyon.com/?qs=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "394363ce-bf02-4f62-8235-6c8cf6c0afe6",
+      "sender": "news@marketing.usa.canyon.com",
+      "subject": "Fwd: New Grizl models have arrived",
+      "label": null,
+      "url": "https://click.marketing.usa.canyon.com/?qs=REDACTED",
+      "trackedParameters": [],
+      "category": "tracking"
+    },
+    {
+      "emailId": "394363ce-bf02-4f62-8235-6c8cf6c0afe6",
+      "sender": "news@marketing.usa.canyon.com",
+      "subject": "Fwd: New Grizl models have arrived",
+      "label": "update your preferences",
+      "url": "https://click.marketing.usa.canyon.com/?qs=REDACTED",
+      "trackedParameters": [],
+      "category": "unsubscribe"
+    },
+    {
+      "emailId": "394363ce-bf02-4f62-8235-6c8cf6c0afe6",
+      "sender": "news@marketing.usa.canyon.com",
+      "subject": "Fwd: New Grizl models have arrived",
+      "label": "unsubscribe from this list",
+      "url": "https://click.marketing.usa.canyon.com/?qs=REDACTED",
+      "trackedParameters": [],
+      "category": "unsubscribe"
+    }
+  ]
+}
