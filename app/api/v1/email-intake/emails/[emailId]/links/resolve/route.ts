@@ -28,15 +28,15 @@ export async function POST(
   const email = await repository.getEmail(emailId);
   if (!email) return NextResponse.json({ error: "Email not found." }, { status: 404 });
 
-  const unclassified = (await repository.listUnclassifiedLinkEvidence(emailId)).slice(0, MAX_LINKS_PER_REQUEST);
-  if (!unclassified.length) return NextResponse.json({ resolved: [], failedCount: 0 });
+  const resolvable = (await repository.listResolvableLinkEvidence(emailId)).slice(0, MAX_LINKS_PER_REQUEST);
+  if (!resolvable.length) return NextResponse.json({ resolved: [], failedCount: 0 });
 
   const quotaAdvisor = getServerAiQuotaAdvisor();
   const scopeId = taskKindScopeId("email-intake", "link_resolution");
   const quota = await quotaAdvisor.checkQuota(
     "task_kind",
     scopeId,
-    unclassified.length * ESTIMATED_COST_PER_LINK_USD,
+    resolvable.length * ESTIMATED_COST_PER_LINK_USD,
   );
   if (!quota.allowed) {
     return NextResponse.json({ error: quota.reason ?? "The link resolution quota would be exceeded." }, { status: 429 });
@@ -44,10 +44,10 @@ export async function POST(
 
   const telemetry = new D1UsageEventTelemetry(env.DB);
   const nowIso = () => new Date().toISOString();
-  const updates: Array<{ id: string; resolvedUrl: string; category: "content" | "social" | "tracking" }> = [];
+  const updates: Array<{ id: string; resolvedUrl: string; category: "content" | "social" | "tracking" | "utility" }> = [];
   let failedCount = 0;
 
-  for (const link of unclassified) {
+  for (const link of resolvable) {
     const startedAt = Date.now();
     try {
       const { finalUrl } = await resolveRedirectChain(link.rawUrl, { renderer: null });

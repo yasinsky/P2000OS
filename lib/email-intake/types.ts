@@ -138,9 +138,15 @@ export type EmailIntakeLinkEvidence = {
   id: string;
   rawUrl: string;
   resolvedUrl: string | null;
-  category: "tracking" | "unsubscribe" | "unclassified" | "content" | "social";
+  category: "tracking" | "unsubscribe" | "unclassified" | "content" | "social" | "utility";
   label: string | null;
   position: number;
+  contentType: string | null;
+  storedContentPath: string | null;
+  normalizedText: string | null;
+  fetchedAt: string | null;
+  isBrowserPreview: boolean;
+  dismissedAt: string | null;
 };
 
 export type EmailIntakeRawExtraction = {

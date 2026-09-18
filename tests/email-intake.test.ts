@@ -12,6 +12,7 @@ import {
   sha256,
 } from "../lib/email-intake/parser";
 import { redactLinksForAnalysis } from "../lib/email-intake/link-redaction";
+import { classifyEmailLink, classifyResolvedLink, isBrowserPreviewLabel } from "../supabase/functions/_shared/link-evidence.ts";
 import {
   selectCompletedAnalysisOutput,
   selectCompletedAnalysis,
@@ -132,6 +133,74 @@ test("redactLinksForAnalysis indexes placeholders to match link order, for multi
   const { text } = redactLinksForAnalysis(body, [rawLink(first), rawLink(second)]);
   assert.match(text, /Pricing: \[link 1: example\.com\]/);
   assert.match(text, /Blog post: \[link 2: example\.com\]/);
+});
+
+test("classifyResolvedLink routes map/directions destinations to utility, not the content catch-all", () => {
+  assert.equal(
+    classifyResolvedLink("https://www.google.com/maps/search/Roholmsvej+10F?entry=gmail&source=g"),
+    "utility",
+  );
+  assert.equal(classifyResolvedLink("https://maps.apple.com/?q=Roholmsvej+10F"), "utility");
+  assert.equal(classifyResolvedLink("https://goo.gl/maps/abc123"), "utility");
+  // A plain google.com link with no /maps path is still ordinary content
+  // (e.g. a Google Doc or Workspace link), not every google.com host.
+  assert.equal(classifyResolvedLink("https://www.google.com/search?q=acme"), "content");
+});
+
+test("classifyResolvedLink still recognizes social and tracking destinations alongside the new utility bucket", () => {
+  assert.equal(classifyResolvedLink("https://www.instagram.com/p/abc123/"), "social");
+  assert.equal(classifyResolvedLink("https://click.example.com/wf/click?upn=abc"), "tracking");
+  assert.equal(classifyResolvedLink("https://www.acme-widgets.com/whitepaper"), "content");
+});
+
+test("classifyResolvedLink routes scheduling/booking destinations to utility", () => {
+  assert.equal(classifyResolvedLink("https://calendar.app.google/cJAmcGUxMoHm3RtW8"), "utility");
+  assert.equal(
+    classifyResolvedLink("https://calendar.google.com/calendar/appointments/schedules/AcZ123"),
+    "utility",
+  );
+  assert.equal(classifyResolvedLink("https://calendly.com/acme/intro-call"), "utility");
+});
+
+test("isBrowserPreviewLabel recognizes common ESP phrasing for the rendered-page link", () => {
+  assert.equal(isBrowserPreviewLabel("View in browser"), true);
+  assert.equal(isBrowserPreviewLabel("Trouble viewing this email?"), true);
+  assert.equal(isBrowserPreviewLabel("View this email online"), true);
+  assert.equal(isBrowserPreviewLabel("Learn more"), false);
+  assert.equal(isBrowserPreviewLabel(null), false);
+});
+
+test("classifyEmailLink recognizes Instagram, map, and scheduling destinations by shape before any fetch, instead of leaving them unclassified or tracking", () => {
+  assert.equal(
+    classifyEmailLink({ url: "https://www.instagram.com/p/Db-Y463MJ35/", label: null }),
+    "social",
+  );
+  assert.equal(
+    classifyEmailLink({ url: "https://www.google.com/maps/search/100+Barangaroo+Avenue,+Sydney?entry=gmail&source=g", label: "100 Barangaroo Avenue, Sydney" }),
+    "utility",
+  );
+  assert.equal(
+    classifyEmailLink({ url: "https://calendar.app.google/cJAmcGUxMoHm3RtW8", label: "Book a meeting with me" }),
+    "utility",
+  );
+});
+
+test("classifyEmailLink leaves a labeled 'View in browser' link unclassified even when its URL is shaped exactly like the surrounding ESP click-tracking redirects", () => {
+  // Same info./e3t/ shape a Pardot-style ESP uses for every link in the
+  // template, including this one -- the label is what keeps it out of the
+  // permanent "tracking" bucket so Sequence 2 gets a chance to resolve it.
+  const trackingShapedViewInBrowser = {
+    url: "https://info.tangelo-software.com/e3t/Ctc/DN+113/d168fW04/VWrCZt6BfW-Lw1rZsN_65-pvWW3Dl4Sm5yf3B9MyCDn25nR32W8wM7ks6lZ3pGW2",
+    label: "View in browser",
+  };
+  assert.equal(classifyEmailLink(trackingShapedViewInBrowser), "unclassified");
+  // The exact same host/path shape with an ordinary content label is still
+  // (correctly, for now) shape-classified tracking -- Sequence 2's widened
+  // resolution scope is what recovers it, not this function.
+  assert.equal(
+    classifyEmailLink({ url: trackingShapedViewInBrowser.url, label: "Learn more" }),
+    "tracking",
+  );
 });
 
 function emailIntelligenceAnalysis(

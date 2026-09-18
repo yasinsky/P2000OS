@@ -93,6 +93,40 @@ const EMAIL_SELECT = [
   "matched_company_evidence_id",
 ].join(",");
 
+const LINK_EVIDENCE_SELECT = "id,raw_url,resolved_url,category,label,position,content_type,stored_content_path,normalized_text,fetched_at,is_browser_preview,dismissed_at";
+
+type LinkEvidenceRow = {
+  id: string;
+  raw_url: string;
+  resolved_url: string | null;
+  category: EmailIntakeLinkEvidence["category"];
+  label: string | null;
+  position: number;
+  content_type: string | null;
+  stored_content_path: string | null;
+  normalized_text: string | null;
+  fetched_at: string | null;
+  is_browser_preview: boolean;
+  dismissed_at: string | null;
+};
+
+function mapLinkEvidenceRow(row: LinkEvidenceRow): EmailIntakeLinkEvidence {
+  return {
+    id: row.id,
+    rawUrl: row.raw_url,
+    resolvedUrl: row.resolved_url,
+    category: row.category,
+    label: row.label,
+    position: row.position,
+    contentType: row.content_type,
+    storedContentPath: row.stored_content_path,
+    normalizedText: row.normalized_text,
+    fetchedAt: row.fetched_at,
+    isBrowserPreview: row.is_browser_preview,
+    dismissedAt: row.dismissed_at,
+  };
+}
+
 function requireNoError(error: { message: string } | null, message: string) {
   if (error) throw new Error(message, { cause: error });
 }
@@ -514,38 +548,82 @@ export class SupabaseEmailIntakeRepository {
   async listEmailLinkEvidence(emailId: string): Promise<EmailIntakeLinkEvidence[]> {
     if (!this.userId) return [];
     const { data, error } = await this.supabase.from("ei_email_link_evidence")
-      .select("id,raw_url,resolved_url,category,label,position")
+      .select(LINK_EVIDENCE_SELECT)
       .eq("email_id", emailId)
       .eq("user_id", this.userId)
       .order("position", { ascending: true });
     requireNoError(error, "Link evidence could not be loaded.");
-    return ((data ?? []) as Array<{ id: string; raw_url: string; resolved_url: string | null; category: EmailIntakeLinkEvidence["category"]; label: string | null; position: number }>).map((row) => ({
-      id: row.id,
-      rawUrl: row.raw_url,
-      resolvedUrl: row.resolved_url,
-      category: row.category,
-      label: row.label,
-      position: row.position,
-    }));
+    return ((data ?? []) as LinkEvidenceRow[]).map(mapLinkEvidenceRow);
   }
 
-  async listUnclassifiedLinkEvidence(emailId: string): Promise<EmailIntakeLinkEvidence[]> {
+  // Includes never-resolved "tracking" rows alongside "unclassified" ones --
+  // real-world ESPs (e.g. Salesforce Pardot's /e3t/ click wrapper) route
+  // every outbound link, including genuine content CTAs like "Learn more" or
+  // "Watch the interview", through the exact same redirect-wrapper host/path
+  // shape Sequence 1 uses to detect pure tracking pixels. Shape alone can't
+  // tell those apart -- resolution can -- so a "tracking"-shaped row that has
+  // never actually been resolved still deserves one resolution attempt.
+  // `resolved_url is null` is what keeps this from re-resolving a row a
+  // previous batch already ran and confirmed as tracking.
+  async listResolvableLinkEvidence(emailId: string): Promise<EmailIntakeLinkEvidence[]> {
     if (!this.userId) return [];
     const { data, error } = await this.supabase.from("ei_email_link_evidence")
-      .select("id,raw_url,resolved_url,category,label,position")
+      .select(LINK_EVIDENCE_SELECT)
       .eq("email_id", emailId)
       .eq("user_id", this.userId)
-      .eq("category", "unclassified")
+      .in("category", ["unclassified", "tracking"])
+      .is("resolved_url", null)
       .order("position", { ascending: true });
     requireNoError(error, "Link evidence could not be loaded.");
-    return ((data ?? []) as Array<{ id: string; raw_url: string; resolved_url: string | null; category: EmailIntakeLinkEvidence["category"]; label: string | null; position: number }>).map((row) => ({
-      id: row.id,
-      rawUrl: row.raw_url,
-      resolvedUrl: row.resolved_url,
-      category: row.category,
-      label: row.label,
-      position: row.position,
-    }));
+    return ((data ?? []) as LinkEvidenceRow[]).map(mapLinkEvidenceRow);
+  }
+
+  async getLinkEvidence(emailId: string, linkId: string): Promise<EmailIntakeLinkEvidence | null> {
+    if (!this.userId) return null;
+    const { data, error } = await this.supabase.from("ei_email_link_evidence")
+      .select(LINK_EVIDENCE_SELECT)
+      .eq("id", linkId)
+      .eq("email_id", emailId)
+      .eq("user_id", this.userId)
+      .maybeSingle();
+    requireNoError(error, "Link evidence could not be loaded.");
+    return data ? mapLinkEvidenceRow(data as LinkEvidenceRow) : null;
+  }
+
+  async captureLinkContent(
+    emailId: string,
+    linkId: string,
+    input: { bytes: Uint8Array; contentType: string; normalizedText: string; fetchedAt: string },
+  ): Promise<{ storedContentPath: string }> {
+    if (!this.userId) throw new Error("Unauthorized");
+    const storedContentPath = `${this.userId}/${emailId}/${linkId}`;
+    const { error: uploadError } = await this.supabase.storage
+      .from("email-link-content")
+      .upload(storedContentPath, input.bytes, { contentType: input.contentType, upsert: true });
+    requireNoError(uploadError, "The captured content could not be stored.");
+
+    const { error: updateError } = await this.supabase.from("ei_email_link_evidence")
+      .update({
+        content_type: input.contentType,
+        stored_content_path: storedContentPath,
+        normalized_text: input.normalizedText,
+        fetched_at: input.fetchedAt,
+      })
+      .eq("id", linkId)
+      .eq("email_id", emailId)
+      .eq("user_id", this.userId);
+    requireNoError(updateError, "Captured link content could not be saved.");
+    return { storedContentPath };
+  }
+
+  async setLinkDismissed(emailId: string, linkId: string, dismissed: boolean): Promise<void> {
+    if (!this.userId) return;
+    const { error } = await this.supabase.from("ei_email_link_evidence")
+      .update({ dismissed_at: dismissed ? new Date().toISOString() : null })
+      .eq("id", linkId)
+      .eq("email_id", emailId)
+      .eq("user_id", this.userId);
+    requireNoError(error, "This link's review state could not be saved.");
   }
 
   async updateResolvedLinkEvidence(

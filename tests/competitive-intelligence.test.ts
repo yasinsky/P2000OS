@@ -8,6 +8,9 @@ import { loadCiService, loadServerModule } from "./helpers/server-module";
 import {
   acquirePublicDocument,
   createFirecrawlRenderer,
+  EMAIL_LINK_CONTENT_LIMITS,
+  fetchClassifiedContent,
+  readBoundedBytes,
   robotsAllowsPath,
   SourceAcquisitionError,
 } from "../lib/competitive-intelligence/collection";
@@ -655,6 +658,71 @@ test("source acquisition enforces robots, private redirects, and timeouts", asyn
     (error: unknown) =>
       error instanceof SourceAcquisitionError && error.code === "SOURCE_TIMEOUT",
   );
+});
+
+function withRobotsAllowed(fetcher: (input: RequestInfo | URL) => Promise<Response>) {
+  return async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/robots.txt")) {
+      return new Response("User-agent: *\nAllow: /", { status: 200 });
+    }
+    return fetcher(input);
+  };
+}
+
+test("fetchClassifiedContent extracts normalized text from an HTML content link", async () => {
+  const captured = await fetchClassifiedContent("https://example.com/whitepaper", {
+    fetcher: withRobotsAllowed(async () =>
+      new Response("<html><title>Whitepaper</title><main>Real evidence, not just a label</main></html>", {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      })),
+  });
+  assert.equal(captured.contentType, "text/html; charset=utf-8");
+  assert.equal(captured.title, "Whitepaper");
+  assert.match(captured.normalizedText, /Real evidence, not just a label/);
+});
+
+test("fetchClassifiedContent extracts text from a captured PDF via unpdf", async () => {
+  const pdfBytes = await readFile(new URL("./fixtures/sample-content.pdf", import.meta.url));
+  const captured = await fetchClassifiedContent("https://example.com/spec-sheet.pdf", {
+    fetcher: withRobotsAllowed(async () =>
+      new Response(pdfBytes, { status: 200, headers: { "content-type": "application/pdf" } })),
+  });
+  assert.equal(captured.contentType, "application/pdf");
+  assert.match(captured.normalizedText, /Sequence3 capture fixture/);
+  assert.equal(captured.bytes.byteLength, pdfBytes.byteLength);
+});
+
+test("fetchClassifiedContent rejects a content type outside the supported set", async () => {
+  await assert.rejects(
+    fetchClassifiedContent("https://example.com/archive.zip", {
+      fetcher: withRobotsAllowed(async () =>
+        new Response("binary", { status: 200, headers: { "content-type": "application/zip" } })),
+    }),
+    (error: unknown) =>
+      error instanceof SourceAcquisitionError && error.code === "UNSUPPORTED_CONTENT_TYPE",
+  );
+});
+
+test("fetchClassifiedContent enforces its own byte limit, separate from CI_FETCH_LIMITS", async () => {
+  const oversized = "x".repeat(EMAIL_LINK_CONTENT_LIMITS.maxBytes + 1);
+  await assert.rejects(
+    fetchClassifiedContent("https://example.com/huge", {
+      fetcher: withRobotsAllowed(async () =>
+        new Response(oversized, { status: 200, headers: { "content-type": "text/plain" } })),
+    }),
+    (error: unknown) =>
+      error instanceof SourceAcquisitionError && error.code === "SOURCE_TOO_LARGE",
+  );
+});
+
+test("readBoundedBytes preserves the exact bytes readBoundedText decodes", async () => {
+  const html = "<html><title>Byte check</title><main>Café evidence</main></html>";
+  const bytes = await readBoundedBytes(
+    new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }),
+    EMAIL_LINK_CONTENT_LIMITS.maxBytes,
+  );
+  assert.equal(new TextDecoder().decode(bytes), html);
 });
 
 test("profile page discovery is deterministic, same-domain, social-aware, and bounded", () => {
