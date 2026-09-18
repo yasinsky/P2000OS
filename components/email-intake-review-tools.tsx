@@ -13,6 +13,7 @@ import type {
   EmailIntakeNoteEntry,
   EmailIntakeSenderPattern,
 } from "../lib/email-intake/types";
+import { formatEmailTimestamp } from "../lib/email-intake/date-format";
 import { Badge, Section } from "./ui";
 import type { AiActionCostAdvice } from "../lib/ai-routing/quota-advisor";
 import { AiActionCostHint } from "./ai-quota-advisor";
@@ -49,7 +50,7 @@ async function fetchJson<T>(url: string, init: RequestInit) {
 }
 
 function shortDate(value: string) {
-  return new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+  return formatEmailTimestamp(value);
 }
 
 function confidenceLabel(value: number) {

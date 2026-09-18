@@ -24,12 +24,25 @@ export default async function EmailDetailPage({ params }: { params: Promise<{ em
   if (!repository.authenticated) redirect("/email-intake/sign-in");
   const email = await repository.getEmail(emailId);
   if (!email) notFound();
-  const [notes, comments, analyses, chat, linkEvidence, copilotCostAdvice] = await Promise.all([
+  const [notes, comments, analyses, chat, linkEvidenceResult, copilotCostAdvice] = await Promise.all([
     repository.listNoteEntries(emailId),
     repository.listBodyComments(emailId),
     repository.listAnalyses(emailId),
     repository.listChatMessages(emailId),
-    repository.listEmailLinkEvidence(emailId),
+    (async () => {
+      try {
+        return { links: await repository.listEmailLinkEvidence(emailId), unavailable: false };
+      } catch (error) {
+        console.warn({
+          component: "email_link_evidence",
+          event: "page_section_unavailable",
+          page: "app/email-intake/emails/[emailId]/page.tsx",
+          emailId,
+          message: error instanceof Error ? error.message : "Unknown link evidence error",
+        });
+        return { links: [], unavailable: true };
+      }
+    })(),
     (async () => {
       try {
         return await getServerAiQuotaAdvisor().getActionCostAdvice({
@@ -61,6 +74,7 @@ export default async function EmailDetailPage({ params }: { params: Promise<{ em
       />
       <div className="email-detail-status"><EmailStatus status={email.parsingStatus} /><Confidence value={email.overallConfidence} />{email.duplicateOfEmailId ? <Link href={`/email-intake/emails/${email.duplicateOfEmailId}`}>Exact duplicate source →</Link> : null}{email.archivedAt ? <Badge tone="warning">Archived</Badge> : null}</div>
       <CompanyMatchBanner emailId={email.id} initialMatch={email.matchedCompany} />
+      <EmailLinkSection emailId={email.id} initialLinks={linkEvidenceResult.links} linksUnavailable={linkEvidenceResult.unavailable} />
       <EmailIntakeReviewTools
         emailId={email.id}
         subject={email.subject || "Missing"}
@@ -90,7 +104,6 @@ export default async function EmailDetailPage({ params }: { params: Promise<{ em
           <Section title="Processing history" description="Durable ledger for completed and failed derived work">
             <div className="email-job-list">{email.jobs.map((job) => <div key={job.id}><span className={job.status === "completed" ? "email-job-dot" : "email-job-dot email-job-dot--warning"} /><span><strong>{job.jobType.replaceAll("_", " ")}</strong><small>{job.failureMessage || `${job.attempts} attempt${job.attempts === 1 ? "" : "s"}`}</small></span><Badge tone={job.status === "completed" ? "positive" : "warning"}>{job.status}</Badge></div>)}</div>
           </Section>
-          <EmailLinkSection emailId={email.id} initialLinks={linkEvidence} />
           <div className="email-detail-grid">
             <Section title="Manual correction" description="Creates a new immutable correction record; the preserved source never changes" className="email-correction-panel">
               <EmailCorrectionForm emailId={email.id} defaults={{ subject: email.subject ?? "", sender: email.originalSenderEmail ?? "", sentAt: email.sentAt ?? "" }} />

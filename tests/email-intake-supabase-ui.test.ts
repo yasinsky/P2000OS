@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
-import { mapSupabaseEmailListItems } from "../lib/email-intake/supabase-repository";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { LINK_EVIDENCE_COLUMNS, mapSupabaseEmailListItems } from "../lib/email-intake/supabase-repository";
+import { formatEmailTimestamp } from "../lib/email-intake/date-format";
+import { loadServerModule } from "./helpers/server-module";
 
 type EmailRows = Parameters<typeof mapSupabaseEmailListItems>[0];
 type AnnotationRows = Parameters<typeof mapSupabaseEmailListItems>[1];
@@ -159,4 +163,44 @@ test("correction RPC is tenant-scoped and preserves null old values", async () =
   assert.match(migration, /coalesce\(to_jsonb\(old_value\), 'null'::jsonb\)/);
   assert.match(migration, /security definer/);
   assert.match(migration, /grant execute[\s\S]*to authenticated/);
+});
+
+test("every selected link-evidence column is covered by the Supabase migration history", async () => {
+  const migrationDirectory = "supabase/migrations";
+  const migrationNames = (await readdir(migrationDirectory)).filter((name) => name.endsWith(".sql"));
+  const migrations = await Promise.all(migrationNames.map((name) => readFile(`${migrationDirectory}/${name}`, "utf8")));
+  const linkEvidenceSchemaStatements = migrations.flatMap((sql) => [
+    ...sql.matchAll(/create table(?: if not exists)? public\.ei_email_link_evidence\s*\([\s\S]*?\);/gi),
+    ...sql.matchAll(/alter table public\.ei_email_link_evidence[\s\S]*?;/gi),
+  ]).map((match) => match[0]).join("\n");
+
+  assert.ok(linkEvidenceSchemaStatements, "migration history must define ei_email_link_evidence");
+  for (const column of LINK_EVIDENCE_COLUMNS) {
+    assert.match(
+      linkEvidenceSchemaStatements,
+      new RegExp(`\\b${column}\\b`, "i"),
+      `LINK_EVIDENCE_SELECT column ${column} has no migration coverage`,
+    );
+  }
+});
+
+test("email timestamps are deterministic across server and browser timezones", () => {
+  assert.equal(formatEmailTimestamp("2026-09-18T14:30:00+02:00"), "18 Sep 2026, 12:30 UTC");
+  assert.equal(formatEmailTimestamp(null), "Date not identified");
+  assert.equal(formatEmailTimestamp("not-a-date"), "not-a-date");
+});
+
+test("the real Links section renders the inline unavailable state", () => {
+  const { EmailLinkSection } = loadServerModule<typeof import("../components/email-intake-actions")>(
+    "components/email-intake-actions.tsx",
+    { "next/navigation": { useRouter: () => ({ refresh() {} }) } },
+  );
+  const html = renderToStaticMarkup(createElement(EmailLinkSection, {
+    emailId: "email-1",
+    initialLinks: [],
+    linksUnavailable: true,
+  }));
+  assert.match(html, /Links unavailable/);
+  assert.match(html, /The email and other evidence are still available/);
+  assert.doesNotMatch(html, /Check \d+ link destination/);
 });

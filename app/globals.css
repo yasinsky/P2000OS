@@ -1458,11 +1458,14 @@ body:has(.os-shell) {
 .email-link-list { display: grid; }
 .email-link-list > details { border-top: 1px solid var(--border); }
 .email-link-list > details:first-child { border-top: 0; }
-.email-link-list summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 9px 0; cursor: pointer; list-style: none; }
+.email-link-list summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 9px 0; cursor: pointer; list-style: none; }
 .email-link-list summary::-webkit-details-marker { display: none; }
+.email-link-list summary::before { color: var(--email-blue); content: "›"; font-size: 16px; line-height: 1; transition: transform 120ms ease; }
+.email-link-list details[open] summary::before { transform: rotate(90deg); }
 .email-link-list strong, .email-link-list small { display: block; min-width: 0; overflow-wrap: anywhere; font-size: 9px; }
 .email-link-list small { margin-top: 3px; color: var(--muted); }
 .email-link-resolved { margin: 0 0 9px; padding-left: 0; color: var(--muted); font-size: 9px; }
+.email-link-destination { margin: 0 0 9px; font-size: 9px; }
 .email-link-capture { margin: 0 0 9px; }
 .email-link-capture-preview { margin: 0 0 6px; padding: 9px; border: 1px solid var(--border); border-radius: 6px; background: #f7f7f8; font-size: 9px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .email-link-capture-meta { display: flex; align-items: center; gap: 9px; margin: 0; }

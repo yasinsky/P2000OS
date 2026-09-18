@@ -14,6 +14,54 @@ Every new release-note entry must keep three explicit dimensions together:
 
 Verification and release boundaries remain separate: locally verified work is not described as hosted, and a backend capability is not described as visible until its authenticated browser flow is accepted.
 
+## Implemented locally 18 September 2026 · Resilient, visible link evidence
+
+### What changed
+
+- Email Detail now loads link evidence behind its own failure boundary. A
+  missing column, migration mismatch, or transient query failure shows an
+  inline **Links unavailable** state while the preserved email and all other
+  review tools continue to render.
+- Moved Links out of the collapsed provenance drawer and into the primary
+  triage flow beside the company-match decision. Link rows now have a visible
+  disclosure indicator, direct destination access, and clearer
+  check-destination and capture-as-evidence actions.
+- Added a CI schema-drift test that checks every column in the repository's
+  link-evidence projection against the complete Supabase migration history.
+- Replaced runtime-locale client timestamps with deterministic UTC formatting
+  across Email Intake client surfaces to prevent server/browser hydration
+  differences.
+
+### Why it was done
+
+Email Detail previously failed as a whole when the deployed link-evidence
+schema lagged behind the repository query. Even when the query succeeded, the
+Links section was buried inside implementation provenance, and
+locale-dependent timestamps could produce different server and browser text.
+
+### Goal and user value
+
+A PMM can always review the preserved source, company match, notes, and
+analysis even if link evidence is temporarily unavailable. When links are
+available, their destinations and capture actions are visible at the point of
+triage, reducing the work needed to turn a forwarded email into usable
+evidence.
+
+### Verification and boundary
+
+The linked Supabase migration ledger is aligned through migration
+`20260918170000`, and a read-only query returned 454 link-evidence rows. Strict
+TypeScript, lint, the 299-test suite, and the production build pass, including
+a deliberately rejected link query that proves Email Detail still renders and
+a migration-coverage guard for all selected columns. Authenticated Chrome
+acceptance against this branch opened the Tangelo, Workiva, and Instagram
+link-only records: each rendered without a crash, showed Links in the main
+flow with category badges, and emitted no new hydration mismatch. This entry
+describes local application work; no link resolution, backfill, deployment,
+or production-writing action was performed. The live Tangelo resolution flow
+remains a separate, approval-gated check because it performs outbound fetches
+and records usage.
+
 ## Deployed 31 August 2026 · Production auth stability and inbound address verification
 
 ### What changed

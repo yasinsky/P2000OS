@@ -1,18 +1,10 @@
 import Link from "next/link";
 import type { EmailIntakeIngestionIssue, EmailIntakeListItem, EmailIntakeStatus } from "../lib/email-intake/types";
+import { formatEmailTimestamp } from "../lib/email-intake/date-format";
 import { Badge } from "./ui";
 
 export function formatEmailDate(value: string | null) {
-  if (!value) return "Date not identified";
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return value;
-  return new Intl.DateTimeFormat("en", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+  return formatEmailTimestamp(value);
 }
 
 export function statusTone(status: EmailIntakeStatus) {

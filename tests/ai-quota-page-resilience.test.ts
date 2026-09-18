@@ -22,11 +22,16 @@ const pages = [
 const company = { id: "company", name: "Fixture company", status: "active", category: "competitor" };
 const evidence = { id: "evidence", title: "Fixture evidence", metadata: {}, processingStatus: "completed", aliases: [], stages: [], categories: [] };
 const email = { id: "email", subject: "Fixture email", candidates: [], jobs: [], corrections: [], sourceType: "forwarded", sourceBytes: 10 };
+let rejectLinkEvidence = false;
 const repository = new Proxy({
   authenticated: true,
   getCompany: async () => company,
   getEvidence: async () => evidence,
   getEmail: async () => email,
+  listEmailLinkEvidence: async () => {
+    if (rejectLinkEvidence) throw new Error("column dismissed_at does not exist");
+    return [];
+  },
   countActiveCompaniesByCategory: async () => ({ competitor: 0, industry_governance: 0 }),
 }, { get(target, key) { if (key === "then") return undefined; return target[key as keyof typeof target] ?? (async () => []); } });
 
@@ -89,6 +94,28 @@ test("all five pages survive advisor initialization and async query failures", a
 
 test("healthy quota results still reach all five page widgets", async () => {
   await renderPages(() => ({ getActionCostAdvice: async () => ({ label: "estimate" }), listScopes: async () => [] }), false);
+});
+
+test("Email Detail renders an inline fallback when the link-evidence query fails", async () => {
+  rejectLinkEvidence = true;
+  try {
+    const seen: Record<string, unknown>[] = [];
+    const warnings: unknown[] = [];
+    const page = loadPage(
+      "app/email-intake/emails/[emailId]/page.tsx",
+      () => ({ getActionCostAdvice: async () => ({ label: "estimate" }) }),
+      seen,
+      warnings,
+    );
+    const tree = await page({ params: Promise.resolve({ emailId: "email" }) });
+    const html = renderToStaticMarkup(tree);
+    assert.ok(html.includes("Fixture email"), "the rest of Email Detail must still render");
+    const links = seen.find((props) => "linksUnavailable" in props);
+    assert.equal(links?.linksUnavailable, true);
+    assert.equal(warnings.length, 1);
+  } finally {
+    rejectLinkEvidence = false;
+  }
 });
 
 test("real local D1 without migration 0015 rejects advisor queries but all five pages render", async () => {
