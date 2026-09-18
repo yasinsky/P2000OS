@@ -13,7 +13,7 @@ export type ExtractedEmailLink = {
   trackedParameters: string[];
 };
 
-export type EmailLinkCategory = "tracking" | "unsubscribe" | "unclassified";
+export type EmailLinkCategory = "tracking" | "unsubscribe" | "unclassified" | "content" | "social";
 
 function decodeAttribute(value: string) {
   return value
@@ -92,4 +92,27 @@ export function classifyEmailLink(link: { url: string; label: string | null }): 
   }
 
   return "unclassified";
+}
+
+// D2 Sequence 2: classifies a link's RESOLVED destination (post-redirect),
+// not its raw shape -- classifyEmailLink above answers "what does this URL
+// look like before following it"; this answers "where did it actually end
+// up". Deliberately separate functions since they classify different things
+// and run at different pipeline stages (pre-fetch vs post-fetch).
+const INSTAGRAM_PATH_PATTERN = /^\/(p|reel|tv)\//i;
+
+export function classifyResolvedLink(finalUrl: string): "content" | "social" | "tracking" {
+  try {
+    const parsed = new URL(finalUrl);
+    if (/(^|\.)instagram\.com$/i.test(parsed.hostname) && INSTAGRAM_PATH_PATTERN.test(parsed.pathname)) {
+      return "social";
+    }
+    if (TRACKING_PATH_PATTERN.test(parsed.href) || TRACKING_HOST_PATTERN.test(parsed.hostname)) {
+      return "tracking";
+    }
+  } catch {
+    // finalUrl comes from resolveRedirectChain, which only ever normalizes
+    // to a valid absolute URL -- this branch is unreachable in practice.
+  }
+  return "content";
 }

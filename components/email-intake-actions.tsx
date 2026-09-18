@@ -2,6 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState, useTransition } from "react";
+import type { EmailIntakeLinkEvidence } from "../lib/email-intake/types";
+import { Badge, Section } from "./ui";
 
 type ApiResult = { emailId?: string; error?: string };
 
@@ -202,5 +204,68 @@ export function CompanyMatchBanner({
       ) : null}
       {message ? <p className="email-form-error" role="alert">{message}</p> : null}
     </div>
+  );
+}
+
+function linkCategoryTone(category: EmailIntakeLinkEvidence["category"]) {
+  if (category === "tracking") return "warning" as const;
+  if (category === "unsubscribe") return "info" as const;
+  if (category === "content") return "positive" as const;
+  if (category === "social") return "purple" as const;
+  return "neutral" as const;
+}
+
+export function EmailLinkSection({ emailId, initialLinks }: { emailId: string; initialLinks: EmailIntakeLinkEvidence[] }) {
+  const router = useRouter();
+  const [links, setLinks] = useState(initialLinks);
+  const [pending, startTransition] = useTransition();
+  const [message, setMessage] = useState<string | null>(null);
+  const unclassifiedCount = links.filter((link) => link.category === "unclassified").length;
+
+  function resolve() {
+    setMessage(null);
+    startTransition(async () => {
+      try {
+        const response = await fetch(`/api/v1/email-intake/emails/${emailId}/links/resolve`, { method: "POST" });
+        const result = await response.json() as {
+          resolved?: Array<{ id: string; resolvedUrl: string; category: EmailIntakeLinkEvidence["category"] }>;
+          failedCount?: number;
+          error?: string;
+        };
+        if (!response.ok) throw new Error(result.error ?? "Links could not be resolved.");
+        setLinks((current) => current.map((link) => {
+          const match = result.resolved?.find((row) => row.id === link.id);
+          return match ? { ...link, resolvedUrl: match.resolvedUrl, category: match.category } : link;
+        }));
+        if (result.failedCount) setMessage(`${result.failedCount} link${result.failedCount === 1 ? "" : "s"} could not be resolved and remain unclassified.`);
+        router.refresh();
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : "Links could not be resolved.");
+      }
+    });
+  }
+
+  return (
+    <Section
+      title="Links"
+      description="Every link found in the raw email, coarsely classified"
+      action={unclassifiedCount
+        ? <button className="button secondary" type="button" disabled={pending} onClick={resolve}>
+            {pending ? "Resolving…" : `Resolve ${unclassifiedCount} unclassified link${unclassifiedCount === 1 ? "" : "s"}`}
+          </button>
+        : undefined}
+    >
+      {links.length ? (
+        <div className="email-link-list">
+          {links.map((link) => (
+            <details key={link.id}>
+              <summary><span><strong>{link.label || link.rawUrl}</strong>{link.label ? <small>{link.rawUrl}</small> : null}</span><Badge tone={linkCategoryTone(link.category)}>{link.category}</Badge></summary>
+              {link.resolvedUrl ? <p className="email-link-resolved"><small>Resolved to {new URL(link.resolvedUrl).hostname}</small></p> : null}
+            </details>
+          ))}
+        </div>
+      ) : <div className="empty-state"><strong>No links found</strong><p>This email had no links to extract, or link extraction has not run for it yet.</p></div>}
+      {message ? <p className="email-form-error" role="alert">{message}</p> : null}
+    </Section>
   );
 }

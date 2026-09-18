@@ -472,7 +472,25 @@ function assertCollectableResponse(response: Response) {
   return contentType;
 }
 
-export async function acquirePublicDocument(
+export interface ResolvedRedirectChain {
+  requestedUrl: string;
+  finalUrl: string;
+  response: Response;
+  redirectCount: number;
+  transport: AcquiredDocument["transport"];
+  providerCredits: number | null;
+}
+
+// The robots-check + redirect-following half of acquirePublicDocument,
+// stopping as soon as a terminal (non-redirect) response is reached --
+// before body download/extraction. Exported so a cheap "where does this
+// link actually go" step (D2 Sequence 2's link resolution) can reuse the
+// exact same robots-compliance and bounded-redirect behavior as full CI
+// collection, without paying for a body fetch it doesn't need. Passing
+// `renderer: null` forces the plain-HTTP path even when Firecrawl is
+// configured server-wide -- resolution should never silently spend
+// Firecrawl credits just to find a final URL.
+export async function resolveRedirectChain(
   inputUrl: string,
   options: {
     fetcher?: FetchLike;
@@ -480,7 +498,7 @@ export async function acquirePublicDocument(
     etag?: string | null;
     lastModified?: string | null;
   } = {},
-): Promise<AcquiredDocument> {
+): Promise<ResolvedRedirectChain> {
   const fetcher = options.fetcher ?? fetch;
   const renderer =
     options.renderer === null
@@ -535,28 +553,10 @@ export async function acquirePublicDocument(
       }
     }
 
-    if (response.status === 304) {
-      return {
-        status: "unchanged",
-        requestedUrl,
-        finalUrl: currentUrl,
-        httpStatus: 304,
-        contentType: response.headers.get("content-type"),
-        etag: response.headers.get("etag") ?? options.etag ?? null,
-        lastModified:
-          response.headers.get("last-modified") ?? options.lastModified ?? null,
-        title: "",
-        language: null,
-        originalContent: "",
-        normalizedContent: "",
-        originalHash: "",
-        normalizedHash: "",
-        transport,
-        providerCredits,
-      };
-    }
-
-    if (response.status >= 300 && response.status < 400) {
+    // 304 is deliberately excluded from the redirect-continue branch below --
+    // it is a terminal response (caller decides what "unchanged" means), the
+    // same precedence acquirePublicDocument relied on before this was split out.
+    if (response.status !== 304 && response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
       if (!location) {
         throw new SourceAcquisitionError(
@@ -579,48 +579,84 @@ export async function acquirePublicDocument(
       continue;
     }
 
-    const contentType = assertCollectableResponse(response);
-    const originalContent = await readBoundedText(
-      response,
-      CI_FETCH_LIMITS.maxResponseBytes,
-    );
-    const isHtml =
-      contentType == null || /html|xhtml/i.test(contentType);
-    const extracted = isHtml
-      ? extractHtmlDocument(originalContent)
-      : {
-          title: new URL(currentUrl).hostname,
-          language: null,
-          text: normalizeEvidenceText(originalContent),
-        };
-    if (!extracted.text) {
-      throw new SourceAcquisitionError(
-        "No readable evidence text could be extracted.",
-        "EMPTY_EXTRACTED_CONTENT",
-        response.status,
-      );
-    }
-    return {
-      status: "captured",
-      requestedUrl,
-      finalUrl: currentUrl,
-      httpStatus: response.status,
-      contentType,
-      etag: response.headers.get("etag"),
-      lastModified: response.headers.get("last-modified"),
-      title: extracted.title || new URL(currentUrl).hostname,
-      language: extracted.language,
-      originalContent,
-      normalizedContent: extracted.text,
-      originalHash: await sha256(originalContent),
-      normalizedHash: await sha256(extracted.text),
-      transport,
-      providerCredits,
-    };
+    return { requestedUrl, finalUrl: currentUrl, response, redirectCount, transport, providerCredits };
   }
 
   throw new SourceAcquisitionError(
     "The source could not be fetched.",
     "SOURCE_FETCH_FAILED",
   );
+}
+
+export async function acquirePublicDocument(
+  inputUrl: string,
+  options: {
+    fetcher?: FetchLike;
+    renderer?: PublicPageRenderer | null;
+    etag?: string | null;
+    lastModified?: string | null;
+  } = {},
+): Promise<AcquiredDocument> {
+  const { requestedUrl, finalUrl, response, transport, providerCredits } =
+    await resolveRedirectChain(inputUrl, options);
+
+  if (response.status === 304) {
+    return {
+      status: "unchanged",
+      requestedUrl,
+      finalUrl,
+      httpStatus: 304,
+      contentType: response.headers.get("content-type"),
+      etag: response.headers.get("etag") ?? options.etag ?? null,
+      lastModified:
+        response.headers.get("last-modified") ?? options.lastModified ?? null,
+      title: "",
+      language: null,
+      originalContent: "",
+      normalizedContent: "",
+      originalHash: "",
+      normalizedHash: "",
+      transport,
+      providerCredits,
+    };
+  }
+
+  const contentType = assertCollectableResponse(response);
+  const originalContent = await readBoundedText(
+    response,
+    CI_FETCH_LIMITS.maxResponseBytes,
+  );
+  const isHtml =
+    contentType == null || /html|xhtml/i.test(contentType);
+  const extracted = isHtml
+    ? extractHtmlDocument(originalContent)
+    : {
+        title: new URL(finalUrl).hostname,
+        language: null,
+        text: normalizeEvidenceText(originalContent),
+      };
+  if (!extracted.text) {
+    throw new SourceAcquisitionError(
+      "No readable evidence text could be extracted.",
+      "EMPTY_EXTRACTED_CONTENT",
+      response.status,
+    );
+  }
+  return {
+    status: "captured",
+    requestedUrl,
+    finalUrl,
+    httpStatus: response.status,
+    contentType,
+    etag: response.headers.get("etag"),
+    lastModified: response.headers.get("last-modified"),
+    title: extracted.title || new URL(finalUrl).hostname,
+    language: extracted.language,
+    originalContent,
+    normalizedContent: extracted.text,
+    originalHash: await sha256(originalContent),
+    normalizedHash: await sha256(extracted.text),
+    transport,
+    providerCredits,
+  };
 }

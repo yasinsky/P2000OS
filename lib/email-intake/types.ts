@@ -137,7 +137,7 @@ export type EmailIntakeLinkEvidence = {
   id: string;
   rawUrl: string;
   resolvedUrl: string | null;
-  category: "tracking" | "unsubscribe" | "unclassified";
+  category: "tracking" | "unsubscribe" | "unclassified" | "content" | "social";
   label: string | null;
   position: number;
 };

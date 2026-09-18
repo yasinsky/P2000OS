@@ -1,0 +1,112 @@
+import { env } from "cloudflare:workers";
+import { NextResponse } from "next/server";
+import { getSupabaseEmailIntakeRepository } from "@/lib/email-intake/supabase-repository";
+import { resolveRedirectChain, SourceAcquisitionError } from "@/lib/competitive-intelligence/collection";
+import { classifyResolvedLink } from "@/supabase/functions/_shared/link-evidence";
+import { D1UsageEventTelemetry } from "@/lib/ai-telemetry/d1-usage-telemetry";
+import { getServerAiQuotaAdvisor } from "@/lib/ai-routing/service";
+import { taskKindScopeId } from "@/lib/ai-routing/quota-advisor";
+
+export const dynamic = "force-dynamic";
+
+// D2 Sequence 2: resolution has no third-party billing (it's our own bounded
+// outbound fetch, same infra as any other Worker request) -- the quota check
+// below is real (it still respects any existing budget for this scope), but
+// the cost this operation itself adds is genuinely $0, not a placeholder.
+const ESTIMATED_COST_PER_LINK_USD = 0;
+// Keeps one click inside Workers' execution limits and bounds worst-case
+// quota/spend exposure from a single request, independent of cost-per-link.
+const MAX_LINKS_PER_REQUEST = 30;
+
+export async function POST(
+  _request: Request,
+  { params }: { params: Promise<{ emailId: string }> },
+) {
+  const { emailId } = await params;
+  const repository = await getSupabaseEmailIntakeRepository();
+  if (!repository.authenticated) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const email = await repository.getEmail(emailId);
+  if (!email) return NextResponse.json({ error: "Email not found." }, { status: 404 });
+
+  const unclassified = (await repository.listUnclassifiedLinkEvidence(emailId)).slice(0, MAX_LINKS_PER_REQUEST);
+  if (!unclassified.length) return NextResponse.json({ resolved: [], failedCount: 0 });
+
+  const quotaAdvisor = getServerAiQuotaAdvisor();
+  const scopeId = taskKindScopeId("email-intake", "link_resolution");
+  const quota = await quotaAdvisor.checkQuota(
+    "task_kind",
+    scopeId,
+    unclassified.length * ESTIMATED_COST_PER_LINK_USD,
+  );
+  if (!quota.allowed) {
+    return NextResponse.json({ error: quota.reason ?? "The link resolution quota would be exceeded." }, { status: 429 });
+  }
+
+  const telemetry = new D1UsageEventTelemetry(env.DB);
+  const nowIso = () => new Date().toISOString();
+  const updates: Array<{ id: string; resolvedUrl: string; category: "content" | "social" | "tracking" }> = [];
+  let failedCount = 0;
+
+  for (const link of unclassified) {
+    const startedAt = Date.now();
+    try {
+      const { finalUrl } = await resolveRedirectChain(link.rawUrl, { renderer: null });
+      const category = classifyResolvedLink(finalUrl);
+      updates.push({ id: link.id, resolvedUrl: finalUrl, category });
+      await telemetry.reportUsageEvent({
+        external_event_id: `email-link-resolve:${link.id}`,
+        timestamp: nowIso(),
+        project: "pmm-os",
+        module: "email-intake",
+        workflow: "link-resolution",
+        task: "link_resolution",
+        provider: "link-resolution",
+        model: "redirect-resolve",
+        environment: process.env.NODE_ENV === "production" ? "production" : "development",
+        usage: {
+          input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, reasoning_tokens: 0,
+          image_units: 0, audio_units: 0, tool_calls: 0, search_count: 0,
+          page_count: 1, credit_count: 0, browser_minutes: 0,
+        },
+        latency_ms: Date.now() - startedAt,
+        retry_count: 0,
+        status: "success",
+        trace_id: emailId,
+        metadata: { email_id: emailId, link_id: link.id },
+        raw_usage: {},
+      });
+    } catch (error) {
+      failedCount += 1;
+      await telemetry.reportUsageEvent({
+        external_event_id: `email-link-resolve:${link.id}`,
+        timestamp: nowIso(),
+        project: "pmm-os",
+        module: "email-intake",
+        workflow: "link-resolution",
+        task: "link_resolution",
+        provider: "link-resolution",
+        model: "redirect-resolve",
+        environment: process.env.NODE_ENV === "production" ? "production" : "development",
+        usage: {
+          input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, reasoning_tokens: 0,
+          image_units: 0, audio_units: 0, tool_calls: 0, search_count: 0,
+          page_count: 0, credit_count: 0, browser_minutes: 0,
+        },
+        latency_ms: Date.now() - startedAt,
+        retry_count: 0,
+        status: "failed",
+        trace_id: emailId,
+        metadata: {
+          email_id: emailId,
+          link_id: link.id,
+          error_code: error instanceof SourceAcquisitionError ? error.code : "UNKNOWN",
+        },
+        raw_usage: {},
+      });
+    }
+  }
+
+  await repository.updateResolvedLinkEvidence(emailId, updates);
+  const resolved = updates.map(({ id, resolvedUrl, category }) => ({ id, resolvedUrl, category }));
+  return NextResponse.json({ resolved, failedCount });
+}
