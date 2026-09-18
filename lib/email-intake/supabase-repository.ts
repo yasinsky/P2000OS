@@ -518,6 +518,40 @@ export class SupabaseEmailIntakeRepository {
     }));
   }
 
+  async listUnclassifiedLinkEvidence(emailId: string): Promise<EmailIntakeLinkEvidence[]> {
+    if (!this.userId) return [];
+    const { data, error } = await this.supabase.from("ei_email_link_evidence")
+      .select("id,raw_url,resolved_url,category,label,position")
+      .eq("email_id", emailId)
+      .eq("user_id", this.userId)
+      .eq("category", "unclassified")
+      .order("position", { ascending: true });
+    requireNoError(error, "Link evidence could not be loaded.");
+    return ((data ?? []) as Array<{ id: string; raw_url: string; resolved_url: string | null; category: EmailIntakeLinkEvidence["category"]; label: string | null; position: number }>).map((row) => ({
+      id: row.id,
+      rawUrl: row.raw_url,
+      resolvedUrl: row.resolved_url,
+      category: row.category,
+      label: row.label,
+      position: row.position,
+    }));
+  }
+
+  async updateResolvedLinkEvidence(
+    emailId: string,
+    updates: Array<{ id: string; resolvedUrl: string; category: EmailIntakeLinkEvidence["category"] }>,
+  ): Promise<void> {
+    if (!this.userId || !updates.length) return;
+    for (const update of updates) {
+      const { error } = await this.supabase.from("ei_email_link_evidence")
+        .update({ resolved_url: update.resolvedUrl, category: update.category })
+        .eq("id", update.id)
+        .eq("email_id", emailId)
+        .eq("user_id", this.userId);
+      requireNoError(error, "Resolved link evidence could not be saved.");
+    }
+  }
+
   async listAnalyses(emailId: string, options: { completedOnly?: boolean } = {}): Promise<EmailIntakeAnalysis[]> {
     if (!this.userId) return [];
     let query = this.supabase.from("ei_email_analyses")
