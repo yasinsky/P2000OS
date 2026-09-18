@@ -12,6 +12,7 @@ import {
   sha256,
 } from "../lib/email-intake/parser";
 import { redactLinksForAnalysis } from "../lib/email-intake/link-redaction";
+import { classifyResolvedLink } from "../supabase/functions/_shared/link-evidence.ts";
 import {
   selectCompletedAnalysisOutput,
   selectCompletedAnalysis,
@@ -132,6 +133,24 @@ test("redactLinksForAnalysis indexes placeholders to match link order, for multi
   const { text } = redactLinksForAnalysis(body, [rawLink(first), rawLink(second)]);
   assert.match(text, /Pricing: \[link 1: example\.com\]/);
   assert.match(text, /Blog post: \[link 2: example\.com\]/);
+});
+
+test("classifyResolvedLink routes map/directions destinations to utility, not the content catch-all", () => {
+  assert.equal(
+    classifyResolvedLink("https://www.google.com/maps/search/Roholmsvej+10F?entry=gmail&source=g"),
+    "utility",
+  );
+  assert.equal(classifyResolvedLink("https://maps.apple.com/?q=Roholmsvej+10F"), "utility");
+  assert.equal(classifyResolvedLink("https://goo.gl/maps/abc123"), "utility");
+  // A plain google.com link with no /maps path is still ordinary content
+  // (e.g. a Google Doc or Workspace link), not every google.com host.
+  assert.equal(classifyResolvedLink("https://www.google.com/search?q=acme"), "content");
+});
+
+test("classifyResolvedLink still recognizes social and tracking destinations alongside the new utility bucket", () => {
+  assert.equal(classifyResolvedLink("https://www.instagram.com/p/abc123/"), "social");
+  assert.equal(classifyResolvedLink("https://click.example.com/wf/click?upn=abc"), "tracking");
+  assert.equal(classifyResolvedLink("https://www.acme-widgets.com/whitepaper"), "content");
 });
 
 function emailIntelligenceAnalysis(

@@ -44,7 +44,7 @@ export async function POST(
 
   const telemetry = new D1UsageEventTelemetry(env.DB);
   const nowIso = () => new Date().toISOString();
-  const updates: Array<{ id: string; resolvedUrl: string; category: "content" | "social" | "tracking" }> = [];
+  const updates: Array<{ id: string; resolvedUrl: string; category: "content" | "social" | "tracking" | "utility" }> = [];
   let failedCount = 0;
 
   for (const link of unclassified) {

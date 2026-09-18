@@ -13,7 +13,7 @@ export type ExtractedEmailLink = {
   trackedParameters: string[];
 };
 
-export type EmailLinkCategory = "tracking" | "unsubscribe" | "unclassified" | "content" | "social";
+export type EmailLinkCategory = "tracking" | "unsubscribe" | "unclassified" | "content" | "social" | "utility";
 
 function decodeAttribute(value: string) {
   return value
@@ -101,12 +101,27 @@ export function classifyEmailLink(link: { url: string; label: string | null }): 
 // and run at different pipeline stages (pre-fetch vs post-fetch).
 const INSTAGRAM_PATH_PATTERN = /^\/(p|reel|tv)\//i;
 
-export function classifyResolvedLink(finalUrl: string): "content" | "social" | "tracking" {
+// Map/directions destinations are a real, reachable resolved URL -- so
+// without this check they fall into the "content" catch-all below -- but
+// they're a sender's-address lookup (usually from a signature/footer), not
+// marketing content worth capturing and analyzing as evidence.
+const MAP_HOST_PATTERN = /(^|\.)(google\.[a-z.]+|goo\.gl|maps\.apple\.com|bing\.com|openstreetmap\.org)$/i;
+const MAP_PATH_PATTERN = /^\/maps(\/|$)/i;
+
+function isMapDestination(parsed: URL) {
+  if (!MAP_HOST_PATTERN.test(parsed.hostname)) return false;
+  if (/(^|\.)google\.[a-z.]+$/i.test(parsed.hostname)) return MAP_PATH_PATTERN.test(parsed.pathname);
+  if (/(^|\.)bing\.com$/i.test(parsed.hostname)) return MAP_PATH_PATTERN.test(parsed.pathname);
+  return true;
+}
+
+export function classifyResolvedLink(finalUrl: string): "content" | "social" | "tracking" | "utility" {
   try {
     const parsed = new URL(finalUrl);
     if (/(^|\.)instagram\.com$/i.test(parsed.hostname) && INSTAGRAM_PATH_PATTERN.test(parsed.pathname)) {
       return "social";
     }
+    if (isMapDestination(parsed)) return "utility";
     if (TRACKING_PATH_PATTERN.test(parsed.href) || TRACKING_HOST_PATTERN.test(parsed.hostname)) {
       return "tracking";
     }
