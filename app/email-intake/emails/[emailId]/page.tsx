@@ -98,7 +98,7 @@ export default async function EmailDetailPage({ params }: { params: Promise<{ em
           </Section>
           <Section title="Links" description="Every link found in the raw email, coarsely classified">
             {linkEvidence.length
-              ? <div className="email-job-list">{linkEvidence.map((link) => <div key={link.id}><span><strong>{link.label || link.rawUrl}</strong>{link.label ? <small>{link.rawUrl}</small> : null}</span><Badge tone={linkCategoryTone(link.category)}>{link.category}</Badge></div>)}</div>
+              ? <div className="email-link-list">{linkEvidence.map((link) => <div key={link.id}><span><strong>{link.label || link.rawUrl}</strong>{link.label ? <small>{link.rawUrl}</small> : null}</span><Badge tone={linkCategoryTone(link.category)}>{link.category}</Badge></div>)}</div>
               : <div className="empty-state"><strong>No links found</strong><p>This email had no links to extract, or link extraction has not run for it yet.</p></div>}
           </Section>
           <div className="email-detail-grid">

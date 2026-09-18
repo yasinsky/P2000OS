@@ -1454,6 +1454,11 @@ body:has(.os-shell) {
 .email-job-list strong, .email-job-list small { display: block; font-size: 9px; }
 .email-job-list strong { text-transform: capitalize; }
 .email-job-list small { margin-top: 3px; color: var(--muted); }
+.email-link-list { display: grid; }
+.email-link-list > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 9px 0; border-top: 1px solid var(--border); }
+.email-link-list > div:first-child { padding-top: 0; border-top: 0; }
+.email-link-list strong, .email-link-list small { display: block; min-width: 0; overflow-wrap: anywhere; font-size: 9px; }
+.email-link-list small { margin-top: 3px; color: var(--muted); }
 .email-correction-panel { border-color: #d6d0e7; background: #faf8fe; }
 .email-correction-values { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 9px; }
 .email-correction-history > div { padding: 11px 0; border-top: 1px solid var(--border); }
