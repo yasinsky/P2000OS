@@ -18,17 +18,24 @@ function displayValue(value: unknown) {
   return JSON.stringify(value);
 }
 
+function linkCategoryTone(category: "tracking" | "unsubscribe" | "unclassified") {
+  if (category === "tracking") return "warning" as const;
+  if (category === "unsubscribe") return "info" as const;
+  return "neutral" as const;
+}
+
 export default async function EmailDetailPage({ params }: { params: Promise<{ emailId: string }> }) {
   const { emailId } = await params;
   const repository = await getSupabaseEmailIntakeRepository();
   if (!repository.authenticated) redirect("/email-intake/sign-in");
   const email = await repository.getEmail(emailId);
   if (!email) notFound();
-  const [notes, comments, analyses, chat, copilotCostAdvice] = await Promise.all([
+  const [notes, comments, analyses, chat, linkEvidence, copilotCostAdvice] = await Promise.all([
     repository.listNoteEntries(emailId),
     repository.listBodyComments(emailId),
     repository.listAnalyses(emailId),
     repository.listChatMessages(emailId),
+    repository.listEmailLinkEvidence(emailId),
     (async () => {
       try {
         return await getServerAiQuotaAdvisor().getActionCostAdvice({
@@ -88,6 +95,11 @@ export default async function EmailDetailPage({ params }: { params: Promise<{ em
           </div>
           <Section title="Processing history" description="Durable ledger for completed and failed derived work">
             <div className="email-job-list">{email.jobs.map((job) => <div key={job.id}><span className={job.status === "completed" ? "email-job-dot" : "email-job-dot email-job-dot--warning"} /><span><strong>{job.jobType.replaceAll("_", " ")}</strong><small>{job.failureMessage || `${job.attempts} attempt${job.attempts === 1 ? "" : "s"}`}</small></span><Badge tone={job.status === "completed" ? "positive" : "warning"}>{job.status}</Badge></div>)}</div>
+          </Section>
+          <Section title="Links" description="Every link found in the raw email, coarsely classified">
+            {linkEvidence.length
+              ? <div className="email-job-list">{linkEvidence.map((link) => <div key={link.id}><span><strong>{link.label || link.rawUrl}</strong>{link.label ? <small>{link.rawUrl}</small> : null}</span><Badge tone={linkCategoryTone(link.category)}>{link.category}</Badge></div>)}</div>
+              : <div className="empty-state"><strong>No links found</strong><p>This email had no links to extract, or link extraction has not run for it yet.</p></div>}
           </Section>
           <div className="email-detail-grid">
             <Section title="Manual correction" description="Creates a new immutable correction record; the preserved source never changes" className="email-correction-panel">

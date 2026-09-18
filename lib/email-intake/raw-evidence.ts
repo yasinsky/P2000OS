@@ -1,5 +1,6 @@
 import PostalMime from "postal-mime";
 import { htmlToSafePlainText } from "../../supabase/functions/_shared/mime-parser";
+import { extractLinksFromHtml } from "../../supabase/functions/_shared/link-evidence";
 
 export type EmailRawArtifactInput = {
   links: Array<{ label: string | null; url: string; trackedParameters: string[] }>;
@@ -13,18 +14,6 @@ function decodeAttribute(value: string) {
     .replaceAll("&quot;", '"')
     .replaceAll("&#39;", "'")
     .trim();
-}
-
-function trackedParameters(value: string) {
-  try {
-    const url = new URL(value);
-    return [...url.searchParams.keys()].filter((key) =>
-      key.toLowerCase().startsWith("utm_")
-      || ["gclid", "fbclid", "msclkid", "mc_cid", "mc_eid"].includes(key.toLowerCase()),
-    );
-  } catch {
-    return [];
-  }
 }
 
 function validRemoteUrl(value: string) {
@@ -43,19 +32,10 @@ function byteSize(value: unknown) {
 }
 
 export function extractHtmlEvidence(html: string, plainText: string): Pick<EmailRawArtifactInput, "links" | "images"> {
-  const links = new Map<string, EmailRawArtifactInput["links"][number]>();
-  const anchorPattern = /<a\b[^>]*?href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a\s*>/gi;
-  for (const match of html.matchAll(anchorPattern)) {
-    const url = decodeAttribute(match[1] ?? match[2] ?? match[3] ?? "");
-    if (!validRemoteUrl(url)) continue;
-    const label = htmlToSafePlainText(match[4] ?? "").replace(/\s+/g, " ").trim() || null;
-    if (!links.has(url)) links.set(url, { label, url, trackedParameters: trackedParameters(url) });
-  }
-  const visibleUrlPattern = /https?:\/\/[^\s<>"')\]]+/gi;
-  for (const match of plainText.matchAll(visibleUrlPattern)) {
-    const url = match[0].replace(/[.,;:!?]+$/, "");
-    if (validRemoteUrl(url) && !links.has(url)) links.set(url, { label: null, url, trackedParameters: trackedParameters(url) });
-  }
+  // Capped at 30: bounds AI-facing input size for analysis.ts. The
+  // uncapped extraction (every link, used for ei_email_link_evidence) lives
+  // in extractLinksFromHtml.
+  const links = extractLinksFromHtml(html, plainText).slice(0, 30);
   const images = new Map<string, EmailRawArtifactInput["images"][number]>();
   const imagePattern = /<img\b([^>]*)>/gi;
   for (const match of html.matchAll(imagePattern)) {
@@ -67,7 +47,7 @@ export function extractHtmlEvidence(html: string, plainText: string): Pick<Email
     const alt = decodeAttribute(altMatch?.[1] ?? altMatch?.[2] ?? altMatch?.[3] ?? "") || null;
     if (!images.has(src)) images.set(src, { src, alt });
   }
-  return { links: [...links.values()].slice(0, 30), images: [...images.values()].slice(0, 30) };
+  return { links, images: [...images.values()].slice(0, 30) };
 }
 
 export async function extractPreservedEmailArtifacts(bytes: ArrayBuffer): Promise<EmailRawArtifactInput> {
