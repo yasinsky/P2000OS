@@ -72,6 +72,8 @@ export default async function CompanyPage({
   const pendingSuggestions = reviews.reduce((count, review) => count + review.pendingCount, 0);
   const collectedCount = latestScan?.evidence.filter((item) => item.evidenceId).length ?? 0;
   const failedCount = latestScan?.evidence.filter((item) => item.collectionStatus === "failed").length ?? 0;
+  const primaryEvidence = evidence.filter((item) => !item.duplicateOfId);
+  const duplicateEvidence = evidence.filter((item) => item.duplicateOfId);
   return (
     <div className="page-stack ci-page">
       <div className="back-row"><Link href={`/competitive-intelligence/companies${company.category === "industry_governance" ? "?category=industry_governance" : ""}`}>← Companies</Link></div>
@@ -295,7 +297,7 @@ export default async function CompanyPage({
       </Section>
       <Section title="Activity timeline" description="Evidence versions are preserved rather than overwritten">
         <div className="ci-timeline">
-          {evidence.length ? evidence.map((item) => (
+          {primaryEvidence.length ? primaryEvidence.map((item) => (
             <div key={item.id}>
               <time>{formatCiDate(item.publishedAt ?? item.retrievedAt)}</time>
               <span />
@@ -303,6 +305,11 @@ export default async function CompanyPage({
             </div>
           )) : <div className="empty-state"><strong>No activity captured</strong></div>}
         </div>
+        {duplicateEvidence.length ? (
+          <p className="ci-timeline-duplicates-note">
+            {duplicateEvidence.length} exact duplicate{duplicateEvidence.length === 1 ? "" : "s"} folded into their original evidence version, not shown separately.
+          </p>
+        ) : null}
       </Section>
       {scans.length || revisions.length ? (
         <Section title="Scan and review history" description="Collection, routing, suggestions, and profile revisions are retained.">

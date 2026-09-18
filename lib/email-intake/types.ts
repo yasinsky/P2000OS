@@ -22,6 +22,7 @@ export type EmailIntakeListItem = {
   id: string;
   ingestionId: string;
   subject: string | null;
+  bodySnippet: string | null;
   originalSenderName: string | null;
   originalSenderEmail: string | null;
   sentAt: string | null;

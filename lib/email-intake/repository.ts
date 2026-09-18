@@ -35,11 +35,18 @@ function json<T>(value: unknown, fallback: T): T {
   }
 }
 
+function bodySnippet(value: unknown) {
+  const collapsed = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+  if (!collapsed) return null;
+  return collapsed.length > 80 ? `${collapsed.slice(0, 80)}…` : collapsed;
+}
+
 function mapListItem(row: Row): EmailIntakeListItem {
   return {
     id: String(row.id),
     ingestionId: String(row.ingestionId),
     subject: text(row.subject),
+    bodySnippet: bodySnippet(row.bodyText),
     originalSenderName: text(row.originalSenderName),
     originalSenderEmail: text(row.originalSenderEmail),
     sentAt: text(row.sentAt),

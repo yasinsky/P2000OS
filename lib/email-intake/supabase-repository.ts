@@ -105,6 +105,15 @@ function latestNotesByEmail(annotations: AnnotationRow[]) {
   return notes;
 }
 
+// Only used as a list-row fallback label when subject parsing failed --
+// body_text is already fetched for search matching (see the query filter
+// below), so this reuses it rather than adding a query/column.
+function bodySnippet(bodyText: string | null) {
+  const collapsed = bodyText?.replace(/\s+/g, " ").trim();
+  if (!collapsed) return null;
+  return collapsed.length > 80 ? `${collapsed.slice(0, 80)}…` : collapsed;
+}
+
 function matchedCompanyFromRow(email: EmailRow): EmailIntakeListItem["matchedCompany"] {
   if (!email.matched_company_id || !email.matched_company_status) return null;
   return {
@@ -141,6 +150,7 @@ export function mapSupabaseEmailListItems(
         id: email.id,
         ingestionId: email.ingestion_id,
         subject: email.subject_raw,
+        bodySnippet: bodySnippet(email.body_text),
         originalSenderName: email.original_sender_name,
         originalSenderEmail: email.original_sender_email_raw,
         sentAt: email.sent_at,
@@ -320,6 +330,7 @@ export class SupabaseEmailIntakeRepository {
       id: email.id,
       ingestionId: email.ingestion_id,
       subject: email.subject_raw,
+      bodySnippet: bodySnippet(email.body_text),
       originalSenderName: email.original_sender_name,
       originalSenderEmail: email.original_sender_email_raw,
       sentAt: email.sent_at,

@@ -38,10 +38,13 @@ export function AppShell({
   const competitive = pathname === "/competitive-intelligence" || pathname.startsWith("/competitive-intelligence/")
     || pathname === "/email-intake" || pathname.startsWith("/email-intake/");
   if (!competitive && pathname !== "/settings") return <>{children}</>;
-  const isBriefingMode =
-    pathname === "/competitive-intelligence/briefing"
-    || pathname.startsWith("/competitive-intelligence/briefing/")
-    || /^\/competitive-intelligence\/companies\/[^/]+\/briefing$/.test(pathname);
+  // Focus mode: a distraction-free reading view for one company's brief,
+  // which has its own "Open full company workspace" exit link. The
+  // /competitive-intelligence/briefing picker (the list of companies with a
+  // ready briefing) is a navigation hub, not a reading view, and has no such
+  // exit link -- it must keep the full sidebar or the user gets stuck there.
+  const isBriefingMode = /^\/competitive-intelligence\/companies\/[^/]+\/briefing$/.test(pathname);
+  const isBriefingRoute = isBriefingMode || pathname === "/competitive-intelligence/briefing";
   const navItems = isBriefingMode
     ? competitiveNavigation.filter((item) => item.label === "Overview" || item.label === "Briefing")
     : competitiveNavigation;
@@ -60,7 +63,7 @@ export function AppShell({
         <nav className="primary-nav" aria-label="Primary navigation">
           {navItems.map((item) => {
             const active = item.label === "Briefing"
-              ? isBriefingMode
+              ? isBriefingRoute
               : "exact" in item && item.exact ? pathname === item.href : pathname.startsWith(item.href);
             return <Link key={item.href} href={item.href} className={active ? "nav-link active" : "nav-link"}><span aria-hidden="true">{item.mark}</span>{item.label}</Link>;
           })}
