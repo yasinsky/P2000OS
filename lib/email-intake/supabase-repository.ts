@@ -93,7 +93,11 @@ const EMAIL_SELECT = [
   "matched_company_evidence_id",
 ].join(",");
 
-const LINK_EVIDENCE_SELECT = "id,raw_url,resolved_url,category,label,position,content_type,stored_content_path,normalized_text,fetched_at,is_browser_preview,dismissed_at";
+// Keep this a string literal so Supabase's generated query types can validate
+// the projection. The migration-drift test derives its column list from the
+// same value and checks every entry against the complete migration history.
+export const LINK_EVIDENCE_SELECT = "id,raw_url,resolved_url,category,label,position,content_type,stored_content_path,normalized_text,fetched_at,is_browser_preview,dismissed_at";
+export const LINK_EVIDENCE_COLUMNS = Object.freeze(LINK_EVIDENCE_SELECT.split(","));
 
 type LinkEvidenceRow = {
   id: string;

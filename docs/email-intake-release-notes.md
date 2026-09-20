@@ -14,6 +14,67 @@ Every new release-note entry must keep three explicit dimensions together:
 
 Verification and release boundaries remain separate: locally verified work is not described as hosted, and a backend capability is not described as visible until its authenticated browser flow is accepted.
 
+## Implemented locally 18 September 2026 · Resilient, visible link evidence
+
+### What changed
+
+- Email Detail now loads link evidence behind its own failure boundary. A
+  missing column, migration mismatch, or transient query failure shows an
+  inline **Links unavailable** state while the preserved email and all other
+  review tools continue to render.
+- Moved Links out of the collapsed provenance drawer and into the primary
+  triage flow beside the company-match decision. Link rows now have a visible
+  disclosure indicator, direct destination access, and clearer
+  check-destination and capture-as-evidence actions.
+- Added a CI schema-drift test that checks every column in the repository's
+  link-evidence projection against the complete Supabase migration history.
+- Replaced runtime-locale client timestamps with deterministic UTC formatting
+  across Email Intake client surfaces to prevent server/browser hydration
+  differences.
+- Added Cost Lab reference data for the first-party `link-resolution` provider,
+  its `redirect-resolve` model, and an audited zero-cost rate so every checked
+  destination can persist its usage event instead of failing at ingestion.
+
+### Why it was done
+
+Email Detail previously failed as a whole when the deployed link-evidence
+schema lagged behind the repository query. Even when the query succeeded, the
+Links section was buried inside implementation provenance, and
+locale-dependent timestamps could produce different server and browser text.
+
+### Goal and user value
+
+A PMM can always review the preserved source, company match, notes, and
+analysis even if link evidence is temporarily unavailable. When links are
+available, their destinations and capture actions are visible at the point of
+triage, reducing the work needed to turn a forwarded email into usable
+evidence.
+
+### Verification and boundary
+
+The linked Supabase migration ledger is aligned through migration
+`20260918170000`, and a read-only query returned 454 link-evidence rows. Strict
+TypeScript, lint, the 300-test suite, and the production build pass, including
+a deliberately rejected link query that proves Email Detail still renders, a
+migration-coverage guard for all selected columns, and a guard tying the
+resolution route's telemetry identifiers to deployable Cost Lab reference
+data. Authenticated Chrome acceptance against this branch opened the Tangelo,
+Workiva, and Instagram link-only records: each rendered without a crash,
+showed Links in the main flow with category badges, and emitted no new
+hydration mismatch.
+
+After explicit approval, the Tangelo action checked its five unresolved
+destinations against the linked non-production email ledger. All five
+resolved: four were classified as tracking and one as utility; the two
+already-classified unsubscribe links were not fetched. That run exposed a
+missing Cost Lab provider mapping, which is corrected by forward migration
+`0017_link_resolution_cost_mapping.sql`. The five failed telemetry writes were
+then reconciled through the normal ingestion API and read back as five page
+events, all estimated at zero USD with no missing-rate issue. This entry still
+describes local application and Cost Lab work against linked non-production
+email data; the D1 migration and application code are not deployed by this
+change.
+
 ## Deployed 31 August 2026 · Production auth stability and inbound address verification
 
 ### What changed

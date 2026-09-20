@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState, useTransition } from "react";
+import { formatEmailTimestamp } from "../lib/email-intake/date-format";
 import type { EmailIntakeLinkEvidence } from "../lib/email-intake/types";
 import { Badge, Section } from "./ui";
 
@@ -270,7 +271,7 @@ function CaptureLinkContent({ emailId, link, onCaptured }: {
     return (
       <p className="email-link-capture">
         <button className="button secondary" type="button" disabled={pending} onClick={capture}>
-          {pending ? "Capturing…" : "Capture"}
+          {pending ? "Capturing…" : "Capture page as evidence"}
         </button>
         {error ? <span className="email-form-error" role="alert">{error}</span> : null}
       </p>
@@ -283,9 +284,9 @@ function CaptureLinkContent({ emailId, link, onCaptured }: {
       <p className="email-link-capture-preview">{preview}</p>
       <p className="email-link-capture-meta">
         <button className="button ghost" type="button" disabled={pending} onClick={openStoredDocument}>
-          {signedUrl ? "Open stored document again →" : "Open stored document →"}
+          {signedUrl ? "Open captured page again →" : "Open captured page →"}
         </button>
-        {link.fetchedAt ? <small>Captured {new Date(link.fetchedAt).toLocaleString()}</small> : null}
+        {link.fetchedAt ? <small>Captured {formatEmailTimestamp(link.fetchedAt)}</small> : null}
       </p>
       {error ? <p className="email-form-error" role="alert">{error}</p> : null}
     </div>
@@ -325,7 +326,11 @@ function DismissLinkButton({ emailId, link, onChange }: {
   );
 }
 
-export function EmailLinkSection({ emailId, initialLinks }: { emailId: string; initialLinks: EmailIntakeLinkEvidence[] }) {
+export function EmailLinkSection({ emailId, initialLinks, linksUnavailable = false }: {
+  emailId: string;
+  initialLinks: EmailIntakeLinkEvidence[];
+  linksUnavailable?: boolean;
+}) {
   const router = useRouter();
   const [links, setLinks] = useState(initialLinks);
   const [pending, startTransition] = useTransition();
@@ -367,14 +372,21 @@ export function EmailLinkSection({ emailId, initialLinks }: { emailId: string; i
   return (
     <Section
       title="Links"
-      description="Every link found in the raw email, coarsely classified"
-      action={resolvableCount
+      description="Check where wrapped links lead, then capture useful pages as evidence"
+      action={!linksUnavailable && resolvableCount
         ? <button className="button secondary" type="button" disabled={pending} onClick={resolve}>
-            {pending ? "Resolving…" : `Resolve ${resolvableCount} link${resolvableCount === 1 ? "" : "s"}`}
+            {pending ? "Checking…" : `Check ${resolvableCount} link destination${resolvableCount === 1 ? "" : "s"}`}
           </button>
-        : undefined}
+        : !linksUnavailable && links.some((link) => link.resolvedUrl)
+          ? <Badge tone="positive">Destinations checked</Badge>
+          : undefined}
     >
-      {links.length ? (
+      {linksUnavailable ? (
+        <div className="empty-state email-links-unavailable" role="status">
+          <strong>Links unavailable</strong>
+          <p>We couldn’t load links from this email. The email and other evidence are still available. Refresh to try again.</p>
+        </div>
+      ) : links.length ? (
         <div className="email-link-list">
           {visibleLinks.map((link) => (
             <details key={link.id} className={link.dismissedAt ? "email-link-dismissed" : undefined}>
@@ -386,6 +398,7 @@ export function EmailLinkSection({ emailId, initialLinks }: { emailId: string; i
                 </span>
               </summary>
               {link.resolvedUrl ? <p className="email-link-resolved"><small>Resolved to {new URL(link.resolvedUrl).hostname}</small></p> : null}
+              <p className="email-link-destination"><a href={link.resolvedUrl || link.rawUrl} target="_blank" rel="noreferrer">Open destination →</a></p>
               {link.category === "content"
                 ? <CaptureLinkContent
                     emailId={emailId}

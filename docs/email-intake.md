@@ -151,6 +151,19 @@ Migration `20260804205000_allow_missing_email_field_candidates.sql` permits a pa
 
 The visible application uses `SupabaseEmailIntakeRepository` for Inbox, Search, Review, Detail, source download, corrections, and navigation counts. Queries run through the request-scoped authenticated Supabase client and RLS. The earlier D1 repository and manual capture API remain only as legacy implementation paths and are not exposed by the current Email Intake screens.
 
+Email Detail treats link evidence as a separately recoverable section. Its
+repository projection is checked against the Supabase migration history in CI,
+and a link-query failure renders an inline unavailable state without failing
+the preserved email, company match, review workspace, or provenance. The
+section is visible in the primary triage flow rather than hidden inside the
+provenance drawer. Wrapped destinations can be checked explicitly; content
+pages can then be captured as evidence. These outbound actions remain
+user-triggered and keep their existing authorization and usage-event boundary.
+Cost Lab migration `0017_link_resolution_cost_mapping.sql` registers the
+first-party resolver, its stable model identifier, and the verified zero-cost
+rate used by those page events; `db/seed.sql` carries the same reference data
+for local repair and development.
+
 ## Inbound capture and correction
 
 Open `/email-intake/settings`, copy the personalized address, and forward from a verified sender. Postmark preserves the raw MIME before the processor derives an email record. Inbox and Review then expose the note/source split, field candidates, confidence, processing history, IDs, checksum, duplicate linkage, and protected source download.

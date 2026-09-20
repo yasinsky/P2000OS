@@ -7,6 +7,7 @@ INSERT OR IGNORE INTO providers (id, name, slug, provider_type, website_url, sta
   ('provider-google', 'Google Gemini', 'google', 'ai', 'https://ai.google.dev', 'active'),
   ('provider-firecrawl', 'Firecrawl', 'firecrawl', 'tool', 'https://firecrawl.dev', 'active'),
   ('provider-tavily', 'Tavily', 'tavily', 'tool', 'https://tavily.com', 'active'),
+  ('provider-link-resolution', 'Link destination resolution', 'link-resolution', 'infrastructure', NULL, 'active'),
   ('provider-vercel', 'Vercel', 'vercel', 'infrastructure', 'https://vercel.com', 'active');
 
 INSERT OR IGNORE INTO models (id, provider_id, provider_model_id, display_name, category) VALUES
@@ -18,7 +19,8 @@ INSERT OR IGNORE INTO models (id, provider_id, provider_model_id, display_name, 
   ('model-firecrawl-search', 'provider-firecrawl', 'firecrawl-search', 'Firecrawl Search', 'search'),
   ('model-firecrawl-scrape', 'provider-firecrawl', 'firecrawl-scrape', 'Firecrawl Scrape', 'web-collection'),
   ('model-tavily-search-basic', 'provider-tavily', 'tavily-search-basic', 'Tavily Search · Basic', 'search'),
-  ('model-tavily-search-advanced', 'provider-tavily', 'tavily-search-advanced', 'Tavily Search · Advanced', 'search');
+  ('model-tavily-search-advanced', 'provider-tavily', 'tavily-search-advanced', 'Tavily Search · Advanced', 'search'),
+  ('model-link-resolution-redirect', 'provider-link-resolution', 'redirect-resolve', 'Redirect resolution', 'web-collection');
 
 INSERT OR IGNORE INTO rate_versions (
   id, provider_id, model_id, product_name, billing_unit, currency,
@@ -33,4 +35,5 @@ INSERT OR IGNORE INTO rate_versions (
   ('rate-firecrawl-search-2026-07', 'provider-firecrawl', 'model-firecrawl-search', 'Firecrawl Search', 'per search', 'USD', 0, 0, 0, 0, NULL, '2026-07-01', NULL, 'https://firecrawl.dev/pricing', 'Credit-based pricing depends on the connected plan; configure an audited unit cost before activation.', 'manual', '2026-07-26', 'draft'),
   ('rate-firecrawl-scrape-2026-08', 'provider-firecrawl', 'model-firecrawl-scrape', 'Firecrawl Scrape', 'per credit', 'USD', 0, 0, 0, 0, 0, '2026-08-17', NULL, 'https://docs.firecrawl.dev/features/scrape', 'Free-tier placeholder rate. Usage credits are tracked; monetary valuation is intentionally disabled for now.', 'manual', '2026-08-17', 'active'),
   ('rate-tavily-search-basic-2026-08', 'provider-tavily', 'model-tavily-search-basic', 'Tavily Search · Basic', 'per credit', 'USD', 0, 0, 0, 0, 0, '2026-08-17', NULL, 'https://docs.tavily.com/documentation/api-credits', 'Free-tier placeholder rate. Usage credits are tracked; monetary valuation is intentionally disabled for now.', 'manual', '2026-08-17', 'active'),
-  ('rate-tavily-search-advanced-2026-08', 'provider-tavily', 'model-tavily-search-advanced', 'Tavily Search · Advanced', 'per credit', 'USD', 0, 0, 0, 0, 0, '2026-08-17', NULL, 'https://docs.tavily.com/documentation/api-credits', 'Free-tier placeholder rate. Usage credits are tracked; monetary valuation is intentionally disabled for now.', 'manual', '2026-08-17', 'active');
+  ('rate-tavily-search-advanced-2026-08', 'provider-tavily', 'model-tavily-search-advanced', 'Tavily Search · Advanced', 'per credit', 'USD', 0, 0, 0, 0, 0, '2026-08-17', NULL, 'https://docs.tavily.com/documentation/api-credits', 'Free-tier placeholder rate. Usage credits are tracked; monetary valuation is intentionally disabled for now.', 'manual', '2026-08-17', 'active'),
+  ('rate-link-resolution-2026-09', 'provider-link-resolution', 'model-link-resolution-redirect', 'Redirect resolution', 'per page', 'USD', 0, 0, 0, 0, 0, '2026-09-18', NULL, NULL, 'First-party bounded outbound fetch; no third-party usage charge.', 'manual', '2026-09-19', 'active');
