@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { logFailure } from "@/lib/monitoring";
 import { normalizeEmailAddress, sha256 } from "./parser";
+import { isTrackingRedirectUrl } from "@/supabase/functions/_shared/link-evidence";
 import type {
   CandidateSource,
   EmailIntakeAnalysis,
@@ -567,8 +568,9 @@ export class SupabaseEmailIntakeRepository {
   // shape Sequence 1 uses to detect pure tracking pixels. Shape alone can't
   // tell those apart -- resolution can -- so a "tracking"-shaped row that has
   // never actually been resolved still deserves one resolution attempt.
-  // `resolved_url is null` is what keeps this from re-resolving a row a
-  // previous batch already ran and confirmed as tracking.
+  // A tracking row whose resolved URL is still the same wrapper also remains
+  // eligible. Older resolution runs stopped at HubSpot's HTML redirect page;
+  // the current resolver can now follow that page to the real destination.
   async listResolvableLinkEvidence(emailId: string): Promise<EmailIntakeLinkEvidence[]> {
     if (!this.userId) return [];
     const { data, error } = await this.supabase.from("ei_email_link_evidence")
@@ -576,10 +578,11 @@ export class SupabaseEmailIntakeRepository {
       .eq("email_id", emailId)
       .eq("user_id", this.userId)
       .in("category", ["unclassified", "tracking"])
-      .is("resolved_url", null)
       .order("position", { ascending: true });
     requireNoError(error, "Link evidence could not be loaded.");
-    return ((data ?? []) as LinkEvidenceRow[]).map(mapLinkEvidenceRow);
+    return ((data ?? []) as LinkEvidenceRow[])
+      .map(mapLinkEvidenceRow)
+      .filter((link) => !link.resolvedUrl || (link.category === "tracking" && isTrackingRedirectUrl(link.resolvedUrl)));
   }
 
   async getLinkEvidence(emailId: string, linkId: string): Promise<EmailIntakeLinkEvidence | null> {

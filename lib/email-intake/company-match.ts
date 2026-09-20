@@ -24,6 +24,45 @@ export type SenderPatternSummary = { patternType: "not_company" | "company_overr
 
 export type CompanyMatchResult = { companyId: string; companyName: string; confidence: number };
 
+export type StoredCompanyMatch = CompanyMatchResult;
+
+function normalizedCompanyName(value: string) {
+  return value.trim().replace(/\s+/g, " ").toLocaleLowerCase("en");
+}
+
+// Email Intake matches live in Supabase while the Market Signals company
+// catalogue lives in D1. A saved suggestion can therefore carry an ID from a
+// different runtime even though the same company exists in the current D1.
+// Prefer the saved ID, then safely rebind only when its saved display name has
+// one unambiguous active-company match.
+export function resolveStoredCompanyMatch(
+  storedMatch: StoredCompanyMatch,
+  companies: CompanyMatchCandidate[],
+  senderEmailNormalized?: string | null,
+): CompanyMatchResult | null {
+  const byId = companies.find((company) => company.id === storedMatch.companyId);
+  if (byId) {
+    return {
+      companyId: byId.id,
+      companyName: byId.name,
+      confidence: storedMatch.confidence,
+    };
+  }
+
+  const storedName = normalizedCompanyName(storedMatch.companyName);
+  const byName = companies.filter((company) => normalizedCompanyName(company.name) === storedName);
+  if (byName.length === 1) {
+    return {
+      companyId: byName[0].id,
+      companyName: byName[0].name,
+      confidence: storedMatch.confidence,
+    };
+  }
+
+  const byDomain = matchSenderToCompany(senderEmailNormalized ?? null, companies, []);
+  return byDomain ? { ...byDomain, confidence: storedMatch.confidence } : null;
+}
+
 // Domain-based recognition only: a sender's email domain is compared against each
 // ComPete company's website domain. A "not_company" remembered pattern (see
 // ei_sender_patterns) always overrides this - it exists precisely so a

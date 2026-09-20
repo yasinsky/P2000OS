@@ -1465,6 +1465,10 @@ body:has(.os-shell) {
 .email-link-list strong, .email-link-list small { display: block; min-width: 0; overflow-wrap: anywhere; font-size: 9px; }
 .email-link-list small { margin-top: 3px; color: var(--muted); }
 .email-link-resolved { margin: 0 0 9px; padding-left: 0; color: var(--muted); font-size: 9px; }
+.email-link-campaign { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 9px; }
+.email-link-campaign > div { display: flex; gap: 4px; padding: 4px 7px; border: 1px solid #cbdcda; border-radius: 999px; background: #f2f8f6; font-size: 8px; }
+.email-link-campaign dt { color: var(--muted); font-weight: 700; }
+.email-link-campaign dd { margin: 0; overflow-wrap: anywhere; }
 .email-link-destination { margin: 0 0 9px; font-size: 9px; }
 .email-link-capture { margin: 0 0 9px; }
 .email-link-capture-preview { margin: 0 0 6px; padding: 9px; border: 1px solid var(--border); border-radius: 6px; background: #f7f7f8; font-size: 9px; white-space: pre-wrap; overflow-wrap: anywhere; }

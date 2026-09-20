@@ -53,7 +53,10 @@ export function extractLinksFromHtml(html: string, plainText: string): Extracted
   for (const match of html.matchAll(anchorPattern)) {
     const url = decodeAttribute(match[1] ?? match[2] ?? match[3] ?? "");
     if (!validRemoteUrl(url)) continue;
-    const label = htmlToSafePlainText(match[4] ?? "").replace(/\s+/g, " ").trim() || null;
+    const anchorHtml = match[4] ?? "";
+    const imageAltMatch = anchorHtml.match(/<img\b[^>]*?alt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const imageAlt = decodeAttribute(imageAltMatch?.[1] ?? imageAltMatch?.[2] ?? imageAltMatch?.[3] ?? "");
+    const label = htmlToSafePlainText(anchorHtml).replace(/\s+/g, " ").trim() || imageAlt || null;
     if (!links.has(url)) links.set(url, { label, url, trackedParameters: trackedParameters(url) });
   }
   const visibleUrlPattern = /https?:\/\/[^\s<>"')\]]+/gi;
@@ -78,6 +81,16 @@ const UNSUBSCRIBE_PATH_PATTERN = /unsubscribe|preferences|opt-?out/i;
 
 const TRACKING_HOST_PATTERN = /^(go|click|track(ing)?|link|info|e|email|mail)\./i;
 const TRACKING_PATH_PATTERN = /\/e3t\/|\/u\/(nrd|gm)\.php|\/browserlink\/|\/wf\/click|\/ls\/click|\/rest\/message|\/tracking\/\d+\/click\/|list-manage\.com|mailchi\.mp/i;
+
+export function isTrackingRedirectUrl(value: string | null): boolean {
+  if (!value) return false;
+  try {
+    const parsed = new URL(value);
+    return TRACKING_PATH_PATTERN.test(parsed.href) || TRACKING_HOST_PATTERN.test(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
 
 // The "View in browser" link is almost always routed through the exact same
 // ESP click-tracking redirect host/path shape as everything else around it
@@ -110,6 +123,12 @@ function isInstagramPost(parsed: URL) {
   return /(^|\.)instagram\.com$/i.test(parsed.hostname) && INSTAGRAM_PATH_PATTERN.test(parsed.pathname);
 }
 
+const LINKEDIN_PATH_PATTERN = /^\/(company|in|posts)(\/|$)|^\/feed\/update(\/|$)/i;
+
+function isLinkedInDestination(parsed: URL) {
+  return /(^|\.)linkedin\.com$/i.test(parsed.hostname) && LINKEDIN_PATH_PATTERN.test(parsed.pathname);
+}
+
 // Map/directions destinations are a real, reachable URL -- so without this
 // check they fall into the "content" catch-all -- but they're a
 // sender's-address lookup (usually from a signature/footer), not marketing
@@ -139,6 +158,7 @@ export function classifyEmailLink(link: { url: string; label: string | null }): 
   try {
     const parsed = new URL(link.url);
     if (isInstagramPost(parsed)) return "social";
+    if (isLinkedInDestination(parsed)) return "social";
     if (isMapDestination(parsed)) return "utility";
     if (isSchedulingDestination(parsed)) return "utility";
     if (UNSUBSCRIBE_PATH_PATTERN.test(parsed.pathname)) return "unsubscribe";
@@ -162,6 +182,7 @@ export function classifyResolvedLink(finalUrl: string): "content" | "social" | "
   try {
     const parsed = new URL(finalUrl);
     if (isInstagramPost(parsed)) return "social";
+    if (isLinkedInDestination(parsed)) return "social";
     if (isMapDestination(parsed)) return "utility";
     if (isSchedulingDestination(parsed)) return "utility";
     if (TRACKING_PATH_PATTERN.test(parsed.href) || TRACKING_HOST_PATTERN.test(parsed.hostname)) {
