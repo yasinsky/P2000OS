@@ -50,7 +50,17 @@ export async function POST(
   for (const link of resolvable) {
     const startedAt = Date.now();
     try {
-      const { finalUrl } = await resolveRedirectChain(link.rawUrl, { renderer: null });
+      const { finalUrl } = await resolveRedirectChain(link.rawUrl, {
+        renderer: null,
+        preserveCampaignParameters: true,
+        // A known social/utility redirect target is already classified. Do
+        // not fetch it merely to prove the redirect (LinkedIn and Instagram
+        // intentionally block generic crawlers in robots.txt).
+        acceptRedirectTarget: (targetUrl) => {
+          const targetCategory = classifyResolvedLink(targetUrl);
+          return targetCategory === "social" || targetCategory === "utility";
+        },
+      });
       const category = classifyResolvedLink(finalUrl);
       updates.push({ id: link.id, resolvedUrl: finalUrl, category });
       await telemetry.reportUsageEvent({

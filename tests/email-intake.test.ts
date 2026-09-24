@@ -12,7 +12,9 @@ import {
   sha256,
 } from "../lib/email-intake/parser";
 import { redactLinksForAnalysis } from "../lib/email-intake/link-redaction";
-import { classifyEmailLink, classifyResolvedLink, isBrowserPreviewLabel } from "../supabase/functions/_shared/link-evidence.ts";
+import { classifyEmailLink, classifyResolvedLink, extractLinksFromHtml, isBrowserPreviewLabel } from "../supabase/functions/_shared/link-evidence.ts";
+import { resolveStoredCompanyMatch } from "../lib/email-intake/company-match";
+import { extractCampaignSignals } from "../lib/email-intake/link-signals";
 import {
   selectCompletedAnalysisOutput,
   selectCompletedAnalysis,
@@ -149,8 +151,44 @@ test("classifyResolvedLink routes map/directions destinations to utility, not th
 
 test("classifyResolvedLink still recognizes social and tracking destinations alongside the new utility bucket", () => {
   assert.equal(classifyResolvedLink("https://www.instagram.com/p/abc123/"), "social");
+  assert.equal(classifyResolvedLink("https://www.linkedin.com/company/tangelo-software/"), "social");
+  assert.equal(classifyEmailLink({ url: "https://linkedin.com/in/jane-doe", label: "LinkedIn" }), "social");
   assert.equal(classifyResolvedLink("https://click.example.com/wf/click?upn=abc"), "tracking");
   assert.equal(classifyResolvedLink("https://www.acme-widgets.com/whitepaper"), "content");
+});
+
+test("HTML link extraction uses a linked image's alt text as its label", () => {
+  const [link] = extractLinksFromHtml(
+    '<a href="https://www.linkedin.com/company/tangelo-software"><img src="linkedin.png" alt="LinkedIn"></a>',
+    "",
+  );
+  assert.equal(link.label, "LinkedIn");
+});
+
+test("campaign signals retain useful UTM context and exclude opaque click IDs", () => {
+  assert.deepEqual(
+    extractCampaignSignals("https://tangelo-software.com/?utm_campaign=11170973-WEBCTA%20-%20Website%20CTAs&utm_medium=email&_hsenc=secret"),
+    [
+      { key: "utm_medium", label: "Medium", value: "email" },
+      { key: "utm_campaign", label: "Campaign", value: "11170973-WEBCTA - Website CTAs" },
+    ],
+  );
+});
+
+test("saved company matches rebind only to one unambiguous active company name", () => {
+  const stored = { companyId: "remote-id", companyName: " Tangelo ", confidence: 0.9 };
+  assert.deepEqual(resolveStoredCompanyMatch(stored, [
+    { id: "local-id", name: "Tangelo", websiteUrl: "https://tangelo-software.com" },
+  ]), { companyId: "local-id", companyName: "Tangelo", confidence: 0.9 });
+  assert.equal(resolveStoredCompanyMatch(stored, [
+    { id: "one", name: "Tangelo", websiteUrl: null },
+    { id: "two", name: "tangelo", websiteUrl: null },
+  ]), null);
+  assert.deepEqual(resolveStoredCompanyMatch(stored, [
+    { id: "current", name: "Tangelo Software", websiteUrl: "https://tangelo-software.com" },
+  ], "news@updates.tangelo-software.com"), {
+    companyId: "current", companyName: "Tangelo Software", confidence: 0.9,
+  });
 });
 
 test("classifyResolvedLink routes scheduling/booking destinations to utility", () => {
@@ -357,7 +395,7 @@ test("match-company/decision route gates the richer capture on a completed analy
   assert.match(source, /completedAnalysis\?\.output\s*\n?\s*\? await ciService\.captureEmailIntelligence\(/);
   assert.match(
     source,
-    /: await ciService\.capturePlainText\(\{\s*companyId: email\.matchedCompany\.companyId,\s*title: email\.subject \|\| "Forwarded email",\s*content: email\.bodyText \|\| "",\s*author: email\.originalSenderName \|\| email\.originalSenderEmail \|\| undefined,\s*emailId,\s*\}\);/,
+    /: await ciService\.capturePlainText\(\{\s*companyId: companyTarget\.companyId,\s*title: email\.subject \|\| "Forwarded email",\s*content: email\.bodyText \|\| "",\s*author: email\.originalSenderName \|\| email\.originalSenderEmail \|\| undefined,\s*emailId,\s*\}\);/,
   );
 });
 
@@ -481,20 +519,34 @@ test("confirmation route projects the latest completed analysis or plain text an
   ];
   const captures: Array<Record<string, unknown>> = [];
   const decisions: unknown[][] = [];
+  const matches: unknown[][] = [];
+  let captureFails = false;
   const repository = {
     authenticated: true,
-    getEmail: async () => ({ id: "email-1", subject: "Subject", bodyText: "Body", matchedCompany: { companyId: "company-1", status: "suggested" } }),
+    getEmail: async () => ({ id: "email-1", subject: "Subject", bodyText: "Body", matchedCompany: { companyId: "remote-company", companyName: "Acme", confidence: 0.9, status: "suggested" } }),
     listAnalyses: async (_id: string, options: { completedOnly: boolean }) => { assert.equal(options.completedOnly, true); return analyses; },
     decideCompanyMatch: async (...args: unknown[]) => { decisions.push(args); },
+    setCompanyMatch: async (...args: unknown[]) => { matches.push(args); },
   };
   const route = loadServerModule<typeof import("../app/api/v1/email-intake/emails/[emailId]/match-company/decision/route")>(
     "app/api/v1/email-intake/emails/[emailId]/match-company/decision/route.ts", {
       "next/server": { NextResponse: Response },
       "@/lib/email-intake/supabase-repository": { getSupabaseEmailIntakeRepository: async () => repository },
       "@/lib/email-intake/ci-projection": { selectCompletedAnalysis },
+      "@/lib/competitive-intelligence/repository": { getCiRepository: () => ({ listCompanies: async () => [
+        { id: "company-1", name: "Acme", websiteUrl: "https://acme.example" },
+      ] }) },
       "@/lib/competitive-intelligence/service": { getCompetitiveIntelligenceService: () => ({
-        captureEmailIntelligence: async (input: Record<string, unknown>) => { captures.push(input); return { evidenceId: "rich" }; },
-        capturePlainText: async (input: Record<string, unknown>) => { captures.push(input); return { evidenceId: "plain" }; },
+        captureEmailIntelligence: async (input: Record<string, unknown>) => {
+          if (captureFails) throw new Error("empty framework 500 regression");
+          captures.push(input);
+          return { evidenceId: "rich" };
+        },
+        capturePlainText: async (input: Record<string, unknown>) => {
+          if (captureFails) throw new Error("empty framework 500 regression");
+          captures.push(input);
+          return { evidenceId: "plain" };
+        },
       }) },
     },
   );
@@ -503,11 +555,18 @@ test("confirmation route projects the latest completed analysis or plain text an
   assert.equal(captures[0].analysisId, "newest");
   assert.equal(captures[0].analysis, output);
   assert.equal(captures[0].emailId, "email-1");
+  assert.equal(captures[0].companyId, "company-1");
+  assert.deepEqual(matches, [["email-1", { companyId: "company-1", companyName: "Acme", confidence: 0.9 }]]);
   analyses = [];
   assert.equal((await (await confirm()).json()).evidenceId, "plain");
   assert.equal(captures[1].content, "Body");
   assert.equal(captures[1].emailId, "email-1");
   assert.deepEqual(decisions, [["email-1", "confirmed", "rich"], ["email-1", "confirmed", "plain"]]);
+  captureFails = true;
+  const failed = await confirm();
+  assert.equal(failed.status, 500);
+  assert.deepEqual(await failed.json(), { error: "The company match could not be added as evidence." });
+  captureFails = false;
   repository.authenticated = false;
   assert.equal((await confirm()).status, 401);
   assert.equal(captures.length, 2);

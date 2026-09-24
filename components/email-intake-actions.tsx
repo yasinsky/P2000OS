@@ -3,7 +3,9 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState, useTransition } from "react";
 import { formatEmailTimestamp } from "../lib/email-intake/date-format";
+import { extractCampaignSignals } from "../lib/email-intake/link-signals";
 import type { EmailIntakeLinkEvidence } from "../lib/email-intake/types";
+import { isTrackingRedirectUrl } from "../supabase/functions/_shared/link-evidence";
 import { Badge, Section } from "./ui";
 
 type ApiResult = { emailId?: string; error?: string };
@@ -176,7 +178,16 @@ export function CompanyMatchBanner({
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ decision }),
         });
-        const result = await response.json() as { error?: string; status?: string; evidenceId?: string };
+        const responseText = await response.text();
+        let result: { error?: string; status?: string; evidenceId?: string } = {};
+        if (responseText) {
+          try {
+            result = JSON.parse(responseText) as typeof result;
+          } catch {
+            // A framework or proxy may return a non-JSON error body. Keep the
+            // user-facing failure stable instead of surfacing JSON.parse.
+          }
+        }
         if (!response.ok) throw new Error(result.error ?? "The decision could not be saved.");
         setMatch((current) => current
           ? { ...current, status: decision === "confirm" ? "confirmed" : "dismissed", evidenceId: result.evidenceId ?? current.evidenceId }
@@ -338,13 +349,11 @@ export function EmailLinkSection({ emailId, initialLinks, linksUnavailable = fal
   const [showDismissed, setShowDismissed] = useState(false);
   const dismissedCount = links.filter((link) => link.dismissedAt).length;
   const visibleLinks = links.filter((link) => showDismissed || !link.dismissedAt);
-  // Mirrors the repository's listResolvableLinkEvidence filter: an
-  // ESP-wrapped content link is often shape-classified "tracking" at
-  // extraction time and only tells itself apart from a real tracker once
-  // resolved, so it stays eligible here too until it has an actual
-  // resolved_url.
+  // Tracking rows remain eligible because older runs may have stopped on an
+  // ESP's 200-OK HTML redirect page instead of its real destination.
   const resolvableCount = links.filter((link) =>
-    (link.category === "unclassified" || link.category === "tracking") && !link.resolvedUrl).length;
+    (link.category === "unclassified" && !link.resolvedUrl)
+    || (link.category === "tracking" && (!link.resolvedUrl || isTrackingRedirectUrl(link.resolvedUrl)))).length;
 
   function resolve() {
     setMessage(null);
@@ -388,8 +397,9 @@ export function EmailLinkSection({ emailId, initialLinks, linksUnavailable = fal
         </div>
       ) : links.length ? (
         <div className="email-link-list">
-          {visibleLinks.map((link) => (
-            <details key={link.id} className={link.dismissedAt ? "email-link-dismissed" : undefined}>
+          {visibleLinks.map((link) => {
+            const campaignSignals = extractCampaignSignals(link.resolvedUrl, link.rawUrl);
+            return <details key={link.id} className={link.dismissedAt ? "email-link-dismissed" : undefined}>
               <summary>
                 <span><strong>{link.label || link.rawUrl}</strong>{link.label ? <small>{link.rawUrl}</small> : null}</span>
                 <span className="email-link-badges">
@@ -398,6 +408,13 @@ export function EmailLinkSection({ emailId, initialLinks, linksUnavailable = fal
                 </span>
               </summary>
               {link.resolvedUrl ? <p className="email-link-resolved"><small>Resolved to {new URL(link.resolvedUrl).hostname}</small></p> : null}
+              {campaignSignals.length ? (
+                <dl className="email-link-campaign" aria-label="Campaign context">
+                  {campaignSignals.map((signal) => (
+                    <div key={signal.key}><dt>{signal.label}</dt><dd>{signal.value}</dd></div>
+                  ))}
+                </dl>
+              ) : null}
               <p className="email-link-destination"><a href={link.resolvedUrl || link.rawUrl} target="_blank" rel="noreferrer">Open destination →</a></p>
               {link.category === "content"
                 ? <CaptureLinkContent
@@ -413,8 +430,8 @@ export function EmailLinkSection({ emailId, initialLinks, linksUnavailable = fal
                   onChange={(dismissedAt) => setLinks((current) => current.map((row) => (row.id === link.id ? { ...row, dismissedAt } : row)))}
                 />
               </p>
-            </details>
-          ))}
+            </details>;
+          })}
         </div>
       ) : <div className="empty-state"><strong>No links found</strong><p>This email had no links to extract, or link extraction has not run for it yet.</p></div>}
       {dismissedCount

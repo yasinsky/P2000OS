@@ -11,6 +11,7 @@ import {
   EMAIL_LINK_CONTENT_LIMITS,
   fetchClassifiedContent,
   readBoundedBytes,
+  resolveRedirectChain,
   robotsAllowsPath,
   SourceAcquisitionError,
 } from "../lib/competitive-intelligence/collection";
@@ -357,6 +358,70 @@ test("source acquisition preserves a redirect-required directory slash", async (
     1,
   );
   assert.equal(requested.includes("https://example.com/solutions/"), true);
+});
+
+test("link resolution follows HTML redirects and preserves useful UTM context", async () => {
+  const requested: string[] = [];
+  const result = await resolveRedirectChain("https://info.example.com/e3t/wrapped", {
+    renderer: null,
+    preserveCampaignParameters: true,
+    fetcher: async (input) => {
+      const url = String(input);
+      requested.push(url);
+      if (url.endsWith("/robots.txt")) return new Response("User-agent: *\nAllow: /");
+      if (url.includes("/e3t/wrapped")) {
+        return new Response(
+          '<html><head><meta http-equiv="refresh" content="0; url=https://www.example.com/?utm_campaign=Launch%20Week&utm_medium=email&_hsenc=opaque"></head></html>',
+          { headers: { "content-type": "text/html" } },
+        );
+      }
+      return new Response("<html><main>Destination</main></html>", { headers: { "content-type": "text/html" } });
+    },
+  });
+  assert.equal(result.finalUrl, "https://www.example.com/?utm_campaign=Launch+Week&utm_medium=email");
+  assert.equal(requested.includes(result.finalUrl), true);
+  assert.equal(result.redirectCount, 1);
+});
+
+test("link resolution uses HubSpot's explicit no-JavaScript redirect fallback", async () => {
+  const requested: string[] = [];
+  const result = await resolveRedirectChain("https://info.example.com/e3t/wrapped", {
+    renderer: null,
+    preserveCampaignParameters: true,
+    fetcher: async (input) => {
+      const url = String(input);
+      requested.push(url);
+      if (url.endsWith("/robots.txt")) return new Response("User-agent: *\nAllow: /");
+      if (url.includes("/e3t/wrapped")) {
+        return new Response(
+          '<html><body><h4>You\'re being redirected</h4><a href="https://info.example.com/events/public/v1/encoded/track/token?_jss=0&amp;utm_medium=email">click here</a></body></html>',
+          { headers: { "content-type": "text/html" } },
+        );
+      }
+      if (url.includes("/events/public/v1/encoded/track/")) {
+        return new Response(null, { status: 302, headers: { location: "https://www.linkedin.com/company/acme/" } });
+      }
+      return new Response("<html>LinkedIn</html>", { headers: { "content-type": "text/html" } });
+    },
+  });
+  assert.equal(result.finalUrl, "https://www.linkedin.com/company/acme/");
+  assert.equal(requested.some((url) => url.includes("_jss=0") && url.includes("utm_medium=email")), true);
+});
+
+test("link resolution can accept a classified redirect target without fetching a robots-blocked destination", async () => {
+  const requested: string[] = [];
+  const result = await resolveRedirectChain("https://click.example.com/wrapped", {
+    renderer: null,
+    acceptRedirectTarget: (url) => url.includes("linkedin.com/company/"),
+    fetcher: async (input) => {
+      const url = String(input);
+      requested.push(url);
+      if (url.endsWith("/robots.txt")) return new Response("User-agent: *\nAllow: /");
+      return new Response(null, { status: 302, headers: { location: "https://www.linkedin.com/company/acme/" } });
+    },
+  });
+  assert.equal(result.finalUrl, "https://www.linkedin.com/company/acme/");
+  assert.equal(requested.some((url) => url.includes("linkedin.com")), false);
 });
 
 test("source acquisition uses the bounded renderer as the primary page transport", async () => {

@@ -271,7 +271,10 @@ async function configuredRenderer(fetcherWasInjected: boolean) {
   );
 }
 
-function normalizePublicFetchUrl(input: string) {
+const CAMPAIGN_PARAMETER_PATTERN = /^utm_(source|medium|campaign|content|term)$/i;
+const OPAQUE_CLICK_PARAMETERS = new Set(["_hsenc", "_hsmi", "hsctatracking"]);
+
+function normalizePublicFetchUrl(input: string, preserveCampaignParameters = false) {
   const resolved = new URL(input);
   const preservesDirectorySlash =
     resolved.pathname.length > 1 && resolved.pathname.endsWith("/");
@@ -279,7 +282,81 @@ function normalizePublicFetchUrl(input: string) {
   if (preservesDirectorySlash && !normalized.pathname.endsWith("/")) {
     normalized.pathname = `${normalized.pathname}/`;
   }
+  if (preserveCampaignParameters) {
+    for (const key of [...normalized.searchParams.keys()]) {
+      if (OPAQUE_CLICK_PARAMETERS.has(key.toLowerCase())) normalized.searchParams.delete(key);
+    }
+    for (const [key, value] of resolved.searchParams) {
+      if (CAMPAIGN_PARAMETER_PATTERN.test(key) && value.trim()) {
+        normalized.searchParams.set(key.toLowerCase(), value);
+      }
+    }
+    normalized.searchParams.sort();
+  }
   return normalized.toString();
+}
+
+async function readResponsePrefix(response: Response, maxBytes: number) {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (size < maxBytes) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const remaining = maxBytes - size;
+    chunks.push(value.byteLength > remaining ? value.slice(0, remaining) : value);
+    size += Math.min(value.byteLength, remaining);
+    if (value.byteLength > remaining || size === maxBytes) {
+      await reader.cancel("redirect markup prefix read");
+      break;
+    }
+  }
+  const merged = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
+
+function attributeValue(tag: string, name: string) {
+  const match = tag.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i"));
+  return match?.[1] ?? match?.[2] ?? match?.[3] ?? null;
+}
+
+function refreshTarget(value: string | null) {
+  if (!value) return null;
+  const match = value.match(/^\s*\d+(?:\.\d+)?\s*;\s*url\s*=\s*(.+?)\s*$/i);
+  return match?.[1]?.replace(/^["']|["']$/g, "") || null;
+}
+
+async function discoverClientRedirect(response: Response) {
+  const headerTarget = refreshTarget(response.headers.get("refresh"));
+  if (headerTarget) return headerTarget;
+  const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+  if (!contentType.includes("text/html") && !contentType.includes("application/xhtml+xml")) return null;
+  const markup = await readResponsePrefix(response.clone(), 128 * 1024);
+  for (const match of markup.matchAll(/<meta\b[^>]*>/gi)) {
+    const tag = match[0];
+    if (attributeValue(tag, "http-equiv")?.toLowerCase() !== "refresh") continue;
+    const target = refreshTarget(attributeValue(tag, "content"));
+    if (target) return target.replaceAll("&amp;", "&");
+  }
+  // HubSpot's e3t endpoint responds 200 with a fingerprinting script, plus a
+  // no-JavaScript fallback link to its encoded tracking endpoint. Following
+  // that explicit fallback produces the ordinary HTTP redirect to the real
+  // destination without executing untrusted script.
+  if (/you(?:'|&apos;)re being redirected/i.test(markup)) {
+    for (const match of markup.matchAll(/<a\b[^>]*>/gi)) {
+      const href = attributeValue(match[0], "href")?.replaceAll("&amp;", "&");
+      if (href && /\/events\/public\/v1\/encoded\/track\//i.test(href)) return href;
+    }
+  }
+  const scriptTarget = markup.match(/(?:window\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']/i)?.[1]
+    ?? markup.match(/(?:window\.)?location\.(?:assign|replace)\(\s*["']([^"']+)["']\s*\)/i)?.[1];
+  return scriptTarget?.replaceAll("&amp;", "&") ?? null;
 }
 
 // Exported (alongside readBoundedText, its string-decoding wrapper) so D2
@@ -505,6 +582,8 @@ export async function resolveRedirectChain(
     renderer?: PublicPageRenderer | null;
     etag?: string | null;
     lastModified?: string | null;
+    preserveCampaignParameters?: boolean;
+    acceptRedirectTarget?: (url: string) => boolean;
   } = {},
 ): Promise<ResolvedRedirectChain> {
   const fetcher = options.fetcher ?? fetch;
@@ -512,7 +591,7 @@ export async function resolveRedirectChain(
     options.renderer === null
       ? undefined
       : options.renderer ?? await configuredRenderer(Boolean(options.fetcher));
-  const requestedUrl = normalizePublicUrl(inputUrl);
+  const requestedUrl = normalizePublicFetchUrl(inputUrl, options.preserveCampaignParameters);
   let currentUrl = requestedUrl;
   let policyVerified = await assertRobotsAllowed(fetcher, new URL(currentUrl));
 
@@ -582,7 +661,47 @@ export async function resolveRedirectChain(
       }
       currentUrl = normalizePublicFetchUrl(
         new URL(location, currentUrl).toString(),
+        options.preserveCampaignParameters,
       );
+      if (options.acceptRedirectTarget?.(currentUrl)) {
+        return {
+          requestedUrl,
+          finalUrl: currentUrl,
+          response,
+          redirectCount: redirectCount + 1,
+          transport,
+          providerCredits,
+        };
+      }
+      policyVerified = await assertRobotsAllowed(fetcher, new URL(currentUrl));
+      continue;
+    }
+
+    const clientRedirect = response.status >= 200 && response.status < 300
+      ? await discoverClientRedirect(response)
+      : null;
+    if (clientRedirect) {
+      if (redirectCount === CI_FETCH_LIMITS.maxRedirects) {
+        throw new SourceAcquisitionError(
+          "The source exceeded the redirect limit.",
+          "REDIRECT_LIMIT_EXCEEDED",
+          response.status,
+        );
+      }
+      currentUrl = normalizePublicFetchUrl(
+        new URL(clientRedirect, currentUrl).toString(),
+        options.preserveCampaignParameters,
+      );
+      if (options.acceptRedirectTarget?.(currentUrl)) {
+        return {
+          requestedUrl,
+          finalUrl: currentUrl,
+          response,
+          redirectCount: redirectCount + 1,
+          transport,
+          providerCredits,
+        };
+      }
       policyVerified = await assertRobotsAllowed(fetcher, new URL(currentUrl));
       continue;
     }

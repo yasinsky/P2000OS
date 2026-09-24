@@ -34,6 +34,14 @@ Verification and release boundaries remain separate: locally verified work is no
 - Added Cost Lab reference data for the first-party `link-resolution` provider,
   its `redirect-resolve` model, and an audited zero-cost rate so every checked
   destination can persist its usage event instead of failing at ingestion.
+- Company confirmation now resolves saved Supabase matches against the current
+  Market Signals catalogue by stable ID, unambiguous name, or sender domain.
+  Stale or failed confirmations return a structured, readable error instead of
+  exposing an empty-response JSON parsing failure.
+- Link resolution now follows bounded HTTP refresh, HTML refresh, explicit
+  JavaScript redirects, and HubSpot's no-JavaScript fallback. LinkedIn company,
+  profile, and post destinations classify as social, while useful UTM values
+  appear as campaign context without retaining opaque click identifiers.
 
 ### Why it was done
 
@@ -41,6 +49,9 @@ Email Detail previously failed as a whole when the deployed link-evidence
 schema lagged behind the repository query. Even when the query succeeded, the
 Links section was buried inside implementation provenance, and
 locale-dependent timestamps could produce different server and browser text.
+HubSpot wrappers also returned a 200-OK intermediary page, so the HTTP-only
+resolver mislabeled website and LinkedIn destinations as tracking. Saved
+company suggestions could likewise carry an ID from another runtime.
 
 ### Goal and user value
 
@@ -48,7 +59,8 @@ A PMM can always review the preserved source, company match, notes, and
 analysis even if link evidence is temporarily unavailable. When links are
 available, their destinations and capture actions are visible at the point of
 triage, reducing the work needed to turn a forwarded email into usable
-evidence.
+evidence. Campaign metadata is readable at a glance, and a valid saved company
+suggestion can survive differing database IDs without silently guessing.
 
 ### Verification and boundary
 
@@ -74,6 +86,16 @@ events, all estimated at zero USD with no missing-rate issue. This entry still
 describes local application and Cost Lab work against linked non-production
 email data; the D1 migration and application code are not deployed by this
 change.
+
+A subsequent approved Tangelo recheck resolved all four remaining wrappers:
+three now point to `tangelo-software.com` and classify as content, while the
+LinkedIn destination classifies as social without fetching the robots-blocked
+social page. The content rows display the retained `hs_automation` source,
+`email` medium, `11170973-WEBCTA - Website CTAs` campaign, and content ID.
+Strict TypeScript, lint, all 306 tests, and the production build pass. Local
+confirmation against this linked email correctly reports that Tangelo is not
+present in the local three-company D1 catalogue; it does not silently create a
+company or misapply the saved production-linked match.
 
 ## Deployed 31 August 2026 · Production auth stability and inbound address verification
 
