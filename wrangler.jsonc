@@ -40,7 +40,11 @@
 		"NEXT_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_pr-hLDIkJP9xKLcOSySMsQ_L2Bk8Ivs",
 		"EMAIL_INTAKE_ACCESS_BRIDGE_ENABLED": "false",
 		"SUPABASE_PUBLISHABLE_KEY": "sb_publishable_pr-hLDIkJP9xKLcOSySMsQ_L2Bk8Ivs",
-		"SUPABASE_BRIDGE_JWT_TTL_SECONDS": "120"
+		"SUPABASE_BRIDGE_JWT_TTL_SECONDS": "120",
+		// Langfuse AI tracing is active only once LANGFUSE_PUBLIC_KEY and
+		// LANGFUSE_SECRET_KEY are set as Worker secrets.
+		"LANGFUSE_BASE_URL": "https://cloud.langfuse.com",
+		"LANGFUSE_TRACING_ENVIRONMENT": "production"
 	},
 	"secrets": {
 		"required": [
