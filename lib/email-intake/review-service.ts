@@ -10,6 +10,7 @@ export type EmailReviewRepository = Pick<
   | "updateBodyComment"
   | "listNoteEntries"
   | "insertNoteSupplement"
+  | "recordFeedbackEvent"
 >;
 
 const commentCreateSchema = z.object({
@@ -88,6 +89,14 @@ export async function createEmailBodyComment(
   if (existing) return { comment: existing, duplicate: true };
   const comment = await repository.insertBodyComment({ emailId, ...input });
   if (!comment) throw new EmailReviewError("The comment could not be saved.", 500);
+  await repository.recordFeedbackEvent({
+    eventType: "analysis_comment",
+    emailId,
+    senderEmailNormalized: email.originalSenderEmail,
+    targetRef: "body_comment",
+    beforeValue: input.quotedText,
+    afterValue: input.commentText,
+  });
   return { comment, duplicate: false };
 }
 

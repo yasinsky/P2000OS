@@ -6,6 +6,7 @@ import { EmailIntakeReviewTools } from "../../../../components/email-intake-revi
 import { Confidence, EmailStatus, formatEmailDate } from "../../../../components/email-intake-ui";
 import { Badge, PageHeader, Section } from "../../../../components/ui";
 import { getSupabaseEmailIntakeRepository } from "../../../../lib/email-intake/supabase-repository";
+import { applyLinkRulesToEvidence, suggestLinkRules } from "../../../../lib/email-intake/sender-profile";
 import { taskKindScopeId } from "../../../../lib/ai-routing/quota-advisor";
 import { getServerAiQuotaAdvisor } from "../../../../lib/ai-routing/service";
 
@@ -63,6 +64,40 @@ export default async function EmailDetailPage({ params }: { params: Promise<{ em
       }
     })(),
   ]);
+  // Confirmed rules are applied as a presentation overlay, never as a silent
+  // write: the stored evidence is untouched, every affected link says which
+  // rule hid it, and an explicit restore of that link always wins.
+  const learning = await (async () => {
+    const sender = email.originalSenderEmail;
+    if (!sender || linkEvidenceResult.unavailable) {
+      return { links: linkEvidenceResult.links.map((link) => ({ ...link, learnedRule: null })), rules: [], suggestions: [] };
+    }
+    try {
+      const [rules, events, emailEvents] = await Promise.all([
+        repository.listSenderLinkRules(sender),
+        repository.listFeedbackEventsForSender(sender),
+        repository.listFeedbackEventsForEmail(emailId),
+      ]);
+      const restoredLinkIds = emailEvents
+        .filter((event) => event.eventType === "link_restored")
+        .map((event) => (event.afterValue as { linkId?: string } | null)?.linkId)
+        .filter((linkId): linkId is string => Boolean(linkId));
+      return {
+        links: applyLinkRulesToEvidence({ links: linkEvidenceResult.links, rules, restoredLinkIds }),
+        rules,
+        suggestions: suggestLinkRules({ senderEmailNormalized: sender, events, existingRules: rules }),
+      };
+    } catch (error) {
+      console.warn({
+        component: "email_link_learning",
+        event: "page_section_degraded",
+        page: "app/email-intake/emails/[emailId]/page.tsx",
+        emailId,
+        message: error instanceof Error ? error.message : "Unknown link learning error",
+      });
+      return { links: linkEvidenceResult.links.map((link) => ({ ...link, learnedRule: null })), rules: [], suggestions: [] };
+    }
+  })();
   return (
     <div className="page-stack email-intake-page">
       <div className="back-row"><Link href="/email-intake">← Email Intake</Link></div>
@@ -74,7 +109,13 @@ export default async function EmailDetailPage({ params }: { params: Promise<{ em
       />
       <div className="email-detail-status"><EmailStatus status={email.parsingStatus} /><Confidence value={email.overallConfidence} />{email.duplicateOfEmailId ? <Link href={`/email-intake/emails/${email.duplicateOfEmailId}`}>Exact duplicate source →</Link> : null}{email.archivedAt ? <Badge tone="warning">Archived</Badge> : null}</div>
       <CompanyMatchBanner emailId={email.id} initialMatch={email.matchedCompany} />
-      <EmailLinkSection emailId={email.id} initialLinks={linkEvidenceResult.links} linksUnavailable={linkEvidenceResult.unavailable} />
+      <EmailLinkSection
+        emailId={email.id}
+        initialLinks={learning.links}
+        linksUnavailable={linkEvidenceResult.unavailable}
+        senderLinkRules={learning.rules}
+        initialSuggestions={learning.suggestions}
+      />
       <EmailIntakeReviewTools
         emailId={email.id}
         subject={email.subject || "Missing"}

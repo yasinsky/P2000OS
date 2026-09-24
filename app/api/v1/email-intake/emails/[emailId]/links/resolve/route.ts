@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getSupabaseEmailIntakeRepository } from "@/lib/email-intake/supabase-repository";
 import { resolveRedirectChain, SourceAcquisitionError } from "@/lib/competitive-intelligence/collection";
 import { classifyResolvedLink } from "@/supabase/functions/_shared/link-evidence";
+import { planLinkResolution } from "@/lib/email-intake/sender-profile";
 import { D1UsageEventTelemetry } from "@/lib/ai-telemetry/d1-usage-telemetry";
 import { getServerAiQuotaAdvisor } from "@/lib/ai-routing/service";
 import { taskKindScopeId } from "@/lib/ai-routing/quota-advisor";
@@ -29,14 +30,25 @@ export async function POST(
   if (!email) return NextResponse.json({ error: "Email not found." }, { status: 404 });
 
   const resolvable = (await repository.listResolvableLinkEvidence(emailId)).slice(0, MAX_LINKS_PER_REQUEST);
-  if (!resolvable.length) return NextResponse.json({ resolved: [], failedCount: 0 });
+  if (!resolvable.length) return NextResponse.json({ resolved: [], skipped: [], failedCount: 0 });
+
+  // Confirmed sender rules answer these links without an outbound fetch --
+  // that saved fetch is the payoff for the corrections the user already made.
+  const rules = email.originalSenderEmail
+    ? await repository.listSenderLinkRules(email.originalSenderEmail)
+    : [];
+  const plan = new Map(planLinkResolution({ links: resolvable, rules }).map((decision) => [decision.linkId, decision]));
+  const skipped = [...plan.values()].flatMap((decision) => (decision.action === "skip"
+    ? [{ id: decision.linkId, ruleId: decision.ruleId, reason: decision.reason, category: decision.category }]
+    : []));
+  const toFetch = resolvable.filter((link) => plan.get(link.id)?.action !== "skip");
 
   const quotaAdvisor = getServerAiQuotaAdvisor();
   const scopeId = taskKindScopeId("email-intake", "link_resolution");
   const quota = await quotaAdvisor.checkQuota(
     "task_kind",
     scopeId,
-    resolvable.length * ESTIMATED_COST_PER_LINK_USD,
+    toFetch.length * ESTIMATED_COST_PER_LINK_USD,
   );
   if (!quota.allowed) {
     return NextResponse.json({ error: quota.reason ?? "The link resolution quota would be exceeded." }, { status: 429 });
@@ -47,7 +59,7 @@ export async function POST(
   const updates: Array<{ id: string; resolvedUrl: string; category: "content" | "social" | "tracking" | "utility" }> = [];
   let failedCount = 0;
 
-  for (const link of resolvable) {
+  for (const link of toFetch) {
     const startedAt = Date.now();
     try {
       const { finalUrl } = await resolveRedirectChain(link.rawUrl, {
@@ -117,6 +129,9 @@ export async function POST(
   }
 
   await repository.updateResolvedLinkEvidence(emailId, updates);
+  const applications = new Map<string, number>();
+  for (const entry of skipped) applications.set(entry.ruleId, (applications.get(entry.ruleId) ?? 0) + 1);
+  await repository.recordSenderLinkRuleApplications(applications);
   const resolved = updates.map(({ id, resolvedUrl, category }) => ({ id, resolvedUrl, category }));
-  return NextResponse.json({ resolved, failedCount });
+  return NextResponse.json({ resolved, skipped, failedCount });
 }

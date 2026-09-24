@@ -137,9 +137,13 @@ test("chat can suggest remembering a sender pattern, always paired with an instr
 test("comment and note review writes are validated and idempotent", async () => {
   const comments: EmailIntakeBodyComment[] = [];
   const notes: EmailIntakeNoteEntry[] = [];
+  const feedbackEvents: Array<{ eventType: string; targetRef: string | null | undefined }> = [];
   const repository: EmailReviewRepository = {
     async getEmail(candidateId) { return candidateId === email.id ? email : null; },
     async listBodyComments() { return comments; },
+    async recordFeedbackEvent(input) {
+      feedbackEvents.push({ eventType: input.eventType, targetRef: input.targetRef });
+    },
     async insertBodyComment(input) {
       const comment = {
         id: `comment-${comments.length + 1}`,
@@ -175,6 +179,8 @@ test("comment and note review writes are validated and idempotent", async () => 
   assert.equal(first.duplicate, false);
   assert.equal(duplicate.duplicate, true);
   assert.equal(comments.length, 1);
+  // The duplicate must not produce a second labelled example.
+  assert.deepEqual(feedbackEvents, [{ eventType: "analysis_comment", targetRef: "body_comment" }]);
 
   await updateEmailBodyComment(repository, email.id, comments[0]!.id, { action: "show" });
   assert.equal(comments[0]!.isHidden, false);

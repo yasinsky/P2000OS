@@ -109,7 +109,25 @@ export async function correctEmailField(emailId: string, value: unknown) {
   }
   const repository = await getSupabaseEmailIntakeRepository();
   if (!repository.authenticated) throw new EmailIntakeValidationError("Sign in before correcting an email.");
+  const before = await repository.getEmail(emailId);
   const result = await repository.applyCorrection({ emailId, ...parsed.data });
   if (!result) throw new EmailIntakeValidationError("Email not found.");
+  await repository.recordFeedbackEvent({
+    eventType: "field_corrected",
+    emailId,
+    senderEmailNormalized: before?.originalSenderEmail ?? null,
+    targetRef: parsed.data.fieldName,
+    beforeValue: before ? previousFieldValue(before, parsed.data.fieldName) : null,
+    afterValue: parsed.data.value,
+  });
   return result;
+}
+
+function previousFieldValue(
+  email: { subject: string | null; originalSenderEmail: string | null; sentAt: string | null },
+  fieldName: "subject" | "original_sender_email" | "sent_at",
+) {
+  if (fieldName === "subject") return email.subject;
+  if (fieldName === "original_sender_email") return email.originalSenderEmail;
+  return email.sentAt;
 }

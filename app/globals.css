@@ -1478,6 +1478,16 @@ body:has(.os-shell) {
 .email-link-review { margin: 6px 0 0; }
 .email-link-dismissed { opacity: 0.55; }
 .email-link-dismissed summary strong { text-decoration: line-through; }
+.email-link-learned-rule { margin: 0 0 9px; color: var(--muted); font-size: 9px; }
+.email-link-rule-suggestion { margin: 0 0 9px; padding: 11px; border: 1px solid #cbdcda; border-radius: 8px; background: #f2f8f6; }
+.email-link-rule-suggestion p { margin: 0 0 9px; font-size: 10px; line-height: 1.55; }
+.email-link-rule-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.email-link-rules { margin: 0 0 9px; }
+.email-link-rules summary { cursor: pointer; color: var(--muted); font-size: 9px; }
+.email-link-rules ul { display: grid; gap: 8px; margin: 9px 0 0; padding: 0; list-style: none; }
+.email-link-rules li { display: flex; align-items: center; justify-content: space-between; gap: 9px; }
+.email-link-rules strong, .email-link-rules small { display: block; font-size: 9px; }
+.email-link-rules small { margin-top: 3px; color: var(--muted); font-size: 8px; }
 .email-correction-panel { border-color: #d6d0e7; background: #faf8fe; }
 .email-correction-values { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 9px; }
 .email-correction-history > div { padding: 11px 0; border-top: 1px solid var(--border); }

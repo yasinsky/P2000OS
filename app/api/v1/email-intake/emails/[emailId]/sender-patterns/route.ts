@@ -37,5 +37,15 @@ export async function POST(
   if (body.patternType === "not_company" && email.matchedCompany?.status !== "confirmed") {
     await repository.decideCompanyMatch(emailId, "dismissed");
   }
+  if (body.patternType === "not_company") {
+    await repository.recordFeedbackEvent({
+      eventType: "not_company",
+      emailId,
+      senderEmailNormalized: email.originalSenderEmail,
+      targetRef: "matched_company",
+      beforeValue: email.matchedCompany?.companyName ?? null,
+      afterValue: { instruction },
+    });
+  }
   return NextResponse.json({ pattern });
 }

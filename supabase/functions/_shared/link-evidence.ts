@@ -79,6 +79,10 @@ export function extractLinksFromHtml(html: string, plainText: string): Extracted
 const UNSUBSCRIBE_LABEL_PATTERN = /unsubscribe|avprenumerera|(manage|update).*(preferences|subscription)|\bpreferences\b|opt[- ]?out|\bexclude\b/i;
 const UNSUBSCRIBE_PATH_PATTERN = /unsubscribe|preferences|opt-?out/i;
 
+export function isUnsubscribeLabel(label: string | null): boolean {
+  return Boolean(label && UNSUBSCRIBE_LABEL_PATTERN.test(label));
+}
+
 const TRACKING_HOST_PATTERN = /^(go|click|track(ing)?|link|info|e|email|mail)\./i;
 const TRACKING_PATH_PATTERN = /\/e3t\/|\/u\/(nrd|gm)\.php|\/browserlink\/|\/wf\/click|\/ls\/click|\/rest\/message|\/tracking\/\d+\/click\/|list-manage\.com|mailchi\.mp/i;
 

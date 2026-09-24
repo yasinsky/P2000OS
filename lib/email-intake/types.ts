@@ -89,6 +89,41 @@ export type EmailIntakeRawPreviewStatus = {
   failureMessage: string | null;
 };
 
+export type EmailIntakeFeedbackEventType =
+  | "match_confirmed"
+  | "match_rejected"
+  | "not_company"
+  | "field_corrected"
+  | "link_dismissed"
+  | "link_restored"
+  | "link_category_changed"
+  | "analysis_comment";
+
+export type EmailIntakeFeedbackEvent = {
+  id: string;
+  eventType: EmailIntakeFeedbackEventType;
+  emailId: string | null;
+  senderEmailNormalized: string | null;
+  senderDomain: string | null;
+  targetRef: string | null;
+  beforeValue: unknown;
+  afterValue: unknown;
+  createdAt: string;
+};
+
+export type EmailIntakeSenderLinkRule = {
+  id: string;
+  senderEmailNormalized: string;
+  linkSignature: string;
+  action: "dismiss" | "classify";
+  category: EmailIntakeLinkEvidence["category"] | null;
+  description: string;
+  observationCount: number;
+  appliedCount: number;
+  lastAppliedAt: string | null;
+  createdAt: string;
+};
+
 export type EmailIntakeDetail = EmailIntakeListItem & {
   forwardingSender: string;
   inboundRecipient: string;

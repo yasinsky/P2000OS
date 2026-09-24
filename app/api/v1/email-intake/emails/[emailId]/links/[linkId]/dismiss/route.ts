@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSupabaseEmailIntakeRepository } from "@/lib/email-intake/supabase-repository";
+import { linkSignature, suggestLinkRules } from "@/lib/email-intake/sender-profile";
 
 export const dynamic = "force-dynamic";
 
@@ -20,5 +21,28 @@ export async function POST(
   if (!link) return NextResponse.json({ error: "Link not found." }, { status: 404 });
 
   await repository.setLinkDismissed(emailId, linkId, body.dismissed);
-  return NextResponse.json({ dismissed: body.dismissed });
+
+  const email = await repository.getEmail(emailId);
+  const sender = email?.originalSenderEmail ?? null;
+  const signature = linkSignature(link);
+  await repository.recordFeedbackEvent({
+    eventType: body.dismissed ? "link_dismissed" : "link_restored",
+    emailId,
+    senderEmailNormalized: sender,
+    targetRef: signature,
+    beforeValue: { dismissed: !body.dismissed },
+    afterValue: { dismissed: body.dismissed, linkId, rawUrl: link.rawUrl, label: link.label, category: link.category },
+  });
+
+  // Offer the rule at the moment the user is already thinking about this exact
+  // link, rather than waiting for the next page load.
+  const suggestion = sender && body.dismissed
+    ? suggestLinkRules({
+        senderEmailNormalized: sender,
+        events: await repository.listFeedbackEventsForSender(sender),
+        existingRules: await repository.listSenderLinkRules(sender),
+      }).find((candidate) => candidate.linkSignature === signature) ?? null
+    : null;
+
+  return NextResponse.json({ dismissed: body.dismissed, suggestion });
 }

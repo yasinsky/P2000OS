@@ -13,6 +13,7 @@ import {
 import { extractPreservedEmailArtifacts, type EmailRawArtifactInput } from "./raw-evidence";
 import { redactLinksForAnalysis } from "./link-redaction";
 import { buildEmailSemanticSegments } from "./semantic-index";
+import { buildSenderProfile } from "./sender-profile";
 import {
   getSupabaseEmailIntakeRepository,
   type SupabaseEmailIntakeRepository,
@@ -29,7 +30,45 @@ import type {
 type EmailAnalysisRepository = Pick<
   SupabaseEmailIntakeRepository,
   "getEmail" | "listNoteEntries" | "listBodyComments" | "listAnalyses" | "nextAnalysisVersion" | "insertAnalysis"
-> & Partial<Pick<SupabaseEmailIntakeRepository, "getRawSource" | "listPriorCompanyAnalyses" | "persistAnalysisArtifacts">>;
+> & Partial<Pick<
+  SupabaseEmailIntakeRepository,
+  "getRawSource" | "listPriorCompanyAnalyses" | "persistAnalysisArtifacts"
+  | "listFeedbackEventsForSender" | "listSenderPatternsForSender"
+>>;
+
+// What the user has already corrected or instructed for this sender, as
+// few-shot context: the model should not re-make a judgement the user has
+// explicitly overruled before.
+export async function loadSenderGuidance(
+  repository: Pick<EmailAnalysisRepository, "listFeedbackEventsForSender" | "listSenderPatternsForSender">,
+  senderEmail: string | null,
+  limit = 6,
+) {
+  if (!senderEmail) return { corrections: [], instructions: [] };
+  try {
+    const [events, patterns] = await Promise.all([
+      repository.listFeedbackEventsForSender?.(senderEmail, 50) ?? [],
+      repository.listSenderPatternsForSender?.(senderEmail) ?? [],
+    ]);
+    return {
+      corrections: buildSenderProfile({ senderEmailNormalized: senderEmail, events, links: [], correctionLimit: limit })
+        .recentCorrections
+        .map((correction) => ({
+          what: correction.eventType,
+          field: correction.target,
+          from: correction.before,
+          to: correction.after,
+        })),
+      instructions: patterns
+        .filter((pattern) => pattern.patternType === "instruction" || pattern.patternType === "not_company")
+        .slice(0, limit)
+        .map((pattern) => pattern.instruction),
+    };
+  } catch {
+    // Guidance is an enhancement; analysis must still run without it.
+    return { corrections: [], instructions: [] };
+  }
+}
 
 // sources.body is the AI-facing body: every deterministic link's own URL is
 // excluded (see link-redaction.ts) so a body dominated by long ESP
@@ -126,6 +165,7 @@ export async function regenerateEmailAnalysis(
   const companyHistory = repository.listPriorCompanyAnalyses
     ? await repository.listPriorCompanyAnalyses({ emailId, senderEmail: email.originalSenderEmail, limit: 12 })
     : [];
+  const senderGuidance = await loadSenderGuidance(repository, email.originalSenderEmail);
   const sources = buildEmailAnalysisSources({ email, notes, comments, links: rawArtifacts.links });
   const workflowId = `email-intake-competitive-analysis-${emailId}`;
   const version = await repository.nextAnalysisVersion(emailId);
@@ -154,7 +194,7 @@ export async function regenerateEmailAnalysis(
     taskId: part1TaskId, projectId: "pmm-os", moduleId: "email-intake", workflowId,
     workflowContext: { workflowId, stepName: "competitive-evidence-extraction-layer1", stepNumber: 1, totalExpectedSteps: 3, workflowCostLimitUsd: 0.35 },
     taskKind: "extraction",
-    input: { currentEmail, analystNotes, analystComments },
+    input: { currentEmail, analystNotes, analystComments, senderGuidance },
     instructions: [
       "Analyze the current marketing email as competitive-intelligence evidence, not as a document to summarize.",
       "This is layer 1 of a two-layer analysis: produce only the executive brief, factual raw extraction, and business interpretation. A separate layer 2 call extracts evidence objects, narrative, and the knowledge graph from the same email - do not attempt those here.",
@@ -162,9 +202,10 @@ export async function regenerateEmailAnalysis(
       "Business interpretation infers campaign purpose, funnel stage, personas, industries, buying committee, maturity, business goals, messaging, positioning, competitive narrative, and likely KPI. Every inference must have a 0–1 confidence and a concrete uncertainty note when confidence is below 0.75.",
       "The executive brief must answer what happened, why it matters, what is genuinely new, what to track, and what the email reveals about strategy. Never invent missing information; return null and uncertainty instead.",
       "Analyst notes/comments are contextual hints only and must never be represented as sender claims or quoted as competitive evidence.",
+      "senderGuidance lists corrections and standing instructions the analyst already gave for this sender. Respect them and do not repeat a judgement the analyst has overruled; it is guidance, never a source of claims.",
     ].join(" "),
     ...buildEmailAnalysisPart1TaskOptions(),
-    metadata: { email_id: emailId, instruction_version: EMAIL_ANALYSIS_INSTRUCTION_VERSION, schema_version: EMAIL_ANALYSIS_SCHEMA_VERSION, prior_company_email_count: companyHistory.length, layer: 1 },
+    metadata: { email_id: emailId, instruction_version: EMAIL_ANALYSIS_INSTRUCTION_VERSION, schema_version: EMAIL_ANALYSIS_SCHEMA_VERSION, prior_company_email_count: companyHistory.length, sender_guidance_count: senderGuidance.corrections.length + senderGuidance.instructions.length, layer: 1 },
   });
   const part1Parsed = part1Result.status === "completed" || part1Result.status === "completed_with_warnings" ? validateEmailAnalysisPart1(part1Result.output) : null;
   if (!part1Parsed) {

@@ -520,6 +520,7 @@ test("confirmation route projects the latest completed analysis or plain text an
   const captures: Array<Record<string, unknown>> = [];
   const decisions: unknown[][] = [];
   const matches: unknown[][] = [];
+  const feedbackEvents: string[] = [];
   let captureFails = false;
   const repository = {
     authenticated: true,
@@ -527,6 +528,7 @@ test("confirmation route projects the latest completed analysis or plain text an
     listAnalyses: async (_id: string, options: { completedOnly: boolean }) => { assert.equal(options.completedOnly, true); return analyses; },
     decideCompanyMatch: async (...args: unknown[]) => { decisions.push(args); },
     setCompanyMatch: async (...args: unknown[]) => { matches.push(args); },
+    recordFeedbackEvent: async (input: { eventType: string }) => { feedbackEvents.push(input.eventType); },
   };
   const route = loadServerModule<typeof import("../app/api/v1/email-intake/emails/[emailId]/match-company/decision/route")>(
     "app/api/v1/email-intake/emails/[emailId]/match-company/decision/route.ts", {
@@ -562,6 +564,7 @@ test("confirmation route projects the latest completed analysis or plain text an
   assert.equal(captures[1].content, "Body");
   assert.equal(captures[1].emailId, "email-1");
   assert.deepEqual(decisions, [["email-1", "confirmed", "rich"], ["email-1", "confirmed", "plain"]]);
+  assert.deepEqual(feedbackEvents, ["match_confirmed", "match_confirmed"]);
   captureFails = true;
   const failed = await confirm();
   assert.equal(failed.status, 500);

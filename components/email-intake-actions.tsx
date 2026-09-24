@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState, useTransition } from "react";
 import { formatEmailTimestamp } from "../lib/email-intake/date-format";
 import { extractCampaignSignals } from "../lib/email-intake/link-signals";
-import type { EmailIntakeLinkEvidence } from "../lib/email-intake/types";
+import type { LinkEvidenceWithRule, LinkRuleSuggestion } from "../lib/email-intake/sender-profile";
+import type { EmailIntakeLinkEvidence, EmailIntakeSenderLinkRule } from "../lib/email-intake/types";
 import { isTrackingRedirectUrl } from "../supabase/functions/_shared/link-evidence";
 import { Badge, Section } from "./ui";
 
@@ -307,7 +308,7 @@ function CaptureLinkContent({ emailId, link, onCaptured }: {
 function DismissLinkButton({ emailId, link, onChange }: {
   emailId: string;
   link: EmailIntakeLinkEvidence;
-  onChange: (dismissedAt: string | null) => void;
+  onChange: (dismissedAt: string | null, suggestion: LinkRuleSuggestion | null) => void;
 }) {
   const [pending, startTransition] = useTransition();
   const dismissed = Boolean(link.dismissedAt);
@@ -320,9 +321,9 @@ function DismissLinkButton({ emailId, link, onChange }: {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ dismissed: !dismissed }),
         });
-        const result = await response.json() as { dismissed?: boolean; error?: string };
+        const result = await response.json() as { dismissed?: boolean; suggestion?: LinkRuleSuggestion | null; error?: string };
         if (!response.ok) throw new Error(result.error ?? "This link's review state could not be saved.");
-        onChange(result.dismissed ? new Date().toISOString() : null);
+        onChange(result.dismissed ? new Date().toISOString() : null, result.suggestion ?? null);
       } catch {
         // Best-effort affordance -- a failed toggle just leaves the link's
         // current state unchanged, which is safe either way.
@@ -337,23 +338,110 @@ function DismissLinkButton({ emailId, link, onChange }: {
   );
 }
 
-export function EmailLinkSection({ emailId, initialLinks, linksUnavailable = false }: {
+function LinkRuleSuggestionPrompt({ emailId, suggestion, onDismissSuggestion }: {
   emailId: string;
-  initialLinks: EmailIntakeLinkEvidence[];
+  suggestion: LinkRuleSuggestion;
+  onDismissSuggestion: () => void;
+}) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+
+  function accept() {
+    setError(null);
+    startTransition(async () => {
+      try {
+        const response = await fetch(`/api/v1/email-intake/emails/${emailId}/link-rules`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ linkSignature: suggestion.linkSignature }),
+        });
+        const result = await response.json() as { error?: string };
+        if (!response.ok) throw new Error(result.error ?? "The rule could not be saved.");
+        onDismissSuggestion();
+        router.refresh();
+      } catch (saveError) {
+        setError(saveError instanceof Error ? saveError.message : "The rule could not be saved.");
+      }
+    });
+  }
+
+  return (
+    <div className="email-link-rule-suggestion" role="status">
+      <p>
+        You’ve dismissed {suggestion.description} in {suggestion.observationCount} emails from this sender.
+        Always dismiss them, and skip checking where they lead?
+      </p>
+      <div className="email-link-rule-actions">
+        <button className="button primary" type="button" disabled={pending} onClick={accept}>
+          {pending ? "Saving…" : "Always dismiss these"}
+        </button>
+        <button className="button ghost" type="button" disabled={pending} onClick={onDismissSuggestion}>Not now</button>
+      </div>
+      {error ? <p className="email-form-error" role="alert">{error}</p> : null}
+    </div>
+  );
+}
+
+function LinkRuleList({ emailId, rules }: { emailId: string; rules: EmailIntakeSenderLinkRule[] }) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+
+  function remove(ruleId: string) {
+    startTransition(async () => {
+      await fetch(`/api/v1/email-intake/emails/${emailId}/link-rules/${ruleId}`, { method: "DELETE" });
+      router.refresh();
+    });
+  }
+
+  if (!rules.length) return null;
+  return (
+    <details className="email-link-rules">
+      <summary>{rules.length} remembered link rule{rules.length === 1 ? "" : "s"} for this sender</summary>
+      <ul>
+        {rules.map((rule) => (
+          <li key={rule.id}>
+            <span>
+              <strong>Always dismiss {rule.description}</strong>
+              <small>
+                Learned from {rule.observationCount} dismissals · applied {rule.appliedCount} time{rule.appliedCount === 1 ? "" : "s"}
+              </small>
+            </span>
+            <button className="button ghost" type="button" disabled={pending} onClick={() => remove(rule.id)}>Remove rule</button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+export function EmailLinkSection({
+  emailId,
+  initialLinks,
+  linksUnavailable = false,
+  senderLinkRules = [],
+  initialSuggestions = [],
+}: {
+  emailId: string;
+  initialLinks: LinkEvidenceWithRule[];
   linksUnavailable?: boolean;
+  senderLinkRules?: EmailIntakeSenderLinkRule[];
+  initialSuggestions?: LinkRuleSuggestion[];
 }) {
   const router = useRouter();
   const [links, setLinks] = useState(initialLinks);
   const [pending, startTransition] = useTransition();
   const [message, setMessage] = useState<string | null>(null);
   const [showDismissed, setShowDismissed] = useState(false);
+  const [suggestion, setSuggestion] = useState<LinkRuleSuggestion | null>(initialSuggestions[0] ?? null);
   const dismissedCount = links.filter((link) => link.dismissedAt).length;
   const visibleLinks = links.filter((link) => showDismissed || !link.dismissedAt);
-  // Tracking rows remain eligible because older runs may have stopped on an
-  // ESP's 200-OK HTML redirect page instead of its real destination.
+  // Rule-covered links are excluded: the button should not offer to check
+  // destinations the user has already told us to stop checking.
   const resolvableCount = links.filter((link) =>
-    (link.category === "unclassified" && !link.resolvedUrl)
-    || (link.category === "tracking" && (!link.resolvedUrl || isTrackingRedirectUrl(link.resolvedUrl)))).length;
+    !link.learnedRule
+    && ((link.category === "unclassified" && !link.resolvedUrl)
+      || (link.category === "tracking" && (!link.resolvedUrl || isTrackingRedirectUrl(link.resolvedUrl))))).length;
 
   function resolve() {
     setMessage(null);
@@ -362,6 +450,7 @@ export function EmailLinkSection({ emailId, initialLinks, linksUnavailable = fal
         const response = await fetch(`/api/v1/email-intake/emails/${emailId}/links/resolve`, { method: "POST" });
         const result = await response.json() as {
           resolved?: Array<{ id: string; resolvedUrl: string; category: EmailIntakeLinkEvidence["category"] }>;
+          skipped?: Array<{ id: string; reason: string }>;
           failedCount?: number;
           error?: string;
         };
@@ -370,7 +459,12 @@ export function EmailLinkSection({ emailId, initialLinks, linksUnavailable = fal
           const match = result.resolved?.find((row) => row.id === link.id);
           return match ? { ...link, resolvedUrl: match.resolvedUrl, category: match.category } : link;
         }));
-        if (result.failedCount) setMessage(`${result.failedCount} link${result.failedCount === 1 ? "" : "s"} could not be resolved and were left unchanged.`);
+        const skippedCount = result.skipped?.length ?? 0;
+        const notes = [
+          skippedCount ? `${skippedCount} link${skippedCount === 1 ? "" : "s"} skipped by your remembered rules — no lookup needed.` : null,
+          result.failedCount ? `${result.failedCount} link${result.failedCount === 1 ? "" : "s"} could not be resolved and were left unchanged.` : null,
+        ].filter(Boolean);
+        if (notes.length) setMessage(notes.join(" "));
         router.refresh();
       } catch (error) {
         setMessage(error instanceof Error ? error.message : "Links could not be resolved.");
@@ -397,16 +491,28 @@ export function EmailLinkSection({ emailId, initialLinks, linksUnavailable = fal
         </div>
       ) : links.length ? (
         <div className="email-link-list">
+          {suggestion ? (
+            <LinkRuleSuggestionPrompt
+              emailId={emailId}
+              suggestion={suggestion}
+              onDismissSuggestion={() => setSuggestion(null)}
+            />
+          ) : null}
+          <LinkRuleList emailId={emailId} rules={senderLinkRules} />
           {visibleLinks.map((link) => {
             const campaignSignals = extractCampaignSignals(link.resolvedUrl, link.rawUrl);
             return <details key={link.id} className={link.dismissedAt ? "email-link-dismissed" : undefined}>
               <summary>
                 <span><strong>{link.label || link.rawUrl}</strong>{link.label ? <small>{link.rawUrl}</small> : null}</span>
                 <span className="email-link-badges">
+                  {link.learnedRule ? <Badge tone="info">Your rule</Badge> : null}
                   {link.isBrowserPreview ? <Badge tone="info">Browser preview</Badge> : null}
                   <Badge tone={linkCategoryTone(link.category)}>{link.category}</Badge>
                 </span>
               </summary>
+              {link.learnedRule
+                ? <p className="email-link-learned-rule"><small>Dismissed automatically by your rule: always dismiss {link.learnedRule.description}.</small></p>
+                : null}
               {link.resolvedUrl ? <p className="email-link-resolved"><small>Resolved to {new URL(link.resolvedUrl).hostname}</small></p> : null}
               {campaignSignals.length ? (
                 <dl className="email-link-campaign" aria-label="Campaign context">
@@ -427,7 +533,10 @@ export function EmailLinkSection({ emailId, initialLinks, linksUnavailable = fal
                 <DismissLinkButton
                   emailId={emailId}
                   link={link}
-                  onChange={(dismissedAt) => setLinks((current) => current.map((row) => (row.id === link.id ? { ...row, dismissedAt } : row)))}
+                  onChange={(dismissedAt, nextSuggestion) => {
+                    setLinks((current) => current.map((row) => (row.id === link.id ? { ...row, dismissedAt, learnedRule: null } : row)));
+                    if (nextSuggestion) setSuggestion(nextSuggestion);
+                  }}
                 />
               </p>
             </details>;

@@ -171,6 +171,20 @@ first-party resolver, its stable model identifier, and the verified zero-cost
 rate used by those page events; `db/seed.sql` carries the same reference data
 for local repair and development.
 
+Migration `20260924100000_email_intake_user_feedback_events.sql` adds the
+append-only, owner-scoped `ei_user_feedback_events` ledger — one row per user
+correction (company match confirmed/rejected, not-a-company, corrected field,
+link dismissed/restored, link category changed, analyst comment) — and
+`ei_sender_link_rules`, the confirmed per-sender link rules derived from it.
+The ledger has select/insert policies only and is never updated; rules are
+fully owner-managed so any learned behaviour can be removed. Rules are applied
+in two places: the resolver skips the outbound fetch for a link a rule already
+answers, and Email Detail overlays the rule's dismissal for display without
+rewriting stored evidence, with an explicit per-link restore taking precedence.
+A rule is only created by confirming a suggestion, which appears once the same
+link signature has been dismissed in three separate emails from that sender;
+observation alone never changes behaviour.
+
 ## Inbound capture and correction
 
 Open `/email-intake/settings`, copy the personalized address, and forward from a verified sender. Postmark preserves the raw MIME before the processor derives an email record. Inbox and Review then expose the note/source split, field candidates, confidence, processing history, IDs, checksum, duplicate linkage, and protected source download.

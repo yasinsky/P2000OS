@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { logFailure } from "@/lib/monitoring";
 import { normalizeEmailAddress, sha256 } from "./parser";
+import { extractEmailDomain } from "./company-match";
 import { isTrackingRedirectUrl } from "@/supabase/functions/_shared/link-evidence";
 import type {
   CandidateSource,
@@ -13,6 +14,8 @@ import type {
   EmailIntakeCorrection,
   EmailIntakeDashboard,
   EmailIntakeDetail,
+  EmailIntakeFeedbackEvent,
+  EmailIntakeFeedbackEventType,
   EmailIntakeIngestionIssue,
   EmailIntakeJob,
   EmailIntakeLinkEvidence,
@@ -20,6 +23,7 @@ import type {
   EmailIntakeNoteEntry,
   EmailIntakeRawPreviewStatus,
   EmailIntakeSemanticSegment,
+  EmailIntakeSenderLinkRule,
   EmailIntakeStatus,
 } from "./types";
 
@@ -134,6 +138,38 @@ function mapLinkEvidenceRow(row: LinkEvidenceRow): EmailIntakeLinkEvidence {
 
 function requireNoError(error: { message: string } | null, message: string) {
   if (error) throw new Error(message, { cause: error });
+}
+
+const SENDER_LINK_RULE_SELECT =
+  "id,sender_email_normalized,link_signature,action,category,description,observation_count,applied_count,last_applied_at,created_at";
+
+function mapFeedbackEventRow(row: Record<string, unknown>): EmailIntakeFeedbackEvent {
+  return {
+    id: String(row.id),
+    eventType: row.event_type as EmailIntakeFeedbackEventType,
+    emailId: row.email_id == null ? null : String(row.email_id),
+    senderEmailNormalized: row.sender_email_normalized == null ? null : String(row.sender_email_normalized),
+    senderDomain: row.sender_domain == null ? null : String(row.sender_domain),
+    targetRef: row.target_ref == null ? null : String(row.target_ref),
+    beforeValue: row.before_value ?? null,
+    afterValue: row.after_value ?? null,
+    createdAt: String(row.created_at),
+  };
+}
+
+function mapSenderLinkRuleRow(row: Record<string, unknown>): EmailIntakeSenderLinkRule {
+  return {
+    id: String(row.id),
+    senderEmailNormalized: String(row.sender_email_normalized),
+    linkSignature: String(row.link_signature),
+    action: row.action as "dismiss" | "classify",
+    category: (row.category ?? null) as EmailIntakeLinkEvidence["category"] | null,
+    description: String(row.description),
+    observationCount: Number(row.observation_count ?? 0),
+    appliedCount: Number(row.applied_count ?? 0),
+    lastAppliedAt: row.last_applied_at == null ? null : String(row.last_applied_at),
+    createdAt: String(row.created_at),
+  };
 }
 
 function latestNotesByEmail(annotations: AnnotationRow[]) {
@@ -1075,6 +1111,153 @@ export class SupabaseEmailIntakeRepository {
       instruction: String(row.instruction),
       createdAt: String(row.created_at),
     }));
+  }
+
+  // Append-only labelled-example ledger. A failed write must never break the
+  // user action that produced it, so this reports and returns instead of
+  // throwing -- losing one learning signal is strictly better than losing the
+  // correction the user just made.
+  async recordFeedbackEvent(input: {
+    eventType: EmailIntakeFeedbackEventType;
+    emailId?: string | null;
+    senderEmailNormalized?: string | null;
+    targetRef?: string | null;
+    beforeValue?: unknown;
+    afterValue?: unknown;
+  }): Promise<void> {
+    if (!this.userId) return;
+    const sender = input.senderEmailNormalized ? normalizeEmailAddress(input.senderEmailNormalized) : null;
+    try {
+      const { error } = await this.supabase.from("ei_user_feedback_events").insert({
+        user_id: this.userId,
+        event_type: input.eventType,
+        email_id: input.emailId ?? null,
+        sender_email_normalized: sender,
+        sender_domain: sender ? extractEmailDomain(sender) : null,
+        target_ref: input.targetRef ?? null,
+        before_value: input.beforeValue ?? null,
+        after_value: input.afterValue ?? null,
+      });
+      if (error) throw new Error(error.message);
+    } catch (error) {
+      logFailure("db_query", "email_intake.feedback_event_write", error);
+    }
+  }
+
+  async listFeedbackEventsForSender(senderEmailNormalized: string, limit = 100): Promise<EmailIntakeFeedbackEvent[]> {
+    if (!this.userId) return [];
+    const { data, error } = await this.supabase.from("ei_user_feedback_events")
+      .select("id,event_type,email_id,sender_email_normalized,sender_domain,target_ref,before_value,after_value,created_at")
+      .eq("user_id", this.userId)
+      .eq("sender_email_normalized", normalizeEmailAddress(senderEmailNormalized))
+      .order("created_at", { ascending: false })
+      .limit(Math.max(1, Math.min(limit, 500)));
+    requireNoError(error, "Your earlier corrections could not be loaded.");
+    return ((data ?? []) as Array<Record<string, unknown>>).map(mapFeedbackEventRow);
+  }
+
+  async listFeedbackEventsForEmail(emailId: string): Promise<EmailIntakeFeedbackEvent[]> {
+    if (!this.userId) return [];
+    const { data, error } = await this.supabase.from("ei_user_feedback_events")
+      .select("id,event_type,email_id,sender_email_normalized,sender_domain,target_ref,before_value,after_value,created_at")
+      .eq("user_id", this.userId)
+      .eq("email_id", emailId)
+      .order("created_at", { ascending: false });
+    requireNoError(error, "Your earlier corrections could not be loaded.");
+    return ((data ?? []) as Array<Record<string, unknown>>).map(mapFeedbackEventRow);
+  }
+
+  // Link rows across every email from the same sender -- the raw material for
+  // the sender profile (category mix, redirect hosts, dismissed-link rate).
+  async listSenderLinkEvidence(senderEmailNormalized: string, emailLimit = 25): Promise<EmailIntakeLinkEvidence[]> {
+    if (!this.userId) return [];
+    const { data: emailRows, error: emailError } = await this.supabase.from("ei_emails")
+      .select("id")
+      .eq("user_id", this.userId)
+      .eq("original_sender_email_normalized", normalizeEmailAddress(senderEmailNormalized))
+      .is("deleted_at", null)
+      .order("received_at", { ascending: false })
+      .limit(Math.max(1, Math.min(emailLimit, 100)));
+    requireNoError(emailError, "Earlier emails from this sender could not be loaded.");
+    const emailIds = ((emailRows ?? []) as Array<{ id: string }>).map((row) => row.id);
+    if (!emailIds.length) return [];
+    const { data, error } = await this.supabase.from("ei_email_link_evidence")
+      .select(LINK_EVIDENCE_SELECT)
+      .eq("user_id", this.userId)
+      .in("email_id", emailIds);
+    requireNoError(error, "Link evidence for this sender could not be loaded.");
+    return ((data ?? []) as LinkEvidenceRow[]).map(mapLinkEvidenceRow);
+  }
+
+  async listSenderLinkRules(senderEmailNormalized: string): Promise<EmailIntakeSenderLinkRule[]> {
+    if (!this.userId) return [];
+    const { data, error } = await this.supabase.from("ei_sender_link_rules")
+      .select(SENDER_LINK_RULE_SELECT)
+      .eq("user_id", this.userId)
+      .eq("sender_email_normalized", normalizeEmailAddress(senderEmailNormalized))
+      .order("created_at", { ascending: false });
+    requireNoError(error, "Your remembered link rules could not be loaded.");
+    return ((data ?? []) as Array<Record<string, unknown>>).map(mapSenderLinkRuleRow);
+  }
+
+  async createSenderLinkRule(input: {
+    senderEmailNormalized: string;
+    linkSignature: string;
+    action: "dismiss" | "classify";
+    category?: EmailIntakeLinkEvidence["category"] | null;
+    description: string;
+    observationCount: number;
+    sourceEmailId?: string | null;
+  }): Promise<EmailIntakeSenderLinkRule | null> {
+    if (!this.userId) return null;
+    const { data, error } = await this.supabase.from("ei_sender_link_rules")
+      .upsert({
+        user_id: this.userId,
+        sender_email_normalized: normalizeEmailAddress(input.senderEmailNormalized),
+        link_signature: input.linkSignature,
+        action: input.action,
+        category: input.category ?? null,
+        description: input.description,
+        observation_count: input.observationCount,
+        source_email_id: input.sourceEmailId ?? null,
+      }, { onConflict: "user_id,sender_email_normalized,link_signature,action" })
+      .select(SENDER_LINK_RULE_SELECT)
+      .single();
+    requireNoError(error, "The link rule could not be saved.");
+    return data ? mapSenderLinkRuleRow(data as Record<string, unknown>) : null;
+  }
+
+  async deleteSenderLinkRule(ruleId: string): Promise<boolean> {
+    if (!this.userId) return false;
+    const { data, error } = await this.supabase.from("ei_sender_link_rules")
+      .delete()
+      .eq("id", ruleId)
+      .eq("user_id", this.userId)
+      .select("id")
+      .maybeSingle();
+    requireNoError(error, "The link rule could not be removed.");
+    return Boolean(data);
+  }
+
+  // Makes "this rule saved you 4 fetches" answerable in the rules list.
+  async recordSenderLinkRuleApplications(counts: Map<string, number>): Promise<void> {
+    if (!this.userId || !counts.size) return;
+    const appliedAt = new Date().toISOString();
+    for (const [ruleId, applications] of counts) {
+      const { data, error } = await this.supabase.from("ei_sender_link_rules")
+        .select("applied_count")
+        .eq("id", ruleId)
+        .eq("user_id", this.userId)
+        .maybeSingle();
+      if (error || !data) continue;
+      await this.supabase.from("ei_sender_link_rules")
+        .update({
+          applied_count: Number((data as { applied_count: number }).applied_count) + applications,
+          last_applied_at: appliedAt,
+        })
+        .eq("id", ruleId)
+        .eq("user_id", this.userId);
+    }
   }
 
   async getShellStatus() {

@@ -25,6 +25,14 @@ export async function POST(
 
   if (body.decision === "dismiss") {
     await repository.decideCompanyMatch(emailId, "dismissed");
+    await repository.recordFeedbackEvent({
+      eventType: "match_rejected",
+      emailId,
+      senderEmailNormalized: email.originalSenderEmail,
+      targetRef: "matched_company",
+      beforeValue: { companyId: email.matchedCompany.companyId, companyName: email.matchedCompany.companyName },
+      afterValue: null,
+    });
     return NextResponse.json({ status: "dismissed" });
   }
 
@@ -69,6 +77,14 @@ export async function POST(
           emailId,
         });
     await repository.decideCompanyMatch(emailId, "confirmed", evidenceId);
+    await repository.recordFeedbackEvent({
+      eventType: "match_confirmed",
+      emailId,
+      senderEmailNormalized: email.originalSenderEmail,
+      targetRef: "matched_company",
+      beforeValue: null,
+      afterValue: { companyId: companyTarget.companyId, companyName: companyTarget.companyName },
+    });
     return NextResponse.json({ status: "confirmed", evidenceId, enriched: Boolean(completedAnalysis?.output) });
   } catch (error) {
     console.error("Email Intake company confirmation failed", {

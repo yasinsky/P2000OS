@@ -1,6 +1,6 @@
 # Email Intake 0.2 — Source-first review intelligence
 
-Updated 7 August 2026. The source-first foundation was first released on 3 August 2026.
+Updated 24 September 2026. The source-first foundation was first released on 3 August 2026.
 
 Backend Phase 2 reliable ingestion, Phase 3 structured parsing, the candidate nullability hotfix, and the owner-scoped Supabase UI cutover were deployed or locally accepted on 4 August 2026. The local authenticated application now shows the records written by the live Postmark pipeline.
 
@@ -14,7 +14,95 @@ Every new release-note entry must keep three explicit dimensions together:
 
 Verification and release boundaries remain separate: locally verified work is not described as hosted, and a backend capability is not described as visible until its authenticated browser flow is accepted.
 
-## Implemented locally 18 September 2026 · Resilient, visible link evidence
+## Prepared 24 September 2026 · Corrections become labelled examples and confirmed link rules
+
+### What changed
+
+- Every user correction is now written to an append-only, owner-scoped ledger
+  (`ei_user_feedback_events`): company match confirmed or rejected, a sender
+  marked as not-a-company, a corrected subject/sender/date, a link dismissed or
+  restored, and an analyst comment. One repository helper writes all of them,
+  and a failed ledger write never blocks the correction that produced it.
+- Dismissing the same class of link in three separate emails from one sender
+  now offers a rule — "always dismiss these" — on the spot. Accepting it stores
+  a remembered link rule; matching links are then shown as dismissed with the
+  rule named on the link, and the Links section lists every rule with how often
+  it has been applied and a **Remove rule** action.
+- **Check link destinations** skips any link a confirmed rule already answers,
+  so those outbound fetches are no longer made and are reported back as
+  "skipped by your remembered rules".
+- The competitive analysis prompt now receives the sender's recent corrections
+  and standing instructions as guidance, so the model is not asked to re-make a
+  judgement the analyst has already overruled.
+
+### Why it was done
+
+Corrections were previously terminal: dismissing the same tracking link on
+every newsletter from one sender taught the system nothing, and the next email
+from that sender repeated the same unclassified links and the same outbound
+resolution fetches. Only `not_company` patterns had any downstream effect.
+
+### Goal and user value
+
+Repeated manual triage of the same sender stops being repeated. A product
+marketing manager corrects a link class three times, confirms one rule, and
+from then on those links arrive already set aside and cost nothing to check.
+Learned behaviour stays explicit: a rule is only ever created by confirming a
+suggestion, every affected link says which rule affected it, stored evidence is
+never silently rewritten, and removing the rule restores the previous behaviour.
+Observation alone never changes behaviour on its own.
+
+### Verification and boundary
+
+Prepared on `feat/email-intake-feedback-learning`; not merged and not deployed.
+Deterministic tests cover link-signature identity, the three-emails threshold,
+restores cancelling a dismissal, rules never being re-suggested, fetch-skipping
+only for confirmed rules, and the display overlay. The full repository test
+suite, strict TypeScript, and lint pass. Migration
+`20260924100000_email_intake_user_feedback_events.sql` was applied to the linked
+Supabase project on 24 September 2026 with explicit approval; both new tables
+have row-level security enabled with owner-scoped policies, and the ledger has
+no update policy at all. The schema change is additive and creates no rows: no
+existing table, evidence record, or correction was altered. This entry does not
+assert an application deployment.
+
+## Merged 24 September 2026 · Optional Langfuse tracing for routed AI tasks
+
+### What changed
+
+- Added one opt-in Langfuse trace for each task executed through the shared AI
+  Reasoning Router, with spans for deterministic model selection, provider
+  generation or embedding attempts, repair, and output validation.
+- Grouped related tasks by workflow, used stable task-derived trace IDs, and
+  recorded router feedback as scores on the same trace.
+- Attached provider usage and application-computed cost to each attempt, while
+  masking bearer tokens, API keys, and JWT-shaped credentials before export.
+
+### Why it was done
+
+The existing D1 and Cost Lab records explain aggregate routing and spend, but
+they do not provide a single per-task view of selection, fallback, repair,
+validation, and feedback. Diagnosing an unresolved Email Intake analysis
+therefore required piecing together several records.
+
+### Goal and user value
+
+Operators can trace why an Email Intake analysis or grounded question selected
+a model, retried, failed validation, or incurred its recorded cost. Routing
+behavior remains deterministic and unchanged; the new trace is diagnostic.
+
+### Verification and boundary
+
+The change is merged in `14619eb` (pull request 50). Its focused tracing tests,
+the repository test suite, strict TypeScript, lint, and production build passed
+at the merge boundary. Tracing remains a no-op unless both server-side
+Langfuse credentials are configured, and it can be disabled explicitly.
+When enabled, full prompts and outputs are exported for all sensitivity levels,
+including confidential Email Intake tasks. That is a deliberate data-handling
+boundary and requires the same explicit private-data approval as the routed AI
+workflow; this entry does not assert deployment, credentials, or enablement.
+
+## Merged 20–24 September 2026 · Resilient link evidence, company confirmation, and tracked destinations
 
 ### What changed
 
@@ -82,10 +170,10 @@ already-classified unsubscribe links were not fetched. That run exposed a
 missing Cost Lab provider mapping, which is corrected by forward migration
 `0017_link_resolution_cost_mapping.sql`. The five failed telemetry writes were
 then reconciled through the normal ingestion API and read back as five page
-events, all estimated at zero USD with no missing-rate issue. This entry still
-describes local application and Cost Lab work against linked non-production
-email data; the D1 migration and application code are not deployed by this
-change.
+events, all estimated at zero USD with no missing-rate issue. The application
+changes and D1 reference migration were merged through pull requests 48 and 49
+(`2d8f8a0`, `cd9ecd1`). The approved live checks used the linked non-production
+email ledger; no application or D1 deployment is claimed by this entry.
 
 A subsequent approved Tangelo recheck resolved all four remaining wrappers:
 three now point to `tangelo-software.com` and classify as content, while the
