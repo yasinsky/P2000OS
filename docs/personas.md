@@ -47,3 +47,5 @@ Source-library content includes the supplied CV conversions and remains inside t
 ## Verification
 
 `tests/personas.test.ts` executes the actual repository SQL against SQLite. It covers import integrity, full source preservation, repeat-import idempotency after edits, create/persist/reload, pending/accepted/rejected projection behavior, source retention, stale writes, stale conflicting decisions, invalid inputs and the HTTP write boundary. Local runtime smoke checks exercise the routes and create/propose/accept flow on local D1.
+
+Verified 24 September 2026: all 346 repository tests passed, including eight Personas tests; strict TypeScript, targeted ESLint, and the production build passed. Local HTTP checks passed for the hub, persona library/detail, source library/detail, Customer Journey, Market Signals persona lens, source attachment, invalid source excerpts, stale decisions, and a persisted create → propose → accept flow surfaced in both connected views. The synthetic local verification record was removed. This entry does not claim browser visual verification or a deployment.

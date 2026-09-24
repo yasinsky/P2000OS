@@ -6,6 +6,7 @@ import { addProposal, createPersonaSchema, decideProposal, makePersona, matchesP
 import { PersonaRepository } from "../lib/personas/repository";
 import { readPersonaRequest } from "../lib/personas/http";
 import { JOURNEY_STAGES } from "../lib/personas/types";
+import { loadServerModule } from "./helpers/server-module";
 
 // Run the real repository SQL against SQLite, including conditional updates.
 function fixture() {
@@ -128,4 +129,31 @@ test("persona write boundary rejects cross-site, non-JSON, malformed and oversiz
   await assert.rejects(() => readPersonaRequest(request("{}", { "content-type": "text/plain" })), /JSON request/);
   await assert.rejects(() => readPersonaRequest(request("not JSON")), /Invalid JSON/);
   await assert.rejects(() => readPersonaRequest(request("x".repeat(40_001))), /40 KB/);
+});
+
+test("API verifies quoted library and market evidence and keeps canonical provenance", async () => {
+  const f = fixture();
+  try {
+    const route = loadServerModule<typeof import("../app/api/v1/personas/[personaId]/route")>("app/api/v1/personas/[personaId]/route.ts", {
+      "@/lib/personas/server": { getPersonaRepository: () => f.repository },
+      "@/lib/competitive-intelligence/repository": { getCiRepository: () => ({ getEvidence: async (id: string) => id === "signal-1" ? { id, title: "Canonical market source", normalizedContent: "Financial teams repeat manual reviews." } : null }) },
+    });
+    const post = (body: object) => route.POST(new Request("http://localhost:3000/api/v1/personas/cfo-martha", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({ personaId: "cfo-martha" }) });
+    const source = (await f.repository.source("src-cfo-martha"))!;
+    let response = await post({ ...input(), sourceId: source.id, sourceTitle: "Forged title", excerpt: source.content.slice(0, 200) });
+    assert.equal(response.status, 201);
+    let persona = (await response.json()).persona;
+    assert.equal(persona.proposals[0].source.documentTitle, source.title);
+    assert.equal(persona.proposals[0].source.sourceType, "persona_pdf");
+    response = await post({ ...input(), revision: 2, evidenceId: "signal-1", excerpt: "Invented quotation" });
+    assert.equal(response.status, 400);
+    response = await post({ ...input(), revision: 2, evidenceId: "missing", after: "New claim" });
+    assert.equal(response.status, 404);
+    response = await post({ ...input(), revision: 2, evidenceId: "signal-1", sourceTitle: "Forged title", after: "Repeated reviews waste time.", excerpt: "Financial teams repeat manual reviews." });
+    assert.equal(response.status, 201);
+    persona = (await response.json()).persona;
+    assert.equal(persona.proposals[0].source.documentId, "market:signal-1");
+    assert.equal(persona.proposals[0].source.documentTitle, "Canonical market source");
+    assert.equal(persona.proposals[0].source.sourceType, "market_signal");
+  } finally { f.sqlite.close(); }
 });
