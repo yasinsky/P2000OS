@@ -47,3 +47,6 @@ next-env.d.ts
 /work/
 /sources/
 /AGENTS.md
+
+# Local agent handoff prompts
+docs/email-intake-next-steps-codex-handoff-prompt.md
