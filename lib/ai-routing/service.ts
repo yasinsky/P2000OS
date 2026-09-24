@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import { AnthropicProviderAdapter } from "../ai-providers/anthropic-provider";
 import { DeterministicMockProvider } from "../ai-providers/mock-provider";
 import { OpenAiProviderAdapter } from "../ai-providers/openai-provider";
@@ -8,6 +8,10 @@ import {
   type AiRoutingTelemetry,
 } from "../ai-telemetry/cost-lab-adapter";
 import { D1RoutingTelemetry } from "../ai-telemetry/d1-usage-telemetry";
+import {
+  createLangfuseAiTaskTracer,
+  langfuseConfigFromEnv,
+} from "../ai-telemetry/langfuse-tracer";
 import { D1RoutingRepository } from "./d1-repository";
 import {
   createConfiguredModelProfiles,
@@ -100,6 +104,7 @@ export function getServerAiRouter() {
   }
   if (mockEnabled) adapters.register(new DeterministicMockProvider("sample"));
   const telemetry = new D1RoutingTelemetry(env.DB);
+  const langfuseConfig = langfuseConfigFromEnv(process.env, waitUntil);
   serverRouter = new SharedAiReasoningRouter({
     policy: routingPolicyV1,
     models: new StaticModelRegistry(profiles),
@@ -107,6 +112,7 @@ export function getServerAiRouter() {
     adapters,
     repository: new D1RoutingRepository(env.DB),
     telemetry,
+    tracer: langfuseConfig ? createLangfuseAiTaskTracer(langfuseConfig) : undefined,
     providerHealth: healthMonitor.values,
     providerHealthMonitor: healthMonitor,
     concurrency,

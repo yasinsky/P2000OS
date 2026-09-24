@@ -1,6 +1,7 @@
-import type { ModelInvocationResult } from "../ai-providers/adapter";
+import type { ModelInvocationRequest, ModelInvocationResult } from "../ai-providers/adapter";
 import type { ProviderAdapterRegistry } from "../ai-providers/registry";
 import type { AiRoutingTelemetry } from "../ai-telemetry/cost-lab-adapter";
+import { noopAiTaskTrace, type AiTaskTrace } from "../ai-telemetry/task-tracing";
 import type {
   AiTaskResult,
   AttemptType,
@@ -209,6 +210,7 @@ export class ExecutionController {
     plan: ExecutionPlan,
     candidates: CandidateScore[],
     feedbackToken: string,
+    trace: AiTaskTrace = noopAiTaskTrace,
   ): Promise<AiTaskResult> {
     const attempts: TaskAttemptSummary[] = [];
     const attemptsByModel = new Map<string, number>();
@@ -323,6 +325,44 @@ export class ExecutionController {
         1,
         remainingLatencyMs - fallbackReserveMs,
       );
+      const request: ModelInvocationRequest = {
+        model,
+        systemInstructions:
+          "Follow the task contract. Return only the requested output. Do not reveal private chain-of-thought.",
+        taskInstructions:
+          next.type === "repair"
+            ? [
+                "Repair the supplied output so it passes the JSON schema and deterministic module validation.",
+                "Preserve valid content and use only the original task input as evidence.",
+                "For evidence citations, use only identifiers, citation fields, and source URLs supplied in the original task.",
+                "Return only the repaired requested output.",
+              ].join(" ")
+            : task.instructions,
+        input:
+          next.type === "repair"
+            ? {
+                originalInput: task.input,
+                invalidOutput: next.repairSource,
+                validationError: next.repairValidationMessage,
+              }
+            : task.input,
+        outputSchema: task.outputSchema ?? task.validation.schema,
+        outputFormat: task.outputFormat,
+        maxOutputTokens: task.expectedOutputTokens,
+        reasoningEffort: task.taskKind === "extraction" ? "low" : undefined,
+        timeoutMs: Math.min(
+          model.operationalProfile.timeoutMs,
+          plan.retryPolicy.maxAttemptLatencyMs ?? Number.POSITIVE_INFINITY,
+          availableAttemptLatencyMs,
+        ),
+        idempotencyKey: `${task.taskId}:${attemptNumber}:${next.type}`,
+      };
+      const attemptTrace = trace.startAttempt({
+        attemptNumber,
+        attemptType: next.type,
+        retryReason: next.retryReason,
+        request,
+      });
       let invocation: ModelInvocationResult;
       const acquired = this.dependencies.concurrency?.tryAcquire(model) ?? true;
       if (!acquired) {
@@ -336,38 +376,7 @@ export class ExecutionController {
           errorMessage: "The model concurrency limit is currently reached",
         };
       } else try {
-        invocation = await adapter.invoke({
-          model,
-          systemInstructions:
-            "Follow the task contract. Return only the requested output. Do not reveal private chain-of-thought.",
-          taskInstructions:
-            next.type === "repair"
-              ? [
-                  "Repair the supplied output so it passes the JSON schema and deterministic module validation.",
-                  "Preserve valid content and use only the original task input as evidence.",
-                  "For evidence citations, use only identifiers, citation fields, and source URLs supplied in the original task.",
-                  "Return only the repaired requested output.",
-                ].join(" ")
-              : task.instructions,
-          input:
-            next.type === "repair"
-              ? {
-                  originalInput: task.input,
-                  invalidOutput: next.repairSource,
-                  validationError: next.repairValidationMessage,
-                }
-              : task.input,
-          outputSchema: task.outputSchema ?? task.validation.schema,
-          outputFormat: task.outputFormat,
-          maxOutputTokens: task.expectedOutputTokens,
-          reasoningEffort: task.taskKind === "extraction" ? "low" : undefined,
-          timeoutMs: Math.min(
-            model.operationalProfile.timeoutMs,
-            plan.retryPolicy.maxAttemptLatencyMs ?? Number.POSITIVE_INFINITY,
-            availableAttemptLatencyMs,
-          ),
-          idempotencyKey: `${task.taskId}:${attemptNumber}:${next.type}`,
-        });
+        invocation = await adapter.invoke(request);
       } catch (error) {
         invocation = syntheticProviderError(next.providerId, next.modelId, startedAt, error);
       } finally {
@@ -385,8 +394,9 @@ export class ExecutionController {
         .findLast((check) => !check.passed && check.message)
         ?.message;
       lastOutput = validation.output ?? invocation.rawOutput;
-      const estimatedCost =
-        actualEstimatedCost(invocation, model) ?? candidate?.estimatedCostUsd ?? 0;
+      const measuredCost = actualEstimatedCost(invocation, model);
+      const estimatedCost = measuredCost ?? candidate?.estimatedCostUsd ?? 0;
+      attemptTrace.end({ invocation, estimatedCostUsd: measuredCost, validation });
       cumulativeEstimatedCost += estimatedCost;
       cumulativeReportedCost += invocation.providerReportedCostUsd ?? 0;
       cumulativeLatencyMs += invocation.latencyMs;

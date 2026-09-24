@@ -1,6 +1,11 @@
 import type { ProviderAdapterRegistry } from "../ai-providers/registry";
 import type { AiRoutingTelemetry } from "../ai-telemetry/cost-lab-adapter";
 import {
+  NoopAiTaskTracer,
+  type AiTaskTrace,
+  type AiTaskTracer,
+} from "../ai-telemetry/task-tracing";
+import {
   evaluateCandidates,
   type CandidateSelectionDependencies,
 } from "./candidate-selector";
@@ -44,6 +49,7 @@ export interface AiReasoningRouterDependencies {
   adapters: ProviderAdapterRegistry;
   repository: RoutingRepository;
   telemetry: AiRoutingTelemetry;
+  tracer?: AiTaskTracer;
   providerHealth?: CandidateSelectionDependencies["providerHealth"];
   customValidators?: Map<string, CustomValidator>;
   providerHealthMonitor?: ProviderHealthMonitor;
@@ -103,9 +109,11 @@ function validateFeedback(feedback: AiTaskFeedback) {
 
 export class SharedAiReasoningRouter implements AiReasoningRouter {
   private readonly controller: ExecutionController;
+  private readonly tracer: AiTaskTracer;
 
   constructor(private readonly dependencies: AiReasoningRouterDependencies) {
     this.controller = new ExecutionController(dependencies);
+    this.tracer = dependencies.tracer ?? new NoopAiTaskTracer();
   }
 
   async execute<TInput, TOutput>(
@@ -130,6 +138,18 @@ export class SharedAiReasoningRouter implements AiReasoningRouter {
       throw error;
     }
 
+    return this.tracer.trace(normalized.task, async (trace) => {
+      const result = await this.executeNormalized(normalized, trace);
+      trace.end(result);
+      return result as AiTaskResult<TOutput>;
+    });
+  }
+
+  private async executeNormalized<TInput>(
+    normalized: ReturnType<typeof normalizeTaskRequest<TInput>>,
+    trace: AiTaskTrace,
+  ): Promise<AiTaskResult> {
+    const modulePolicy = this.dependencies.modulePolicies.get(normalized.task.moduleId);
     const now = this.dependencies.now?.() ?? new Date();
     const candidates = await evaluateCandidates(
       normalized.task,
@@ -150,6 +170,11 @@ export class SharedAiReasoningRouter implements AiReasoningRouter {
       plan = createExecutionPlan(normalized.task, candidates, normalized.retryPolicy);
     } catch (error) {
       if (!(error instanceof NoEligibleModelError)) throw error;
+      trace.recordRouting({
+        candidates,
+        reasonCode: "NO_ELIGIBLE_MODEL",
+        explanation: error.message,
+      });
       const token = crypto.randomUUID();
       await this.dependencies.repository.startRun({
         task: normalized.task,
@@ -175,8 +200,14 @@ export class SharedAiReasoningRouter implements AiReasoningRouter {
         feedbackToken: token,
       };
       await this.dependencies.repository.completeRun(normalized.task.taskId, result);
-      return result as AiTaskResult<TOutput>;
+      return result;
     }
+    trace.recordRouting({
+      candidates,
+      plan,
+      reasonCode: plan.routingReasonCode,
+      explanation: plan.routingExplanation,
+    });
 
     const feedbackToken = crypto.randomUUID();
     await this.dependencies.repository.startRun({
@@ -204,9 +235,10 @@ export class SharedAiReasoningRouter implements AiReasoningRouter {
         plan,
         candidates,
         feedbackToken,
+        trace,
       );
       await this.dependencies.repository.completeRun(normalized.task.taskId, result);
-      return result as AiTaskResult<TOutput>;
+      return result;
     } catch {
       const result: AiTaskResult = {
         taskId: normalized.task.taskId,
@@ -225,7 +257,7 @@ export class SharedAiReasoningRouter implements AiReasoningRouter {
         feedbackToken,
       };
       await this.dependencies.repository.completeRun(normalized.task.taskId, result);
-      return result as AiTaskResult<TOutput>;
+      return result;
     }
   }
 
@@ -239,6 +271,11 @@ export class SharedAiReasoningRouter implements AiReasoningRouter {
     );
     if (!valid) throw new Error("Feedback token is invalid for this task and module");
     await this.dependencies.repository.saveFeedback(feedback);
+    try {
+      await this.tracer.recordFeedback?.(feedback);
+    } catch {
+      // Feedback is persisted; trace scoring is best-effort.
+    }
   }
 
   explainRouting(taskId: string) {
