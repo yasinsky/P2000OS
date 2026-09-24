@@ -13,6 +13,7 @@ export type EvidenceReference = {
 export type KnowledgeBlock = {
   id: string; category: Topic; title: string; content: string; sources: EvidenceReference[];
   confidence: Confidence; lastUpdated: string; status: "baseline" | "accepted" | "needs_review";
+  kind?: "observation" | "inference" | "conflict";
 };
 export type Proposal = {
   id: string; blockId: string | null; category: Topic; title: string; before: string | null;
