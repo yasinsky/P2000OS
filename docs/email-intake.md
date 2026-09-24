@@ -49,16 +49,21 @@ app/api/v1/email-intake/
 components/
   email-intake-actions.tsx
   email-intake-settings-actions.tsx
+  email-intake-triage.tsx
   email-intake-ui.tsx
 lib/email-intake/
   analysis.ts
   analysis-output.ts
+  company-confirmation.ts
+  near-duplicate.ts
   raw-evidence.ts
   semantic-index.ts
   parser.ts
   repository.ts
   supabase-repository.ts
   service.ts
+  triage-priority.ts
+  triage-queue.ts
   types.ts
 supabase/functions/
   _shared/capture-address.ts
@@ -184,6 +189,46 @@ rewriting stored evidence, with an explicit per-link restore taking precedence.
 A rule is only created by confirming a suggestion, which appears once the same
 link signature has been dismissed in three separate emails from that sender;
 observation alone never changes behaviour.
+
+## Triage ordering and linked copies
+
+Inbox and Issues are ordered by a priority score computed at read time in
+`lib/email-intake/triage-priority.ts`. The score is a sum of fixed weights over
+named signals — confirmed match, suggested match, a sender resembling a tracked
+company, pricing/offer/launch wording matched on whole words, captured
+`content`/`social` links, recency, an unidentified sender, and below-threshold
+parse confidence — minus demotions for a routine send carrying no new signal
+and for a copy of an email already preserved. Each contributing signal is
+returned with the score and the top three are rendered as chips on the row, so
+the order is always attributable. The score is not clamped: a demoted row must
+be able to sort below a row with no signals at all. Nothing here calls a model.
+
+The same module derives one suggested action per row and the reason for it.
+Applying it uses the existing per-email routes, so a suggestion never has a
+privileged path: confirming writes evidence and a feedback event exactly as the
+detail page does, and marking a sender as not-a-company creates the same
+remembered pattern.
+
+`lib/email-intake/near-duplicate.ts` links copies of the same message.
+Bodies are normalized (quote prefixes, URLs, addresses and digits removed),
+converted to word shingles, and compared with Jaccard similarity above a fixed
+threshold. Comparison is blocked by normalized sender or subject so this is not
+an all-pairs scan, and messages too short to shingle are skipped rather than
+guessed at. Exact links already recorded by the processor in
+`ei_emails.duplicate_of_email_id` stay authoritative and are merged into the
+same groups. The canonical member is the best-parsed copy — parsing status
+first, then confidence, then arrival — because a later forward that parsed
+cleanly is the more useful record. Copies are linked and collapsed, never
+deleted, and remain individually openable. None of this is persisted: it is
+recomputed from rows the list query already returns, so there is no stored
+grouping to go stale.
+
+`POST /api/v1/email-intake/triage/bulk` applies one of four actions —
+`confirm_matches`, `archive`, `unarchive`, `revert_matches` — to at most 50
+owner-scoped emails, returning a per-email result and the exact inverse action
+for undo. Reverting a confirmation returns the email to `suggested`; evidence
+already captured stays in the company's Evidence Library, which the UI states
+in the undo toast.
 
 ## Inbound capture and correction
 

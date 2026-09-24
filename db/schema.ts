@@ -6,6 +6,18 @@ const timestamps = {
   updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 };
 
+export const personaProfiles = sqliteTable("persona_profiles", {
+  id: text("id").primaryKey(),
+  profileJson: text("profile_json").notNull(),
+  revision: integer("revision").notNull().default(1),
+  ...timestamps,
+});
+
+export const personaSources = sqliteTable("persona_sources", {
+  id: text("id").primaryKey(),
+  documentJson: text("document_json").notNull(),
+});
+
 export const projects = sqliteTable("projects", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),

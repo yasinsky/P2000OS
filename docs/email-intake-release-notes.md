@@ -14,6 +14,74 @@ Every new release-note entry must keep three explicit dimensions together:
 
 Verification and release boundaries remain separate: locally verified work is not described as hosted, and a backend capability is not described as visible until its authenticated browser flow is accepted.
 
+## Prepared 24 September 2026 · A ranked triage queue with explained order, bulk actions and linked copies
+
+### What changed
+
+- The Inbox and the Issues list are no longer sorted by arrival date. Both are
+  ordered by a deterministic priority score built from named signals: a
+  confirmed or suggested company match, a new sender whose domain or display
+  name resembles a tracked company, pricing/offer/launch wording, the presence
+  of captured `content` or `social` links, and recency. Routine sends with no
+  new signal and copies of an email already preserved are demoted. The top
+  three reasons for a row's position are shown on the row itself, so the order
+  can always be explained and never depends on a model.
+- Each row now carries one suggested action with its reason: confirm the
+  suggested company, match the sender to the company it resembles, remember the
+  sender as not-a-company, open an unparseable forward for correction, or
+  archive a copy. One click applies it and records the decision in the Step 4
+  correction ledger.
+- Issues gained multi-select and bulk actions — **Confirm all from this
+  sender**, **Dismiss tracking-only**, **Archive duplicates** — each reporting
+  how many succeeded, naming the first failure, and offering an undo that runs
+  the exact inverse action. Undo after a bulk confirm returns the email to
+  "suggested"; the evidence already captured stays in the company's Evidence
+  Library, as stated in the toast.
+- Near-duplicate detection was added: bodies are normalized (quote markers,
+  URLs, addresses and numbers removed) and compared as word shingles, blocked
+  by sender or subject so this is not an all-pairs scan. Copies are **linked to
+  one canonical email, never deleted** — the canonical is the best-parsed copy,
+  not merely the earliest — and collapse under it in the Inbox behind a "show
+  linked copies" disclosure. The exact-duplicate links the processor already
+  records stay authoritative.
+- Company confirmation moved into one shared module so the detail page and the
+  bulk bar capture evidence, resolve stale matches and write feedback events
+  identically.
+
+### Why it was done
+
+The real inbox audited on 18 September 2026 had 18 preserved emails, 12 of them
+in "Needs Review", ordered only by date — so a confirmed competitor's pricing
+announcement sat below a routine newsletter, and the same Tangelo Pulse email
+appeared twice with no relationship between the copies. Every decision was
+per-email: confirming eight forwards from one sender meant eight page visits.
+Nothing told the user *why* a record was worth opening.
+
+### Goal and user value
+
+A product marketing manager opens Issues and the work is already sorted, with
+the reason for each position visible and one obvious next action per row.
+Repetitive decisions collapse into a single reviewed action that can be undone,
+and two copies of the same email stop being two separate jobs. The ranking is
+arithmetic over named signals, so it is reproducible, testable and arguable —
+the user can disagree with a chip rather than with a black box.
+
+### Verification and boundary
+
+Prepared on `feat/email-intake-feedback-learning`; not merged and not deployed.
+No schema change: duplicate grouping and priority are derived at read time from
+rows the list query already returns, so nothing new is stored and no migration
+was required. Deterministic tests cover whole-word keyword matching, each
+priority signal and demotion, the resemblance threshold rejecting unrelated
+senders, suggested-action selection, stable ordering across repeated runs, body
+normalization, the Tangelo pair collapsing onto the cleanly parsed copy, three
+copies collapsing to one canonical, and unrelated emails from the same sender
+staying unlinked. Bulk actions are capped at 50 emails per request, run through
+the owner-scoped repository, and delete nothing. The full repository test suite
+(336 tests), strict TypeScript, lint and the production build pass. The
+authenticated browser flow has not yet been accepted, so this entry does not
+assert a visible or deployed capability.
+
 ## Prepared 24 September 2026 · Corrections become labelled examples and confirmed link rules
 
 ### What changed

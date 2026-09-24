@@ -386,17 +386,21 @@ test("buildEmailIntelligenceEvidenceMetadata carries the evidence objects, knowl
 // the plain-text fallback remains wired. Runtime regressions below exercise
 // capture, redaction, and repeated confirmation against the actual modules.
 test("match-company/decision route gates the richer capture on a completed analysis and preserves the plain-text fallback", async () => {
-  const source = await readFile(
-    "app/api/v1/email-intake/emails/[emailId]/match-company/decision/route.ts",
-    "utf8",
-  );
-  assert.match(source, /import \{ selectCompletedAnalysis \} from "@\/lib\/email-intake\/ci-projection";/);
-  assert.match(source, /const completedAnalysis = selectCompletedAnalysis\(\s*await repository\.listAnalyses\(emailId, \{ completedOnly: true \}\),?\s*\);/);
+  // The confirmation body moved to lib/email-intake/company-confirmation.ts so
+  // the bulk triage bar and the detail page confirm identically.
+  const source = await readFile("lib/email-intake/company-confirmation.ts", "utf8");
+  assert.match(source, /import \{ selectCompletedAnalysis \} from "\.\/ci-projection";/);
+  assert.match(source, /const completedAnalysis = selectCompletedAnalysis\(\s*await repository\.listAnalyses\(email\.id, \{ completedOnly: true \}\),?\s*\);/);
   assert.match(source, /completedAnalysis\?\.output\s*\n?\s*\? await ciService\.captureEmailIntelligence\(/);
   assert.match(
     source,
-    /: await ciService\.capturePlainText\(\{\s*companyId: companyTarget\.companyId,\s*title: email\.subject \|\| "Forwarded email",\s*content: email\.bodyText \|\| "",\s*author: email\.originalSenderName \|\| email\.originalSenderEmail \|\| undefined,\s*emailId,\s*\}\);/,
+    /: await ciService\.capturePlainText\(\{\s*companyId: companyTarget\.companyId,\s*title: email\.subject \|\| "Forwarded email",\s*content: email\.bodyText \|\| "",\s*author: email\.originalSenderName \|\| email\.originalSenderEmail \|\| undefined,\s*emailId: email\.id,\s*\}\);/,
   );
+  const routeSource = await readFile(
+    "app/api/v1/email-intake/emails/[emailId]/match-company/decision/route.ts",
+    "utf8",
+  );
+  assert.match(routeSource, /import \{ confirmCompanyMatch \} from "@\/lib\/email-intake\/company-confirmation";/);
 });
 
 test("analysis route only projects to CI evidence for a completed analysis on a confirmed match, and never fails the response on capture failure", async () => {
@@ -530,11 +534,9 @@ test("confirmation route projects the latest completed analysis or plain text an
     setCompanyMatch: async (...args: unknown[]) => { matches.push(args); },
     recordFeedbackEvent: async (input: { eventType: string }) => { feedbackEvents.push(input.eventType); },
   };
-  const route = loadServerModule<typeof import("../app/api/v1/email-intake/emails/[emailId]/match-company/decision/route")>(
-    "app/api/v1/email-intake/emails/[emailId]/match-company/decision/route.ts", {
-      "next/server": { NextResponse: Response },
-      "@/lib/email-intake/supabase-repository": { getSupabaseEmailIntakeRepository: async () => repository },
-      "@/lib/email-intake/ci-projection": { selectCompletedAnalysis },
+  const confirmation = loadServerModule<typeof import("../lib/email-intake/company-confirmation")>(
+    "lib/email-intake/company-confirmation.ts", {
+      "./ci-projection": { selectCompletedAnalysis },
       "@/lib/competitive-intelligence/repository": { getCiRepository: () => ({ listCompanies: async () => [
         { id: "company-1", name: "Acme", websiteUrl: "https://acme.example" },
       ] }) },
@@ -550,6 +552,13 @@ test("confirmation route projects the latest completed analysis or plain text an
           return { evidenceId: "plain" };
         },
       }) },
+    },
+  );
+  const route = loadServerModule<typeof import("../app/api/v1/email-intake/emails/[emailId]/match-company/decision/route")>(
+    "app/api/v1/email-intake/emails/[emailId]/match-company/decision/route.ts", {
+      "next/server": { NextResponse: Response },
+      "@/lib/email-intake/supabase-repository": { getSupabaseEmailIntakeRepository: async () => repository },
+      "@/lib/email-intake/company-confirmation": confirmation,
     },
   );
   const confirm = () => route.POST(new Request("https://example.com", { method: "POST", body: JSON.stringify({ decision: "confirm" }) }), { params: Promise.resolve({ emailId: "email-1" }) });

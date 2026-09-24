@@ -23,6 +23,8 @@ const files = [
   resolve(root, "drizzle/0015_ai_quota_scopes.sql"),
   resolve(root, "drizzle/0016_industry_governance_analysis.sql"),
   resolve(root, "drizzle/0017_link_resolution_cost_mapping.sql"),
+  resolve(root, "drizzle/0018_personas.sql"),
+  resolve(root, "drizzle/0019_persona_baseline.sql"),
 ];
 
 for (const file of files) {
