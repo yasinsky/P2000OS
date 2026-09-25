@@ -61,7 +61,7 @@ export function decideProposal(persona: Persona, input: z.infer<typeof decisionS
   if (input.decision === "accepted") {
     const block = { id: existing?.id ?? `fact:${proposal.id}`, category: proposal.category, title: proposal.title,
       content: proposal.after, sources: [...(existing?.sources ?? []), proposal.source], confidence: proposal.confidence,
-      status: "accepted" as const, lastUpdated: now };
+      status: "accepted" as const, kind: proposal.kind, lastUpdated: now };
     if (existing) blocks[blocks.findIndex((b) => b.id === existing.id)] = block;
     else blocks.push(block);
   }

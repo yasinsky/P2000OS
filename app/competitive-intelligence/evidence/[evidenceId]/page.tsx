@@ -92,6 +92,7 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
         <div><span>Media type</span><strong>{evidence.mediaType}</strong></div>
         <div><span>Language</span><strong>{evidence.language ?? "Unknown"}</strong></div>
       </div>
+      <div className="ci-command-strip"><div><strong>Connect this evidence to a buyer</strong><span>Propose a source-backed update to shared persona knowledge.</span></div><Link className="button secondary" href={`/competitive-intelligence/personas?evidence=${encodeURIComponent(evidence.id)}`}>Update a persona ↗</Link></div>
       <div className="ci-two-column ci-two-column--wide">
         <Section title="Normalized readable text" description="Deterministic derivative used for search and analysis.">
           <pre className="ci-evidence-text">{evidence.normalizedContent}</pre>

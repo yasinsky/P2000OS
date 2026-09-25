@@ -10,6 +10,7 @@ const competitiveNavigation = [
   { href: "/competitive-intelligence/briefing", label: "Briefing", mark: "◆" },
   { href: "/competitive-intelligence/companies", label: "Companies", mark: "◎" },
   { href: "/competitive-intelligence/evidence", label: "Evidence", mark: "▤" },
+  { href: "/competitive-intelligence/personas", label: "Persona lens", mark: "◉" },
   { href: "/competitive-intelligence/insights", label: "Insights", mark: "↗" },
   { href: "/competitive-intelligence/briefs", label: "Briefs", mark: "◇" },
   { href: "/competitive-intelligence/sources", label: "Sources", mark: "⌁" },
@@ -35,9 +36,11 @@ export function AppShell({
   emailIntakeStatus: { connected: boolean; emails: number; unresolved: number };
 }) {
   const pathname = usePathname();
+  const personas = pathname === "/personas" || pathname.startsWith("/personas/");
+  const journey = pathname === "/customer-journey";
   const competitive = pathname === "/competitive-intelligence" || pathname.startsWith("/competitive-intelligence/")
     || pathname === "/email-intake" || pathname.startsWith("/email-intake/");
-  if (!competitive && pathname !== "/settings") return <>{children}</>;
+  if (!competitive && !personas && !journey && pathname !== "/settings") return <>{children}</>;
   // Focus mode: a distraction-free reading view for one company's brief,
   // which has its own "Open full company workspace" exit link. The
   // /competitive-intelligence/briefing picker (the list of companies with a
@@ -45,13 +48,18 @@ export function AppShell({
   // exit link -- it must keep the full sidebar or the user gets stuck there.
   const isBriefingMode = /^\/competitive-intelligence\/companies\/[^/]+\/briefing$/.test(pathname);
   const isBriefingRoute = isBriefingMode || pathname === "/competitive-intelligence/briefing";
-  const navItems = isBriefingMode
+  const navItems = personas || journey ? [
+    { href: "/personas", label: "Persona library", mark: "◉", exact: true },
+    { href: "/personas/sources", label: "Source library", mark: "▤" },
+    { href: "/customer-journey", label: "Customer Journey", mark: "⌁" },
+    { href: "/competitive-intelligence/personas", label: "Market Signals lens", mark: "↗" },
+  ] : isBriefingMode
     ? competitiveNavigation.filter((item) => item.label === "Overview" || item.label === "Briefing")
     : competitiveNavigation;
-  const moduleHref = "/competitive-intelligence";
-  const moduleName = "Market Signals";
-  const moduleMark = "MS";
-  const moduleTagline = "Evidence into insight.";
+  const moduleHref = personas || journey ? "/personas" : "/competitive-intelligence";
+  const moduleName = journey ? "Customer Journey" : personas ? "Personas" : "Market Signals";
+  const moduleMark = journey ? "CJ" : personas ? "PE" : "MS";
+  const moduleTagline = personas || journey ? "Know the people." : "Evidence into insight.";
   const moduleCurrent = competitiveStatus.connected;
   return (
     <div className="app-shell">
@@ -69,15 +77,17 @@ export function AppShell({
           })}
         </nav>
         <div className="sidebar-foot">
+          {personas || journey ? <><div className="project-chip">Shared buyer knowledge</div><p>Sources → review → insight</p></> : <>
           <div className="project-chip"><span className={moduleCurrent ? "status-dot" : "status-dot status-dot-warning"} />{competitiveStatus.companies} / 10 companies</div>
           <p>{competitiveStatus.unresolved ? `${competitiveStatus.unresolved} current issues need attention` : `Latest check ${competitiveStatus.freshness}`}</p>
+          </>}
         </div>
       </aside>
       <div className="content-shell">
         <header className="topbar">
           <Link href="/" className="os-home-link">← PMM OS</Link>
           <div className="mobile-brand"><span className="brand-mark">{moduleMark}</span><strong>{moduleName}</strong></div>
-          <div className="topbar-status"><span className={moduleCurrent ? "status-dot" : "status-dot status-dot-warning"} />{moduleCurrent ? "Evidence repository connected" : "Evidence repository unavailable"}</div>
+          <div className="topbar-status">{personas || journey ? "Persona knowledge · v1" : <><span className={moduleCurrent ? "status-dot" : "status-dot status-dot-warning"} />{moduleCurrent ? "Evidence repository connected" : "Evidence repository unavailable"}</>}</div>
         </header>
         {competitive && !isBriefingMode ? <CompetitiveIntelligenceTaskBar /> : null}
         <main className="main-content">

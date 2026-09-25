@@ -7,6 +7,7 @@ import { getCiRepository } from "../lib/competitive-intelligence/repository";
 import { getSupabaseEmailIntakeRepository } from "../lib/email-intake/supabase-repository";
 import { createTtlCache, logFailure, measureOperation } from "../lib/monitoring";
 import "./globals.css";
+import "./personas.css";
 
 const getCachedShellStatuses = createTtlCache(
   () => measureOperation("page", "app_shell.status", () => Promise.all([

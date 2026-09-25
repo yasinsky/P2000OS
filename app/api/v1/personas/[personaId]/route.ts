@@ -25,6 +25,7 @@ export async function POST(request: Request, context: Context) {
       return Response.json({ persona: await repository.save(decideProposal(persona, input, now), input.revision) });
     }
     const input = proposalSchema.parse(raw);
+    let sourceType: string | undefined;
     if (input.revision !== persona.revision) throw new PersonaError("This persona changed. Reload before adding evidence.", 409);
     if (input.sourceId) {
       const source = await repository.source(input.sourceId);
@@ -32,6 +33,7 @@ export async function POST(request: Request, context: Context) {
       if (!source.content.includes(input.excerpt)) throw new PersonaError("The excerpt must be an exact quote from the selected source.");
       input.sourceTitle = source.title;
       input.sourceUrl = "";
+      sourceType = source.sourceType;
     }
     if (input.evidenceId) {
       const evidence = await getCiRepository().getEvidence(input.evidenceId);
@@ -40,6 +42,8 @@ export async function POST(request: Request, context: Context) {
       input.sourceTitle = evidence.title;
       input.sourceUrl = "";
     }
-    return Response.json({ persona: await repository.save(addProposal(persona, input, crypto.randomUUID(), now), input.revision) }, { status: 201 });
+    const proposed = addProposal(persona, input, crypto.randomUUID(), now);
+    if (sourceType) proposed.proposals[0].source.sourceType = sourceType;
+    return Response.json({ persona: await repository.save(proposed, input.revision) }, { status: 201 });
   } catch (error) { return personaErrorResponse(error); }
 }

@@ -4,6 +4,10 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-05-15",
   "compatibility_flags": ["nodejs_compat"],
+  // The reference Personas/index.html must not shadow /personas on macOS.
+  "assets": {
+    "run_worker_first": ["/personas", "/personas/*"]
+  },
   "observability": {
     "enabled": true,
     "logs": {

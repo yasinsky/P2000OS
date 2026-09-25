@@ -1,10 +1,5 @@
 import Link from "next/link";
 
-const plannedModules = [
-  { number: "02 / 03", title: "Personas", description: "Build shared understanding of your buyers, their needs, and motivations." },
-  { number: "03 / 03", title: "CJM", description: "Map customer journeys, touchpoints, and opportunities to improve the experience." },
-] as const;
-
 export default function Home() {
   return (
     <main className="os-shell">
@@ -33,7 +28,7 @@ export default function Home() {
       <section className="os-module-section" aria-labelledby="os-modules-title">
         <div className="os-section-bar">
           <h2 id="os-modules-title">Modules</h2>
-          <p>01 available / 02 planned</p>
+          <p>03 available · Customer Journey starts with the persona layer</p>
         </div>
 
         <div className="os-primary-grid">
@@ -69,29 +64,18 @@ export default function Home() {
             </div>
           </Link>
 
-        </div>
-      </section>
-
-      <section className="os-planned-section" aria-labelledby="os-planned-title">
-        <div className="os-section-bar os-section-bar--planned">
-          <h2 id="os-planned-title">Planned modules</h2>
-          <p>Roadmap</p>
-        </div>
-
-        <div className="os-planned-grid">
-          {plannedModules.map((module) => (
-            <article className="os-planned-card" key={module.title}>
-              <div className="os-planned-topline">
-                <span className="os-module-id">{module.number}</span>
-                <span className="os-status os-status--planned">Planned</span>
-              </div>
-              <div>
-                <h3>{module.title}</h3>
-                <p>{module.description}</p>
-              </div>
-              <span className="os-planned-mark" aria-hidden="true">↘</span>
-            </article>
-          ))}
+          <Link className="os-module-card os-module-card--available" href="/personas" aria-label="Open Personas">
+            <div className="os-module-topline"><span className="os-module-id">02 / 03</span><span className="os-status os-status--available">Available</span></div>
+            <div className="os-module-copy"><p className="os-module-kicker">Evidence into understanding</p><h3>Personas</h3><p>Build a living picture of your buyers. Gather evidence, review new facts, and share what you know across your marketing work.</p></div>
+            <div className="os-capabilities"><span>Buyer profiles</span><span>Source library</span><span>Reviewed updates</span><span>Shared knowledge</span></div>
+            <div className="os-module-footer"><span className="os-open-module">Open module</span><span className="os-arrow-button" aria-hidden="true">↗</span></div>
+          </Link>
+          <Link className="os-module-card os-module-card--available" href="/customer-journey" aria-label="Open Customer Journey persona layer">
+            <div className="os-module-topline"><span className="os-module-id">03 / 03</span><span className="os-status os-status--available">Persona layer</span></div>
+            <div className="os-module-copy"><p className="os-module-kicker">People across the journey</p><h3>Customer Journey</h3><p>See who shapes each buying stage, connect buyer needs to the journey, and reveal gaps in your understanding.</p></div>
+            <div className="os-capabilities"><span>Buying committee</span><span>Stage contributions</span><span>Knowledge gaps</span></div>
+            <div className="os-module-footer"><span className="os-open-module">Explore persona layer</span><span className="os-arrow-button" aria-hidden="true">↗</span></div>
+          </Link>
         </div>
       </section>
 
