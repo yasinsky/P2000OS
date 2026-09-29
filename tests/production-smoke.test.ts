@@ -4,7 +4,8 @@ import { checkPage, smokeRoutes } from "../scripts/smoke-production.mjs";
 
 test("production smoke requires real detail records and covers all affected routes", () => {
   assert.throws(() => smokeRoutes({}), /SMOKE_COMPANY_ID/);
-  const routes = smokeRoutes({ SMOKE_COMPANY_ID: "company", SMOKE_EVIDENCE_ID: "evidence", SMOKE_EMAIL_ID: "email" });
+  const records = { SMOKE_COMPANY_ID: "company", SMOKE_EVIDENCE_ID: "evidence", SMOKE_EMAIL_ID: "email" };
+  const routes = smokeRoutes({ ...records, SMOKE_COOKIE: "session" });
   assert.equal(routes.length, 13);
   assert.ok(routes.some(([path]) => path === "/email-intake/emails/email"));
   // The persona-backed routes went dark in production behind a missing schema
@@ -12,6 +13,13 @@ test("production smoke requires real detail records and covers all affected rout
   for (const path of ["/personas", "/personas/sources", "/customer-journey", "/competitive-intelligence/personas", "/competitive-intelligence/briefing"]) {
     assert.ok(routes.some(([route]) => route === path), `${path} must be smoke-covered`);
   }
+});
+
+test("without a cookie the Supabase-backed email detail is skipped, not failed", () => {
+  const withoutCookie = smokeRoutes({ SMOKE_COMPANY_ID: "company", SMOKE_EVIDENCE_ID: "evidence" });
+  assert.equal(withoutCookie.length, 12);
+  assert.ok(!withoutCookie.some(([path]) => path.startsWith("/email-intake/emails/")));
+  assert.ok(withoutCookie.some(([path]) => path === "/personas"));
 });
 
 test("production smoke rejects auth redirects, 1101, and streamed error pages", async () => {
