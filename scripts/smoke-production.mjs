@@ -5,6 +5,8 @@ export function smokeRoutes(env) {
   for (const key of required) {
     if (!env[key]) throw new Error(`${key} must identify an existing smoke-test record.`);
   }
+  // Markers must be success-only page content: a segment error boundary still
+  // renders the shared shell, so shell/nav text would pass on a broken page.
   return [
     ["/", "PMM OS"],
     ["/email-intake/sign-in", "Sign in to manage your inbound address"],
@@ -14,6 +16,11 @@ export function smokeRoutes(env) {
     [`/competitive-intelligence/companies/${encodeURIComponent(env.SMOKE_COMPANY_ID)}`, "Company profile"],
     [`/competitive-intelligence/evidence/${encodeURIComponent(env.SMOKE_EVIDENCE_ID)}`, "Normalized readable text"],
     [`/email-intake/emails/${encodeURIComponent(env.SMOKE_EMAIL_ID)}`, "Field provenance"],
+    ["/competitive-intelligence/briefing", "Company briefings"],
+    ["/competitive-intelligence/personas", "Give every signal buyer context"],
+    ["/personas", "Know the people behind the decision"],
+    ["/personas/sources", "The research behind the roles"],
+    ["/customer-journey", "Connect the buyer to the journey"],
   ];
 }
 

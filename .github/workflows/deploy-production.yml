@@ -1,0 +1,38 @@
+name: Deploy production
+
+# Manual trigger only: this is the one deploy path that runs the migration
+# guard and the post-deploy smoke checks. Do not run `wrangler deploy` directly.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      # deploy:production = migration-ledger check -> build -> deploy -> smoke.
+      - run: npm run deploy:production
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SMOKE_COOKIE: ${{ secrets.SMOKE_COOKIE }}
+          SMOKE_ACCESS_CLIENT_ID: ${{ secrets.SMOKE_ACCESS_CLIENT_ID }}
+          SMOKE_ACCESS_CLIENT_SECRET: ${{ secrets.SMOKE_ACCESS_CLIENT_SECRET }}
+          SMOKE_COMPANY_ID: ${{ vars.SMOKE_COMPANY_ID }}
+          SMOKE_EVIDENCE_ID: ${{ vars.SMOKE_EVIDENCE_ID }}
+          SMOKE_EMAIL_ID: ${{ vars.SMOKE_EMAIL_ID }}
