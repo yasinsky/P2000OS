@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 const context = { window: {} };
 for (const name of ["personas", "generated_sources"]) {
-  runInNewContext(readFileSync(new URL(`../Personas/data/${name}.js`, import.meta.url), "utf8"), context);
+  runInNewContext(readFileSync(new URL(`../gitignore/Personas/data/${name}.js`, import.meta.url), "utf8"), context);
 }
 const seed = context.window.PERSONA_SEED;
 const now = "2026-06-23T00:00:00.000Z";
@@ -25,7 +25,7 @@ const sources = [...seed.markdownSources, ...context.window.GENERATED_MARKDOWN_S
   id: s.id, title: s.title, sourceFile: s.sourceFile, sourceType: s.sourceType,
   relatedPersonas: s.relatedPersonas, region: s.region, marketVertical: s.marketVertical,
   confidence: s.confidence, processedAt: s.processedAt,
-  content: readFileSync(new URL(`../Personas/${s.markdownPath}`, import.meta.url), "utf8"),
+  content: readFileSync(new URL(`../gitignore/Personas/${s.markdownPath}`, import.meta.url), "utf8"),
 }));
 const quote = (s) => `'${String(s).replaceAll("'", "''")}'`;
 const sql = [

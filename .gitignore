@@ -48,5 +48,8 @@ next-env.d.ts
 /sources/
 /AGENTS.md
 
+# Local-only files and reference prototypes (ignore the entire folder).
+/gitignore/
+
 # Local agent handoff prompts
 docs/email-intake-next-steps-codex-handoff-prompt.md
