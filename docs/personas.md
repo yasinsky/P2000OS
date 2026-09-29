@@ -1,6 +1,6 @@
 # Personas v1
 
-Personas turns the supplied `Personas/` prototype into a durable PMM OS module. The baseline comprises five persona profiles, 24 knowledge blocks, nine purchase stages and 54 preserved markdown source documents (three persona documents, 49 CVs and two job descriptions). The prototype remains untouched.
+Personas turns the supplied prototype, now stored locally in `gitignore/Personas/`, into a durable PMM OS module. The baseline comprises five persona profiles, 24 knowledge blocks, nine purchase stages and 54 preserved markdown source documents (three persona documents, 49 CVs and two job descriptions). The prototype remains untouched.
 
 ## Product workflow
 
@@ -24,7 +24,7 @@ The module uses the existing private-workspace D1 binding, not browser storage o
 Migrations:
 
 1. `drizzle/0018_personas.sql`: additive schema, generated with the installed Drizzle tool against the new table definitions, made repeatable for the existing local setup flow. No existing tables change.
-2. `drizzle/0019_persona_baseline.sql`: deterministic `INSERT OR IGNORE` import. Re-running it preserves user edits. Regenerate from the supplied prototype with `node scripts/import-persona-prototype.mjs`.
+2. `drizzle/0019_persona_baseline.sql`: deterministic `INSERT OR IGNORE` import. Re-running it preserves user edits. Regenerate from the supplied prototype with `node scripts/import-persona-prototype.mjs`; this manual step requires the local, ignored `gitignore/Personas/` directory. Normal builds and deployments use the committed SQL and do not require the prototype.
 
 The existing Drizzle journal does not include the project's handwritten migrations after 0005. The isolated schema generation for 0018 avoids accidentally regenerating unrelated production tables. Both new SQL files participate in the existing local setup, migration-ledger check and deployment packaging flow.
 
@@ -42,7 +42,9 @@ Both connected views use the same `sharedKnowledge` projection as the API. No co
 
 New evidence can be captured as sourced text, a library excerpt or a Market Signals evidence excerpt. PDF upload/conversion, automatic claim extraction, Drive synchronization, automatic signal-to-persona matching, per-user decision attribution, editable journey mappings and a full touchpoint journey editor are follow-on work. Profile summaries, ICP metadata and the primary challenge/value summaries remain explicitly baseline context; reviewed changes are captured in knowledge blocks. The new-persona form does not invent missing evidence or journey roles.
 
-Source-library content includes the supplied CV conversions and remains inside the existing private workspace boundary. The nested prototype repository is a reference input; the imported migrations make the running module independent of it. Local asset routing runs the application first for `/personas` and its children, preventing `Personas/index.html` from shadowing the module on case-insensitive filesystems.
+Source-library content includes the supplied CV conversions and remains inside the existing private workspace boundary. The nested prototype repository is a reference input; the imported migrations make the running module independent of it. Local asset routing runs the application first for `/personas` and its children, giving the module's routes priority over static assets.
+
+The root `.gitignore` excludes the entire `gitignore/` directory, including the local `gitignore/Personas/` prototype. Tracking the prototype as a Git submodule without a `.gitmodules` URL causes Cloudflare's repository checkout to fail before the build starts.
 
 ## Verification
 
