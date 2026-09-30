@@ -27,26 +27,51 @@ export function smokeRoutes(env) {
   ];
 }
 
+// Access states whether it validated a service token in the meta JWT of its
+// login redirect. Surfacing it distinguishes a rejected credential from a
+// policy that does not match, which a bare 302 cannot.
+export function accessVerdict(location) {
+  try {
+    const meta = new URL(location).searchParams.get("meta");
+    const payload = meta?.split(".")[1];
+    if (!payload) return "";
+    const json = JSON.parse(Buffer.from(payload, "base64url").toString());
+    return ` Access reported service_token_status=${json.service_token_status}, auth_status=${json.auth_status}.`;
+  } catch {
+    return "";
+  }
+}
+
 export async function checkPage(fetchPage, url, marker, headers) {
   const response = await fetchPage(url, { headers, redirect: "manual", signal: AbortSignal.timeout(30_000) });
   const body = await response.text();
   if (response.status !== 200 || !response.headers.get("content-type")?.includes("text/html") ||
       /Worker threw exception|Error 1101|Internal Server Error/i.test(body) || !body.includes(marker)) {
-    throw new Error(`Smoke failed: ${new URL(url).pathname} (HTTP ${response.status}, expected page content missing or error). Login redirects do not count as success.`);
+    const location = response.headers.get("location");
+    const verdict = location?.includes("cloudflareaccess.com") ? accessVerdict(location) : "";
+    throw new Error(`Smoke failed: ${new URL(url).pathname} (HTTP ${response.status}, expected page content missing or error). Login redirects do not count as success.${verdict}`);
   }
 }
 
 export async function main(env = process.env) {
   const routes = smokeRoutes(env);
   // Secrets come from the runner environment; never print credentials or response bodies.
+  // Trimmed because secret-store paste commonly carries trailing whitespace,
+  // which Access rejects indistinguishably from a wrong value.
   const headers = {};
-  if (env.SMOKE_COOKIE) headers.Cookie = env.SMOKE_COOKIE;
-  if (env.SMOKE_ACCESS_CLIENT_ID) headers["CF-Access-Client-Id"] = env.SMOKE_ACCESS_CLIENT_ID;
-  if (env.SMOKE_ACCESS_CLIENT_SECRET) headers["CF-Access-Client-Secret"] = env.SMOKE_ACCESS_CLIENT_SECRET;
-  if (!env.SMOKE_COOKIE && !(env.SMOKE_ACCESS_CLIENT_ID && env.SMOKE_ACCESS_CLIENT_SECRET)) {
+  const cookie = env.SMOKE_COOKIE?.trim();
+  const clientId = env.SMOKE_ACCESS_CLIENT_ID?.trim();
+  const clientSecret = env.SMOKE_ACCESS_CLIENT_SECRET?.trim();
+  if (cookie) headers.Cookie = cookie;
+  if (clientId) headers["CF-Access-Client-Id"] = clientId;
+  if (clientSecret) headers["CF-Access-Client-Secret"] = clientSecret;
+  if (!cookie && !(clientId && clientSecret)) {
     throw new Error("Set SMOKE_COOKIE or both SMOKE_ACCESS_CLIENT_ID and SMOKE_ACCESS_CLIENT_SECRET; every route would otherwise redirect to login.");
   }
-  if (!env.SMOKE_COOKIE) console.log("SKIP /email-intake/emails/<id> (no SMOKE_COOKIE; Supabase session required)");
+  if (clientId && !clientId.endsWith(".access")) {
+    throw new Error("SMOKE_ACCESS_CLIENT_ID must be the bare Client ID ending in .access, without the CF-Access-Client-Id: header name.");
+  }
+  if (!cookie) console.log("SKIP /email-intake/emails/<id> (no SMOKE_COOKIE; Supabase session required)");
   for (const [path, marker] of routes) {
     await checkPage(fetch, new URL(path, "https://app.pmm.zone"), marker, headers);
     console.log(`PASS ${path}`);
