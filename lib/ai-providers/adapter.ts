@@ -12,6 +12,10 @@ export interface ModelInvocationRequest {
   temperature?: number;
   timeoutMs: number;
   idempotencyKey: string;
+  aiObservability?: {
+    sessionId: string;
+    traceId: string;
+  };
 }
 
 export interface ModelInvocationResult {

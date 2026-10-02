@@ -1,6 +1,7 @@
 import type { ModelInvocationRequest, ModelInvocationResult } from "../ai-providers/adapter";
 import type { ProviderAdapterRegistry } from "../ai-providers/registry";
 import type { AiRoutingTelemetry } from "../ai-telemetry/cost-lab-adapter";
+import { captureAiInvocation } from "../ai-telemetry/posthog-ai-observability";
 import { noopAiTaskTrace, type AiTaskTrace } from "../ai-telemetry/task-tracing";
 import type {
   AiTaskResult,
@@ -356,6 +357,10 @@ export class ExecutionController {
           availableAttemptLatencyMs,
         ),
         idempotencyKey: `${task.taskId}:${attemptNumber}:${next.type}`,
+        aiObservability: {
+          sessionId: task.workflowId,
+          traceId: task.taskId,
+        },
       };
       const attemptTrace = trace.startAttempt({
         attemptNumber,
@@ -383,6 +388,7 @@ export class ExecutionController {
         if (acquired) this.dependencies.concurrency?.release(model);
       }
       this.dependencies.providerHealthMonitor?.record(invocation);
+      if (acquired) captureAiInvocation(request, invocation);
       const validation = validateOutput(
         invocation,
         task,
