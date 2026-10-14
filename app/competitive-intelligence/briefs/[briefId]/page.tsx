@@ -7,7 +7,7 @@ import { Badge } from "../../../../components/ui";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
 import { isBriefNotReady } from "../../../../lib/competitive-intelligence/stakeholder-brief";
 
-export const metadata: Metadata = { title: "Competitive brief · Market Signals" };
+export const metadata: Metadata = { title: "Competitive brief · Market dossier" };
 export const revalidate = 30;
 
 export default async function BriefDetailPage({ params }: { params: Promise<{ briefId: string }> }) {

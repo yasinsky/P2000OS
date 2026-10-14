@@ -11,7 +11,7 @@ import {
   stripBriefSections,
 } from "../../../../../lib/competitive-intelligence/stakeholder-brief";
 
-export const metadata: Metadata = { title: "Briefing · Market Signals" };
+export const metadata: Metadata = { title: "Briefing · Market dossier" };
 export const revalidate = 30;
 
 export default async function CompanyBriefingPage({
@@ -33,7 +33,7 @@ export default async function CompanyBriefingPage({
   return (
     <div className="page-stack ci-page">
       <PageHeader
-        eyebrow="Market Signals · Briefing"
+        eyebrow="Market dossier · Briefing"
         title={company.name}
         description="What changed, why it matters, and what to do about it."
       />

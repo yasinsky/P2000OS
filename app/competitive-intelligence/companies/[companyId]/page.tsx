@@ -24,7 +24,7 @@ import { getCiRepository } from "../../../../lib/competitive-intelligence/reposi
 import { CI_PROFILE_SCAN_QUOTA_SCOPE } from "../../../../lib/ai-routing/quota-advisor";
 import { getServerAiQuotaAdvisor } from "../../../../lib/ai-routing/service";
 
-export const metadata: Metadata = { title: "Company · Market Signals" };
+export const metadata: Metadata = { title: "Company · Market dossier" };
 export const revalidate = 30;
 
 export default async function CompanyPage({
@@ -78,7 +78,7 @@ export default async function CompanyPage({
     <div className="page-stack ci-page">
       <div className="back-row"><Link href={`/competitive-intelligence/companies${company.category === "industry_governance" ? "?category=industry_governance" : ""}`}>← Companies</Link></div>
       <PageHeader
-        eyebrow={`Market Signals · ${company.status}`}
+        eyebrow={`Market dossier · ${company.status}`}
         title={company.name}
         description={company.notes || "Evidence-backed competitor profile. Facts and interpretations remain traceable to immutable sources."}
         actions={

@@ -37,7 +37,7 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
     <>
       <PageHeader
         title="Context"
-        description="Insights, themes and briefs built from the evidence, ranked and counted deterministically."
+        description="Insights, themes and briefs, with the evidence behind each. Ranking and counts are rule-based."
         actions={<ButtonLink href="/competitive-intelligence/personas" variant="outlined">Persona lens</ButtonLink>}
       />
       <TabLinks label="Context sections" tabs={CONTEXT_TABS.map((id) => ({ href: contextHref({ tab: id, showArchived, scope }), label: tabLabels[id], active: id === tab }))} />
@@ -64,7 +64,7 @@ function InsightsTab({ data, q, scope, showArchived }: { data: ContextData; q: s
           <input name="q" defaultValue={q} placeholder="Search insight titles and summaries" aria-label="Search insights" className={`${inputClass} min-w-64 flex-1`} />
           <Button type="submit">Search</Button>
         </form>
-        <p className="mt-3 text-xs text-ink-muted">{data.insights.length} active insight{data.insights.length === 1 ? "" : "s"} for {data.scopeLabel.toLowerCase()}. Every insight passed evidence-reference validation, and its score is deterministic and fully visible.</p>
+        <p className="mt-3 text-xs text-ink-muted">{data.insights.length} active insight{data.insights.length === 1 ? "" : "s"} for {data.scopeLabel.toLowerCase()}. Each insight links to the evidence it cites. Scores are computed by rule, not by AI.</p>
       </Card>
       <Card title="Thinking points, ranked">
         {data.insights.length ? (
@@ -86,11 +86,11 @@ function InsightsTab({ data, q, scope, showArchived }: { data: ContextData; q: s
               </li>
             ))}
           </ul>
-        ) : <p className="py-6 text-center text-sm text-ink-muted">No active insights match. Completed analyses appear here only when they are grounded, unique and above the relevance threshold.</p>}
+        ) : <p className="py-6 text-center text-sm text-ink-muted">No active insights match.</p>}
       </Card>
       {actions.length ? (
         <Card title="Recommended actions">
-          <p className="mb-3 text-sm text-ink-muted">From the five highest-ranked insights. Confidence is the insight&apos;s own score, not a new judgement.</p>
+          <p className="mb-3 text-sm text-ink-muted">From the five highest-ranked insights. Confidence repeats the insight&apos;s score.</p>
           <ul className="divide-y divide-line">
             {actions.map(({ action, insight }, index) => (
               <li key={`${insight.id}-${index}`} className="flex flex-wrap items-start justify-between gap-3 py-3">

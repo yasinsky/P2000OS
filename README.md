@@ -8,6 +8,23 @@ PMM OS is a modular product marketing operating system. The current workspace in
 
 The modules share the application shell and Cloudflare D1 while keeping their workflows and data boundaries explicit. AI workflows additionally use the server-side AI Reasoning Router.
 
+## Navigation and views
+
+The application shell is a left rail (a bottom bar on small screens) with five views and Settings:
+
+| View | What it holds | Replaces |
+| --- | --- | --- |
+| **Dataset** (`/dataset`) | Companies, Sources, and the Email inbox; mark one company as **Self** | `/competitive-intelligence/companies`, `/competitive-intelligence/sources`, `/email-intake` |
+| **Exploration** (`/exploration`) | Evidence library and email evidence search; plain-text evidence capture (`#capture`) | `/competitive-intelligence/evidence`, `/email-intake/search` |
+| **Context** (`/context`) | Insights, theme Matrix, Timeline, Briefs; persona lens link | `/competitive-intelligence/insights`, `/briefs`, `/briefing` |
+| **Regulators** (`/regulators`) | Tracked regulators and standards bodies, their updates, and your own impact/status triage | industry-governance companies and evidence |
+| **Dashboards** (`/dashboards`) | AI spend and usage, model routing and fallbacks, operations and open issues | the retired Cost Lab dashboards |
+| **Settings** (`/settings`) | Budgets and AI task quotas, model routing policy (read-only), Email Intake pointer | the previous Settings page |
+
+The header holds the global **company scope** (`?scope=` in the URL: `all`, `others`, or a list of company ids) and **Generate dossier**, a deterministic Markdown export of stored insights, evidence and briefs that makes no AI call. Old URLs redirect to the new views (see `next.config.ts`). All model-routing, AI-usage and cost visibility lives in Settings and Dashboards; the legacy detail pages (company, evidence, insight, brief, Issue Center, Email Intake review/settings/detail) still use the earlier shell and its sticky task bar until they migrate. The design tokens for the new shell are scoped to `.rail-app` in `app/globals.css`; its components are in `components/rail/`.
+
+Migrations `0020_self_company.sql` (the Self company) and `0021_regulator_review_state.sql` (regulator impact and status) must be applied to production D1 before deploying; `npm run db:production:check` stops the deploy otherwise.
+
 ## Email Intake
 
 Email Intake is available at `/email-intake`. Release 0.2 includes:
@@ -37,7 +54,7 @@ Competitive Intelligence is available at `/competitive-intelligence`. It provide
 - structured AI analysis through the existing reasoning router, with deterministic validation of every evidence ID and excerpt;
 - transparent, versioned insight ranking across importance, relevance, confidence, evidence quality, novelty, recency, and bounded feedback;
 - company profiles, evidence search, insight details, annotations, feedback, and versioned Markdown briefs.
-- a durable cross-workflow operation ledger and sticky task bar on every Competitive Intelligence screen;
+- a durable cross-workflow operation ledger, with a sticky task bar on the legacy screens and an activity pill in the new header;
 - an Issue Center whose counts are distinct current faults in active-company scope, with exact recovery links and immutable occurrence history;
 - active/archive filtering that suspends archived-company collection while retaining and restoring prior source configuration;
 - deterministic source discovery manifests, controlled source classes, canonical URL aliases, and idempotent scan/evidence linkage;

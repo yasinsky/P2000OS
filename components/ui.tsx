@@ -15,12 +15,3 @@ export function MetricCard({ label, value, delta, tone, explanation }: { label: 
 export function Section({ title, description, action, children, className = "" }: { title: string; description?: string; action?: ReactNode; children: ReactNode; className?: string }) {
   return <section className={`panel ${className}`}><div className="panel-header"><div><h2>{title}</h2>{description ? <p>{description}</p> : null}</div>{action}</div>{children}</section>;
 }
-
-export function Money({ value, currency = "USD" }: { value: number | null; currency?: "USD" | "SEK" }) {
-  if (value == null) return <span className="muted">Unresolved</span>;
-  return <>{new Intl.NumberFormat(currency === "SEK" ? "sv-SE" : "en-US", { style: "currency", currency, minimumFractionDigits: value < 1 ? 3 : 2, maximumFractionDigits: value < 1 ? 4 : 2 }).format(value)}</>;
-}
-
-export function FreshnessItem({ label, value, stale = false }: { label: string; value: string; stale?: boolean }) {
-  return <div className="freshness-item"><span className={stale ? "fresh-dot stale" : "fresh-dot"} /><div><p>{label}</p><strong>{value}</strong></div></div>;
-}

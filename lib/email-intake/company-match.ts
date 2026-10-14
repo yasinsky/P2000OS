@@ -30,7 +30,7 @@ function normalizedCompanyName(value: string) {
   return value.trim().replace(/\s+/g, " ").toLocaleLowerCase("en");
 }
 
-// Email Intake matches live in Supabase while the Market Signals company
+// Email Intake matches live in Supabase while the tracked company
 // catalogue lives in D1. A saved suggestion can therefore carry an ID from a
 // different runtime even though the same company exists in the current D1.
 // Prefer the saved ID, then safely rebind only when its saved display name has
@@ -64,7 +64,7 @@ export function resolveStoredCompanyMatch(
 }
 
 // Domain-based recognition only: a sender's email domain is compared against each
-// ComPete company's website domain. A "not_company" remembered pattern (see
+// tracked company's website domain. A "not_company" remembered pattern (see
 // ei_sender_patterns) always overrides this - it exists precisely so a
 // spoofed/lookalike sender is never re-tagged automatically after a user corrects it.
 export function matchSenderToCompany(

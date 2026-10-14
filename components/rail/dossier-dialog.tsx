@@ -31,7 +31,7 @@ export function DossierDialog() {
           </>
         }
       >
-        <p className="text-sm text-ink-muted">A Markdown file for the companies in the current scope. It is built from stored evidence, insights and briefs, so it uses no AI.</p>
+        <p className="text-sm text-ink-muted">A Markdown file of stored evidence, insights and briefs for the companies in the current scope. Nothing is generated or re-analysed.</p>
         <fieldset className="mt-4 space-y-2">
           <legend className="mb-1 text-xs font-medium text-ink-muted">Sections</legend>
           {DOSSIER_SECTIONS.map(([id, label]) => (
