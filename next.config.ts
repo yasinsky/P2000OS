@@ -14,6 +14,8 @@ const moved: Redirect[] = [
   { source: "/competitive-intelligence/companies", destination: "/dataset?tab=companies", permanent: false },
   { source: "/competitive-intelligence/sources", has: [archived], destination: "/dataset?tab=sources&showArchived=1", permanent: false },
   { source: "/competitive-intelligence/sources", destination: "/dataset?tab=sources", permanent: false },
+  { source: "/competitive-intelligence/evidence", destination: "/exploration?tab=evidence", permanent: false },
+  { source: "/email-intake/search", destination: "/exploration?tab=email", permanent: false },
   { source: "/email-intake", destination: "/dataset?tab=email", permanent: false },
 ];
 

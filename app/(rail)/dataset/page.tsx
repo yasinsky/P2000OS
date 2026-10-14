@@ -212,7 +212,7 @@ async function EmailTab() {
       </div>
       <Card
         title="Inbox"
-        actions={<div className="flex gap-2"><ButtonLink href="/email-intake/review" variant="text">Issues</ButtonLink><ButtonLink href="/email-intake/search" variant="text">Explore evidence</ButtonLink><ButtonLink href="/email-intake/settings" variant="text">Capture address</ButtonLink></div>}
+        actions={<div className="flex gap-2"><ButtonLink href="/email-intake/review" variant="text">Issues</ButtonLink><ButtonLink href="/exploration?tab=email" variant="text">Explore evidence</ButtonLink><ButtonLink href="/email-intake/settings" variant="text">Capture address</ButtonLink></div>}
       >
         <p className="mb-3 text-sm text-ink-muted">Raw source is authoritative: the complete message is preserved before parsing, and corrections never overwrite it. Ranked by what needs you first.</p>
         {queue ? <EmailTriageList rows={queue.rows} emptyTitle="No captured emails yet" emptyCopy="Forward an email to your capture address to preserve and parse the first one." /> : <Unavailable what="The inbox" />}

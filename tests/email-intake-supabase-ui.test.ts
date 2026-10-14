@@ -87,7 +87,7 @@ test("visible Email Intake routes use the Supabase repository instead of D1", as
   const paths = [
     "app/(rail)/dataset/page.tsx",
     "app/email-intake/review/page.tsx",
-    "app/email-intake/search/page.tsx",
+    "app/(rail)/exploration/page.tsx",
     "app/email-intake/emails/[emailId]/page.tsx",
     "app/api/v1/email-intake/emails/[emailId]/source/route.ts",
   ];
