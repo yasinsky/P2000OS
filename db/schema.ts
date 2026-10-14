@@ -825,6 +825,9 @@ export const ciEvidenceWorkflowState = sqliteTable("ci_evidence_workflow_state",
   reviewedBy: text("reviewed_by"),
   profileLinkedAt: text("profile_linked_at"),
   latestProposalId: text("latest_proposal_id"),
+  // A person's own triage of a regulatory update; independent of profile review.
+  reviewStatus: text("review_status").notNull().default("new"),
+  impact: text("impact"),
   updatedAt: text("updated_at").notNull(),
 });
 

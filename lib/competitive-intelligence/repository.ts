@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import type {
+  CiGovernanceUpdate,
   CiAnalysisOutput,
   CiBrief,
   CiCompany,
@@ -3091,6 +3092,77 @@ export class D1CompetitiveIntelligenceRepository {
     return row
       ? { id: String(row.id), body: String(row.body), createdAt: String(row.createdAt) }
       : null;
+  }
+
+  /** Governance (regulator / standards body) evidence with its latest active insight and triage state. */
+  async listGovernanceUpdates(options: { limit?: number } = {}): Promise<CiGovernanceUpdate[]> {
+    const result = await this.db.prepare(`
+      SELECT e.id AS evidenceId, e.company_id AS companyId, c.name AS companyName,
+        e.title, e.published_at AS publishedAt, e.retrieved_at AS retrievedAt,
+        e.original_url AS originalUrl, s.label AS sourceLabel,
+        e.is_official_source AS isOfficialSource,
+        COALESCE(ws.review_status, 'new') AS reviewStatus, ws.impact,
+        i.id AS insightId, i.summary, i.effective_date AS effectiveDate,
+        i.jurisdiction, i.applicability, i.compliance_type AS complianceType,
+        (SELECT GROUP_CONCAT(t.label, '||')
+          FROM ci_evidence_classifications ec
+          JOIN ci_taxonomy_terms t ON t.id = ec.term_id
+          WHERE ec.evidence_id = e.id) AS categories
+      FROM ci_evidence e
+      JOIN ci_companies c ON c.id = e.company_id
+        AND c.category = 'industry_governance' AND c.status = 'active'
+      LEFT JOIN ci_evidence_workflow_state ws ON ws.evidence_id = e.id
+      LEFT JOIN ci_sources s ON s.id = e.source_id
+      LEFT JOIN ci_insights i ON i.id = (
+        SELECT i2.id FROM ci_insights i2
+        JOIN ci_analyses a ON a.id = i2.analysis_id
+        WHERE a.evidence_id = e.id AND i2.status = 'active'
+        ORDER BY i2.generated_at DESC LIMIT 1)
+      WHERE e.duplicate_of_id IS NULL
+      ORDER BY COALESCE(e.published_at, e.retrieved_at) DESC
+      LIMIT ?
+    `).bind(Math.min(300, Math.max(1, options.limit ?? 200))).all<Row>();
+    return result.results.map((row) => ({
+      evidenceId: String(row.evidenceId),
+      companyId: String(row.companyId),
+      companyName: String(row.companyName),
+      title: String(row.title),
+      publishedAt: text(row.publishedAt),
+      retrievedAt: String(row.retrievedAt),
+      originalUrl: text(row.originalUrl),
+      sourceLabel: text(row.sourceLabel),
+      isOfficialSource: Number(row.isOfficialSource ?? 0) === 1,
+      reviewStatus: String(row.reviewStatus) as CiGovernanceUpdate["reviewStatus"],
+      impact: text(row.impact) as CiGovernanceUpdate["impact"],
+      insightId: text(row.insightId),
+      summary: text(row.summary),
+      effectiveDate: text(row.effectiveDate),
+      jurisdiction: text(row.jurisdiction),
+      applicability: text(row.applicability),
+      complianceType: text(row.complianceType) as CiGovernanceUpdate["complianceType"],
+      categories: text(row.categories)?.split("||").filter(Boolean) ?? [],
+    }));
+  }
+
+  /** Records a person's triage of a regulatory update. Only the fields passed are changed. */
+  async setEvidenceReviewState(input: {
+    evidenceId: string;
+    reviewStatus?: CiGovernanceUpdate["reviewStatus"];
+    impact?: CiGovernanceUpdate["impact"];
+    now: string;
+  }) {
+    const impactGiven = input.impact !== undefined;
+    await this.db.prepare(`
+      INSERT INTO ci_evidence_workflow_state (evidence_id, review_status, impact, updated_at)
+      VALUES (?, COALESCE(?, 'new'), ?, ?)
+      ON CONFLICT(evidence_id) DO UPDATE SET
+        review_status = COALESCE(?, ci_evidence_workflow_state.review_status),
+        impact = CASE WHEN ? = 1 THEN ? ELSE ci_evidence_workflow_state.impact END,
+        updated_at = excluded.updated_at
+    `).bind(
+      input.evidenceId, input.reviewStatus ?? null, input.impact ?? null, input.now,
+      input.reviewStatus ?? null, impactGiven ? 1 : 0, input.impact ?? null,
+    ).run();
   }
 
   async markEvidenceReviewed(input: {

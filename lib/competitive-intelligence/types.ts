@@ -595,3 +595,40 @@ export class CiValidationError extends Error {
     this.name = "CiValidationError";
   }
 }
+
+export const CI_REVIEW_STATUSES = [
+  ["new", "New"],
+  ["under_review", "Under review"],
+  ["assessed", "Assessed"],
+  ["archived", "Archived"],
+] as const;
+export type CiReviewStatus = (typeof CI_REVIEW_STATUSES)[number][0];
+
+export const CI_IMPACTS = [
+  ["high", "High"],
+  ["medium", "Medium"],
+  ["low", "Low"],
+] as const;
+export type CiImpact = (typeof CI_IMPACTS)[number][0];
+
+/** A regulatory or standards update: one governance evidence item with its latest insight, if any. */
+export interface CiGovernanceUpdate {
+  evidenceId: string;
+  companyId: string;
+  companyName: string;
+  title: string;
+  publishedAt: string | null;
+  retrievedAt: string;
+  originalUrl: string | null;
+  sourceLabel: string | null;
+  isOfficialSource: boolean;
+  reviewStatus: CiReviewStatus;
+  impact: CiImpact | null;
+  insightId: string | null;
+  summary: string | null;
+  effectiveDate: string | null;
+  jurisdiction: string | null;
+  applicability: string | null;
+  complianceType: CiComplianceType | null;
+  categories: string[];
+}

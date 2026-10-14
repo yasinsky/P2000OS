@@ -17,6 +17,7 @@ export function smokeRoutes(env) {
     // Rail shell (dark-launched): proves the new layout renders in production.
     ["/dataset", "Sources, companies and incoming email in one place."],
     ["/exploration?tab=evidence", "Every captured version keeps its original"],
+    ["/regulators", "Filter updates"],
     ["/dashboards", "How PMM OS uses AI and what it costs"],
     ["/competitive-intelligence/issues", "Issue Center"],
     ["/dataset?tab=companies", "Companies under watch"],
