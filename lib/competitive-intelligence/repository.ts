@@ -64,6 +64,7 @@ function mapCompany(row: Row): CiCompany {
     relationships: json<CiCompany["relationships"]>(row.relationshipsJson, []),
     updateSources: json<CiCompany["updateSources"]>(row.updateSourceUrlsJson, []),
     validatedFields: json<CiCompany["validatedFields"]>(row.validatedFieldsJson, []),
+    isSelf: Number(row.isSelf ?? 0) === 1,
     createdAt: String(row.createdAt),
     updatedAt: String(row.updatedAt),
   };
@@ -506,7 +507,7 @@ export class D1CompetitiveIntelligenceRepository {
         scan_state AS scanState, organisation_type AS organisationType,
         relationships_json AS relationshipsJson,
         update_source_urls_json AS updateSourceUrlsJson,
-        validated_fields_json AS validatedFieldsJson,
+        validated_fields_json AS validatedFieldsJson, is_self AS isSelf,
         created_at AS createdAt, updated_at AS updatedAt
       FROM ci_companies
       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
@@ -544,7 +545,7 @@ export class D1CompetitiveIntelligenceRepository {
         scan_state AS scanState, organisation_type AS organisationType,
         relationships_json AS relationshipsJson,
         update_source_urls_json AS updateSourceUrlsJson,
-        validated_fields_json AS validatedFieldsJson,
+        validated_fields_json AS validatedFieldsJson, is_self AS isSelf,
         created_at AS createdAt, updated_at AS updatedAt
       FROM ci_companies WHERE id = ? LIMIT 1
     `).bind(id).first<Row>();
@@ -655,6 +656,13 @@ export class D1CompetitiveIntelligenceRepository {
       domain ? `${domain}:%` : null,
     ).first<Row>();
     return row ? { id: String(row.id), name: String(row.name), websiteUrl: text(row.websiteUrl) } : null;
+  }
+
+  /** Marks one company as Self (or clears it with null). Atomic: the unique index allows only one. */
+  async setSelfCompany(id: string | null) {
+    const statements = [this.db.prepare("UPDATE ci_companies SET is_self = 0 WHERE is_self = 1")];
+    if (id) statements.push(this.db.prepare("UPDATE ci_companies SET is_self = 1 WHERE id = ? AND status = 'active'").bind(id));
+    await this.db.batch(statements);
   }
 
   async updateCompanyScanState(id: string, scanState: CiCompany["scanState"]) {

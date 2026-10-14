@@ -205,6 +205,8 @@ export interface CiCompany {
   // Profile fields a user has explicitly accepted/edited at least once; future scans
   // may only propose an overwrite here when the evidence is a correction/contradiction.
   validatedFields: CiCompanyProfileField[];
+  /** Your own company: the reference in matrices and the "Only others" scope. At most one. */
+  isSelf: boolean;
   createdAt: string;
   updatedAt: string;
 }

@@ -6,6 +6,7 @@ import { CompanyLogo } from "../../../components/company-logo";
 import { SourceStatus, formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { EmailTriageList } from "../../../components/email-intake-triage";
 import { DatasetActions } from "../../../components/rail/dataset-actions";
+import { SelfToggle } from "../../../components/rail/self-toggle";
 import { ButtonLink, Card, PageHeader, Pill, StatTile, TabLinks, Unavailable, buttonClass, type PillTone } from "../../../components/rail/primitives";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import type { CiCompanyPortfolioSummary, CiOrganisationCategory, CiTaxonomySlug } from "../../../lib/competitive-intelligence/types";
@@ -133,8 +134,8 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
                 .slice(0, 3);
               const lastUpdated = company.latestSuccessfulUpdateAt ? formatCiDate(company.latestSuccessfulUpdateAt) : company.scanState === "unscanned" ? "Not scanned" : "No updates found";
               return (
-                <li key={company.id}>
-                  <Link href={`/competitive-intelligence/companies/${company.id}`} className="flex items-center gap-4 py-3 hover:bg-subtle">
+                <li key={company.id} className="flex items-center gap-2 hover:bg-subtle">
+                  <Link href={`/competitive-intelligence/companies/${company.id}`} className="flex min-w-0 flex-1 items-center gap-4 py-3">
                     <CompanyLogo name={company.name} logoUrl={company.logoUrl} />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-ink">{company.name}</p>
@@ -145,6 +146,7 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
                     </div>
                     <Pill tone={status.tone}>{status.label}</Pill>
                   </Link>
+                  {company.status === "active" && category === "competitor" ? <SelfToggle companyId={company.id} isSelf={company.isSelf} /> : null}
                 </li>
               );
             })}

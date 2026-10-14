@@ -260,6 +260,7 @@ export class CompetitiveIntelligenceService {
       relationships,
       updateSources,
       validatedFields: [],
+      isSelf: false,
       createdAt: now,
       updatedAt: now,
     };

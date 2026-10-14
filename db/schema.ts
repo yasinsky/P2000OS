@@ -307,6 +307,7 @@ export const ciCompanies = sqliteTable("ci_companies", {
   updateSourceUrlsJson: text("update_source_urls_json").notNull().default("[]"),
   // Field names a user has explicitly accepted/edited at least once; gates future overwrite suggestions.
   validatedFieldsJson: text("validated_fields_json").notNull().default("[]"),
+  isSelf: integer("is_self", { mode: "boolean" }).notNull().default(false),
   ...timestamps,
 }, (table) => [
   uniqueIndex("ci_companies_slug_idx").on(table.slug),

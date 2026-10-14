@@ -9,7 +9,7 @@ import {
 } from "../../lib/scope";
 import { icons } from "./icons";
 import { ActivityIndicator } from "./activity-indicator";
-import { Button } from "./primitives";
+import { DossierDialog } from "./dossier-dialog";
 
 const navigation = [
   { href: "/dataset", label: "Dataset", icon: icons.dataset },
@@ -123,7 +123,7 @@ export function RailShell({ companies, children }: { companies: ScopeCompany[]; 
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
           <ActivityIndicator />
           <Suspense fallback={null}><ScopeControl companies={companies} /></Suspense>
-          <Button disabled title="Dossier generation arrives with the Context view">Generate dossier</Button>
+          <Suspense fallback={null}><DossierDialog /></Suspense>
         </div>
       </header>
       <main className="p-4 md:p-6">{children}</main>
