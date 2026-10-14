@@ -2433,13 +2433,13 @@ test("governance insight UI hides commercial labels even when legacy compliance 
   };
   const child = (props: { children?: ReactNode; title?: string }) => createElement("section", null, props.title, props.children);
   const page = loadServerModule<{ default: (props: { params: Promise<{ insightId: string }> }) => Promise<ReactNode> }>(
-    "app/competitive-intelligence/insights/[insightId]/page.tsx", {
+    "app/(rail)/competitive-intelligence/insights/[insightId]/page.tsx", {
       "next/link": { __esModule: true, default: child },
       "next/navigation": { notFound: () => { throw new Error("not found"); } },
-      "../../../../lib/competitive-intelligence/repository": { getCiRepository: () => ({ getInsight: async () => insight, listAnnotations: async () => [] }) },
-      "../../../../components/competitive-intelligence-actions": { AnnotationForm: child, ApiActionButton: child, InsightFeedbackForm: child },
-      "../../../../components/competitive-intelligence-ui": { ScoreBreakdown, formatCiDate: () => "date" },
-      "../../../../components/ui": { Badge: child, Section: child },
+      "../../../../../lib/competitive-intelligence/repository": { getCiRepository: () => ({ getInsight: async () => insight, listAnnotations: async () => [] }) },
+      "../../../../../components/competitive-intelligence-actions": { AnnotationForm: child, ApiActionButton: child, InsightFeedbackForm: child },
+      "../../../../../components/competitive-intelligence-ui": { ScoreBreakdown, formatCiDate: () => "date" },
+      "../../../../../components/ui": { Badge: child, Section: child },
     },
   );
   const html = renderToStaticMarkup(await page.default({ params: Promise.resolve({ insightId: "insight-1" }) }));

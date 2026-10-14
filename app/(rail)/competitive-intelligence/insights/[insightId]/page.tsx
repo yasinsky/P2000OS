@@ -5,10 +5,10 @@ import {
   AnnotationForm,
   ApiActionButton,
   InsightFeedbackForm,
-} from "../../../../components/competitive-intelligence-actions";
-import { ScoreBreakdown, formatCiDate } from "../../../../components/competitive-intelligence-ui";
-import { Badge, Section } from "../../../../components/ui";
-import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
+} from "../../../../../components/competitive-intelligence-actions";
+import { ScoreBreakdown, formatCiDate } from "../../../../../components/competitive-intelligence-ui";
+import { Badge, Section } from "../../../../../components/ui";
+import { getCiRepository } from "../../../../../lib/competitive-intelligence/repository";
 
 export const metadata: Metadata = { title: "Insight detail · Market dossier" };
 export const revalidate = 30;

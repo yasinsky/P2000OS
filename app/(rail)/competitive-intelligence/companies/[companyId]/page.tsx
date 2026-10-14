@@ -10,19 +10,17 @@ import {
   CompanyFactDiscoveryForm,
   CompanyProfileReviewQueue,
   CompanyProfileScanAction,
-} from "../../../../components/competitive-intelligence-actions";
-import { CompanyLogo } from "../../../../components/company-logo";
-import { companyProfileReviewQueue } from "../../../../lib/competitive-intelligence/profile-review-queue";
+} from "../../../../../components/competitive-intelligence-actions";
+import { CompanyLogo } from "../../../../../components/company-logo";
+import { companyProfileReviewQueue } from "../../../../../lib/competitive-intelligence/profile-review-queue";
 import {
   EvidenceCard,
   InsightCard,
   SourceStatus,
   formatCiDate,
-} from "../../../../components/competitive-intelligence-ui";
-import { Badge, PageHeader, Section } from "../../../../components/ui";
-import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
-import { CI_PROFILE_SCAN_QUOTA_SCOPE } from "../../../../lib/ai-routing/quota-advisor";
-import { getServerAiQuotaAdvisor } from "../../../../lib/ai-routing/service";
+} from "../../../../../components/competitive-intelligence-ui";
+import { Badge, PageHeader, Section } from "../../../../../components/ui";
+import { getCiRepository } from "../../../../../lib/competitive-intelligence/repository";
 
 export const metadata: Metadata = { title: "Company · Market dossier" };
 export const revalidate = 30;
@@ -39,7 +37,7 @@ export default async function CompanyPage({
   const repository = getCiRepository();
   const company = await repository.getCompany(companyId);
   if (!company) notFound();
-  const [sources, evidence, insights, scans, revisions, proposals, knowledgeItems, scanCostAdvice] = await Promise.all([
+  const [sources, evidence, insights, scans, revisions, proposals, knowledgeItems] = await Promise.all([
     repository.listSources(companyId),
     repository.listEvidence({ companyId, limit: 12 }),
     repository.listInsights({ companyId, limit: 8 }),
@@ -47,25 +45,6 @@ export default async function CompanyPage({
     repository.listCompanyProfileRevisions(companyId),
     repository.listProfileProposals({ companyId }),
     repository.listCompanyKnowledgeItems(companyId),
-    (async () => {
-      try {
-        return await getServerAiQuotaAdvisor().getActionCostAdvice({
-            scopeType: "framework",
-            scopeId: CI_PROFILE_SCAN_QUOTA_SCOPE,
-            moduleId: "competitor-intelligence",
-            taskKind: "extraction",
-            ceilingUsd: 0.2,
-          });
-      } catch (error) {
-        console.warn({
-          component: "ai_quota_advisor",
-          event: "page_widget_unavailable",
-          page: "app/competitive-intelligence/companies/[companyId]/page.tsx",
-          message: error instanceof Error ? error.message : "Unknown quota advisor error",
-        });
-        return null;
-      }
-    })(),
   ]);
   const latestScan = scans[0] ?? null;
   const reviews = companyProfileReviewQueue(scans, proposals, query);
@@ -97,7 +76,6 @@ export default async function CompanyPage({
               companyId={company.id}
               hasScans={scans.length > 0}
               disabled={company.status === "archived"}
-              costAdvice={scanCostAdvice}
             />
             <ApiActionButton
               endpoint={`/api/v1/competitive-intelligence/companies/${company.id}/briefs`}

@@ -15,4 +15,4 @@
 The earlier layout followed pipeline objects. The new layout follows the PMM's workflow (collect, explore, interpret, monitor) and keeps operational AI detail out of the work views.
 
 ### Not included
-Cross-evidence AI chat, positioning map, file upload, a scheduler, an editable monthly budget, and channel/customer-profile filters on Regulators. Company, evidence, insight and brief detail pages, the Issue Center and Email Intake review/settings/detail still use the earlier shell and its AI cost hints.
+Cross-evidence AI chat, positioning map, file upload, a scheduler, an editable monthly budget, and channel/customer-profile filters on Regulators. The overview, stakeholder briefing, persona lens, release notes and Email Intake review/settings/detail pages still use the earlier shell, task bar and (for the email Evidence Copilot) AI cost hint. Company, evidence, insight and brief detail pages and the Issue Center now render in the rail shell with their earlier content styling.
