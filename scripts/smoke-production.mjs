@@ -14,6 +14,8 @@ export function smokeRoutes(env) {
     ["/", "PMM OS"],
     ["/email-intake/sign-in", "Sign in to manage your inbound address"],
     ["/settings", "Cost &amp; currency"],
+    // Rail shell (dark-launched): proves the new layout renders in production.
+    ["/dataset", "Sources, companies and incoming email in one place."],
     ["/competitive-intelligence/issues", "Issue Center"],
     ["/competitive-intelligence/companies", "Companies under watch"],
     [`/competitive-intelligence/companies/${encodeURIComponent(env.SMOKE_COMPANY_ID)}`, "Company profile"],

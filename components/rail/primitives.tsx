@@ -1,0 +1,94 @@
+import Link from "next/link";
+import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { companyColor } from "../../lib/scope";
+
+export type ButtonVariant = "filled" | "outlined" | "text";
+
+const buttonBase = "inline-flex h-9 items-center justify-center gap-2 rounded-full px-4 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:pointer-events-none disabled:opacity-50";
+const buttonVariants: Record<ButtonVariant, string> = {
+  filled: "bg-brand text-on-brand hover:bg-brand-hover",
+  outlined: "border border-line-strong text-ink hover:bg-subtle",
+  text: "text-brand-ink hover:bg-brand-tint",
+};
+
+export function buttonClass(variant: ButtonVariant = "filled", className = "") {
+  return `${buttonBase} ${buttonVariants[variant]} ${className}`.trim();
+}
+
+export function Button({ variant = "filled", className = "", type = "button", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant }) {
+  return <button type={type} className={buttonClass(variant, className)} {...props} />;
+}
+
+export function ButtonLink({ href, variant = "outlined", children }: { href: string; variant?: ButtonVariant; children: ReactNode }) {
+  return <Link href={href} className={buttonClass(variant)}>{children}</Link>;
+}
+
+export type PillTone = "neutral" | "info" | "success" | "warning" | "danger";
+
+const pillTones: Record<PillTone, string> = {
+  neutral: "bg-subtle text-ink-muted",
+  info: "bg-brand-tint text-brand-ink",
+  success: "bg-success-tint text-success",
+  warning: "bg-warning-tint text-warning",
+  danger: "bg-danger-tint text-danger",
+};
+
+export function Pill({ tone = "neutral", children }: { tone?: PillTone; children: ReactNode }) {
+  return <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${pillTones[tone]}`}>{children}</span>;
+}
+
+export function PageHeader({ title, description, actions }: { title: string; description: string; actions?: ReactNode }) {
+  return (
+    <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+      <div className="min-w-0">
+        <h1 className="text-xl font-medium text-ink">{title}</h1>
+        <p className="mt-1 max-w-2xl text-sm text-ink-muted">{description}</p>
+      </div>
+      {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+    </div>
+  );
+}
+
+export function Card({ title, actions, children, className = "" }: { title?: string; actions?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <section className={`rounded-xl bg-surface shadow-sm ring-1 ring-line ${className}`}>
+      {title ? (
+        <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+          <h2 className="text-sm font-medium text-ink">{title}</h2>
+          {actions}
+        </header>
+      ) : null}
+      <div className="p-4">{children}</div>
+    </section>
+  );
+}
+
+export function StatTile({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <div className="rounded-xl bg-surface p-4 shadow-sm ring-1 ring-line">
+      <p className="text-xs text-ink-muted">{label}</p>
+      <p className="mt-1 text-2xl font-medium text-ink">{value}</p>
+      {hint ? <p className="mt-1 text-xs text-ink-muted">{hint}</p> : null}
+    </div>
+  );
+}
+
+export function EmptyState({ title, description, children }: { title: string; description: string; children?: ReactNode }) {
+  return (
+    <div className="rounded-xl border border-dashed border-line-strong bg-surface px-6 py-10 text-center">
+      <h2 className="text-sm font-medium text-ink">{title}</h2>
+      <p className="mx-auto mt-1 max-w-md text-sm text-ink-muted">{description}</p>
+      {children ? <div className="mt-4 flex flex-wrap justify-center gap-2">{children}</div> : null}
+    </div>
+  );
+}
+
+export function CompanyChip({ id, name, self = false }: { id: string; name: string; self?: boolean }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 text-sm text-ink">
+      <span aria-hidden="true" className="size-2.5 rounded-full" style={{ background: companyColor(id) }} />
+      {name}
+      {self ? <span className="rounded bg-brand-tint px-1 text-[10px] font-medium text-brand-ink">Self</span> : null}
+    </span>
+  );
+}
