@@ -92,3 +92,26 @@ export function CompanyChip({ id, name, self = false }: { id: string; name: stri
     </span>
   );
 }
+
+/** Server-rendered tab strip: each tab is a link, so state lives in the URL. */
+export function TabLinks({ label, tabs }: { label: string; tabs: { href: string; label: string; active: boolean }[] }) {
+  return (
+    <nav aria-label={label} className="flex gap-4 border-b border-line">
+      {tabs.map((tab) => (
+        <Link
+          key={tab.href}
+          href={tab.href}
+          aria-current={tab.active ? "page" : undefined}
+          className={`-mb-px border-b-2 px-1 pb-2 text-sm ${tab.active ? "border-brand font-medium text-ink" : "border-transparent text-ink-muted hover:text-ink"}`}
+        >
+          {tab.label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+/** Shown in place of a panel whose data failed to load; the rest of the page still renders. */
+export function Unavailable({ what }: { what: string }) {
+  return <p role="status" className="rounded-lg bg-warning-tint px-3 py-2 text-sm text-warning">{what} could not be loaded right now.</p>;
+}

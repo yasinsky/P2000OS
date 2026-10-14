@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Button, Card, Pill } from "./rail/primitives";
 import type {
   AiActionCostAdvice,
   AiQuotaDecision,
@@ -180,56 +181,55 @@ function QuotaSettingsRow({ initialScope }: { initialScope: AiQuotaScopeView }) 
 
   const editable = scope.calibrationState === "accepted" || scope.calibrationState === "custom";
   return (
-    <div className="ai-quota-row">
-      <div className="ai-quota-identity">
-        <strong>{scopeName(scope)}</strong>
-        <small>{scope.scopeType.replace("_", " ")} · {scope.scopeId}</small>
-      </div>
-      <span className={`badge badge-${scope.calibrationState === "calibrating" ? "neutral" : "info"}`}>
-        {stateLabel(scope)}
-      </span>
-      <div className="ai-quota-value">
-        <span>Current / suggested</span>
-        <strong>
-          {scope.quotaUsd != null
-            ? `${money(scope.quotaUsd)} / ${scope.windowHours}h`
-            : scope.suggestedUsd != null
-              ? `${money(scope.suggestedUsd)} / ${scope.windowHours}h`
-              : "Waiting for history"}
-        </strong>
-      </div>
-      <div className="ai-quota-row-actions">
-        {scope.suggestionAvailable ? (
-          <>
-            <button className="button primary" type="button" disabled={pending} onClick={() => void decide("accept")}>Accept</button>
-            <button className="button secondary" type="button" disabled={pending} onClick={() => setCustomizing(true)}>Customize</button>
-            <button className="button quiet" type="button" disabled={pending} onClick={() => void decide("dismiss")}>Not now</button>
-          </>
-        ) : editable ? (
-          <button className="button secondary" type="button" disabled={pending} onClick={() => setCustomizing(true)}>Edit quota</button>
-        ) : null}
+    <div className="py-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-medium capitalize text-ink">{scopeName(scope)}</p>
+          <p className="text-xs text-ink-muted">{scope.scopeType.replace("_", " ")} · {scope.scopeId}</p>
+        </div>
+        <Pill tone={scope.calibrationState === "calibrating" ? "neutral" : "info"}>{stateLabel(scope)}</Pill>
+        <div className="text-right">
+          <p className="text-xs text-ink-muted">Current / suggested</p>
+          <p className="text-sm font-medium text-ink">
+            {scope.quotaUsd != null
+              ? `${money(scope.quotaUsd)} / ${scope.windowHours}h`
+              : scope.suggestedUsd != null
+                ? `${money(scope.suggestedUsd)} / ${scope.windowHours}h`
+                : "Waiting for history"}
+          </p>
+        </div>
+        <div className="flex gap-2">
+          {scope.suggestionAvailable ? (
+            <>
+              <Button disabled={pending} onClick={() => void decide("accept")}>Accept</Button>
+              <Button variant="outlined" disabled={pending} onClick={() => setCustomizing(true)}>Customize</Button>
+              <Button variant="text" disabled={pending} onClick={() => void decide("dismiss")}>Not now</Button>
+            </>
+          ) : editable ? (
+            <Button variant="outlined" disabled={pending} onClick={() => setCustomizing(true)}>Edit quota</Button>
+          ) : null}
+        </div>
       </div>
       {customizing ? (
-        <div className="ai-quota-edit">
-          <label><span>USD / {scope.windowHours}h</span><input type="number" min="0.01" step="0.01" value={customAmount} onChange={(event) => setCustomAmount(event.target.value)} /></label>
-          <button className="button primary" type="button" disabled={pending} onClick={() => void decide("custom")}>Save</button>
-          <button className="button quiet" type="button" disabled={pending} onClick={() => setCustomizing(false)}>Cancel</button>
+        <div className="mt-3 flex flex-wrap items-end gap-2">
+          <label className="text-xs font-medium text-ink-muted">USD / {scope.windowHours}h
+            <input className="mt-1 block h-9 w-32 rounded-md border border-line-strong bg-surface px-2 text-sm text-ink" type="number" min="0.01" step="0.01" value={customAmount} onChange={(event) => setCustomAmount(event.target.value)} />
+          </label>
+          <Button disabled={pending} onClick={() => void decide("custom")}>Save</Button>
+          <Button variant="text" disabled={pending} onClick={() => setCustomizing(false)}>Cancel</Button>
         </div>
       ) : null}
-      {message ? <p className="ai-quota-row-message" role="status">{message}</p> : null}
+      {message ? <p className="mt-2 text-xs text-ink-muted" role="status">{message}</p> : null}
     </div>
   );
 }
 
 export function AiTaskQuotaSettings({ scopes }: { scopes: AiQuotaScopeView[] }) {
   return (
-    <section className="settings-section">
-      <div>
-        <h2>AI task quotas</h2>
-        <p>Calibrated 24-hour controls for frameworks and task kinds. Global monthly budget settings are unchanged.</p>
-      </div>
+    <Card title="AI task quotas">
+      <p className="text-sm text-ink-muted">Calibrated 24-hour controls for frameworks and task kinds. Global monthly budget settings are unchanged.</p>
       {scopes.length ? (
-        <div className="ai-quota-settings-list">
+        <div className="mt-2 divide-y divide-line">
           {scopes.map((scope) => (
             <QuotaSettingsRow
               key={`${scope.scopeType}:${scope.scopeId}`}
@@ -238,11 +238,11 @@ export function AiTaskQuotaSettings({ scopes }: { scopes: AiQuotaScopeView[] }) 
           ))}
         </div>
       ) : (
-        <div className="empty-state">
-          <strong>No AI task history yet</strong>
-          <p>Scopes appear here after their first routed task. The existing hard safety ceilings still apply.</p>
+        <div className="mt-4 rounded-lg bg-subtle px-4 py-3">
+          <p className="text-sm font-medium text-ink">No AI task history yet</p>
+          <p className="text-sm text-ink-muted">Scopes appear here after their first routed task. The existing hard safety ceilings still apply.</p>
         </div>
       )}
-    </section>
+    </Card>
   );
 }

@@ -105,7 +105,7 @@ function RailNav() {
         <RailLink key={item.href} {...item} active={pathname === item.href || pathname.startsWith(`${item.href}/`)} scopeParam={scopeParam} />
       ))}
       <div className="md:mt-auto md:pb-4">
-        <RailLink href="/settings" label="Settings" icon={icons.settings} active={false} scopeParam={null} />
+        <RailLink href="/settings" label="Settings" icon={icons.settings} active={pathname.startsWith("/settings")} scopeParam={scopeParam} />
       </div>
     </nav>
   );
@@ -113,7 +113,7 @@ function RailNav() {
 
 export function RailShell({ companies, children }: { companies: ScopeCompany[]; children: ReactNode }) {
   const pathname = usePathname();
-  const current = navigation.find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
+  const current = [...navigation, { href: "/settings", label: "Settings" }].find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
   return (
     <div className="rail-app min-h-screen pb-20 md:pb-0 md:pl-20">
       <Suspense fallback={null}><RailNav /></Suspense>

@@ -40,7 +40,7 @@ export function AppShell({
   const journey = pathname === "/customer-journey";
   const competitive = pathname === "/competitive-intelligence" || pathname.startsWith("/competitive-intelligence/")
     || pathname === "/email-intake" || pathname.startsWith("/email-intake/");
-  if (!competitive && !personas && !journey && pathname !== "/settings") return <>{children}</>;
+  if (!competitive && !personas && !journey) return <>{children}</>;
   // Focus mode: a distraction-free reading view for one company's brief,
   // which has its own "Open full company workspace" exit link. The
   // /competitive-intelligence/briefing picker (the list of companies with a

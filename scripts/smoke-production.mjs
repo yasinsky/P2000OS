@@ -16,6 +16,7 @@ export function smokeRoutes(env) {
     ["/settings", "Cost &amp; currency"],
     // Rail shell (dark-launched): proves the new layout renders in production.
     ["/dataset", "Sources, companies and incoming email in one place."],
+    ["/dashboards", "How PMM OS uses AI and what it costs"],
     ["/competitive-intelligence/issues", "Issue Center"],
     ["/competitive-intelligence/companies", "Companies under watch"],
     [`/competitive-intelligence/companies/${encodeURIComponent(env.SMOKE_COMPANY_ID)}`, "Company profile"],

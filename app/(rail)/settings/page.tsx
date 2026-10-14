@@ -1,0 +1,113 @@
+import type { Metadata } from "next";
+import { SettingsForm } from "../../../components/settings-form";
+import { DataTable } from "../../../components/rail/charts";
+import { ButtonLink, Card, PageHeader, Pill, TabLinks } from "../../../components/rail/primitives";
+import { getCostLabDetail } from "../../../lib/cost-lab-data";
+import { resolveCostPeriodSelection } from "../../../lib/cost-periods";
+import { SETTINGS_TABS, formatUsd, formatMs, resolveView, type SettingsTab } from "../../../lib/dashboard-format";
+import { defaultModulePolicies } from "../../../lib/ai-routing/module-policy-registry";
+import { routingPolicyV1 } from "../../../lib/ai-routing/routing-policy";
+import { getAiRouterHealth, getServerAiQuotaAdvisor } from "../../../lib/ai-routing/service";
+
+export const metadata: Metadata = { title: "Settings" };
+export const dynamic = "force-dynamic";
+
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+const tabLabels: Record<SettingsTab, string> = { budgets: "Budgets & quotas", models: "Models & routing", intake: "Intake" };
+
+export default async function SettingsPage({ searchParams }: { searchParams: SearchParams }) {
+  const params = await searchParams;
+  const tab = resolveView(SETTINGS_TABS, params.tab);
+  const scope = typeof params.scope === "string" ? `&scope=${encodeURIComponent(params.scope)}` : "";
+  // Data is loaded here, not in async child components, so every panel is a
+  // plain synchronous render (the page can be rendered to static markup).
+  const budgets = tab === "budgets" ? await loadBudgets(params) : null;
+  const health = tab === "models" ? await getAiRouterHealth() : null;
+  return (
+    <>
+      <PageHeader
+        title="Settings"
+        description="Budgets, AI task quotas, model routing and capture configuration. Day-to-day AI usage lives in Dashboards."
+        actions={<ButtonLink href="/dashboards">Open Dashboards</ButtonLink>}
+      />
+      <TabLinks label="Settings sections" tabs={SETTINGS_TABS.map((id) => ({ href: `/settings?tab=${id}${scope}`, label: tabLabels[id], active: id === tab }))} />
+      <div className="mt-6 space-y-6">
+        {budgets ? <SettingsForm budget={budgets.budget} exchangeRate={budgets.exchangeRate} quotas={budgets.quotas} /> : null}
+        {health ? <ModelsTab health={health} /> : null}
+        {tab === "intake" ? <IntakeTab /> : null}
+      </div>
+    </>
+  );
+}
+
+async function loadBudgets(params: Record<string, string | string[] | undefined>) {
+  const selection = resolveCostPeriodSelection(params);
+  const asOf = new Date(selection.current.endExclusive.getTime() - 1);
+  const [{ budget, exchangeRate }, quotas] = await Promise.all([
+    getCostLabDetail({ budget: true, exchangeRate: true }, asOf),
+    (async () => {
+      try {
+        return await getServerAiQuotaAdvisor().listScopes();
+      } catch (error) {
+        console.warn({
+          component: "ai_quota_advisor",
+          event: "page_widget_unavailable",
+          page: "app/(rail)/settings/page.tsx",
+          message: error instanceof Error ? error.message : "Unknown quota advisor error",
+        });
+        return null;
+      }
+    })(),
+  ]);
+  return { budget, exchangeRate, quotas };
+}
+
+function ModelsTab({ health }: { health: Awaited<ReturnType<typeof getAiRouterHealth>> }) {
+  const tone = health.status === "operational" ? "success" : "warning";
+  const providers = Object.entries(health.providers ?? {}) as [string, { status?: string }][];
+  return (
+    <>
+      <Card title="Router status">
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <Pill tone={tone}>{health.status}</Pill>
+          <span className="text-ink-muted">Policy {health.policy_version} · {health.configured_models} models configured</span>
+        </div>
+        {health.note ? <p role="status" className="mt-3 rounded-lg bg-warning-tint px-3 py-2 text-sm text-warning">{health.note}</p> : null}
+        <div className="mt-4">
+          <DataTable
+            columns={["Provider", "Status"]}
+            empty="No provider adapters are registered. Add provider keys to enable routing."
+            rows={providers.map(([id, check]) => [id, check.status ?? "unknown"])}
+          />
+        </div>
+        <p className="mt-3 text-xs text-ink-muted">Routing is deterministic: hard rules first, then weighted scoring. No model chooses a model. Changing the policy is a code change, so these values are read-only.</p>
+      </Card>
+      <Card title="Quality tiers">
+        <DataTable
+          columns={["Tier", "Max cost", "Max latency", "Max attempts"]}
+          empty=""
+          rows={Object.entries(routingPolicyV1.qualityTiers).map(([tier, config]) => [tier, formatUsd(config.maxCostUsd), formatMs(config.maxLatencyMs), config.retryPolicy.maxTotalAttempts])}
+        />
+        <p className="mt-3 text-xs text-ink-muted">Hard caps for every task: {routingPolicyV1.hardMaxTotalAttempts} attempts and {formatUsd(routingPolicyV1.absoluteMaxCostUsd)}.</p>
+      </Card>
+      <Card title="Module policies">
+        <DataTable
+          columns={["Module", "Default tier", "Default max cost", "Rules"]}
+          empty=""
+          rows={defaultModulePolicies.map((policy) => [policy.moduleId, policy.defaultQualityTier ?? "–", formatUsd(policy.defaultMaxCostUsd), (policy.policyTags ?? []).join(", ") || "–"])}
+        />
+        <p className="mt-3 text-xs text-ink-muted">Confidential email content needs explicit per-provider approval before it is sent to a model.</p>
+      </Card>
+    </>
+  );
+}
+
+function IntakeTab() {
+  return (
+    <Card title="Email capture">
+      <p className="text-sm text-ink-muted">Your capture address, verified senders and the guide email are managed in Email Intake settings. They move into this tab when Email Intake joins the Dataset view.</p>
+      <div className="mt-4"><ButtonLink href="/email-intake/settings">Open Email Intake settings</ButtonLink></div>
+    </Card>
+  );
+}

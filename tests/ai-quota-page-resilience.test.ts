@@ -9,11 +9,12 @@ import { createElement, type ReactNode } from "react";
 import { Miniflare } from "miniflare";
 import * as quota from "../lib/ai-routing/quota-advisor";
 import { resolveCostPeriodSelection } from "../lib/cost-periods";
+import * as dashboardFormat from "../lib/dashboard-format";
 import { companyProfileReviewQueue } from "../lib/competitive-intelligence/profile-review-queue";
 
 const require = createRequire(import.meta.url);
 const pages = [
-  ["app/settings/page.tsx", "quotas", "Settings"],
+  ["app/(rail)/settings/page.tsx", "quotas", "Settings"],
   ["app/competitive-intelligence/companies/page.tsx", "scanCostAdvice", "Companies under watch"],
   ["app/competitive-intelligence/companies/[companyId]/page.tsx", "costAdvice", "Fixture company"],
   ["app/competitive-intelligence/evidence/[evidenceId]/page.tsx", "costAdvice", "Fixture evidence"],
@@ -57,6 +58,7 @@ function loadPage(path: string, advisor: () => unknown, seen: Record<string, unk
       if (id === "react/jsx-runtime") return require(id);
       if (id.endsWith("ai-routing/service")) return { getServerAiQuotaAdvisor: advisor };
       if (id.endsWith("ai-routing/quota-advisor")) return quota;
+      if (id.endsWith("dashboard-format")) return dashboardFormat;
       if (id.endsWith("cost-periods")) return { resolveCostPeriodSelection };
       if (id.endsWith("profile-review-queue")) return { companyProfileReviewQueue };
       if (id.endsWith("cost-lab-data")) return { getCostLabDetail: async () => ({ budget: null, exchangeRate: null }) };

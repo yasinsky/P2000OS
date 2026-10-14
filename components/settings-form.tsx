@@ -1,12 +1,53 @@
 import type { Budget, ExchangeRate } from "../lib/types";
 import type { AiQuotaScopeView } from "../lib/ai-routing/quota-advisor";
 import { AiTaskQuotaSettings } from "./ai-quota-advisor";
+import { Card, Pill } from "./rail/primitives";
+
+function ReadOnlyField({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-xs font-medium text-ink-muted">{label}</dt>
+      <dd className="mt-1 rounded-md border border-line bg-subtle px-3 py-2 text-sm text-ink">{value}</dd>
+    </div>
+  );
+}
 
 export function SettingsForm({ budget, exchangeRate, quotas }: { budget: Budget | null; exchangeRate: ExchangeRate | null; quotas: AiQuotaScopeView[] | null }) {
-  return <div className="settings-form">
-    <section className="settings-section"><div><h2>Cost & currency</h2><p>Current values read from the Cost Lab database.</p></div><div className="settings-fields"><label>Primary stored currency<input value="USD" readOnly /></label><label>USD → SEK exchange rate<input value={exchangeRate ? String(exchangeRate.rate) : "Not configured"} readOnly /></label><label>Monthly budget<input value={budget ? `${budget.currency} ${budget.amount.toFixed(2)}` : "Not configured"} readOnly /></label><label>Exchange-rate source<input value={exchangeRate?.source ?? "Not configured"} readOnly /></label></div></section>
-    <section className="settings-section"><div><h2>Budget alerts</h2><p>Thresholds attached to the active PMM OS budget.</p></div>{budget?.thresholds.length ? <div className="threshold-row">{budget.thresholds.map((value) => <span className="badge badge-neutral" key={value}>{value}%</span>)}</div> : <div className="empty-state"><strong>No active budget thresholds</strong><p>Create an active budget record before budget warnings are shown.</p></div>}</section>
-    {quotas !== null ? <AiTaskQuotaSettings scopes={quotas} /> : null}
-    <section className="settings-section"><div><h2>Data & privacy</h2><p>These values reflect the implemented ingestion contract.</p></div><div className="toggle-list"><div><span><strong>Raw provider usage metadata</strong><small>Stored for event-level diagnostics.</small></span><strong>Stored</strong></div><div><span><strong>Prompt content</strong><small>The ingestion API has no prompt-content field.</small></span><strong>Not stored</strong></div><div><span><strong>Response content</strong><small>The ingestion API has no response-content field.</small></span><strong>Not stored</strong></div><div><span><strong>Retention period</strong><small>No automated deletion policy is implemented.</small></span><strong>Not configured</strong></div></div></section>
-  </div>;
+  return (
+    <>
+      <Card title="Cost & currency">
+        <p className="mb-4 text-sm text-ink-muted">Current values read from the Cost Lab database. They are read-only here for now.</p>
+        <dl className="grid gap-4 sm:grid-cols-2">
+          <ReadOnlyField label="Primary stored currency" value="USD" />
+          <ReadOnlyField label="USD → SEK exchange rate" value={exchangeRate ? String(exchangeRate.rate) : "Not configured"} />
+          <ReadOnlyField label="Monthly budget" value={budget ? `${budget.currency} ${budget.amount.toFixed(2)}` : "Not configured"} />
+          <ReadOnlyField label="Exchange-rate source" value={exchangeRate?.source ?? "Not configured"} />
+        </dl>
+      </Card>
+      <Card title="Budget alerts">
+        {budget?.thresholds.length ? (
+          <div className="flex flex-wrap gap-2">{budget.thresholds.map((value) => <Pill key={value}>{value}%</Pill>)}</div>
+        ) : (
+          <p className="text-sm text-ink-muted">No active budget thresholds. Create an active budget record before budget warnings are shown.</p>
+        )}
+      </Card>
+      {quotas !== null ? <AiTaskQuotaSettings scopes={quotas} /> : null}
+      <Card title="Data & privacy">
+        <p className="mb-4 text-sm text-ink-muted">These values reflect the implemented ingestion contract.</p>
+        <dl className="divide-y divide-line text-sm">
+          {[
+            ["Raw provider usage metadata", "Stored for event-level diagnostics.", "Stored"],
+            ["Prompt content", "The ingestion API has no prompt-content field.", "Not stored"],
+            ["Response content", "The ingestion API has no response-content field.", "Not stored"],
+            ["Retention period", "No automated deletion policy is implemented.", "Not configured"],
+          ].map(([name, note, state]) => (
+            <div key={name} className="flex items-center justify-between gap-4 py-3">
+              <div><dt className="font-medium text-ink">{name}</dt><dd className="text-xs text-ink-muted">{note}</dd></div>
+              <span className="shrink-0 font-medium text-ink">{state}</span>
+            </div>
+          ))}
+        </dl>
+      </Card>
+    </>
+  );
 }
