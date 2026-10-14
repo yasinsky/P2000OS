@@ -1,0 +1,185 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { CompanyLogo } from "../../../components/company-logo";
+import { formatCiDate } from "../../../components/competitive-intelligence-ui";
+import { UpdateReviewControls } from "../../../components/rail/update-review-controls";
+import { ButtonLink, Card, PageHeader, Pill, Unavailable, type PillTone } from "../../../components/rail/primitives";
+import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
+import {
+  CI_COMPLIANCE_TYPES, CI_IMPACTS, CI_REVIEW_STATUSES,
+  type CiGovernanceUpdate, type CiImpact, type CiReviewStatus,
+} from "../../../lib/competitive-intelligence/types";
+import { filterByScope } from "../../../lib/dataset-view";
+import { logFailure } from "../../../lib/monitoring";
+import { distinctJurisdictions, filterUpdates, newCountsByRegulator, regulatorsHref, sortUpdates, type RegulatorFilters } from "../../../lib/regulators-view";
+import type { ScopeCompany } from "../../../lib/scope";
+
+export const metadata: Metadata = { title: "Regulators" };
+export const dynamic = "force-dynamic";
+
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+const impactTone: Record<string, PillTone> = { high: "danger", medium: "warning", low: "neutral" };
+const statusTone: Record<CiReviewStatus, PillTone> = { new: "info", under_review: "warning", assessed: "success", archived: "neutral" };
+const statusLabel = Object.fromEntries(CI_REVIEW_STATUSES) as Record<CiReviewStatus, string>;
+const impactLabel = Object.fromEntries(CI_IMPACTS) as Record<CiImpact, string>;
+const complianceLabel = Object.fromEntries(CI_COMPLIANCE_TYPES) as Record<string, string>;
+
+function single(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function pick<T extends string>(allowed: readonly (readonly [T, string])[], value: string | undefined): T | undefined {
+  return allowed.find(([id]) => id === value)?.[0];
+}
+
+export default async function RegulatorsPage({ searchParams }: { searchParams: SearchParams }) {
+  const params = await searchParams;
+  const filters: RegulatorFilters = {
+    status: pick(CI_REVIEW_STATUSES, single(params.status)),
+    impact: single(params.impact) === "unset" ? "unset" : pick(CI_IMPACTS, single(params.impact)),
+    compliance: pick(CI_COMPLIANCE_TYPES, single(params.compliance)),
+    jurisdiction: single(params.jurisdiction) || undefined,
+    regulator: single(params.regulator) || undefined,
+    update: single(params.update) || undefined,
+    showArchived: single(params.showArchived) === "1",
+    scope: single(params.scope),
+  };
+  const repository = getCiRepository();
+  const results = await Promise.all([
+    repository.listCompanyPortfolio({ category: "industry_governance" }).catch((error) => (logFailure("page", "regulators.portfolio", error), null)),
+    repository.listGovernanceUpdates().catch((error) => (logFailure("page", "regulators.updates", error), null)),
+    repository.listCompanies().catch((error) => (logFailure("page", "regulators.scope", error), null)),
+  ]);
+  const [portfolio, allUpdates, companies] = results;
+  if (!portfolio || !allUpdates) return (<><PageHeader title="Regulators" description="Regulatory and standards bodies you track, and what they changed." /><Unavailable what="Regulators" /></>);
+  const scopeCompanies: ScopeCompany[] = (companies ?? []).map((company) => ({ id: company.id, name: company.name }));
+  const regulators = filterByScope(portfolio, (company) => company.id, filters.scope, scopeCompanies);
+  const inScope = filterByScope(allUpdates, (item) => item.companyId, filters.scope, scopeCompanies);
+  const visible = sortUpdates(filterUpdates(inScope, filters));
+  const newCounts = newCountsByRegulator(inScope);
+  const selected = visible.find((item) => item.evidenceId === filters.update) ?? null;
+  const toggle = (patch: Partial<RegulatorFilters>) => regulatorsHref({ ...filters, update: undefined, ...patch });
+  const chip = (active: boolean) => `rounded-full px-3 py-1 text-xs ${active ? "bg-brand-tint font-medium text-brand-ink" : "bg-subtle text-ink-muted hover:text-ink"}`;
+
+  return (
+    <>
+      <PageHeader
+        title="Regulators"
+        description="Regulatory and standards bodies you track, and what they changed. Impact and status are your own triage; nothing here is scored by AI."
+        actions={<ButtonLink href="/dataset?tab=companies&category=industry_governance">Add a regulator</ButtonLink>}
+      />
+      <div className="space-y-6">
+        <section aria-label="Regulators" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {regulators.length ? regulators.map((regulator) => {
+            const active = filters.regulator === regulator.id;
+            const fresh = newCounts.get(regulator.id) ?? 0;
+            return (
+              <div key={regulator.id} className={`rounded-xl bg-surface p-4 shadow-sm ring-1 ${active ? "ring-2 ring-brand" : "ring-line"}`}>
+                <Link href={toggle({ regulator: active ? undefined : regulator.id })} aria-pressed={active} className="flex items-center gap-3">
+                  <CompanyLogo name={regulator.name} logoUrl={regulator.logoUrl} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-ink">{regulator.name}</p>
+                    <p className="text-xs text-ink-muted">{regulator.evidenceCount} item{regulator.evidenceCount === 1 ? "" : "s"} · {regulator.latestSuccessfulUpdateAt ? `Updated ${formatCiDate(regulator.latestSuccessfulUpdateAt)}` : "Not scanned yet"}</p>
+                  </div>
+                  {fresh ? <Pill tone="info">{fresh} new</Pill> : null}
+                </Link>
+                <div className="mt-3 flex items-center justify-between text-xs text-ink-muted">
+                  <span>{regulator.websiteUrl ? new URL(regulator.websiteUrl).hostname : "No website"}</span>
+                  <Link href={`/competitive-intelligence/companies/${regulator.id}`} className="text-brand-ink hover:underline">Manage</Link>
+                </div>
+              </div>
+            );
+          }) : (
+            <div className="rounded-xl border border-dashed border-line-strong bg-surface px-6 py-8 text-center text-sm text-ink-muted sm:col-span-2 lg:col-span-3">
+              No regulators in this scope yet. Add an industry body, authority or standards setter to start collecting its official updates.
+            </div>
+          )}
+        </section>
+
+        <Card title="Filter updates" actions={(filters.status || filters.impact || filters.compliance || filters.jurisdiction || filters.regulator || filters.showArchived) ? <Link className="text-xs text-brand-ink hover:underline" href={regulatorsHref({ scope: filters.scope })}>Clear filters</Link> : undefined}>
+          <div className="space-y-3">
+            {([
+              ["Status", CI_REVIEW_STATUSES.map(([id, label]) => ({ id, label, active: filters.status === id, patch: { status: filters.status === id ? undefined : id } as Partial<RegulatorFilters> }))],
+              ["Impact", [...CI_IMPACTS, ["unset", "Not set"] as const].map(([id, label]) => ({ id, label, active: filters.impact === id, patch: { impact: filters.impact === id ? undefined : id } as Partial<RegulatorFilters> }))],
+              ["Type", CI_COMPLIANCE_TYPES.map(([id, label]) => ({ id, label, active: filters.compliance === id, patch: { compliance: filters.compliance === id ? undefined : id } as Partial<RegulatorFilters> }))],
+              ...(distinctJurisdictions(inScope).length ? [["Jurisdiction", distinctJurisdictions(inScope).map((id) => ({ id, label: id, active: filters.jurisdiction === id, patch: { jurisdiction: filters.jurisdiction === id ? undefined : id } as Partial<RegulatorFilters> }))] as const] : []),
+            ] as const).map(([label, options]) => (
+              <div key={label}>
+                <p className="mb-1.5 text-xs font-medium text-ink-muted">{label}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {options.map((option) => <Link key={option.id} href={toggle(option.patch)} aria-pressed={option.active} className={chip(option.active)}>{option.label}</Link>)}
+                </div>
+              </div>
+            ))}
+            {!filters.status ? <Link href={toggle({ showArchived: !filters.showArchived })} className="inline-block text-xs text-brand-ink hover:underline">{filters.showArchived ? "Hide archived updates" : "Show archived updates"}</Link> : null}
+          </div>
+        </Card>
+
+        <div className="grid gap-6 lg:grid-cols-5">
+          <div className="lg:col-span-3">
+            <Card title={`Updates · ${visible.length}`}>
+              {visible.length ? (
+                <ul className="divide-y divide-line">
+                  {visible.map((item) => (
+                    <li key={item.evidenceId}>
+                      <Link href={regulatorsHref({ ...filters, update: item.evidenceId })} aria-current={item.evidenceId === filters.update ? "true" : undefined} className={`block py-3 hover:bg-subtle ${item.evidenceId === filters.update ? "bg-brand-tint/40" : ""}`}>
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <p className="min-w-0 flex-1 text-sm font-medium text-ink">{item.title}</p>
+                          <div className="flex flex-wrap gap-1.5">
+                            <Pill tone={statusTone[item.reviewStatus]}>{statusLabel[item.reviewStatus]}</Pill>
+                            {item.impact ? <Pill tone={impactTone[item.impact]}>{impactLabel[item.impact]} impact</Pill> : null}
+                          </div>
+                        </div>
+                        <p className="mt-0.5 text-xs text-ink-muted">
+                          {item.companyName} · {formatCiDate(item.publishedAt ?? item.retrievedAt)}
+                          {item.jurisdiction ? ` · ${item.jurisdiction}` : ""}{item.complianceType ? ` · ${complianceLabel[item.complianceType]}` : ""}
+                        </p>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="py-6 text-center text-sm text-ink-muted">{inScope.length ? "No updates match these filters." : "No regulatory updates have been collected yet. Scan a regulator from Dataset to start."}</p>}
+            </Card>
+          </div>
+          <div className="lg:col-span-2">
+            <UpdateDetail item={selected} />
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function UpdateDetail({ item }: { item: CiGovernanceUpdate | null }) {
+  if (!item) return <Card title="Update detail"><p className="py-6 text-center text-sm text-ink-muted">Select an update to read it and set its impact and status.</p></Card>;
+  const rows: [string, string | null][] = [
+    ["Regulator", item.companyName],
+    ["Published", item.publishedAt ? formatCiDate(item.publishedAt) : null],
+    ["Effective", item.effectiveDate ? formatCiDate(item.effectiveDate) : null],
+    ["Jurisdiction", item.jurisdiction],
+    ["Applies to", item.applicability],
+    ["Type", item.complianceType ? complianceLabel[item.complianceType] : null],
+    ["Source", item.sourceLabel ? `${item.sourceLabel}${item.isOfficialSource ? " (official)" : ""}` : item.isOfficialSource ? "Official source" : null],
+  ];
+  return (
+    <Card title="Update detail">
+      <h3 className="text-sm font-medium text-ink">{item.title}</h3>
+      {item.summary ? <p className="mt-2 text-sm text-ink-muted">{item.summary}</p> : <p className="mt-2 text-sm text-ink-muted">No analysis yet. The original text is preserved in the evidence record.</p>}
+      <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+        {rows.filter(([, value]) => value).map(([label, value]) => (
+          <div key={label} className="contents"><dt className="text-ink-muted">{label}</dt><dd className="text-ink">{value}</dd></div>
+        ))}
+      </dl>
+      {item.categories.length ? <div className="mt-3 flex flex-wrap gap-1.5">{item.categories.map((name) => <Pill key={name}>{name}</Pill>)}</div> : null}
+      <div className="mt-4 border-t border-line pt-4">
+        <UpdateReviewControls key={`${item.evidenceId}:${item.reviewStatus}:${item.impact}`} evidenceId={item.evidenceId} status={item.reviewStatus} impact={item.impact} />
+      </div>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <ButtonLink href={`/competitive-intelligence/evidence/${item.evidenceId}`} variant="outlined">Open evidence</ButtonLink>
+        {item.insightId ? <ButtonLink href={`/competitive-intelligence/insights/${item.insightId}`} variant="outlined">Open insight</ButtonLink> : null}
+        {item.originalUrl ? <a href={item.originalUrl} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center rounded-full px-4 text-sm font-medium text-brand-ink hover:bg-brand-tint">View on source site</a> : null}
+      </div>
+    </Card>
+  );
+}

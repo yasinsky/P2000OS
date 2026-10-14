@@ -1801,3 +1801,78 @@ body:has(.os-shell) {
   .email-analysis-output { grid-template-columns: 1fr; }
   .email-chat-form { grid-template-columns: 1fr; }
 }
+
+/* ---------------------------------------------------------------------------
+   Rail design system ("Market dossier"). Scoped to .rail-app so legacy pages
+   keep their own styling until each view is migrated. Light values come from
+   the Figma Make wireframe (indigo / gray); dark values are derived.
+   ------------------------------------------------------------------------- */
+.rail-app {
+  --rl-canvas: #f5f6fa;
+  --rl-surface: #ffffff;
+  --rl-subtle: #f3f4f6;
+  --rl-ink: #1f2937;
+  --rl-ink-muted: #6b7280;
+  --rl-line: #e5e7eb;
+  --rl-line-strong: #d1d5db;
+  --rl-brand: #4f46e5;
+  --rl-brand-hover: #4338ca;
+  --rl-on-brand: #ffffff;
+  --rl-brand-tint: #e0e7ff;
+  --rl-brand-ink: #4338ca;
+  --rl-success: #15803d;
+  --rl-success-tint: #dcfce7;
+  --rl-warning: #b45309;
+  --rl-warning-tint: #fef3c7;
+  --rl-danger: #b91c1c;
+  --rl-danger-tint: #fee2e2;
+  --rl-font: "Roboto", system-ui, sans-serif;
+  --rl-font-mono: "Roboto Mono", ui-monospace, monospace;
+  background: var(--rl-canvas);
+  color: var(--rl-ink);
+  font-family: var(--rl-font);
+}
+@media (prefers-color-scheme: dark) {
+  .rail-app {
+    --rl-canvas: #0f1117;
+    --rl-surface: #171a23;
+    --rl-subtle: #1f2330;
+    --rl-ink: #e5e7eb;
+    --rl-ink-muted: #9ca3af;
+    --rl-line: #2a2f3a;
+    --rl-line-strong: #3a4150;
+    --rl-brand: #6366f1;
+    --rl-brand-hover: #818cf8;
+    --rl-on-brand: #ffffff;
+    --rl-brand-tint: #25255a;
+    --rl-brand-ink: #c7d2fe;
+    --rl-success: #86efac;
+    --rl-success-tint: #14301f;
+    --rl-warning: #fcd34d;
+    --rl-warning-tint: #3a2b0c;
+    --rl-danger: #fca5a5;
+    --rl-danger-tint: #3b1414;
+  }
+}
+
+@theme inline {
+  --color-canvas: var(--rl-canvas);
+  --color-surface: var(--rl-surface);
+  --color-subtle: var(--rl-subtle);
+  --color-ink: var(--rl-ink);
+  --color-ink-muted: var(--rl-ink-muted);
+  --color-line: var(--rl-line);
+  --color-line-strong: var(--rl-line-strong);
+  --color-brand: var(--rl-brand);
+  --color-brand-hover: var(--rl-brand-hover);
+  --color-on-brand: var(--rl-on-brand);
+  --color-brand-tint: var(--rl-brand-tint);
+  --color-brand-ink: var(--rl-brand-ink);
+  --color-success: var(--rl-success);
+  --color-success-tint: var(--rl-success-tint);
+  --color-warning: var(--rl-warning);
+  --color-warning-tint: var(--rl-warning-tint);
+  --color-danger: var(--rl-danger);
+  --color-danger-tint: var(--rl-danger-tint);
+  --font-mono: var(--rl-font-mono);
+}

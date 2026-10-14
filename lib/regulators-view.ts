@@ -1,0 +1,61 @@
+import { SCOPE_PARAM } from "./scope";
+import type { CiGovernanceUpdate, CiImpact, CiReviewStatus } from "./competitive-intelligence/types";
+
+export type RegulatorFilters = {
+  status?: CiReviewStatus;
+  impact?: CiImpact | "unset";
+  compliance?: string;
+  jurisdiction?: string;
+  regulator?: string;
+  update?: string;
+  showArchived?: boolean;
+  scope?: string;
+};
+
+export function regulatorsHref(filters: RegulatorFilters): string {
+  const params = new URLSearchParams();
+  if (filters.regulator) params.set("regulator", filters.regulator);
+  if (filters.status) params.set("status", filters.status);
+  if (filters.impact) params.set("impact", filters.impact);
+  if (filters.compliance) params.set("compliance", filters.compliance);
+  if (filters.jurisdiction) params.set("jurisdiction", filters.jurisdiction);
+  if (filters.showArchived) params.set("showArchived", "1");
+  if (filters.update) params.set("update", filters.update);
+  if (filters.scope) params.set(SCOPE_PARAM, filters.scope);
+  const query = params.toString();
+  return query ? `/regulators?${query}` : "/regulators";
+}
+
+/** Archived updates are hidden unless asked for or explicitly filtered to. */
+export function filterUpdates(updates: CiGovernanceUpdate[], filters: RegulatorFilters): CiGovernanceUpdate[] {
+  return updates.filter((item) => {
+    if (filters.regulator && item.companyId !== filters.regulator) return false;
+    if (filters.status ? item.reviewStatus !== filters.status : item.reviewStatus === "archived" && !filters.showArchived) return false;
+    if (filters.impact === "unset" ? item.impact !== null : filters.impact && item.impact !== filters.impact) return false;
+    if (filters.compliance && item.complianceType !== filters.compliance) return false;
+    if (filters.jurisdiction && item.jurisdiction !== filters.jurisdiction) return false;
+    return true;
+  });
+}
+
+/** Per regulator: how many updates are still New (the "n new" badge). */
+export function newCountsByRegulator(updates: CiGovernanceUpdate[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const item of updates) if (item.reviewStatus === "new") counts.set(item.companyId, (counts.get(item.companyId) ?? 0) + 1);
+  return counts;
+}
+
+export function distinctJurisdictions(updates: CiGovernanceUpdate[]): string[] {
+  return [...new Set(updates.map((item) => item.jurisdiction).filter((value): value is string => Boolean(value)))].sort((left, right) => left.localeCompare(right));
+}
+
+const impactRank: Record<string, number> = { high: 0, medium: 1, low: 2 };
+
+/** New first, then by impact (unset last), then newest. Stable for equal keys. */
+export function sortUpdates(updates: CiGovernanceUpdate[]): CiGovernanceUpdate[] {
+  const date = (item: CiGovernanceUpdate) => item.publishedAt ?? item.retrievedAt;
+  return [...updates].sort((left, right) =>
+    Number(right.reviewStatus === "new") - Number(left.reviewStatus === "new")
+    || (impactRank[left.impact ?? ""] ?? 3) - (impactRank[right.impact ?? ""] ?? 3)
+    || date(right).localeCompare(date(left)));
+}

@@ -9,12 +9,12 @@ import { createElement, type ReactNode } from "react";
 import { Miniflare } from "miniflare";
 import * as quota from "../lib/ai-routing/quota-advisor";
 import { resolveCostPeriodSelection } from "../lib/cost-periods";
+import * as dashboardFormat from "../lib/dashboard-format";
 import { companyProfileReviewQueue } from "../lib/competitive-intelligence/profile-review-queue";
 
 const require = createRequire(import.meta.url);
 const pages = [
-  ["app/settings/page.tsx", "quotas", "Settings"],
-  ["app/competitive-intelligence/companies/page.tsx", "scanCostAdvice", "Companies under watch"],
+  ["app/(rail)/settings/page.tsx", "quotas", "Settings"],
   ["app/competitive-intelligence/companies/[companyId]/page.tsx", "costAdvice", "Fixture company"],
   ["app/competitive-intelligence/evidence/[evidenceId]/page.tsx", "costAdvice", "Fixture evidence"],
   ["app/email-intake/emails/[emailId]/page.tsx", "copilotCostAdvice", "Fixture email"],
@@ -57,6 +57,7 @@ function loadPage(path: string, advisor: () => unknown, seen: Record<string, unk
       if (id === "react/jsx-runtime") return require(id);
       if (id.endsWith("ai-routing/service")) return { getServerAiQuotaAdvisor: advisor };
       if (id.endsWith("ai-routing/quota-advisor")) return quota;
+      if (id.endsWith("dashboard-format")) return dashboardFormat;
       if (id.endsWith("cost-periods")) return { resolveCostPeriodSelection };
       if (id.endsWith("profile-review-queue")) return { companyProfileReviewQueue };
       if (id.endsWith("cost-lab-data")) return { getCostLabDetail: async () => ({ budget: null, exchangeRate: null }) };
@@ -84,7 +85,7 @@ async function renderPages(advisor: () => unknown, expectFallback: boolean) {
   }
 }
 
-test("all five pages survive advisor initialization and async query failures", async () => {
+test("all four pages survive advisor initialization and async query failures", async () => {
   await renderPages(() => { throw new Error("binding unavailable"); }, true);
   await renderPages(() => ({
     getActionCostAdvice: async () => { throw new Error("D1_ERROR: no such table: ai_quota_scopes"); },
@@ -92,7 +93,7 @@ test("all five pages survive advisor initialization and async query failures", a
   }), true);
 });
 
-test("healthy quota results still reach all five page widgets", async () => {
+test("healthy quota results still reach all four page widgets", async () => {
   await renderPages(() => ({ getActionCostAdvice: async () => ({ label: "estimate" }), listScopes: async () => [] }), false);
 });
 
@@ -118,7 +119,7 @@ test("Email Detail renders an inline fallback when the link-evidence query fails
   }
 });
 
-test("real local D1 without migration 0015 rejects advisor queries but all five pages render", async () => {
+test("real local D1 without migration 0015 rejects advisor queries but all four pages render", async () => {
   const mf = new Miniflare({ modules: true, script: "export default { fetch() { return new Response('ok'); } }", d1Databases: ["DB"] });
   try {
     const db = await mf.getD1Database("DB");

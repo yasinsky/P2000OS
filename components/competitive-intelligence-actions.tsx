@@ -287,64 +287,6 @@ export function CreateCompanyForm({
   );
 }
 
-export function PortfolioActions({
-  category,
-  companies,
-  scannedCompanyIds,
-  showArchived,
-  scanCostAdvice,
-}: {
-  category: CiOrganisationCategory;
-  companies: CiCompany[];
-  scannedCompanyIds: string[];
-  showArchived: boolean;
-  scanCostAdvice: AiActionCostAdvice | null;
-}) {
-  const [open, setOpen] = useState(false);
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (open && dialogRef.current && !dialogRef.current.open) {
-      dialogRef.current.showModal();
-      dialogRef.current.querySelector<HTMLInputElement>("input[name='organisationName']")?.focus();
-    }
-  }, [open]);
-  function closeDialog() {
-    dialogRef.current?.close();
-    setOpen(false);
-  }
-  return (
-    <section className="ci-actions-panel" aria-labelledby="portfolio-actions-title">
-      <div className="ci-actions-heading">
-        <div><span>Portfolio controls</span><h2 id="portfolio-actions-title">Actions</h2></div>
-        <span>Scoped to {category === "competitor" ? "Competitors" : "Industry governance"}</span>
-      </div>
-      <div className="ci-actions-menu">
-        <button className="button primary" type="button" onClick={() => setOpen(true)}>Add company</button>
-        <ScanUnscannedCompanies companies={companies} scannedCompanyIds={scannedCompanyIds} costAdvice={scanCostAdvice} />
-        <a className="button secondary" href={showArchived
-          ? `/competitive-intelligence/companies?category=${category}`
-          : `/competitive-intelligence/companies?category=${category}&showArchived=1`}>
-          {showArchived ? "Hide archived" : "Show archived"}
-        </a>
-      </div>
-      {open ? (
-        <dialog
-          ref={dialogRef}
-          className="ci-dialog"
-          aria-labelledby="add-company-title"
-          onCancel={(event) => { event.preventDefault(); closeDialog(); }}
-          onMouseDown={(event) => { if (event.target === event.currentTarget) closeDialog(); }}
-        >
-          <section>
-            <div className="ci-dialog-heading"><div><span>Two-stage setup</span><h2 id="add-company-title">Add company</h2></div><button type="button" aria-label="Close add company" onClick={closeDialog}>×</button></div>
-            <CreateCompanyForm defaultCategory={category} onCancel={closeDialog} />
-          </section>
-        </dialog>
-      ) : null}
-    </section>
-  );
-}
-
 // Locks manual edits to a single company while its own scan/analysis operation is
 // running, without blocking navigation or interaction with any other company or page.
 export function CompanyEditGate({
@@ -585,11 +527,11 @@ export function CompanyFactDiscoveryForm({
 export function ScanUnscannedCompanies({
   companies,
   scannedCompanyIds,
-  costAdvice,
+  className = "button secondary",
 }: {
   companies: CiCompany[];
   scannedCompanyIds: string[];
-  costAdvice: AiActionCostAdvice | null;
+  className?: string;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
@@ -650,16 +592,13 @@ export function ScanUnscannedCompanies({
     <div className="ci-bulk-scan-action">
       <button
         type="button"
-        className="button secondary"
+        className={className}
         disabled={pending}
         onClick={run}
+        title={`Runs up to ${eligible.length * 2} AI tasks; spend is tracked in Dashboards.`}
       >
         {pending ? `Scanning ${eligible.length}…` : `Scan unscanned companies (${eligible.length})`}
       </button>
-      <AiActionCostHint
-        advice={costAdvice}
-        detail={`up to ${eligible.length * 2} AI tasks across this batch`}
-      />
       <StatusMessage message={progress} tone={tone} />
     </div>
   );

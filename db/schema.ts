@@ -307,6 +307,7 @@ export const ciCompanies = sqliteTable("ci_companies", {
   updateSourceUrlsJson: text("update_source_urls_json").notNull().default("[]"),
   // Field names a user has explicitly accepted/edited at least once; gates future overwrite suggestions.
   validatedFieldsJson: text("validated_fields_json").notNull().default("[]"),
+  isSelf: integer("is_self", { mode: "boolean" }).notNull().default(false),
   ...timestamps,
 }, (table) => [
   uniqueIndex("ci_companies_slug_idx").on(table.slug),
@@ -824,6 +825,9 @@ export const ciEvidenceWorkflowState = sqliteTable("ci_evidence_workflow_state",
   reviewedBy: text("reviewed_by"),
   profileLinkedAt: text("profile_linked_at"),
   latestProposalId: text("latest_proposal_id"),
+  // A person's own triage of a regulatory update; independent of profile review.
+  reviewStatus: text("review_status").notNull().default("new"),
+  impact: text("impact"),
   updatedAt: text("updated_at").notNull(),
 });
 

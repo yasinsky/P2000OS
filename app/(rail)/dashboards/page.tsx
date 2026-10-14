@@ -1,0 +1,174 @@
+import type { Metadata } from "next";
+import { BarList, ColumnChart, DataTable } from "../../../components/rail/charts";
+import { Card, PageHeader, Pill, StatTile, TabLinks, Unavailable, ButtonLink, type PillTone } from "../../../components/rail/primitives";
+import { getServerAiQuotaAdvisor } from "../../../lib/ai-routing/service";
+import { getRoutingSummary } from "../../../lib/ai-routing/usage-summary";
+import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
+import { getCostLabCostOverview } from "../../../lib/cost-lab-data";
+import { resolveCostPeriodSelection } from "../../../lib/cost-periods";
+import { DASHBOARD_VIEWS, formatMicros, formatMs, formatPercent, formatUsd, resolveView, type DashboardView } from "../../../lib/dashboard-format";
+import { logFailure } from "../../../lib/monitoring";
+
+export const metadata: Metadata = { title: "Dashboards" };
+export const dynamic = "force-dynamic";
+
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+const viewLabels: Record<DashboardView, string> = { spend: "Spend & usage", routing: "Routing", operations: "Operations" };
+const ranges = [{ id: "14d", label: "14 days" }, { id: "30d", label: "30 days" }, { id: "3m", label: "3 months" }] as const;
+
+async function safe<T>(name: string, load: () => Promise<T>): Promise<T | null> {
+  try {
+    return await load();
+  } catch (error) {
+    logFailure("page", `dashboards.${name}`, error);
+    return null;
+  }
+}
+
+function href(view: DashboardView, range: string, scope?: string) {
+  const params = new URLSearchParams({ view, range });
+  if (scope) params.set("scope", scope);
+  return `/dashboards?${params.toString()}`;
+}
+
+export default async function DashboardsPage({ searchParams }: { searchParams: SearchParams }) {
+  const params = await searchParams;
+  const view = resolveView(DASHBOARD_VIEWS, params.view);
+  const selection = resolveCostPeriodSelection({ range: params.range });
+  const range = selection.preset === "custom" ? "30d" : selection.preset;
+  const scope = typeof params.scope === "string" ? params.scope : undefined;
+  return (
+    <>
+      <PageHeader
+        title="Dashboards"
+        description={`How PMM OS uses AI and what it costs, ${selection.current.label}. Prompts and responses are not stored, so none appear here.`}
+        actions={view !== "operations" ? ranges.map((item) => (
+          <ButtonLink key={item.id} href={href(view, item.id, scope)} variant={item.id === range ? "filled" : "outlined"}>{item.label}</ButtonLink>
+        )) : undefined}
+      />
+      <TabLinks label="Dashboard views" tabs={DASHBOARD_VIEWS.map((id) => ({ href: href(id, range, scope), label: viewLabels[id], active: id === view }))} />
+      <div className="mt-6 space-y-6">
+        {view === "spend" ? <SpendView period={selection.current} /> : null}
+        {view === "routing" ? <RoutingView period={selection.current} /> : null}
+        {view === "operations" ? <OperationsView /> : null}
+      </div>
+    </>
+  );
+}
+
+async function SpendView({ period }: { period: { start: Date; endExclusive: Date } }) {
+  const overview = await safe("spend", () => getCostLabCostOverview({ ...period, startInput: "", endInput: "", label: "" }));
+  if (!overview) return <Unavailable what="Spend data" />;
+  const { summary } = overview;
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatTile label="Estimated spend" value={formatUsd(summary.estimated)} hint={`${summary.totalEvents} usage events`} />
+        <StatTile label="Confirmed spend" value={formatUsd(summary.confirmed)} hint={`${summary.confirmedEvents} events confirmed by the provider`} />
+        <StatTile label="Spend on successful events" value={formatUsd(summary.successfulSpend)} hint={`${summary.successfulResolvedEvents} priced events`} />
+        <StatTile label="Unpriced events" value={String(summary.unresolvedEvents)} hint={summary.unresolvedEvents ? "No matching rate yet" : "Every event has a rate"} />
+      </div>
+      <Card title="Estimated spend per day (USD)">
+        {summary.totalEvents ? <ColumnChart label="Estimated spend per day" points={overview.dailySpend} format={formatUsd} /> : <p className="text-sm text-ink-muted">No usage recorded in this period.</p>}
+      </Card>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card title="Spend by workflow">
+          {overview.workflowSpend.length ? <BarList rows={overview.workflowSpend} format={formatUsd} /> : <p className="text-sm text-ink-muted">No priced usage in this period.</p>}
+        </Card>
+        <Card title="Cost per successful operation">
+          {overview.costPerSuccessfulOperation.length ? <BarList rows={overview.costPerSuccessfulOperation} format={formatUsd} /> : <p className="text-sm text-ink-muted">No successful priced operations in this period.</p>}
+        </Card>
+      </div>
+    </>
+  );
+}
+
+async function RoutingView({ period }: { period: { start: Date; endExclusive: Date } }) {
+  const [summary, quotas] = await Promise.all([
+    safe("routing", () => getRoutingSummary(period.start, period.endExclusive)),
+    safe("quotas", () => getServerAiQuotaAdvisor().listScopes()),
+  ]);
+  if (!summary) return <Unavailable what="Routing data" />;
+  const { totals } = summary;
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatTile label="AI tasks" value={String(totals.runs)} />
+        <StatTile label="Model attempts" value={String(totals.attempts)} hint={`${totals.runs ? (totals.attempts / totals.runs).toFixed(2) : "–"} per task`} />
+        <StatTile label="Attempt success rate" value={formatPercent(totals.succeededAttempts, totals.attempts)} hint="Provider succeeded and output validated" />
+        <StatTile label="Tasks that used a fallback" value={String(totals.fallbackRuns)} hint={formatPercent(totals.fallbackRuns, totals.runs) + " of tasks"} />
+      </div>
+      <Card title="Models">
+        <DataTable
+          columns={["Model", "Attempts", "Success", "Avg latency", "Cost"]}
+          empty="No routed AI attempts in this period."
+          rows={summary.models.map((row) => [`${row.providerId} / ${row.modelId}`, row.attempts, formatPercent(row.succeeded, row.attempts), formatMs(row.avgLatencyMs), formatMicros(row.costMicros)])}
+        />
+      </Card>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card title="Tasks">
+          <DataTable
+            columns={["Module / task", "Runs", "Completed", "Fallback"]}
+            empty="No AI tasks in this period."
+            rows={summary.tasks.map((row) => [`${row.moduleId} / ${row.taskKind}`, row.runs, formatPercent(row.completed, row.runs), row.withFallback])}
+          />
+        </Card>
+        <Card title="Failure reasons">
+          {summary.failures.length ? <BarList rows={summary.failures.map((row) => ({ label: row.category.replaceAll("_", " "), value: row.count }))} format={(value) => String(value)} /> : <p className="text-sm text-ink-muted">No failed attempts in this period.</p>}
+        </Card>
+      </div>
+      <Card title="AI task quotas" actions={<ButtonLink href="/settings" variant="text">Edit in Settings</ButtonLink>}>
+        {quotas === null ? <Unavailable what="Quota data" /> : (
+          <DataTable
+            columns={["Scope", "State", "Quota"]}
+            empty="No quota scopes yet."
+            rows={quotas.map((scope) => [scope.scopeId, scope.calibrationState, scope.quotaUsd != null ? `${formatUsd(scope.quotaUsd)} / ${scope.windowHours}h` : "Calibrating"])}
+          />
+        )}
+      </Card>
+    </>
+  );
+}
+
+const stateTone: Record<string, PillTone> = {
+  succeeded: "success", running: "info", queued: "neutral", awaiting_review: "warning",
+  partially_succeeded: "warning", blocked: "danger", unresolved: "danger", failed: "danger", stale: "danger",
+};
+
+async function OperationsView() {
+  const repository = getCiRepository();
+  const [operations, issues] = await Promise.all([
+    safe("operations", () => repository.listOperations({ limit: 50 })),
+    safe("issues", () => repository.listOperationalIssues({ limit: 50 })),
+  ]);
+  const counts = new Map<string, number>();
+  for (const operation of operations ?? []) counts.set(operation.state, (counts.get(operation.state) ?? 0) + 1);
+  return (
+    <>
+      <Card title="Recent operations">
+        {operations === null ? <Unavailable what="Operations" /> : operations.length === 0 ? <p className="text-sm text-ink-muted">No operations recorded yet.</p> : (
+          <>
+            <div className="mb-4 flex flex-wrap gap-2">
+              {[...counts].map(([state, count]) => <Pill key={state} tone={stateTone[state] ?? "neutral"}>{count} {state.replaceAll("_", " ")}</Pill>)}
+            </div>
+            <DataTable
+              columns={["Operation", "Company", "State", "Started"]}
+              empty=""
+              rows={operations.map((operation) => [operation.operationType.replaceAll("_", " "), operation.companyName ?? "–", operation.state.replaceAll("_", " "), operation.createdAt.slice(0, 16).replace("T", " ")])}
+            />
+          </>
+        )}
+      </Card>
+      <Card title="Open issues" actions={<ButtonLink href="/competitive-intelligence/issues" variant="text">Open Issue Center</ButtonLink>}>
+        {issues === null ? <Unavailable what="Issues" /> : (
+          <DataTable
+            columns={["Issue", "Company", "Stage", "Seen"]}
+            empty="No open issues."
+            rows={issues.map((issue) => [issue.issueType.replaceAll("_", " "), issue.companyName ?? "–", issue.stage.replaceAll("_", " "), issue.occurrenceCount])}
+          />
+        )}
+      </Card>
+    </>
+  );
+}
