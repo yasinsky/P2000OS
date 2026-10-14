@@ -18,8 +18,6 @@ import type { CiRecognitionCandidate, CiRecognitionResult } from "../lib/competi
 import { CI_REJECTION_REASONS, CI_TAXONOMY } from "../lib/competitive-intelligence/types";
 import type { CiProfileReviewGroup } from "../lib/competitive-intelligence/profile-review-queue";
 import { CompanyLogo } from "./company-logo";
-import type { AiActionCostAdvice } from "../lib/ai-routing/quota-advisor";
-import { AiActionCostHint, NoAiCostHint } from "./ai-quota-advisor";
 
 type ActionResult = {
   error?: string;
@@ -430,12 +428,10 @@ export function CompanyProfileScanAction({
   companyId,
   hasScans,
   disabled = false,
-  costAdvice,
 }: {
   companyId: string;
   hasScans: boolean;
   disabled?: boolean;
-  costAdvice: AiActionCostAdvice | null;
 }) {
   const { act, pending, message, tone } = useApiAction();
   const trigger = hasScans ? "manual" : "initial";
@@ -445,6 +441,7 @@ export function CompanyProfileScanAction({
         type="button"
         className="button secondary"
         disabled={pending || disabled}
+        title="Runs up to 2 AI tasks; spend is tracked in Dashboards."
         onClick={() => void act(
           `/api/v1/competitive-intelligence/companies/${companyId}/profile-scans`,
           { trigger },
@@ -461,7 +458,6 @@ export function CompanyProfileScanAction({
             ? "Refresh company scan"
             : "Run initial scan"}
       </button>
-      <AiActionCostHint advice={costAdvice} detail="up to 2 AI tasks per scan" />
       <StatusMessage message={message} tone={tone} />
     </div>
   );
@@ -941,7 +937,6 @@ function CompanyProfileReview({
         >
           {pending ? "Applying…" : "Apply review"}
         </button>
-        <NoAiCostHint>Review apply · no AI cost</NoAiCostHint>
         {!complete ? <span className="ci-form-help">Review every item in this set first.</span> : null}
         <StatusMessage message={message} tone={tone} />
       </div>

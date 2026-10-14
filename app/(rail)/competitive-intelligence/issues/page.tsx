@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ApiActionButton } from "../../../components/competitive-intelligence-actions";
+import { ApiActionButton } from "../../../../components/competitive-intelligence-actions";
 import {
   ArchivedSnapshotForm,
   IssueResolutionAction,
   ProfileScanRetryAction,
-} from "../../../components/competitive-intelligence-recovery-actions";
-import { Badge, PageHeader, Section } from "../../../components/ui";
-import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
+} from "../../../../components/competitive-intelligence-recovery-actions";
+import { Badge, PageHeader, Section } from "../../../../components/ui";
+import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
 
 export const metadata: Metadata = { title: "Issue Center · Market dossier" };
 export const revalidate = 30;
