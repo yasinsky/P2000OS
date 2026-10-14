@@ -9,7 +9,7 @@ export default function Page() {
       title="Regulators"
       description="Regulatory and standards bodies you track, and what they changed."
       replaces={[
-        { href: "/competitive-intelligence/companies", label: "Companies (industry governance)" },
+        { href: "/dataset?tab=companies&category=industry_governance", label: "Companies (industry governance)" },
       ]}
     />
   );

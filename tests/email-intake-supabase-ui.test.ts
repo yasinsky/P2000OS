@@ -85,7 +85,7 @@ test("Supabase search reports whether the match came from note, subject, or sour
 
 test("visible Email Intake routes use the Supabase repository instead of D1", async () => {
   const paths = [
-    "app/email-intake/page.tsx",
+    "app/(rail)/dataset/page.tsx",
     "app/email-intake/review/page.tsx",
     "app/email-intake/search/page.tsx",
     "app/email-intake/emails/[emailId]/page.tsx",
@@ -112,7 +112,7 @@ test("single-user Evidence UX keeps Supabase auth, auth.uid RLS, and the bridge 
     readFile("wrangler.jsonc", "utf8"),
     readFile("lib/supabase/server.ts", "utf8"),
     readFile("supabase/migrations/20260804082453_ei_core_schema.sql", "utf8"),
-    readFile("app/email-intake/page.tsx", "utf8"),
+    readFile("app/(rail)/dataset/page.tsx", "utf8"),
     readFile("app/email-intake/emails/[emailId]/page.tsx", "utf8"),
     readFile("components/email-intake-review-tools.tsx", "utf8"),
     readFile("components/app-shell.tsx", "utf8"),
