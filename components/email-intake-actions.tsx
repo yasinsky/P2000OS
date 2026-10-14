@@ -204,8 +204,8 @@ export function CompanyMatchBanner({
     <div className="email-company-match-banner">
       <p>
         {match.status === "confirmed"
-          ? <>Added as evidence for <strong>{match.companyName}</strong> in Market Signals.</>
-          : <>This looks like it&apos;s from <strong>{match.companyName}</strong> ({Math.round(match.confidence * 100)}% confidence). Add it as Market Signals evidence?</>}
+          ? <>Added as evidence for <strong>{match.companyName}</strong>.</>
+          : <>This looks like it&apos;s from <strong>{match.companyName}</strong> ({Math.round(match.confidence * 100)}% confidence). Add it as evidence for this company?</>}
       </p>
       {match.status === "suggested" ? (
         <div className="email-company-match-actions">

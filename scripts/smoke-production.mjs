@@ -20,7 +20,7 @@ export function smokeRoutes(env) {
     ["/regulators", "Filter updates"],
     ["/dashboards", "How PMM OS uses AI and what it costs"],
     ["/competitive-intelligence/issues", "Issue Center"],
-    ["/dataset?tab=companies", "Companies under watch"],
+    ["/dataset?tab=companies", "Tracked companies"],
     ["/dataset?tab=sources", "Configured sources"],
     [`/competitive-intelligence/companies/${encodeURIComponent(env.SMOKE_COMPANY_ID)}`, "Company profile"],
     [`/competitive-intelligence/evidence/${encodeURIComponent(env.SMOKE_EVIDENCE_ID)}`, "Normalized readable text"],

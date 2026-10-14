@@ -52,13 +52,13 @@ export function AppShell({
     { href: "/personas", label: "Persona library", mark: "◉", exact: true },
     { href: "/personas/sources", label: "Source library", mark: "▤" },
     { href: "/customer-journey", label: "Customer Journey", mark: "⌁" },
-    { href: "/competitive-intelligence/personas", label: "Market Signals lens", mark: "↗" },
+    { href: "/competitive-intelligence/personas", label: "Persona lens", mark: "↗" },
   ] : isBriefingMode
     ? competitiveNavigation.filter((item) => item.label === "Overview" || item.label === "Briefing")
     : competitiveNavigation;
   const moduleHref = personas || journey ? "/personas" : "/competitive-intelligence";
-  const moduleName = journey ? "Customer Journey" : personas ? "Personas" : "Market Signals";
-  const moduleMark = journey ? "CJ" : personas ? "PE" : "MS";
+  const moduleName = journey ? "Customer Journey" : personas ? "Personas" : "Market dossier";
+  const moduleMark = journey ? "CJ" : personas ? "PE" : "MD";
   const moduleTagline = personas || journey ? "Know the people." : "Evidence into insight.";
   const moduleCurrent = competitiveStatus.connected;
   return (

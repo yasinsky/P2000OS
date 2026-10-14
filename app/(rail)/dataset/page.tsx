@@ -118,11 +118,11 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
           <Link href={datasetHref({ ...base, category, showArchived: !showArchived })} className={buttonClass("text")}>{showArchived ? "Hide archived" : "Show archived"}</Link>
         </div>
       </div>
-      <Card title={`Companies under watch · ${activeCount}${category === "competitor" ? "/10" : ""} active`}>
+      <Card title={`Tracked companies · ${activeCount}${category === "competitor" ? "/10" : ""} active`}>
         <p className="mb-3 text-sm text-ink-muted">
           {category === "competitor"
-            ? "Monitor up to 10 active competitors. Archiving stops monitoring without deleting evidence or history."
-            : "Monitor industry bodies, authorities, standards setters and associations, and their official updates."}
+            ? "Track up to 10 active competitors. Archiving stops new capture without deleting evidence or history."
+            : "Track industry bodies, authorities, standards setters and associations, and their official updates."}
         </p>
         {companies.length ? (
           <ul className="divide-y divide-line">
@@ -192,7 +192,7 @@ async function SourcesTab({ showArchived, scope, scopeCompanies }: { showArchive
           </ul>
         ) : <p className="py-6 text-center text-sm text-ink-muted">No sources configured. Add sources from a company profile.</p>}
       </Card>
-      <p className="text-xs text-ink-muted">Scheduling is honest by design: a protected due-scan endpoint exists, but this deployment does not claim continuous monitoring until a scheduler is configured.</p>
+      <p className="text-xs text-ink-muted">Capture runs only when triggered. No scheduler is configured, so nothing is checked continuously.</p>
     </>
   );
 }

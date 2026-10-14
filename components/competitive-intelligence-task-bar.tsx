@@ -101,7 +101,7 @@ export function CompetitiveIntelligenceTaskBar() {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            reason: "Discarded from the Market Signals task bar.",
+            reason: "Discarded from the Market dossier task bar.",
           }),
         },
       );
@@ -121,7 +121,7 @@ export function CompetitiveIntelligenceTaskBar() {
   }
 
   return (
-    <section className={`ci-task-bar${expanded ? " expanded" : ""}`} aria-label="Market Signals tasks">
+    <section className={`ci-task-bar${expanded ? " expanded" : ""}`} aria-label="Market dossier tasks">
       <div className="ci-task-summary">
         <span className={operations.length ? "ci-task-spinner" : "ci-task-dot"} aria-hidden="true" />
         <div>
@@ -132,8 +132,8 @@ export function CompetitiveIntelligenceTaskBar() {
           </strong>
           <span>
             {lead
-              ? `${lead.companyName ?? "Market Signals"} · ${label(lead.stage)} · ${elapsed(lead.startedAt ?? lead.createdAt, now)}`
-              : "Durable status will remain visible across Market Signals screens."}
+              ? `${lead.companyName ?? "Market dossier"} · ${label(lead.stage)} · ${elapsed(lead.startedAt ?? lead.createdAt, now)}`
+              : "Durable status will remain visible across Market dossier screens."}
           </span>
         </div>
         {operations.length ? (

@@ -35,7 +35,7 @@ export default function Home() {
           <Link
             className="os-module-card os-module-card--available"
             href="/competitive-intelligence"
-            aria-label="Open Market Signals"
+            aria-label="Open Market dossier"
           >
             <div className="os-module-topline">
               <span className="os-module-id">01 / 03</span>
@@ -44,14 +44,14 @@ export default function Home() {
 
             <div className="os-module-copy">
               <p className="os-module-kicker">Signals into action</p>
-              <h3>Market Signals</h3>
+              <h3>Market dossier</h3>
               <p>
                 Monitor competitors, identify meaningful changes, and turn
                 public evidence and preserved emails into actionable marketing briefs.
               </p>
             </div>
 
-            <div className="os-capabilities" aria-label="Market Signals capabilities">
+            <div className="os-capabilities" aria-label="Market dossier capabilities">
               <span>Email Intake</span>
               <span>Evidence library</span>
               <span>Ranked insights</span>

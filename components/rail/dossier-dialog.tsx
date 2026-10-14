@@ -7,7 +7,7 @@ import { SCOPE_PARAM } from "../../lib/scope";
 import { Modal } from "./interactive";
 import { Button, buttonClass } from "./primitives";
 
-// "Generate dossier": a deterministic Markdown export of the current scope.
+// "Export dossier": a deterministic Markdown export of the current scope.
 // It reads stored insights, evidence and briefs only, so it costs no AI usage.
 export function DossierDialog() {
   const [open, setOpen] = useState(false);
@@ -17,11 +17,11 @@ export function DossierDialog() {
   if (scope) params.set(SCOPE_PARAM, scope);
   return (
     <>
-      <Button onClick={() => setOpen(true)}>Generate dossier</Button>
+      <Button onClick={() => setOpen(true)}>Export dossier</Button>
       <Modal
         open={open}
         onClose={() => setOpen(false)}
-        title="Generate dossier"
+        title="Export dossier"
         footer={
           <>
             <Button variant="outlined" onClick={() => setOpen(false)}>Cancel</Button>
@@ -31,7 +31,7 @@ export function DossierDialog() {
           </>
         }
       >
-        <p className="text-sm text-ink-muted">A Markdown file for the companies in the current scope. It is built from stored evidence, insights and briefs, so it uses no AI.</p>
+        <p className="text-sm text-ink-muted">A Markdown file of stored evidence, insights and briefs for the companies in the current scope. Nothing is generated or re-analysed.</p>
         <fieldset className="mt-4 space-y-2">
           <legend className="mb-1 text-xs font-medium text-ink-muted">Sections</legend>
           {DOSSIER_SECTIONS.map(([id, label]) => (

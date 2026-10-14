@@ -31,7 +31,7 @@ export async function confirmCompanyMatch(
     return {
       status: "error",
       code: "COMPANY_MATCH_STALE",
-      message: `The saved ${email.matchedCompany.companyName} match no longer maps to one active Market Signals company. Re-run company recognition before confirming it.`,
+      message: `The saved ${email.matchedCompany.companyName} match no longer maps to one active tracked company. Re-run company recognition before confirming it.`,
     };
   }
   if (companyTarget.companyId !== email.matchedCompany.companyId

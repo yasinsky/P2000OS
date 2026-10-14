@@ -28,7 +28,7 @@ export async function POST(
 
   const companies = await getCiRepository().listCompanies({ includeArchived: false });
   const company = companies.find((candidate) => candidate.id === body.companyId);
-  if (!company) return NextResponse.json({ error: "That company is not tracked in Market Signals." }, { status: 404 });
+  if (!company) return NextResponse.json({ error: "That company is not being tracked." }, { status: 404 });
 
   await repository.setCompanyMatch(emailId, { companyId: company.id, companyName: company.name, confidence: 1 });
   await repository.recordFeedbackEvent({
