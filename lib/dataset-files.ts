@@ -26,6 +26,10 @@ export type FileDraft = {
   /** 0 when no company could be inferred; the person must choose. */
   confidence: number;
   labels: string[];
+  /** Set for drafts that came from a captured email, so confirming reuses the stable evidence id. */
+  emailId?: string;
+  /** Set when the draft looks like a file that is already in the dataset. */
+  duplicate?: DuplicateMatch | null;
 };
 
 export type CompanyCandidate = { id: string; name: string; websiteUrl: string | null };
@@ -126,4 +130,73 @@ export type DatasetFileRow = {
   labels: string[];
   date: string | null;
   needsAttention: boolean;
+  /** Set when an older file in the list says the same thing; the newer one is the suggested dismissal. */
+  duplicateOf?: DuplicateMatch | null;
 };
+
+// Duplicate detection and titles for the review queue. Pure so both the import
+// route and the Files list use the same rules.
+
+const REPLY_PREFIX = /^\s*((fwd?|re|aw|wg)\s*:\s*)+/i;
+
+export function normalizeTitle(title: string): string {
+  return title.replace(REPLY_PREFIX, "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/** The message body only: the generated "# subject / From / To / Date" header is dropped so forwards of one message match. */
+export function contentKey(markdown: string): string {
+  const body = markdown
+    .replace(/^#[^\n]*\n+/, "")
+    .replace(/^(\*\*(From|To|Date):\*\*[^\n]*\n?)+/gim, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+  return body.slice(0, 4000);
+}
+
+export type DuplicateKey = { id: string; title: string; companyId: string | null; sender: string | null; date: string | null; key: string };
+export type DuplicateMatch = { id: string; title: string; kind: "exact" | "near" };
+
+const MIN_KEY_CHARS = 60;
+
+/**
+ * Exact: the same message body. Near: same normalised subject, sender and date.
+ * Both require the same company, or no company yet on the candidate.
+ */
+export function findDuplicate(candidate: Omit<DuplicateKey, "id">, existing: DuplicateKey[]): DuplicateMatch | null {
+  const title = normalizeTitle(candidate.title);
+  let near: DuplicateMatch | null = null;
+  for (const item of existing) {
+    if (candidate.companyId && item.companyId && candidate.companyId !== item.companyId) continue;
+    if (candidate.key.length >= MIN_KEY_CHARS && item.key === candidate.key) return { id: item.id, title: item.title, kind: "exact" };
+    if (!near && title && normalizeTitle(item.title) === title && candidate.sender && item.sender === candidate.sender && candidate.date && item.date === candidate.date) {
+      near = { id: item.id, title: item.title, kind: "near" };
+    }
+  }
+  return near;
+}
+
+export const MAX_TITLE_WORDS = 4;
+
+/** At most four plain words; empty when nothing usable remains. */
+export function cleanTitle(value: unknown): string {
+  if (typeof value !== "string") return "";
+  return value.replace(/["'“”‘’`*#_]/g, "").replace(/[.,;:!?]+$/g, "").trim().split(/\s+/).filter(Boolean).slice(0, MAX_TITLE_WORDS).join(" ");
+}
+
+/** Names that carry no information about the content. */
+export function isGenericName(name: string): boolean {
+  return /^(captured-email|forwarded email|untitled|\(no subject\)|fwd?:?)(\.eml)?$/i.test(name.trim());
+}
+
+/** For a list of live files, the newer file of each duplicate pair, keyed by its id. */
+export function markDuplicates(keysNewestFirst: DuplicateKey[]): Map<string, DuplicateMatch> {
+  const marked = new Map<string, DuplicateMatch>();
+  const older: DuplicateKey[] = [];
+  for (const item of [...keysNewestFirst].reverse()) {
+    const match = findDuplicate(item, older);
+    if (match) marked.set(item.id, match);
+    else older.push(item);
+  }
+  return marked;
+}

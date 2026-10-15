@@ -379,6 +379,8 @@ export interface CiSource {
 
 export interface CiEvidenceSummary {
   id: string;
+  /** Set when the evidence is dismissed; archived evidence is excluded from all analysis. */
+  archivedAt?: string | null;
   companyId: string;
   companyName: string;
   sourceId: string | null;

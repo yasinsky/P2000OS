@@ -7,6 +7,7 @@ import { DatasetActions } from "../../../components/rail/dataset-actions";
 import { FilesWorkbench } from "../../../components/rail/files-workbench";
 import { SelfToggle } from "../../../components/rail/self-toggle";
 import { ButtonLink, Card, PageHeader, Pill, StatTile, TabLinks, Unavailable, buttonClass, type PillTone } from "../../../components/rail/primitives";
+import { markDuplicates } from "../../../lib/dataset-files";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import type { CiCompanyPortfolioSummary, CiOrganisationCategory, CiTaxonomySlug } from "../../../lib/competitive-intelligence/types";
 import { DATASET_TABS, datasetHref, filterByScope, type DatasetTab } from "../../../lib/dataset-view";
@@ -94,10 +95,17 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
 }
 
 async function FilesTab({ attention, scope, scopeCompanies }: { attention: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[] }) {
-  const all = await safe("files", () => getCiRepository().listDatasetFiles());
+  const repository = getCiRepository();
+  const all = await safe("files", () => repository.listDatasetFiles());
   if (!all) return <Unavailable what="Files" />;
-  const rows = filterByScope(all, (row) => row.companyId, scope, scopeCompanies);
-  return <FilesWorkbench rows={rows} companies={scopeCompanies} attentionOnly={attention} />;
+  const [keys, archived] = await Promise.all([
+    safe("file_keys", () => repository.listDuplicateKeys()),
+    safe("files_archived", () => repository.listDatasetFiles({ archived: true })),
+  ]);
+  const duplicates = keys ? markDuplicates(keys) : new Map();
+  const rows = filterByScope(all, (row) => row.companyId, scope, scopeCompanies).map((row) => ({ ...row, duplicateOf: duplicates.get(row.id) ?? null }));
+  const archivedRows = filterByScope(archived ?? [], (row) => row.companyId, scope, scopeCompanies);
+  return <FilesWorkbench rows={rows} archivedRows={archivedRows} companies={scopeCompanies} attentionOnly={attention} />;
 }
 
 async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: { category: CiOrganisationCategory; showArchived: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[] }) {

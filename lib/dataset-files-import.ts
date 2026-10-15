@@ -1,5 +1,6 @@
 import { convertFile } from "./dataset-files-convert";
-import type { CompanyCandidate } from "./dataset-files";
+import { contentKey, findDuplicate, type CompanyCandidate, type FileDraft } from "./dataset-files";
+import { sha256 } from "./competitive-intelligence/content";
 import { getCiRepository } from "./competitive-intelligence/repository";
 import { getCompetitiveIntelligenceService } from "./competitive-intelligence/service";
 import { CiValidationError } from "./competitive-intelligence/types";
@@ -15,16 +16,22 @@ async function requireRepository() {
   return repository;
 }
 
-/** Every captured email that still exists (archived included), newest first. */
+/** Captured emails not yet dismissed (archived included), newest first. */
 export async function listImportableEmails(): Promise<ImportableEmail[]> {
   const repository = await requireRepository();
-  const rows = await repository.listEmails({ includeArchived: true });
-  return rows.map((row) => ({ id: row.id, subject: row.subject ?? "(no subject)", receivedAt: row.receivedAt }));
+  const [rows, dismissed] = await Promise.all([repository.listEmails({ includeArchived: true }), getCiRepository().listDismissedImportIds()]);
+  return rows.filter((row) => !dismissed.has(row.id)).map((row) => ({ id: row.id, subject: row.subject ?? "(no subject)", receivedAt: row.receivedAt }));
 }
 
 export type ImportResult =
   | { status: "imported"; evidenceId: string }
-  | { status: "needs_company"; subject: string };
+  /** Not stored: a person decides. `reason` says why it needs a look. */
+  | { status: "review"; reason: "no_company" | "duplicate"; draft: FileDraft };
+
+/** Dismissing a captured email that never became evidence: import stops offering it. */
+export async function dismissCapturedEmail(emailId: string) {
+  await getCiRepository().dismissImport(emailId, new Date().toISOString());
+}
 
 /**
  * Re-reads one preserved raw email with the deterministic converter (no AI) and
@@ -49,9 +56,18 @@ export async function importCapturedEmail(emailId: string): Promise<ImportResult
   // (an archived or removed company falls back to the guess).
   const confirmed = email.matchedCompany?.status === "confirmed" ? email.matchedCompany.companyId : null;
   const companyId = confirmed && companies.some((company) => company.id === confirmed) ? confirmed : draft.companyId;
-  if (!companyId) {
-    return { status: "needs_company", subject: draft.title };
+  // Already imported (live or archived): nothing to do, and never resurrect a dismissed file.
+  if (companyId) {
+    const existingId = `email-text-${await sha256(JSON.stringify([companyId, emailId]))}`;
+    if (await getCiRepository().getEvidence(existingId)) return { status: "imported", evidenceId: existingId };
   }
+  const review: FileDraft = { ...draft, companyId, emailId };
+  const duplicate = findDuplicate(
+    { title: draft.title, companyId, sender: draft.sender, date: draft.date, key: contentKey(draft.markdown) },
+    await getCiRepository().listDuplicateKeys(),
+  );
+  if (duplicate) return { status: "review", reason: "duplicate", draft: { ...review, duplicate } };
+  if (!companyId) return { status: "review", reason: "no_company", draft: review };
 
   const { evidenceId } = await getCompetitiveIntelligenceService().capturePlainText({
     companyId,

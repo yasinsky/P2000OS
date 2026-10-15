@@ -238,7 +238,7 @@ export async function processEvidence(
   const now = dependencies.now ?? (() => new Date());
   const id = dependencies.id ?? (() => crypto.randomUUID());
   const evidence = await repository.getEvidence(evidenceId);
-  if (!evidence) throw new Error("Evidence not found");
+  if (!evidence || evidence.archivedAt) throw new Error("Evidence not found");
   const company = await repository.getCompany(evidence.companyId);
   evidence.companyCategory = company?.category ?? evidence.companyCategory ?? "competitor";
   const isGovernance = evidence.companyCategory === "industry_governance";
