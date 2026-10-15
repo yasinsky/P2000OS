@@ -35,4 +35,3 @@ jobs:
           SMOKE_ACCESS_CLIENT_SECRET: ${{ secrets.SMOKE_ACCESS_CLIENT_SECRET }}
           SMOKE_COMPANY_ID: ${{ vars.SMOKE_COMPANY_ID }}
           SMOKE_EVIDENCE_ID: ${{ vars.SMOKE_EVIDENCE_ID }}
-          SMOKE_EMAIL_ID: ${{ vars.SMOKE_EMAIL_ID }}

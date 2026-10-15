@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getSupabaseSession } from "@/lib/supabase/server";
 import { createAndSendAddressVerification, normalizeEmail } from "@/lib/supabase/email-intake";
 import { PostmarkSendError } from "@/lib/postmark/send";
 
@@ -9,13 +9,10 @@ export const dynamic = "force-dynamic";
 const AddAddressInput = z.object({ email: z.string().email() });
 
 export async function POST(request: Request) {
-  const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { supabase, user } = await getSupabaseSession();
 
   if (!user) {
-    return NextResponse.json({ error: "Sign in required." }, { status: 401 });
+    return NextResponse.json({ error: "Your account is not connected to email capture." }, { status: 401 });
   }
 
   const parsed = AddAddressInput.safeParse(await request.json());
@@ -37,8 +34,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: message }, { status: 400 });
   }
 
-  // The account's own sign-in email is already proven by Supabase Auth (OTP/
-  // password + Cloudflare Access); no separate click-through email is needed.
+  // The account's own sign-in email is already proven by Cloudflare Access; no separate click-through email is needed.
   if (user.email && normalizeEmail(user.email) === emailNormalized) {
     const { error: verifyError } = await supabase
       .from("ei_verified_email_addresses")

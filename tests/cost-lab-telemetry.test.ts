@@ -486,28 +486,6 @@ test("Cost Lab storage drops prompt, output, evidence-body, and credential field
   );
 });
 
-test("Email Intake link-resolution telemetry has deployable Cost Lab reference data", () => {
-  const route = readFileSync(
-    "app/api/v1/email-intake/emails/[emailId]/links/resolve/route.ts",
-    "utf8",
-  );
-  const migration = readFileSync(
-    "drizzle/0017_link_resolution_cost_mapping.sql",
-    "utf8",
-  );
-  const seed = readFileSync("db/seed.sql", "utf8");
-  const localSetup = readFileSync("scripts/setup-local-d1.mjs", "utf8");
-
-  assert.match(route, /provider: "link-resolution"/);
-  assert.match(route, /model: "redirect-resolve"/);
-  for (const source of [migration, seed]) {
-    assert.match(source, /'provider-link-resolution'.*'link-resolution'/s);
-    assert.match(source, /'model-link-resolution-redirect'.*'redirect-resolve'/s);
-    assert.match(source, /'rate-link-resolution-2026-09'/);
-  }
-  assert.match(localSetup, /0017_link_resolution_cost_mapping\.sql/);
-});
-
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);

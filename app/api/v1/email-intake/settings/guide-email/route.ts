@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getSupabaseSession } from "@/lib/supabase/server";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/service-role";
 import { sendManualGuideEmail } from "@/lib/email-intake/lifecycle-emails";
 import { PostmarkSendError } from "@/lib/postmark/send";
@@ -7,13 +7,10 @@ import { PostmarkSendError } from "@/lib/postmark/send";
 export const dynamic = "force-dynamic";
 
 export async function POST() {
-  const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { supabase, user } = await getSupabaseSession();
 
   if (!user) {
-    return NextResponse.json({ error: "Sign in required." }, { status: 401 });
+    return NextResponse.json({ error: "Your account is not connected to email capture." }, { status: 401 });
   }
 
   const { data: verifiedAddresses, error: addressError } = await supabase

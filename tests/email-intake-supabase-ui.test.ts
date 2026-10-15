@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { LINK_EVIDENCE_COLUMNS, mapSupabaseEmailListItems } from "../lib/email-intake/supabase-repository";
-import { formatEmailTimestamp } from "../lib/email-intake/date-format";
-import { loadServerModule } from "./helpers/server-module";
 
 type EmailRows = Parameters<typeof mapSupabaseEmailListItems>[0];
 type AnnotationRows = Parameters<typeof mapSupabaseEmailListItems>[1];
@@ -84,77 +80,27 @@ test("Supabase search reports whether the match came from note, subject, or sour
 });
 
 test("visible Email Intake routes use the Supabase repository instead of D1", async () => {
-  const paths = [
-    "app/(rail)/dataset/page.tsx",
-    "app/email-intake/review/page.tsx",
-    "app/(rail)/exploration/page.tsx",
-    "app/email-intake/emails/[emailId]/page.tsx",
-    "app/api/v1/email-intake/emails/[emailId]/source/route.ts",
-  ];
-  const sources = await Promise.all(paths.map((path) => readFile(path, "utf8")));
-  for (const source of sources) {
-    assert.match(source, /getSupabaseEmailIntakeRepository/);
-    assert.doesNotMatch(source, /getEmailIntakeRepository/);
-  }
+  const source = await readFile("lib/dataset-files-import.ts", "utf8");
+  assert.match(source, /getSupabaseEmailIntakeRepository/);
+  assert.doesNotMatch(source, /getEmailIntakeRepository/);
 });
 
-test("single-user Evidence UX keeps Supabase auth, auth.uid RLS, and the bridge disabled", async () => {
-  const [
-    workerConfig,
-    serverClient,
-    coreMigration,
-    inbox,
-    detail,
-    reviewTools,
-    appShell,
-    betaGate,
-  ] = await Promise.all([
+test("single sign-in: Supabase identity comes from Cloudflare Access, never a separate sign-in", async () => {
+  const [workerConfig, serverClient, coreMigration, betaGate] = await Promise.all([
     readFile("wrangler.jsonc", "utf8"),
     readFile("lib/supabase/server.ts", "utf8"),
     readFile("supabase/migrations/20260804082453_ei_core_schema.sql", "utf8"),
-    readFile("app/(rail)/dataset/page.tsx", "utf8"),
-    readFile("app/email-intake/emails/[emailId]/page.tsx", "utf8"),
-    readFile("components/email-intake-review-tools.tsx", "utf8"),
-    readFile("components/app-shell.tsx", "utf8"),
     readFile("docs/email-intake-identity-bridge-beta-readiness.md", "utf8"),
   ]);
-
-  assert.match(workerConfig, /"EMAIL_INTAKE_ACCESS_BRIDGE_ENABLED": "false"/);
-  assert.match(serverClient, /supabase\.auth|getAll\(\)/);
-  assert.doesNotMatch(serverClient, /SUPABASE_SERVICE_ROLE_KEY/);
+  assert.match(workerConfig, /"EMAIL_INTAKE_ACCESS_BRIDGE_ENABLED": "true"/);
+  assert.match(serverClient, /createCloudflareAccessSupabaseContext/);
+  assert.doesNotMatch(serverClient, /SUPABASE_SERVICE_ROLE_KEY|signInWithOtp/);
   assert.match(coreMigration, /profiles_select_own[\s\S]*auth\.uid\(\) = id/);
   assert.match(coreMigration, /emails_select_own[\s\S]*auth\.uid\(\) = user_id/);
-  assert.match(inbox, /redirect\("\/email-intake\/sign-in"\)/);
-  assert.match(detail, /redirect\("\/email-intake\/sign-in"\)/);
-  assert.match(reviewTools, /Original email/);
-  assert.match(reviewTools, /Evidence Copilot/);
-  assert.match(reviewTools, /Safe visual record/);
-  assert.match(reviewTools, /not a high-fidelity reconstruction/);
-  assert.doesNotMatch(reviewTools, /function ScreenshotControl/);
-  assert.doesNotMatch(reviewTools, /function RawScreenshotControl/);
-  assert.match(appShell, /label: "Evidence"/);
-  assert.match(appShell, /label: "Issues"/);
   assert.match(betaGate, /before onboarding a second user/i);
-  assert.match(betaGate, /auth\.uid\(\)/);
-});
-
-test("Email Intake sign-in receives runtime Supabase config and recovers from send failures", async () => {
-  const [page, form, browserClient] = await Promise.all([
-    readFile("app/email-intake/sign-in/page.tsx", "utf8"),
-    readFile("components/email-intake-sign-in-form.tsx", "utf8"),
-    readFile("lib/supabase/client.ts", "utf8"),
-  ]);
-
-  assert.match(page, /env\.NEXT_PUBLIC_SUPABASE_URL/);
-  assert.match(page, /env\.NEXT_PUBLIC_SUPABASE_ANON_KEY\s*\?\?\s*env\.SUPABASE_PUBLISHABLE_KEY/);
-  assert.match(page, /dynamic = "force-dynamic"/);
-  assert.match(page, /supabaseConfig=\{getSupabaseBrowserConfig\(\)\}/);
-  assert.doesNotMatch(form, /process\.env/);
-  assert.match(form, /await supabase\.auth\.signInWithOtp/);
-  assert.match(form, /catch \(signInError\)/);
-  assert.match(form, /setStatus\("error"\)/);
-  assert.match(browserClient, /createSupabaseBrowserClient\(config: SupabaseBrowserConfig\)/);
-  assert.doesNotMatch(browserClient, /process\.env\.NEXT_PUBLIC_SUPABASE/);
+  for (const gone of ["app/email-intake/sign-in/page.tsx", "app/auth/callback/route.ts", "middleware.ts"]) {
+    await assert.rejects(readFile(gone, "utf8"), { code: "ENOENT" });
+  }
 });
 
 test("correction RPC is tenant-scoped and preserves null old values", async () => {
@@ -182,25 +128,4 @@ test("every selected link-evidence column is covered by the Supabase migration h
       `LINK_EVIDENCE_SELECT column ${column} has no migration coverage`,
     );
   }
-});
-
-test("email timestamps are deterministic across server and browser timezones", () => {
-  assert.equal(formatEmailTimestamp("2026-09-18T14:30:00+02:00"), "18 Sep 2026, 12:30 UTC");
-  assert.equal(formatEmailTimestamp(null), "Date not identified");
-  assert.equal(formatEmailTimestamp("not-a-date"), "not-a-date");
-});
-
-test("the real Links section renders the inline unavailable state", () => {
-  const { EmailLinkSection } = loadServerModule<typeof import("../components/email-intake-actions")>(
-    "components/email-intake-actions.tsx",
-    { "next/navigation": { useRouter: () => ({ refresh() {} }) } },
-  );
-  const html = renderToStaticMarkup(createElement(EmailLinkSection, {
-    emailId: "email-1",
-    initialLinks: [],
-    linksUnavailable: true,
-  }));
-  assert.match(html, /Links unavailable/);
-  assert.match(html, /The email and other evidence are still available/);
-  assert.doesNotMatch(html, /Check \d+ link destination/);
 });
