@@ -37,7 +37,7 @@ export async function POST(request: Request, context: Context) {
     }
     if (input.evidenceId) {
       const evidence = await getCiRepository().getEvidence(input.evidenceId);
-      if (!evidence) throw new PersonaError("Market evidence not found.", 404);
+      if (!evidence || evidence.archivedAt) throw new PersonaError("Market evidence not found.", 404);
       if (!evidence.normalizedContent.includes(input.excerpt)) throw new PersonaError("The excerpt must be an exact quote from the selected evidence.");
       input.sourceTitle = evidence.title;
       input.sourceUrl = "";

@@ -30,7 +30,7 @@ export async function runEvidenceProfileProposal(
 ) {
   const { repository, operationId, now, id } = dependencies;
   const evidence = await repository.getEvidence(evidenceId);
-  if (!evidence) {
+  if (!evidence || evidence.archivedAt) {
     throw new CiValidationError("Evidence not found.", "EVIDENCE_NOT_FOUND", 404);
   }
   const company = await repository.getCompany(evidence.companyId);

@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useRef, useState, type DragEvent } from "react";
-import { SUGGESTED_LABELS, type DatasetFileRow, type FileDraft } from "../../lib/dataset-files";
+import { SUGGESTED_LABELS, findDuplicate, contentKey, isGenericName, type DatasetFileRow, type FileDraft } from "../../lib/dataset-files";
 import { Label, Modal, Select, Tabs } from "./interactive";
 import { Button, Card, CompanyChip, Pill, type PillTone } from "./primitives";
 
@@ -82,14 +82,30 @@ function SourceFrame({ html }: { html: string }) {
 
 type Draft = FileDraft & { error?: string };
 
-function ConfirmDialog({ drafts, companies, onConfirm, onSkip, onCancel }: {
+function QueueProgress({ index, total }: { index: number; total: number }) {
+  return (
+    <div className="mb-4" role="status" aria-label={`File ${index} of ${total}`}>
+      <div className="mb-1 flex items-center justify-between text-xs text-ink-muted">
+        <span className="font-medium text-ink">{index} of {total}</span>
+        <span>{Math.max(total - index, 0)} left in the queue</span>
+      </div>
+      <div className="h-1.5 overflow-hidden rounded-full bg-subtle">
+        <div className="h-full rounded-full bg-brand" style={{ width: `${Math.round(((index - 1) / Math.max(total, 1)) * 100)}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function ConfirmDialog({ drafts, companies, progress, onConfirm, onDismiss, onCancel }: {
   drafts: Draft[];
   companies: Company[];
+  progress: { index: number; total: number };
   onConfirm: (draft: Draft) => Promise<string | null>;
-  onSkip: () => void;
+  onDismiss: (draft: Draft) => Promise<string | null>;
   onCancel: () => void;
 }) {
   const [edits, setEdits] = useState<Partial<FileDraft>>({});
+  const [pane, setPane] = useState<"Markdown" | "Source">("Markdown");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const base = drafts[0];
@@ -110,6 +126,14 @@ function ConfirmDialog({ drafts, companies, onConfirm, onSkip, onCancel }: {
     setError(null);
     action();
   }
+  async function dismiss() {
+    setBusy(true);
+    setError(null);
+    const failure = await onDismiss(d);
+    setBusy(false);
+    if (failure) setError(failure);
+    else setEdits({});
+  }
 
   return (
     <Modal
@@ -120,15 +144,18 @@ function ConfirmDialog({ drafts, companies, onConfirm, onSkip, onCancel }: {
       footer={
         <>
           <Button variant="text" onClick={() => leave(onCancel)}>Cancel all</Button>
-          <Button variant="outlined" onClick={() => leave(onSkip)}>Discard file</Button>
+          <Button variant="outlined" disabled={busy} onClick={() => void dismiss()}>Dismiss</Button>
           <Button disabled={busy || !d.companyId || !d.markdown.trim()} onClick={() => void add()}>{busy ? "Adding…" : "Add to dataset"}</Button>
         </>
       }
     >
-      <p className="mb-4 text-sm text-ink-muted">
-        Review the converted file and its metadata before adding it to the dataset.
-        {drafts.length > 1 ? ` ${drafts.length} files in queue.` : ""}
-      </p>
+      <QueueProgress index={progress.index} total={progress.total} />
+      <p className="mb-4 text-sm text-ink-muted">Review the converted file and its metadata before adding it to the dataset, or dismiss it.</p>
+      {d.duplicate ? (
+        <p role="note" className="mb-4 rounded-lg bg-warning-tint px-3 py-2 text-sm text-warning">
+          Looks like a {d.duplicate.kind === "exact" ? "copy" : "near-duplicate"} of “{d.duplicate.title}”, which is already in the dataset. Dismiss it, or add it anyway after checking.
+        </p>
+      ) : null}
       <div className="grid gap-6 md:grid-cols-5">
         <div className="space-y-5 text-sm md:col-span-2">
           <label className="block">
@@ -172,17 +199,106 @@ function ConfirmDialog({ drafts, companies, onConfirm, onSkip, onCancel }: {
             {d.sender ? <><dt className="text-ink-muted">Sender</dt><dd className="truncate">{d.sender}</dd></> : null}
           </dl>
         </div>
-        <label className="flex flex-col md:col-span-3">
-          <span className="mb-1 text-xs text-ink-muted">Converted Markdown (editable)</span>
-          <textarea value={d.markdown} onChange={(event) => set({ markdown: event.target.value })} className="min-h-80 flex-1 rounded-md border border-line-strong bg-surface p-3 font-mono text-xs leading-relaxed text-ink" />
-        </label>
+        <div className="flex flex-col gap-2 md:col-span-3">
+          <Tabs label="Evidence preview" tabs={[{ id: "Markdown" as const, label: "Markdown (editable)" }, { id: "Source" as const, label: "Source" }]} value={pane} onChange={setPane} />
+          {pane === "Markdown" ? (
+            <textarea aria-label="Converted Markdown" value={d.markdown} onChange={(event) => set({ markdown: event.target.value })} className="min-h-80 flex-1 rounded-md border border-line-strong bg-surface p-3 font-mono text-xs leading-relaxed text-ink" />
+          ) : d.sourceHtml ? <SourceFrame html={d.sourceHtml} /> : (
+            <p className="text-sm text-ink-muted">The original file is not stored; the Markdown is the preserved text.</p>
+          )}
+        </div>
       </div>
       {error ? <p role="alert" className="mt-3 text-sm text-danger">{error}</p> : null}
     </Modal>
   );
 }
 
-export function FilesWorkbench({ rows, companies, attentionOnly }: { rows: DatasetFileRow[]; companies: Company[]; attentionOnly: boolean }) {
+type Decision = "review" | "dismiss";
+
+function draftKey(draft: Draft, index: number) {
+  return draft.emailId ?? `${draft.name}-${index}`;
+}
+
+/** Step one of manual review: each queued item is either reviewed by hand or dismissed. Duplicates start on Dismiss. */
+function TriageDialog({ drafts, onContinue, onCancel }: {
+  drafts: Draft[];
+  onContinue: (decisions: Record<string, Decision>) => Promise<string | null>;
+  onCancel: () => void;
+}) {
+  const [decisions, setDecisions] = useState<Record<string, Decision>>(
+    () => Object.fromEntries(drafts.map((draft, index) => [draftKey(draft, index), draft.duplicate ? "dismiss" : "review"])),
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const toReview = Object.values(decisions).filter((value) => value === "review").length;
+  const duplicates = drafts.filter((draft) => draft.duplicate).length;
+  const set = (key: string, value: Decision) => setDecisions((current) => ({ ...current, [key]: value }));
+
+  async function proceed() {
+    setBusy(true);
+    setError(null);
+    const failure = await onContinue(decisions);
+    setBusy(false);
+    if (failure) setError(failure);
+  }
+
+  return (
+    <Modal
+      open
+      wide
+      onClose={onCancel}
+      title="Needs your review"
+      footer={
+        <>
+          <Button variant="text" disabled={busy} onClick={onCancel}>Decide later</Button>
+          <Button disabled={busy} onClick={() => void proceed()}>
+            {busy ? "Preparing…" : toReview ? `Review ${toReview} manually` : "Dismiss selected"}
+          </Button>
+        </>
+      }
+    >
+      <p className="mb-4 text-sm text-ink-muted">
+        {drafts.length} captured email{drafts.length === 1 ? "" : "s"} could not be added automatically.
+        {duplicates ? ` ${duplicates} look${duplicates === 1 ? "s" : ""} like files already in the dataset, so Dismiss is suggested.` : ""}
+        {" "}Dismissed items stay out of the dataset and every analysis.
+      </p>
+      <ul className="divide-y divide-line">
+        {drafts.map((draft, index) => {
+          const key = draftKey(draft, index);
+          const decision = decisions[key];
+          return (
+            <li key={key} className="flex flex-wrap items-center gap-3 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium text-ink">{draft.title || draft.name}</p>
+                <p className="truncate text-xs text-ink-muted">
+                  {draft.sender ?? "Sender not identified"} · {draft.date}
+                  {draft.duplicate ? ` · matches “${draft.duplicate.title}”` : " · no company identified"}
+                </p>
+              </div>
+              <Pill tone={draft.duplicate ? "warning" : "info"}>{draft.duplicate ? "Possible duplicate" : "Needs company"}</Pill>
+              <div className="inline-flex rounded-full bg-subtle p-1" role="group" aria-label={`Decision for ${draft.title || draft.name}`}>
+                {([["review", "Review manually"], ["dismiss", "Dismiss"]] as const).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={decision === value}
+                    onClick={() => set(key, value)}
+                    className={`rounded-full px-3 py-1 text-xs ${decision === value ? "bg-surface font-medium text-ink shadow-sm" : "text-ink-muted hover:text-ink"}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {error ? <p role="alert" className="mt-3 text-sm text-danger">{error}</p> : null}
+    </Modal>
+  );
+}
+
+export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOnly }: { rows: DatasetFileRow[]; archivedRows?: DatasetFileRow[]; companies: Company[]; attentionOnly: boolean }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const [type, setType] = useState("All");
@@ -198,6 +314,10 @@ export function FilesWorkbench({ rows, companies, attentionOnly }: { rows: Datas
   const [dragging, setDragging] = useState(false);
   const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
   const [importNote, setImportNote] = useState<string | null>(null);
+  const [triage, setTriage] = useState<Draft[] | null>(null);
+  const [handled, setHandled] = useState(0);
+  const [showArchive, setShowArchive] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<DatasetFileRow | null>(null);
 
   const labelsOf = (row: DatasetFileRow) => labelOverrides[row.id] ?? row.labels;
   const attentionCount = rows.filter((row) => row.needsAttention).length;
@@ -237,7 +357,7 @@ export function FilesWorkbench({ rows, companies, attentionOnly }: { rows: Datas
       const { emails } = (await response.json()) as { emails: { id: string; subject: string }[] };
       if (!emails.length) { setImportNote("No captured emails to import."); return; }
       let imported = 0;
-      const needsCompany: string[] = [];
+      const reviews: Draft[] = [];
       const failed: string[] = [];
       setImporting({ done: 0, total: emails.length });
       for (const [index, email] of emails.entries()) {
@@ -248,8 +368,16 @@ export function FilesWorkbench({ rows, companies, attentionOnly }: { rows: Datas
             body: JSON.stringify({ emailId: email.id }),
           });
           if (!result.ok) failed.push(`${email.subject}: ${await readError(result, "Could not import.")}`);
-          else if (((await result.json()) as { status: string }).status === "imported") imported += 1;
-          else needsCompany.push(email.subject);
+          else {
+            const outcome = (await result.json()) as { status: string; draft?: FileDraft };
+            if (outcome.status === "imported") imported += 1;
+            else if (outcome.draft) {
+              // Duplicates inside the batch are flagged against earlier queued drafts too.
+              const earlier = reviews.map((item) => ({ id: item.emailId ?? item.name, title: item.title, companyId: item.companyId, sender: item.sender, date: item.date, key: contentKey(item.markdown) }));
+              const inBatch = outcome.draft.duplicate ? null : findDuplicate({ title: outcome.draft.title, companyId: outcome.draft.companyId, sender: outcome.draft.sender, date: outcome.draft.date, key: contentKey(outcome.draft.markdown) }, earlier);
+              reviews.push({ ...outcome.draft, duplicate: outcome.draft.duplicate ?? inBatch });
+            }
+          }
         } catch {
           failed.push(`${email.subject}: could not import.`);
         }
@@ -257,15 +385,119 @@ export function FilesWorkbench({ rows, companies, attentionOnly }: { rows: Datas
       }
       setImportNote(
         `Imported ${imported} of ${emails.length} captured emails.` +
-        (needsCompany.length ? ` ${needsCompany.length} need a company; upload their .eml to choose one.` : ""),
+        (reviews.length ? ` ${reviews.length} need your review.` : ""),
       );
       setErrors(failed);
+      if (reviews.length) setTriage(reviews);
       router.refresh();
     } catch (error) {
       setErrors([error instanceof Error ? error.message : "Could not import captured emails."]);
     } finally {
       setImporting(null);
     }
+  }
+
+  function advanceQueue() {
+    setDrafts((queue) => {
+      if (queue.length <= 1) setHandled(0);
+      else setHandled((count) => count + 1);
+      return queue.slice(1);
+    });
+  }
+
+  /** Nothing is stored for a dismissed draft, but its email is remembered so import stops offering it. */
+  async function dismissEmail(draft: Draft): Promise<string | null> {
+    if (!draft.emailId) return null;
+    try {
+      const response = await fetch("/api/v1/competitive-intelligence/files/import", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ emailId: draft.emailId, action: "dismiss" }),
+      });
+      return response.ok ? null : await readError(response, "Could not dismiss.");
+    } catch {
+      return "Could not dismiss.";
+    }
+  }
+
+  async function dismissDraft(draft: Draft): Promise<string | null> {
+    const failure = await dismissEmail(draft);
+    if (!failure) advanceQueue();
+    return failure;
+  }
+
+  async function postArchive(id: string, action: "archive" | "restore"): Promise<boolean> {
+    try {
+      const response = await fetch(`/api/v1/competitive-intelligence/files/${encodeURIComponent(id)}/archive`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      if (!response.ok) setErrors([await readError(response, action === "archive" ? "Could not dismiss." : "Could not restore.")]);
+      return response.ok;
+    } catch {
+      setErrors([action === "archive" ? "Could not dismiss." : "Could not restore."]);
+      return false;
+    }
+  }
+
+  async function archiveFiles(ids: string[]) {
+    setErrors([]);
+    const results = await Promise.all(ids.map((id) => postArchive(id, "archive")));
+    if (ids.includes(active ?? "")) setActive(null);
+    setSelected((current) => current.filter((id) => !ids.includes(id)));
+    if (results.some(Boolean)) router.refresh();
+  }
+
+  async function restoreFile(id: string) {
+    setErrors([]);
+    if (await postArchive(id, "restore")) router.refresh();
+  }
+
+  async function deleteForever(row: DatasetFileRow) {
+    setErrors([]);
+    try {
+      const response = await fetch(`/api/v1/competitive-intelligence/files/${encodeURIComponent(row.id)}`, { method: "DELETE" });
+      if (!response.ok) setErrors([await readError(response, "Could not delete.")]);
+      else router.refresh();
+    } catch {
+      setErrors(["Could not delete."]);
+    }
+    setConfirmDelete(null);
+  }
+
+  // Step one of manual review is decided; dismissed items are remembered, the rest get four-word titles, then queue up.
+  async function continueTriage(decisions: Record<string, "review" | "dismiss">): Promise<string | null> {
+    const items = triage ?? [];
+    const keyed = items.map((draft, index) => ({ draft, key: draft.emailId ?? `${draft.name}-${index}` }));
+    const dismissed = keyed.filter((item) => decisions[item.key] === "dismiss");
+    const kept = keyed.filter((item) => decisions[item.key] !== "dismiss");
+    const failures = (await Promise.all(dismissed.map((item) => dismissEmail(item.draft)))).filter(Boolean);
+    if (failures.length) return failures[0];
+    let titled = kept.map((item) => item.draft);
+    if (kept.length) {
+      try {
+        const response = await fetch("/api/v1/competitive-intelligence/files/titles", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ items: kept.map((item) => ({ key: item.key, markdown: item.draft.markdown, fallback: item.draft.title })) }),
+        });
+        if (response.ok) {
+          const { titles } = (await response.json()) as { titles: Record<string, string> };
+          titled = kept.map(({ draft, key }) => {
+            const title = titles[key];
+            return title && (isGenericName(draft.name) || draft.emailId) ? { ...draft, title, name: `${title}.${draft.type}` } : draft;
+          });
+        }
+      } catch {
+        // Titles are a convenience; the subject-based names stay.
+      }
+    }
+    setTriage(null);
+    setHandled(0);
+    setDrafts((queue) => [...queue, ...titled]);
+    router.refresh();
+    return null;
   }
 
   async function confirm(draft: Draft): Promise<string | null> {
@@ -279,12 +511,13 @@ export function FilesWorkbench({ rows, companies, attentionOnly }: { rows: Datas
           content: draft.markdown,
           publishedAt: draft.date,
           labels: draft.labels,
+          ...(draft.emailId ? { emailId: draft.emailId } : {}),
           file: { name: draft.name, type: draft.type, pages: draft.pages, sender: draft.sender, sourceHtml: draft.sourceHtml },
         }),
       });
       if (!response.ok) return await readError(response, "Could not add the file.");
       const { evidenceId } = (await response.json()) as { evidenceId: string };
-      setDrafts((queue) => queue.slice(1));
+      advanceQueue();
       void open(evidenceId);
       router.refresh();
       return null;
@@ -390,11 +623,13 @@ export function FilesWorkbench({ rows, companies, attentionOnly }: { rows: Datas
           key={`${drafts[0].name}-${drafts.length}`}
           drafts={drafts}
           companies={companies}
+          progress={{ index: handled + 1, total: handled + drafts.length }}
           onConfirm={confirm}
-          onSkip={() => setDrafts((queue) => queue.slice(1))}
-          onCancel={() => setDrafts([])}
+          onDismiss={dismissDraft}
+          onCancel={() => { setDrafts([]); setHandled(0); }}
         />
       ) : null}
+      {triage && drafts.length === 0 ? <TriageDialog drafts={triage} onContinue={continueTriage} onCancel={() => setTriage(null)} /> : null}
 
       <div className="grid gap-4 lg:grid-cols-5">
         <Card
@@ -419,6 +654,7 @@ export function FilesWorkbench({ rows, companies, attentionOnly }: { rows: Datas
             <div className="mb-3 flex items-center gap-3 rounded-lg bg-brand-tint px-3 py-2 text-sm">
               <span className="font-medium text-brand-ink">{selected.length} selected</span>
               <LabelAdder options={allLabels} onAdd={bulkAdd} />
+              <Button variant="outlined" onClick={() => void archiveFiles(selected)}>Dismiss selected</Button>
               <Button variant="text" onClick={() => setSelected([])}>Clear</Button>
             </div>
           ) : null}
@@ -426,7 +662,7 @@ export function FilesWorkbench({ rows, companies, attentionOnly }: { rows: Datas
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="text-left text-xs text-ink-muted">
-                  <tr><th className="w-6" /><th className="py-2">Name</th><th>Company</th><th>Status</th><th>Labels</th></tr>
+                  <tr><th className="w-6" /><th className="py-2">Name</th><th>Company</th><th>Status</th><th>Labels</th><th className="w-20" /></tr>
                 </thead>
                 <tbody>
                   {shown.map((row) => {
@@ -445,6 +681,11 @@ export function FilesWorkbench({ rows, companies, attentionOnly }: { rows: Datas
                         <td className="max-w-64 py-2">
                           <span className="mr-2 rounded bg-subtle px-1 font-mono text-[10px] uppercase">{row.type}</span>
                           <span className="align-middle">{row.name}</span>
+                          {row.duplicateOf ? (
+                            <p className="mt-0.5 text-xs text-warning" title={`Matches “${row.duplicateOf.title}”`}>
+                              Possible duplicate of “{row.duplicateOf.title}”. Dismiss suggested.
+                            </p>
+                          ) : null}
                         </td>
                         <td><CompanyChip id={row.companyId} name={row.companyName} self={company?.self} /></td>
                         <td><Pill tone={statusTone[row.status]}>{row.status}</Pill></td>
@@ -453,6 +694,9 @@ export function FilesWorkbench({ rows, companies, attentionOnly }: { rows: Datas
                             {labels.map((label) => <Label key={label} onRemove={() => void saveLabels(row.id, labels.filter((item) => item !== label))}>{label}</Label>)}
                             <LabelAdder options={allLabels.filter((label) => !labels.includes(label))} onAdd={(label) => void saveLabels(row.id, [...labels, label])} />
                           </div>
+                        </td>
+                        <td onClick={(event) => event.stopPropagation()} className="text-right">
+                          <Button variant={row.duplicateOf ? "outlined" : "text"} onClick={() => void archiveFiles([row.id])}>Dismiss</Button>
                         </td>
                       </tr>
                     );
@@ -512,6 +756,44 @@ export function FilesWorkbench({ rows, companies, attentionOnly }: { rows: Datas
           )}
         </Card>
       </div>
+
+      <Card
+        title={`Archive (${archivedRows.length})`}
+        actions={<Button variant="text" onClick={() => setShowArchive(!showArchive)}>{showArchive ? "Hide" : "Show"}</Button>}
+      >
+        <p className="text-sm text-ink-muted">Dismissed files are kept here and left out of every analysis, statement and export. Restore one, or delete it permanently.</p>
+        {showArchive ? (
+          archivedRows.length ? (
+            <ul className="mt-3 divide-y divide-line">
+              {archivedRows.map((row) => (
+                <li key={row.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
+                  <span className="mr-1 rounded bg-subtle px-1 font-mono text-[10px] uppercase">{row.type}</span>
+                  <span className="min-w-0 flex-1 truncate">{row.name}</span>
+                  <CompanyChip id={row.companyId} name={row.companyName} self={companyOf(row.companyId)?.self} />
+                  <Button variant="outlined" onClick={() => void restoreFile(row.id)}>Restore</Button>
+                  <Button variant="text" onClick={() => setConfirmDelete(row)}>Delete permanently</Button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="mt-3 text-sm text-ink-muted">Nothing is archived.</p>
+        ) : null}
+      </Card>
+
+      {confirmDelete ? (
+        <Modal
+          open
+          onClose={() => setConfirmDelete(null)}
+          title="Delete permanently?"
+          footer={
+            <>
+              <Button variant="text" onClick={() => setConfirmDelete(null)}>Cancel</Button>
+              <Button onClick={() => void deleteForever(confirmDelete)}>Delete permanently</Button>
+            </>
+          }
+        >
+          <p className="text-sm text-ink-muted">“{confirmDelete.name}” and everything derived only from it will be removed. This cannot be undone.</p>
+        </Modal>
+      ) : null}
     </div>
   );
 }
