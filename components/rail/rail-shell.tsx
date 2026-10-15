@@ -43,7 +43,7 @@ function ScopeControl({ companies }: { companies: ScopeCompany[] }) {
 
   const modes: { id: Scope["mode"]; label: string }[] = [
     { id: "all", label: "All" },
-    ...(hasSelf ? [{ id: "others" as const, label: "Only others" }] : []),
+    ...(hasSelf ? [{ id: "others" as const, label: "Competitors only" }] : []),
   ];
 
   return (
@@ -73,7 +73,7 @@ function ScopeControl({ companies }: { companies: ScopeCompany[] }) {
           >
             <span aria-hidden="true" className="size-2 rounded-full" style={{ background: companyColor(company.id) }} />
             {company.name}
-            {company.self ? <span className="rounded bg-brand-tint px-1 text-[10px] font-medium text-brand-ink">Self</span> : null}
+            {company.self ? <span className="rounded bg-brand-tint px-1 text-[10px] font-medium text-brand-ink">You</span> : null}
           </button>
         );
       })}

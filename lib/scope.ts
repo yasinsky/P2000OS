@@ -49,7 +49,7 @@ export function toggleCompany(scope: Scope, companyId: string, companies: ScopeC
 
 export function scopeLabel(scope: Scope, companies: ScopeCompany[]): string {
   if (scope.mode === "all") return "All companies";
-  if (scope.mode === "others") return "Only others";
+  if (scope.mode === "others") return "Competitors only";
   const names = scopeIds(scope, companies).map((id) => companies.find((company) => company.id === id)?.name).filter(Boolean);
   return names.length > 2 ? `${names.length} companies` : names.join(", ") || "All companies";
 }

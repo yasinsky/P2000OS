@@ -3,11 +3,12 @@ import { SCOPE_PARAM } from "./scope";
 export const CONTEXT_TABS = ["insights", "matrix", "timeline", "briefs"] as const;
 export type ContextTab = (typeof CONTEXT_TABS)[number];
 
-export function contextHref(query: { tab: ContextTab; q?: string; showArchived?: boolean; scope?: string }): string {
+export function contextHref(query: { tab: ContextTab; q?: string; showArchived?: boolean; scope?: string; persona?: string }): string {
   const params = new URLSearchParams({ tab: query.tab });
   if (query.q) params.set("q", query.q);
   if (query.showArchived) params.set("showArchived", "1");
   if (query.scope) params.set(SCOPE_PARAM, query.scope);
+  if (query.persona) params.set("persona", query.persona);
   return `/context?${params.toString()}`;
 }
 

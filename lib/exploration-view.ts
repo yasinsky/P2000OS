@@ -1,10 +1,11 @@
 import { SCOPE_PARAM } from "./scope";
 
-export const EXPLORATION_TABS = ["evidence", "email"] as const;
+export const EXPLORATION_TABS = ["statements", "evidence", "email"] as const;
 export type ExplorationTab = (typeof EXPLORATION_TABS)[number];
 
 export type ExplorationQuery = {
   tab: ExplorationTab;
+  persona?: string;
   q?: string;
   category?: string;
   showArchived?: boolean;
@@ -23,6 +24,7 @@ export function explorationHref(query: ExplorationQuery): string {
   if (query.minConfidence) params.set("minConfidence", query.minConfidence);
   if (query.note) params.set("note", "1");
   if (query.scope) params.set(SCOPE_PARAM, query.scope);
+  if (query.persona) params.set("persona", query.persona);
   return `/exploration?${params.toString()}`;
 }
 

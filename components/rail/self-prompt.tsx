@@ -9,7 +9,7 @@ import { Button } from "./primitives";
 const DISMISS_KEY = "pmm-self-prompt-dismissed";
 
 // First-run question: which tracked company is yours? Self anchors the matrix
-// and the "Only others" scope, so it is asked once instead of hidden per row.
+// and the "Competitors only" scope, so it is asked once instead of hidden per row.
 export function SelfPrompt({ companies }: { companies: ScopeCompany[] }) {
   const router = useRouter();
   const [dismissed, setDismissed] = useLocalFlag(DISMISS_KEY);
@@ -49,7 +49,7 @@ export function SelfPrompt({ companies }: { companies: ScopeCompany[] }) {
         <option value="">Select company</option>
         {companies.map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}
       </select>
-      <Button variant="filled" disabled={!choice || pending} onClick={() => void save()}>Set as Self</Button>
+      <Button variant="filled" disabled={!choice || pending} onClick={() => void save()}>This is us</Button>
       <Button variant="text" onClick={dismiss}>Not now</Button>
       {error ? <span role="status" className="text-danger">{error}</span> : null}
     </div>

@@ -1,9 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { Suspense } from "react";
 import { AddEvidenceForm } from "../../../components/competitive-intelligence-actions";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { formatEmailDate, statusTone } from "../../../components/email-intake-ui";
+import { PersonaSelect } from "../../../components/rail/persona-select";
+import { StatementsWorkbench } from "../../../components/rail/statements-workbench";
 import { Button, Card, PageHeader, Pill, TabLinks, Unavailable, buttonClass, type PillTone } from "../../../components/rail/primitives";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import { CI_EVIDENCE_LIBRARY_TAXONOMY } from "../../../lib/competitive-intelligence/types";
@@ -13,6 +16,9 @@ import { getSupabaseEmailIntakeRepository } from "../../../lib/email-intake/supa
 import type { EmailIntakeStatus } from "../../../lib/email-intake/types";
 import { EXPLORATION_TABS, explorationHref, groupByCompany, parseMinConfidence, type ExplorationTab } from "../../../lib/exploration-view";
 import { logFailure } from "../../../lib/monitoring";
+import { personaTerms } from "../../../lib/personas/lens";
+import { getPersonaRepository } from "../../../lib/personas/server";
+import { deriveStatements } from "../../../lib/statements";
 import { SCOPE_PARAM, type ScopeCompany } from "../../../lib/scope";
 
 export const metadata: Metadata = { title: "Exploration" };
@@ -20,7 +26,7 @@ export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const tabLabels: Record<ExplorationTab, string> = { evidence: "Evidence", email: "Email sources" };
+const tabLabels: Record<ExplorationTab, string> = { statements: "Statements", evidence: "Evidence", email: "Email sources" };
 const emailStatuses = new Set<EmailIntakeStatus>(["processed", "needs_review", "quarantined", "duplicate", "failed"]);
 const inputClass = "h-9 rounded-md border border-line-strong bg-surface px-2 text-sm text-ink placeholder:text-ink-muted";
 
@@ -47,18 +53,45 @@ export default async function ExplorationPage({ searchParams }: { searchParams: 
   const params = await searchParams;
   const tab = resolveView(EXPLORATION_TABS, params.tab);
   const scope = single(params.scope);
+  const personas = tab === "statements"
+    ? (await safe("personas", () => getPersonaRepository().list())) ?? []
+    : [];
+  const persona = personas.find((item) => item.id === single(params.persona)) ?? null;
   return (
     <>
       <PageHeader
         title="Exploration"
         description="Search the preserved evidence, with every result traceable to its original source."
+        actions={tab === "statements" ? <Suspense fallback={null}><PersonaSelect personas={personas.map((item) => ({ id: item.id, title: item.title }))} /></Suspense> : undefined}
       />
-      <TabLinks label="Exploration sources" tabs={EXPLORATION_TABS.map((id) => ({ href: explorationHref({ tab: id, scope }), label: tabLabels[id], active: id === tab }))} />
+      <TabLinks label="Exploration sources" tabs={EXPLORATION_TABS.map((id) => ({ href: explorationHref({ tab: id, scope, persona: persona?.id }), label: tabLabels[id], active: id === tab }))} />
       <div className="mt-6 space-y-6">
+        {tab === "statements" ? <StatementsTab scope={scope} lens={persona ? { title: persona.title, terms: personaTerms(persona) } : null} /> : null}
         {tab === "evidence" ? <EvidenceTab params={params} scope={scope} /> : null}
         {tab === "email" ? <EmailTab params={params} scope={scope} /> : null}
       </div>
     </>
+  );
+}
+
+async function StatementsTab({ scope, lens }: { scope: string | undefined; lens: { title: string; terms: string[] } | null }) {
+  const repository = getCiRepository();
+  const [sources, companies] = await Promise.all([
+    safe("statement_sources", () => repository.listStatementSources({ limit: 60 })),
+    safe("statement_companies", () => repository.listCompanies()),
+  ]);
+  if (!sources || !companies) return <Unavailable what="Statements" />;
+  const scopeCompanies: ScopeCompany[] = companies.map((company) => ({ id: company.id, name: company.name, self: company.isSelf }));
+  const visible = filterByScope(sources, (source) => source.companyId, scope, scopeCompanies);
+  const statements = deriveStatements(visible);
+  const withStatements = new Set(statements.map((statement) => statement.evidenceId));
+  return (
+    <StatementsWorkbench
+      sources={visible.filter((source) => withStatements.has(source.id)).map((source) => ({ id: source.id, title: source.title, companyId: source.companyId, companyName: source.companyName }))}
+      statements={statements}
+      companies={scopeCompanies}
+      lens={lens}
+    />
   );
 }
 

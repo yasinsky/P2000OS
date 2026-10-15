@@ -22,6 +22,7 @@ import type {
 } from "./types";
 import { CiValidationError } from "./types";
 import type { DatasetFileRow } from "../dataset-files";
+import type { StatementSource } from "../statements";
 import { enforceActiveOrganisationLimit, latestSuccessfulUpdate } from "./portfolio";
 
 type Row = Record<string, unknown>;
@@ -701,6 +702,22 @@ export class D1CompetitiveIntelligenceRepository {
       });
     }
     return rows;
+  }
+
+  /** Evidence text for statement derivation: active companies, exact duplicates and discovery lookups left out. */
+  async listStatementSources(options: { evidenceIds?: string[]; limit?: number } = {}): Promise<StatementSource[]> {
+    const ids = options.evidenceIds?.slice(0, 200) ?? [];
+    const result = await this.db.prepare(`
+      SELECT e.id, e.company_id AS companyId, c.name AS companyName, e.title,
+        substr(e.normalized_content, 1, 30000) AS content, e.metadata_json AS metadataJson
+      FROM ci_evidence e JOIN ci_companies c ON c.id = e.company_id
+      WHERE c.status = 'active' AND e.duplicate_of_id IS NULL
+      ${ids.length ? `AND e.id IN (${ids.map(() => "?").join(",")})` : ""}
+      ORDER BY e.retrieved_at DESC LIMIT ?
+    `).bind(...ids, Math.min(200, Math.max(1, options.limit ?? 60))).all<Row>();
+    return result.results
+      .filter((row) => json<{ acquisition?: string }>(row.metadataJson, {}).acquisition !== "search_grounded_discovery")
+      .map((row) => ({ id: String(row.id), companyId: String(row.companyId), companyName: String(row.companyName), title: String(row.title), content: String(row.content ?? "") }));
   }
 
   async setEvidenceLabels(evidenceId: string, labels: string[], now: string) {

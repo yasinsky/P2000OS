@@ -66,17 +66,23 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
   const scope = single(params.scope);
   const repository = getCiRepository();
   const scopeCompanies: ScopeCompany[] = (await safe("scope", () => repository.listCompanies()))?.map((company) => ({ id: company.id, name: company.name, self: company.isSelf })) ?? [];
+  const files = await safe("files_attention", () => repository.listDatasetFiles());
   const issueCounts = await safe("issues", () => repository.getIssueCounts());
-  const attention = issueCounts ? issueCounts.source + issueCounts.scan + issueCounts.analysis + issueCounts.review : 0;
-  const base = { category, showArchived, scope };
+  const fileAttention = files?.filter((file) => file.needsAttention).length ?? 0;
+  const openIssues = issueCounts ? issueCounts.source + issueCounts.scan + issueCounts.analysis + issueCounts.review : 0;
+  const base = { category, showArchived, attention: false, scope };
   return (
     <>
       <PageHeader
         title="Dataset"
         description="Companies, sources, incoming email and buyer personas in one place."
-        actions={attention ? (
-          <Link href="/competitive-intelligence/issues" className="inline-flex items-center gap-2 rounded-full bg-warning-tint px-3 py-1.5 text-sm font-medium text-warning">
-            {attention} need{attention === 1 ? "s" : ""} attention · Issue Center
+        actions={fileAttention ? (
+          <Link href={datasetHref({ tab: "files", attention: true, scope })} className="inline-flex items-center gap-2 rounded-full bg-warning-tint px-3 py-1.5 text-sm font-medium text-warning">
+            {fileAttention} file{fileAttention === 1 ? "" : "s"} need{fileAttention === 1 ? "s" : ""} attention
+          </Link>
+        ) : openIssues ? (
+          <Link href="/competitive-intelligence/issues" className="inline-flex items-center gap-2 rounded-full bg-subtle px-3 py-1.5 text-sm text-ink-muted hover:text-ink">
+            {openIssues} open issue{openIssues === 1 ? "" : "s"} · Issue Center
           </Link>
         ) : undefined}
       />

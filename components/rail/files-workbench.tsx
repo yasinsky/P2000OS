@@ -242,8 +242,7 @@ export function FilesWorkbench({ rows, companies, attentionOnly }: { rows: Datas
       if (!response.ok) return await readError(response, "Could not add the file.");
       const { evidenceId } = (await response.json()) as { evidenceId: string };
       setDrafts((queue) => queue.slice(1));
-      setActive(evidenceId);
-      setTab("Markdown");
+      void open(evidenceId);
       router.refresh();
       return null;
     } catch {

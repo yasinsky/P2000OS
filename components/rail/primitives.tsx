@@ -88,7 +88,7 @@ export function CompanyChip({ id, name, self = false }: { id: string; name: stri
     <span className="inline-flex items-center gap-1.5 text-sm text-ink">
       <span aria-hidden="true" className="size-2.5 rounded-full" style={{ background: companyColor(id) }} />
       {name}
-      {self ? <span className="rounded bg-brand-tint px-1 text-[10px] font-medium text-brand-ink">Self</span> : null}
+      {self ? <span className="rounded bg-brand-tint px-1 text-[10px] font-medium text-brand-ink">You</span> : null}
     </span>
   );
 }
