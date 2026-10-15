@@ -1,3 +1,4 @@
+import { deriveCampaignHooks, normaliseAxes, type Axes, type CampaignHook, type Placement, type ThinkingPoint } from "../context-manual";
 import { buildMatrix, type Matrix, type TimelineItem } from "../context-view";
 import { filterByScope } from "../dataset-view";
 import { parseScope, scopeIds, scopeLabel, type ScopeCompany } from "../scope";
@@ -12,6 +13,11 @@ export type ContextData = {
   matrix: Matrix;
   timeline: TimelineItem[];
   briefs: CiBrief[];
+  /** The user's own positioning map: placements for companies still present, and axis labels. */
+  placements: Placement[];
+  axes: Axes;
+  thinkingPoints: ThinkingPoint[];
+  hooks: CampaignHook[];
 };
 
 /**
@@ -28,6 +34,12 @@ export async function loadContextData(options: { scope?: string; query?: string;
     repository.listEvidence({ limit: 100, includeArchived: options.showArchived }),
     repository.listBriefs(undefined, { includeArchived: options.showArchived }),
   ]);
+  // The manual parts are optional: before migration 0026 is applied the view still renders without them.
+  const [placements, axes, thinkingPoints] = await Promise.all([
+    repository.listPlacements().catch(() => []),
+    repository.getPositioningAxes().catch(() => null),
+    repository.listThinkingPoints().catch(() => []),
+  ]);
   const scopeCompanies: ScopeCompany[] = companies.map((company) => ({ id: company.id, name: company.name, self: company.isSelf }));
   const inScope = new Set(scopeIds(scope, scopeCompanies));
   const matrix = buildMatrix(
@@ -35,10 +47,16 @@ export async function loadContextData(options: { scope?: string; query?: string;
     CI_EVIDENCE_LIBRARY_TAXONOMY,
     (id) => inScope.has(id),
   );
+  const scopedInsights = filterByScope(insights, (item) => item.companyId, options.scope, scopeCompanies);
+  const known = new Set(companies.map((company) => company.id));
   return {
+    placements: placements.filter((placement) => known.has(placement.companyId)),
+    axes: normaliseAxes(axes ?? {}),
+    thinkingPoints,
+    hooks: deriveCampaignHooks(scopedInsights),
     scopeLabel: scopeLabel(scope, scopeCompanies),
     scopeCompanies,
-    insights: filterByScope(insights, (item) => item.companyId, options.scope, scopeCompanies),
+    insights: scopedInsights,
     matrix,
     timeline: filterByScope(evidence, (item) => item.companyId, options.scope, scopeCompanies).map((item) => ({
       id: item.id,

@@ -3,26 +3,25 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
+import { AddThinkingPoint, ManualPoint, PositioningMap } from "../../../components/rail/context-panels";
 import { PersonaSelect } from "../../../components/rail/persona-select";
-import { Button, ButtonLink, Card, CompanyChip, PageHeader, Pill, TabLinks, Unavailable } from "../../../components/rail/primitives";
+import { ButtonLink, Card, CompanyChip, PageHeader, Pill, Unavailable } from "../../../components/rail/primitives";
 import { loadContextData, type ContextData } from "../../../lib/competitive-intelligence/context-data";
-import { CONTEXT_TABS, contextHref, groupTimelineByMonth, heatLevel, monthLabel, type ContextTab } from "../../../lib/context-view";
-import { resolveView } from "../../../lib/dashboard-format";
+import { CLAIM_STRENGTH_RULE, CLAIM_STRENGTH_WORDS, claimStrength, confidenceWord } from "../../../lib/context-manual";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import type { ArchivedItem } from "../../../lib/competitive-intelligence/archive";
 import { logFailure } from "../../../lib/monitoring";
 import { lensBoost, lensMatches, personaTerms } from "../../../lib/personas/lens";
 import { getPersonaRepository } from "../../../lib/personas/server";
-import { SCOPE_PARAM } from "../../../lib/scope";
+import { companyColor } from "../../../lib/scope";
 
 export const metadata: Metadata = { title: "Context" };
 export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const tabLabels: Record<ContextTab, string> = { insights: "Insights", matrix: "Matrix", timeline: "Timeline", briefs: "Briefs" };
 const heatClasses = ["bg-subtle text-ink-muted", "bg-brand-tint text-brand-ink", "bg-brand/40 text-ink", "bg-brand text-on-brand"];
-const inputClass = "h-9 rounded-md border border-line-strong bg-surface px-2 text-sm text-ink placeholder:text-ink-muted";
+const TIMELINE_LIMIT = 8;
 
 function single(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
@@ -30,13 +29,11 @@ function single(value: string | string[] | undefined) {
 
 export default async function ContextPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
-  const tab = resolveView(CONTEXT_TABS, params.tab);
   const scope = single(params.scope);
-  const q = single(params.q)?.trim() || undefined;
   const showArchived = single(params.showArchived) === "1";
   let data: ContextData | null = null;
   try {
-    data = await loadContextData({ scope, query: tab === "insights" ? q : undefined, showArchived });
+    data = await loadContextData({ scope, showArchived });
   } catch (error) {
     logFailure("page", "context.load", error);
   }
@@ -59,24 +56,29 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
     <>
       <PageHeader
         title="Context"
-        description="Insights, themes and briefs, with the evidence behind each. Ranking and counts are rule-based."
-        actions={<><Suspense fallback={null}><PersonaSelect personas={personas} /></Suspense><ButtonLink href="/dataset?tab=personas" variant="text">Persona library</ButtonLink></>}
+        description="Thinking points, positioning, themes and campaign hooks, with the evidence behind each. Ranking and counts are rule-based."
+        actions={<><Suspense fallback={null}><PersonaSelect personas={personas} /></Suspense><ButtonLink href="#briefs" variant="outlined">Briefs</ButtonLink><ButtonLink href="/dataset?tab=personas" variant="text">Persona library</ButtonLink></>}
       />
-      <TabLinks label="Context sections" tabs={CONTEXT_TABS.map((id) => ({ href: contextHref({ tab: id, showArchived, scope, persona: lens?.id }), label: tabLabels[id], active: id === tab }))} />
-      <div className="mt-6 space-y-6">
-        {!data ? <Unavailable what="Context" /> : null}
-        {data && tab === "insights" ? <InsightsTab data={data} q={q} scope={scope} showArchived={showArchived} lens={lens} archived={archived.insight} /> : null}
-        {data && tab === "matrix" ? <MatrixTab data={data} /> : null}
-        {data && tab === "timeline" ? <TimelineTab data={data} /> : null}
-        {data && tab === "briefs" ? <BriefsTab data={data} archived={archived.brief} /> : null}
-      </div>
+      {!data ? <Unavailable what="Context" /> : (
+        <div className="space-y-4">
+          <div className="grid gap-4 lg:grid-cols-3">
+            <ThinkingPoints data={data} lens={lens} />
+            <Card title="Positioning map"><PositioningMap key={`${data.axes.xLabel}|${data.axes.yLabel}|${data.placements.length}`} companies={data.matrix.columns} placements={data.placements} axes={data.axes} /></Card>
+            <MatrixCard data={data} />
+          </div>
+          <TimelineCard data={data} />
+          <HooksCard data={data} />
+          <BriefsSection data={data} archivedBriefs={archived.brief} />
+          <ArchiveSection entity="insight" items={archived.insight} title="Archived insights" />
+        </div>
+      )}
     </>
   );
 }
 
 type Lens = { id: string; title: string; terms: string[] } | null;
 
-function InsightsTab({ data, q, scope, showArchived, lens, archived }: { data: ContextData; q: string | undefined; scope: string | undefined; showArchived: boolean; lens: Lens; archived: ArchivedItem[] }) {
+function ThinkingPoints({ data, lens }: { data: ContextData; lens: Lens }) {
   // With a persona lens, insights that mention the persona's priorities gain up to
   // 15 ranking points. The stored score is untouched; this only changes the order shown.
   const ranked = data.insights
@@ -85,128 +87,122 @@ function InsightsTab({ data, q, scope, showArchived, lens, archived }: { data: C
       return { insight, matches, weighted: insight.finalScore + lensBoost(matches) };
     })
     .sort((left, right) => right.weighted - left.weighted || right.insight.finalScore - left.insight.finalScore);
-  const actions = ranked.slice(0, 5).map(({ insight }) => insight).slice(0, 5).flatMap((insight) => insight.recommendedActions.slice(0, 2).map((action) => ({ action, insight })));
   return (
-    <>
-      <Card title="Search">
-        <form method="get" className="flex flex-wrap items-center gap-3">
-          <input type="hidden" name="tab" value="insights" />
-          {scope ? <input type="hidden" name={SCOPE_PARAM} value={scope} /> : null}
-          {showArchived ? <input type="hidden" name="showArchived" value="1" /> : null}
-          <input name="q" defaultValue={q} placeholder="Search insight titles and summaries" aria-label="Search insights" className={`${inputClass} min-w-64 flex-1`} />
-          <Button type="submit">Search</Button>
-        </form>
-        <p className="mt-3 text-xs text-ink-muted">{data.insights.length} active insight{data.insights.length === 1 ? "" : "s"} for {data.scopeLabel.toLowerCase()}. Each insight links to the evidence it cites. Scores are computed by rule, not by AI.{lens ? ` Re-weighted for ${lens.title}: insights that mention their priorities move up by up to 15 points.` : ""}</p>
-      </Card>
-      <Card title="Thinking points, ranked">
-        {data.insights.length ? (
-          <ul className="divide-y divide-line">
-            {ranked.map(({ insight, matches }) => (
-              <li key={insight.id} className="flex items-start gap-2">
-                <Link href={`/competitive-intelligence/insights/${insight.id}`} className="flex min-w-0 flex-1 items-start gap-4 py-3 hover:bg-subtle">
-                  <div className="w-14 shrink-0 text-center" aria-label={`Score ${insight.finalScore} out of 100`}>
-                    <p className="text-xl font-medium text-ink">{insight.finalScore}</p>
-                    <p className="text-[10px] text-ink-muted">/100</p>
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs text-ink-muted">{insight.companyName} · {formatCiDate(insight.generatedAt)}</p>
-                    <p className="text-sm font-medium text-ink">{insight.title}</p>
-                    <p className="mt-0.5 text-sm text-ink-muted">{insight.summary}</p>
-                    {insight.categories.length ? <div className="mt-1.5 flex flex-wrap gap-1.5">{insight.categories.slice(0, 4).map((category) => <Pill key={category}>{category.replaceAll("-", " ")}</Pill>)}</div> : null}
-                    {lens && matches.length ? <p className="mt-1.5 text-xs text-brand-ink">Matches {lens.title}: {matches.slice(0, 5).join(", ")}</p> : null}
-                  </div>
-                </Link>
-                <div className="py-3"><DismissButton entity="insight" id={insight.id} /></div>
-              </li>
-            ))}
-          </ul>
-        ) : <p className="py-6 text-center text-sm text-ink-muted">No active insights match.</p>}
-      </Card>
-      <ArchiveSection entity="insight" items={archived} title="Archived insights" />
-      {actions.length ? (
-        <Card title="Recommended actions">
-          <p className="mb-3 text-sm text-ink-muted">From the five highest-ranked insights. Confidence repeats the insight&apos;s score.</p>
-          <ul className="divide-y divide-line">
-            {actions.map(({ action, insight }, index) => (
-              <li key={`${insight.id}-${index}`} className="flex flex-wrap items-start justify-between gap-3 py-3">
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm text-ink">{action}</p>
-                  <p className="text-xs text-ink-muted">{insight.companyName} · {insight.title}</p>
-                </div>
-                <Pill>Confidence {insight.confidence}/100</Pill>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      ) : null}
-    </>
+    <section className="relative rounded-xl bg-surface shadow-sm ring-1 ring-line">
+      <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+        <h2 className="text-sm font-medium text-ink">Thinking points</h2>
+        <AddThinkingPoint />
+      </header>
+      <div className="max-h-[32rem] overflow-y-auto p-4">
+        <ul className="space-y-2">
+          {data.thinkingPoints.map((point) => <li key={point.id} className="rounded-lg border border-line p-3"><ManualPoint point={point} /></li>)}
+          {ranked.map(({ insight, matches }) => (
+            <li key={insight.id} className="flex items-start gap-1 rounded-lg border border-line p-3">
+              <Link href={`/competitive-intelligence/insights/${insight.id}`} className="min-w-0 flex-1 hover:underline">
+                <p className="text-sm font-medium text-ink">{insight.title}</p>
+                <p className="text-sm text-ink-muted">{insight.summary}</p>
+                <p className="mt-1 text-xs text-ink-muted">{insight.companyName} · {formatCiDate(insight.generatedAt)} · score {insight.finalScore}/100</p>
+                {lens && matches.length ? <p className="mt-1 text-xs text-brand-ink">Matches {lens.title}: {matches.slice(0, 5).join(", ")}</p> : null}
+              </Link>
+              <DismissButton entity="insight" id={insight.id} />
+            </li>
+          ))}
+        </ul>
+        {!data.thinkingPoints.length && !ranked.length ? <p className="py-6 text-center text-sm text-ink-muted">No thinking points yet. Insights appear as evidence is analysed; add your own with + Add.</p> : null}
+        <p className="mt-3 text-xs text-ink-muted">Insights are ranked by rule, not by AI.{lens ? ` Re-weighted for ${lens.title}.` : ""}</p>
+      </div>
+    </section>
   );
 }
 
-function MatrixTab({ data }: { data: ContextData }) {
+function MatrixCard({ data }: { data: ContextData }) {
   const { columns, rows } = data.matrix;
   return (
-    <Card title="Theme matrix">
-      <p className="mb-3 text-sm text-ink-muted">Evidence items per theme and company. These are counts of what was captured, not scores. {columns.some((column) => column.isSelf) ? "Self is always shown as the reference." : "Mark a company as Self in Dataset to pin it as the reference column."}</p>
+    <Card title="Cross-competitor matrix">
       {rows.length ? (
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="w-full text-center text-xs">
             <thead>
-              <tr className="text-left text-xs text-ink-muted">
-                <th scope="col" className="py-2 pr-4 font-medium">Theme</th>
-                {columns.map((column) => <th key={column.id} scope="col" className="px-1 py-2 text-center font-medium"><CompanyChip id={column.id} name={column.name} self={column.isSelf} /></th>)}
+              <tr>
+                <th />
+                {columns.map((column) => <th key={column.id} scope="col" className="pb-2 font-medium"><span aria-hidden="true" className="mx-auto mb-1 block size-2 rounded-full" style={{ background: companyColor(column.id) }} />{column.name}</th>)}
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => (
-                <tr key={row.slug} className="border-t border-line">
-                  <th scope="row" className="py-1.5 pr-4 text-left font-normal text-ink">{row.label}</th>
-                  {row.cells.map((count, index) => (
-                    <td key={columns[index].id} className="px-1 py-1">
-                      <div title={`${columns[index].name} · ${row.label}: ${count} evidence item${count === 1 ? "" : "s"}`} className={`rounded-md py-1.5 text-center tabular-nums ${heatClasses[heatLevel(count)]}`}>{count}</div>
-                    </td>
-                  ))}
+                <tr key={row.slug}>
+                  <th scope="row" className="py-1 pr-2 text-left font-normal text-ink-muted">{row.label}</th>
+                  {row.cells.map((count, index) => {
+                    const level = claimStrength(count);
+                    return (
+                      <td key={columns[index].id} className="p-0.5">
+                        <div title={`${columns[index].name} · ${row.label}: ${CLAIM_STRENGTH_WORDS[level]} (${count} evidence item${count === 1 ? "" : "s"})`} className={`rounded py-1.5 tabular-nums ${heatClasses[level]}`}>{level}</div>
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>
           </table>
-          <p className="mt-3 text-xs text-ink-muted">Shading: none, 1–2, 3–5, 6 or more evidence items.</p>
         </div>
       ) : <p className="py-6 text-center text-sm text-ink-muted">No categorised competitor evidence in this scope yet.</p>}
+      <p className="mt-3 text-[11px] text-ink-muted" title={CLAIM_STRENGTH_RULE}>Claim strength: 0 none, 1 weak, 2 moderate, 3 strong</p>
+      <p className="mt-1 text-[11px] text-ink-muted">{CLAIM_STRENGTH_RULE} {columns.some((column) => column.isSelf) ? "Self is always shown." : "Mark a company as Self in Dataset to pin it here."}</p>
     </Card>
   );
 }
 
-function TimelineTab({ data }: { data: ContextData }) {
-  const groups = groupTimelineByMonth(data.timeline);
+function TimelineCard({ data }: { data: ContextData }) {
+  // Latest captured evidence, oldest to newest left to right.
+  const items = [...data.timeline].sort((left, right) => right.date.localeCompare(left.date)).slice(0, TIMELINE_LIMIT).reverse();
   return (
-    <Card title="Evidence timeline">
-      <p className="mb-3 text-sm text-ink-muted">The latest 100 captured evidence versions, by publication date (or retrieval date when none is known).</p>
-      {groups.length ? groups.map((group) => (
-        <section key={group.month} className="mb-5 last:mb-0">
-          <h3 className="mb-2 text-xs font-medium text-ink-muted">{monthLabel(group.month)}</h3>
-          <ol className="space-y-3 border-l border-line pl-4">
-            {group.items.map((item) => (
-              <li key={item.id} className="relative">
-                <span aria-hidden="true" className="absolute -left-[21px] top-1.5 size-2 rounded-full bg-brand" />
-                <Link href={`/competitive-intelligence/evidence/${item.id}`} className="block hover:underline">
-                  <p className="text-xs text-ink-muted">{formatCiDate(item.date)} · {item.companyName}</p>
-                  <p className="text-sm text-ink">{item.title}</p>
-                </Link>
-              </li>
+    <Card title="Evolution timeline">
+      {items.length ? (
+        <div className="overflow-x-auto">
+          <div className="relative flex min-w-max justify-between gap-2 pt-2">
+            <div className="absolute inset-x-0 top-[15px] border-t-2 border-line" />
+            {items.map((item) => (
+              <Link key={item.id} href={`/competitive-intelligence/evidence/${item.id}`} className="relative w-36 text-center hover:underline">
+                <div className="mx-auto size-4 rounded-full ring-4 ring-surface" style={{ background: companyColor(item.companyId) }} />
+                <p className="mt-2 font-mono text-xs text-ink-muted">{formatCiDate(item.date)}</p>
+                <p className="text-xs text-ink-muted">{item.companyName}</p>
+                <p className="line-clamp-2 text-sm text-ink">{item.title}</p>
+              </Link>
             ))}
-          </ol>
-        </section>
-      )) : <p className="py-6 text-center text-sm text-ink-muted">No evidence in this scope yet.</p>}
+          </div>
+        </div>
+      ) : <p className="py-6 text-center text-sm text-ink-muted">No evidence in this scope yet.</p>}
+      <p className="mt-3 text-xs text-ink-muted">The latest {TIMELINE_LIMIT} captured evidence items, by publication date (or retrieval date when none is known).</p>
     </Card>
   );
 }
 
-function BriefsTab({ data, archived }: { data: ContextData; archived: ArchivedItem[] }) {
+function HooksCard({ data }: { data: ContextData }) {
+  return (
+    <section>
+      <h3 className="mb-2 text-sm font-medium text-ink">Campaign hooks</h3>
+      {data.hooks.length ? (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {data.hooks.slice(0, 4).map((hook) => (
+            <Card key={hook.id}>
+              <p className="mb-1 text-xs text-ink-muted">Against</p>
+              <CompanyChip id={hook.companyId} name={hook.companyName} />
+              <p className="mt-3 font-medium text-ink">&ldquo;{hook.title}&rdquo;</p>
+              <p className="text-sm text-ink-muted">{hook.angle}</p>
+              <p className="mt-3"><Pill tone="info">{confidenceWord(hook.confidence)} confidence ({hook.confidence}/100)</Pill></p>
+            </Card>
+          ))}
+        </div>
+      ) : <p className="text-sm text-ink-muted">No campaign hooks for the companies in scope.</p>}
+    </section>
+  );
+}
+
+function BriefsSection({ data, archivedBriefs: archived }: { data: ContextData; archivedBriefs: ArchivedItem[] }) {
   const latest = new Map<string, (typeof data.briefs)[number]>();
   for (const brief of data.briefs) if (!latest.has(brief.companyId)) latest.set(brief.companyId, brief);
   return (
-    <>
+    <div id="briefs" className="scroll-mt-4 space-y-4">
       <Card title="Stakeholder briefings">
         <p className="mb-3 text-sm text-ink-muted">A plain-language view per company: what changed, why it matters, what to do.</p>
         {latest.size ? (
@@ -242,6 +238,6 @@ function BriefsTab({ data, archived }: { data: ContextData; archived: ArchivedIt
         ) : <p className="py-6 text-center text-sm text-ink-muted">No briefs generated. Open a company profile and generate an evidence-backed brief.</p>}
       </Card>
       <ArchiveSection entity="brief" items={archived} title="Archived briefs" />
-    </>
+    </div>
   );
 }
