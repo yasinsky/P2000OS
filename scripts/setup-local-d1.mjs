@@ -29,7 +29,7 @@ const files = [
   resolve(root, "drizzle/0021_regulator_review_state.sql"),
   resolve(root, "drizzle/0022_evidence_labels.sql"),
   resolve(root, "drizzle/0023_evidence_archive.sql"),
-  resolve(root, "drizzle/0024_archive_state.sql"),
+  resolve(root, "drizzle/0025_archive_state.sql"),
 ];
 
 for (const file of files) {
@@ -323,7 +323,7 @@ for (const file of files) {
     );
     if (probe.status === 0 && /"ready"\s*:\s*1/.test(probe.stdout)) continue;
   }
-  if (file.endsWith("0024_archive_state.sql")) {
+  if (file.endsWith("0025_archive_state.sql")) {
     const probe = spawnSync(
       process.execPath,
       [
