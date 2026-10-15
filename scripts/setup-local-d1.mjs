@@ -29,6 +29,7 @@ const files = [
   resolve(root, "drizzle/0021_regulator_review_state.sql"),
   resolve(root, "drizzle/0022_evidence_labels.sql"),
   resolve(root, "drizzle/0023_evidence_archive.sql"),
+  resolve(root, "drizzle/0024_statement_sentiment.sql"),
   resolve(root, "drizzle/0025_archive_state.sql"),
 ];
 

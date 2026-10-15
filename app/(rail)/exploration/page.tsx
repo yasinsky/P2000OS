@@ -77,6 +77,8 @@ async function StatementsTab({ scope, lens }: { scope: string | undefined; lens:
   const visible = filterByScope(sources, (source) => source.companyId, scope, scopeCompanies);
   const dismissed = (await safe("statement_dismissals", () => repository.listDismissedStatementIds(visible.map((source) => source.id)))) ?? new Set<string>();
   const statements = withoutDismissed(deriveStatements(visible), dismissed);
+  // Before migration 0024 exists the table is missing; the page must still work, just unlabelled.
+  const sentiments = (await safe("statement_sentiments", () => repository.getStatementSentiments(statements.map((statement) => statement.key)))) ?? {};
   const withStatements = new Set(statements.map((statement) => statement.evidenceId));
   return (
     <>
@@ -85,6 +87,7 @@ async function StatementsTab({ scope, lens }: { scope: string | undefined; lens:
         statements={statements}
         companies={scopeCompanies}
         lens={lens}
+        sentiments={sentiments}
       />
       <ArchiveSection entity="statement" items={archivedStatements ?? []} title="Archived statements" />
     </>

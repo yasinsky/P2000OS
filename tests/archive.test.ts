@@ -169,7 +169,7 @@ test("archived evidence is flagged on read and the statements helper drops dismi
     assert.ok((await repository.getEvidence("ev1"))?.archivedAt);
     await repository.archiveEntity("insight", "in1", "2026-10-02");
     const { withoutDismissed } = await import("../lib/statements");
-    const statement = (id: string) => ({ id, evidenceId: "ev1", companyId: "co", companyName: "Acme", sourceTitle: "t", text: "x", themes: [] });
+    const statement = (id: string) => ({ id, evidenceId: "ev1", companyId: "co", companyName: "Acme", sourceTitle: "t", text: "x", key: id, themes: [] });
     assert.equal(withoutDismissed([statement("ev1#0"), statement("ev1#1")], new Set(["ev1#0"])).map((item) => item.id).join(), "ev1#1");
   } finally {
     await mf.dispose();

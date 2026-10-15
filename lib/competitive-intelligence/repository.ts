@@ -23,6 +23,7 @@ import type {
 import { CiValidationError } from "./types";
 import { contentKey, type DatasetFileRow, type DuplicateKey } from "../dataset-files";
 import { evidenceIdOf, type StatementSource } from "../statements";
+import { STATEMENT_SENTIMENT_UPSERT_SQL, isSentiment, type SentimentRecord } from "../statement-sentiment";
 import { buildCascadeDelete, type ArchiveEntity, type ArchivedItem, type ForeignKey } from "./archive";
 import { enforceActiveOrganisationLimit, latestSuccessfulUpdate } from "./portfolio";
 
@@ -937,6 +938,33 @@ export class D1CompetitiveIntelligenceRepository {
     statements.push(this.db.prepare("DELETE FROM ci_evidence_archive WHERE evidence_id = ?").bind(id));
     await this.db.batch(statements);
     return true;
+  }
+
+  /** Sentiment labels by statement key; unknown keys are simply absent. */
+  async getStatementSentiments(keys: string[]): Promise<Record<string, SentimentRecord>> {
+    const out: Record<string, SentimentRecord> = {};
+    for (let index = 0; index < keys.length; index += 80) {
+      const chunk = keys.slice(index, index + 80);
+      const result = await this.db.prepare(
+        `SELECT statement_key AS key, label, source, confidence FROM ci_statement_sentiment WHERE statement_key IN (${chunk.map(() => "?").join(",")})`,
+      ).bind(...chunk).all<Row>();
+      for (const row of result.results) {
+        if (isSentiment(row.label)) out[String(row.key)] = { label: row.label, source: row.source === "user" ? "user" : "ai", confidence: row.confidence == null ? null : Number(row.confidence) };
+      }
+    }
+    return out;
+  }
+
+  async saveStatementSentiments(
+    rows: { key: string; evidenceId: string; label: string; source: "ai" | "user"; confidence: number | null; taskId: string | null }[],
+    now: string,
+  ) {
+    if (!rows.length) return;
+    await this.db.batch(rows.map((row) => this.db.prepare(STATEMENT_SENTIMENT_UPSERT_SQL).bind(row.key, row.evidenceId, row.label, row.source, row.confidence, row.taskId, now)));
+  }
+
+  async clearStatementSentiment(key: string) {
+    await this.db.prepare("DELETE FROM ci_statement_sentiment WHERE statement_key = ?").bind(key).run();
   }
 
   async setEvidenceLabels(evidenceId: string, labels: string[], now: string) {

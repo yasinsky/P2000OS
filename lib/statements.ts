@@ -8,6 +8,8 @@ import { classifyEvidenceText } from "./competitive-intelligence/content";
 export type Statement = {
   /** `${evidenceId}#${index}`: stable for an unchanged evidence version. */
   id: string;
+  /** `${evidenceId}#${hash of the text}`: survives re-splitting, so labels stick to the sentence itself. */
+  key: string;
   evidenceId: string;
   companyId: string;
   companyName: string;
@@ -44,10 +46,21 @@ export function splitStatements(content: string): string[] {
   return out;
 }
 
+// FNV-1a: tiny, synchronous and stable; a label key only has to be collision-resistant per evidence item.
+export function textHash(text: string): string {
+  let hash = 0x811c9dc5;
+  for (const char of text.toLowerCase().replace(/\s+/g, " ").trim()) {
+    hash ^= char.codePointAt(0)!;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
 export function deriveStatements(sources: StatementSource[]): Statement[] {
   return sources.flatMap((source) =>
     splitStatements(source.content).map((text, index) => ({
       id: `${source.id}#${index}`,
+      key: `${source.id}#${textHash(text)}`,
       evidenceId: source.id,
       companyId: source.companyId,
       companyName: source.companyName,
