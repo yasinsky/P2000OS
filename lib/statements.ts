@@ -24,16 +24,39 @@ export const MAX_STATEMENTS_PER_SOURCE = 60;
 
 const METADATA_LINE = /^(\*\*)?(from|to|cc|date|sent|subject|reply-to)(:\*\*|:)/i;
 
+const BOILERPLATE = /\b(view (this )?(email )?(in|as) (a |your )?(web ?page|browser)|unsubscribe|click here|privacy policy|all rights reserved|manage (your )?(email )?preferences|forward(ed)? to a friend|if you can't see this)\b/i;
+const BULLET = /^[\s]*(?:[-*•–]|>|\d+[.)])\s+/;
+
+// Emails and PDFs wrap lines mid-sentence, so lines are first joined into
+// paragraphs (bullets and quotes stay separate), then split into sentences.
+function paragraphs(content: string): string[] {
+  const units: string[] = [];
+  let current = "";
+  const flush = () => {
+    if (current.trim()) units.push(current.trim());
+    current = "";
+  };
+  for (const rawLine of content.split("\n")) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) { flush(); continue; }
+    if (trimmed.startsWith("#") || METADATA_LINE.test(trimmed.replace(/^[\s>*•-]+/, ""))) { flush(); continue; }
+    if (BULLET.test(rawLine)) flush();
+    const text = trimmed.replace(BULLET, "").replace(/\*\*/g, "");
+    current = current ? `${current} ${text}` : text;
+  }
+  flush();
+  return units;
+}
+
 export function splitStatements(content: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const rawLine of content.split(/\n+/)) {
-    const line = rawLine.replace(/^[\s>*•\-–]+/, "").replace(/\*\*/g, "").trim();
-    if (!line || rawLine.trim().startsWith("#") || METADATA_LINE.test(rawLine.trim().replace(/^[\s>*•-]+/, ""))) continue;
-    for (const piece of line.split(/(?<=[.!?])\s+(?=[\p{Lu}\p{N}"“(])/u)) {
+  for (const unit of paragraphs(content)) {
+    for (const piece of unit.split(/(?<=[.!?])\s+(?=[\p{Lu}\p{N}"“(])/u)) {
       const text = piece.trim();
       const words = text.split(/\s+/).length;
       if (text.length < MIN_STATEMENT_CHARS || text.length > MAX_STATEMENT_CHARS || words < 6) continue;
+      if (/^\p{Ll}/u.test(text) || BOILERPLATE.test(text)) continue;
       const key = text.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
