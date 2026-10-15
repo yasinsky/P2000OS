@@ -194,3 +194,14 @@ test("the Archive view offers Restore and a confirmed permanent delete", async (
   assert.match(html, /This cannot be undone/);
   assert.equal(renderToStaticMarkup(createElement(ArchiveSection, { entity: "brief", items: [] })), "", "an empty archive renders nothing");
 });
+
+test("the review dialog cannot be closed by a stray click: backdrop is inert, Esc and × ask first", async () => {
+  const [modal, workbench] = await Promise.all([readFile("components/rail/interactive.tsx", "utf8"), readFile("components/rail/files-workbench.tsx", "utf8")]);
+  assert.match(modal, /event\.target === ref\.current && !onRequestClose/, "backdrop click closes only unguarded dialogs");
+  assert.match(modal, /onCancel=\{\(event\) => \{ if \(onRequestClose\) \{ event\.preventDefault\(\); onRequestClose\(\); \} \}\}/, "Esc is intercepted");
+  assert.match(modal, /onClick=\{onRequestClose \?\? onClose\}/, "× goes through the guard");
+  assert.match(workbench, /onRequestClose=\{\(\) => setLeaving\(true\)\}/);
+  assert.match(workbench, /Discard this review\?/);
+  assert.match(workbench, /Keep editing/);
+  assert.match(workbench, /Discard and close/);
+});

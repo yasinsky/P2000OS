@@ -107,6 +107,7 @@ function ConfirmDialog({ drafts, companies, progress, onConfirm, onDismiss, onCa
   const [edits, setEdits] = useState<Partial<FileDraft>>({});
   const [pane, setPane] = useState<"Markdown" | "Source">("Markdown");
   const [busy, setBusy] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const base = drafts[0];
   const d: Draft = { ...base, ...edits };
@@ -124,6 +125,7 @@ function ConfirmDialog({ drafts, companies, progress, onConfirm, onDismiss, onCa
   function leave(action: () => void) {
     setEdits({});
     setError(null);
+    setLeaving(false);
     action();
   }
   async function dismiss() {
@@ -140,13 +142,24 @@ function ConfirmDialog({ drafts, companies, progress, onConfirm, onDismiss, onCa
       open
       wide
       onClose={() => leave(onCancel)}
+      onRequestClose={() => setLeaving(true)}
       title="Review before adding"
       footer={
-        <>
-          <Button variant="text" onClick={() => leave(onCancel)}>Cancel all</Button>
-          <Button variant="outlined" disabled={busy} onClick={() => void dismiss()}>Dismiss</Button>
-          <Button disabled={busy || !d.companyId || !d.markdown.trim()} onClick={() => void add()}>{busy ? "Adding…" : "Add to dataset"}</Button>
-        </>
+        leaving ? (
+          <>
+            <p role="alertdialog" aria-label="Discard this review?" className="mr-auto self-center text-sm text-ink">
+              Discard this review? Changes to this file{progress.total - progress.index > 0 ? ` and the ${progress.total - progress.index} left in the queue` : ""} are lost.
+            </p>
+            <Button variant="outlined" autoFocus onClick={() => setLeaving(false)}>Keep editing</Button>
+            <Button onClick={() => leave(onCancel)}>Discard and close</Button>
+          </>
+        ) : (
+          <>
+            <Button variant="text" onClick={() => setLeaving(true)}>Cancel all</Button>
+            <Button variant="outlined" disabled={busy} onClick={() => void dismiss()}>Dismiss</Button>
+            <Button disabled={busy || !d.companyId || !d.markdown.trim()} onClick={() => void add()}>{busy ? "Adding…" : "Add to dataset"}</Button>
+          </>
+        )
       }
     >
       <QueueProgress index={progress.index} total={progress.total} />

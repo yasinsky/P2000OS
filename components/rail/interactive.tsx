@@ -2,9 +2,11 @@
 
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
-export function Modal({ open, onClose, title, children, footer, wide = false }: {
+export function Modal({ open, onClose, onRequestClose, title, children, footer, wide = false }: {
   open: boolean;
   onClose: () => void;
+  /** Guarded dialogs: Esc and × ask this instead of closing, and a click on the backdrop does nothing. */
+  onRequestClose?: () => void;
   title: string;
   children: ReactNode;
   footer?: ReactNode;
@@ -21,13 +23,14 @@ export function Modal({ open, onClose, title, children, footer, wide = false }: 
     <dialog
       ref={ref}
       onClose={onClose}
-      onClick={(event) => { if (event.target === ref.current) onClose(); }}
+      onCancel={(event) => { if (onRequestClose) { event.preventDefault(); onRequestClose(); } }}
+      onClick={(event) => { if (event.target === ref.current && !onRequestClose) onClose(); }}
       aria-label={title}
       className={`m-auto w-full rounded-2xl bg-surface p-0 text-ink shadow-xl backdrop:bg-black/30 ${wide ? "max-w-4xl" : "max-w-lg"}`}
     >
       <div className="flex items-center justify-between border-b border-line px-6 py-4">
         <h2 className="text-xl font-medium">{title}</h2>
-        <button type="button" onClick={onClose} aria-label="Close" className="rounded-full px-2 text-ink-muted hover:bg-subtle">×</button>
+        <button type="button" onClick={onRequestClose ?? onClose} aria-label="Close" className="rounded-full px-2 text-ink-muted hover:bg-subtle">×</button>
       </div>
       <div className="px-6 py-4">{children}</div>
       {footer ? <div className="flex justify-end gap-2 border-t border-line px-6 py-3">{footer}</div> : null}
