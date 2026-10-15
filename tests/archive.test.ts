@@ -70,7 +70,7 @@ test("archived evidence, insights and briefs are excluded from analysis reads an
 
     await repository.archiveEntity("evidence", "ev1", "2026-10-02");
     same(await evidenceIds(), ["ev2"]);
-    same(await evidenceIds({ archived: "only" }), ["ev1"]);
+    same(await evidenceIds({ archivedOnly: true }), ["ev1"]);
     same((await repository.listStatementSources()).map((source) => source.id), ["ev2"]);
     same((await repository.listDatasetFiles()).map((file) => file.id), ["ev2"]);
     assert.equal((await repository.listInsights()).length, 0, "insights of archived evidence leave analysis");
@@ -88,13 +88,14 @@ test("archived evidence, insights and briefs are excluded from analysis reads an
     await repository.restoreEntity("brief", "br1", "2026-10-03");
     assert.equal((await repository.listBriefs()).length, 1);
 
-    // Regulator triage still works and keeps the archive timestamp in step.
+    // Regulator triage keeps working, and "archived" routes to the shared archive instead.
     await repository.setEvidenceReviewState({ evidenceId: "ev2", reviewStatus: "assessed", now: "2026-10-04" });
-    await repository.setEvidenceReviewState({ evidenceId: "ev2", reviewStatus: "archived", now: "2026-10-05" });
+    await repository.archiveEntity("evidence", "ev2", "2026-10-05");
     same((await repository.listArchived("evidence")).map((item) => item.id), ["ev2"]);
+    same((await repository.listGovernanceUpdates()).map((item) => item.evidenceId), []);
     await repository.restoreEntity("evidence", "ev2", "2026-10-06");
     const state = await db.prepare("SELECT review_status AS s FROM ci_evidence_workflow_state WHERE evidence_id = 'ev2'").first<{ s: string }>();
-    assert.equal(state?.s, "assessed", "restore returns the previous triage status");
+    assert.equal(state?.s, "assessed", "restore leaves the triage status untouched");
   } finally {
     await mf.dispose();
   }
@@ -136,7 +137,7 @@ test("permanent delete removes an evidence item and everything that references i
     }
     assert.equal(await count("SELECT COUNT(*) AS n FROM ci_insights WHERE id = 'in1'"), 0, "insights derived from the item go with it");
     assert.equal(await count("SELECT COUNT(*) AS n FROM ci_evidence WHERE id = 'ev2'"), 1, "unrelated evidence is untouched");
-    assert.equal(await count("SELECT COUNT(*) AS n FROM ci_evidence_purge"), 0, "the purge marker never outlives the delete");
+    assert.equal(await count("SELECT COUNT(*) AS n FROM ci_evidence_archive WHERE evidence_id = 'ev1'"), 0, "the archive row goes with the evidence");
   } finally {
     await mf.dispose();
   }
@@ -159,13 +160,13 @@ test("permanent delete of an archived company removes its whole graph", async ()
   }
 });
 
-test("analysis refuses archived evidence and statements helper drops dismissed ones", async () => {
+test("archived evidence is flagged on read and the statements helper drops dismissed ones", async () => {
   const { mf, db, repository } = await openRepository();
   try {
     await seed(db);
-    assert.equal(await repository.isEvidenceArchived("ev1"), false);
+    assert.equal((await repository.getEvidence("ev1"))?.archivedAt ?? null, null);
     await repository.archiveEntity("evidence", "ev1", "2026-10-02");
-    assert.equal(await repository.isEvidenceArchived("ev1"), true);
+    assert.ok((await repository.getEvidence("ev1"))?.archivedAt);
     await repository.archiveEntity("insight", "in1", "2026-10-02");
     const { withoutDismissed } = await import("../lib/statements");
     const statement = (id: string) => ({ id, evidenceId: "ev1", companyId: "co", companyName: "Acme", sourceTitle: "t", text: "x", themes: [] });

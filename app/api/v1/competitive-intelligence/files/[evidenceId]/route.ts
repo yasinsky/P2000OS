@@ -32,3 +32,16 @@ export async function GET(_request: Request, context: { params: Promise<{ eviden
     return ciErrorResponse(error);
   }
 }
+
+// DELETE: permanently delete a file. Only archived files can be deleted.
+export async function DELETE(_request: Request, context: { params: Promise<{ evidenceId: string }> }) {
+  try {
+    const { evidenceId } = await context.params;
+    if (!(await getCiRepository().deleteArchivedEvidence(evidenceId))) {
+      throw new CiValidationError("Only archived files can be permanently deleted.", "EVIDENCE_NOT_ARCHIVED", 409);
+    }
+    return NextResponse.json({ evidenceId, deleted: true });
+  } catch (error) {
+    return ciErrorResponse(error);
+  }
+}

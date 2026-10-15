@@ -1049,7 +1049,7 @@ export class CompetitiveIntelligenceService {
     input: Record<string, unknown>,
   ) {
     const evidence = await this.repository.getEvidence(evidenceId);
-    if (!evidence) {
+    if (!evidence || evidence.archivedAt) {
       throw new CiValidationError("Evidence not found.", "EVIDENCE_NOT_FOUND", 404);
     }
     const operation = await this.beginOperation({
@@ -1934,11 +1934,8 @@ export class CompetitiveIntelligenceService {
 
   async analyzeEvidence(evidenceId: string) {
     const evidence = await this.repository.getEvidence(evidenceId);
-    if (!evidence) {
+    if (!evidence || evidence.archivedAt) {
       throw new CiValidationError("Evidence not found.", "EVIDENCE_NOT_FOUND", 404);
-    }
-    if (await this.repository.isEvidenceArchived(evidenceId)) {
-      throw new CiValidationError("Archived evidence is not analysed. Restore it first.", "EVIDENCE_ARCHIVED", 409);
     }
     const operation = await this.beginOperation({
       operationType: "evidence_analysis",

@@ -28,7 +28,8 @@ const files = [
   resolve(root, "drizzle/0020_self_company.sql"),
   resolve(root, "drizzle/0021_regulator_review_state.sql"),
   resolve(root, "drizzle/0022_evidence_labels.sql"),
-  resolve(root, "drizzle/0023_archive_state.sql"),
+  resolve(root, "drizzle/0023_evidence_archive.sql"),
+  resolve(root, "drizzle/0024_archive_state.sql"),
 ];
 
 for (const file of files) {
@@ -322,7 +323,7 @@ for (const file of files) {
     );
     if (probe.status === 0 && /"ready"\s*:\s*1/.test(probe.stdout)) continue;
   }
-  if (file.endsWith("0023_archive_state.sql")) {
+  if (file.endsWith("0024_archive_state.sql")) {
     const probe = spawnSync(
       process.execPath,
       [
@@ -336,7 +337,7 @@ for (const file of files) {
         "--persist-to",
         resolve(root, ".wrangler/state"),
         "--command",
-        "SELECT COUNT(*) AS ready FROM pragma_table_info('ci_evidence_workflow_state') WHERE name = 'archived_at'",
+        "SELECT COUNT(*) AS ready FROM pragma_table_info('ci_insights') WHERE name = 'archived_at'",
         "--json",
       ],
       {

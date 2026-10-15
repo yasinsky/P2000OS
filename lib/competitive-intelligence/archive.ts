@@ -34,7 +34,7 @@ export function isArchiveAction(value: unknown): value is ArchiveAction {
 
 /** SQL: true when the evidence row aliased `alias` is not archived. Use in every read that feeds analysis. */
 export function evidenceActiveSql(alias: string): string {
-  return `NOT EXISTS (SELECT 1 FROM ci_evidence_workflow_state aw WHERE aw.evidence_id = ${alias}.id AND aw.review_status = 'archived')`;
+  return `NOT EXISTS (SELECT 1 FROM ci_evidence_archive aw WHERE aw.evidence_id = ${alias}.id)`;
 }
 
 export type ForeignKey = { child: string; column: string; parent: string; parentColumn: string };
