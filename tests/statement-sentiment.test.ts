@@ -3,8 +3,9 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
-  STATEMENT_SENTIMENT_UPSERT_SQL, batchesOf, classifyStatements, isSentiment, validateSentimentOutput,
+  STATEMENT_SENTIMENT_UPSERT_SQL, batchesOf, isSentiment, validateSentimentOutput,
 } from "../lib/statement-sentiment";
+import { classifyStatements } from "../lib/statement-sentiment-run";
 import { deriveStatements, textHash } from "../lib/statements";
 
 const statements = deriveStatements([{

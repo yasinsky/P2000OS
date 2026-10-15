@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { ciErrorResponse, readRequestObject } from "@/lib/competitive-intelligence/http";
 import { getCiRepository } from "@/lib/competitive-intelligence/repository";
 import { CiValidationError } from "@/lib/competitive-intelligence/types";
-import { MAX_SENTIMENT_STATEMENTS, SENTIMENT_BATCH_SIZE, classifyStatements, isSentiment } from "@/lib/statement-sentiment";
+import { MAX_SENTIMENT_STATEMENTS, SENTIMENT_BATCH_SIZE, isSentiment } from "@/lib/statement-sentiment";
+import { classifyStatements } from "@/lib/statement-sentiment-run";
 import { deriveStatements, evidenceIdOf, type Statement } from "@/lib/statements";
 
 export const dynamic = "force-dynamic";
