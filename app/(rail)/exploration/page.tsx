@@ -74,6 +74,8 @@ async function StatementsTab({ scope, lens }: { scope: string | undefined; lens:
   const scopeCompanies: ScopeCompany[] = companies.map((company) => ({ id: company.id, name: company.name, self: company.isSelf }));
   const visible = filterByScope(sources, (source) => source.companyId, scope, scopeCompanies);
   const statements = deriveStatements(visible);
+  // Before migration 0024 exists the table is missing; the page must still work, just unlabelled.
+  const sentiments = (await safe("statement_sentiments", () => repository.getStatementSentiments(statements.map((statement) => statement.key)))) ?? {};
   const withStatements = new Set(statements.map((statement) => statement.evidenceId));
   return (
     <StatementsWorkbench
@@ -81,6 +83,7 @@ async function StatementsTab({ scope, lens }: { scope: string | undefined; lens:
       statements={statements}
       companies={scopeCompanies}
       lens={lens}
+      sentiments={sentiments}
     />
   );
 }
