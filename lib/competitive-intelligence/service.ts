@@ -1,3 +1,4 @@
+import type { ArchiveAction, ArchiveEntity } from "./archive";
 import { classifyEvidenceText, normalizeEvidenceText, sha256 } from "./content";
 import {
   acquirePublicDocument,
@@ -302,6 +303,19 @@ export class CompetitiveIntelligenceService {
       archive ? "archived" : "active",
       this.now().toISOString(),
     );
+  }
+
+  /** Archive, restore or permanently delete: the same three actions for every entity. */
+  async applyArchiveAction(entity: ArchiveEntity, id: string, action: ArchiveAction, extra: { text?: string } = {}) {
+    const now = this.now().toISOString();
+    if (action === "delete") return this.repository.deleteArchivedEntity(entity, id, now);
+    if (entity === "company") return this.archiveCompany(id, action === "archive");
+    if (entity === "evidence" && !await this.repository.getEvidence(id)) {
+      throw new CiValidationError("The evidence item could not be found.", "EVIDENCE_NOT_FOUND", 404);
+    }
+    return action === "archive"
+      ? this.repository.archiveEntity(entity, id, now, extra)
+      : this.repository.restoreEntity(entity, id, now);
   }
 
   async updateCompany(companyId: string, input: Record<string, unknown>) {
@@ -1922,6 +1936,9 @@ export class CompetitiveIntelligenceService {
     const evidence = await this.repository.getEvidence(evidenceId);
     if (!evidence) {
       throw new CiValidationError("Evidence not found.", "EVIDENCE_NOT_FOUND", 404);
+    }
+    if (await this.repository.isEvidenceArchived(evidenceId)) {
+      throw new CiValidationError("Archived evidence is not analysed. Restore it first.", "EVIDENCE_ARCHIVED", 409);
     }
     const operation = await this.beginOperation({
       operationType: "evidence_analysis",

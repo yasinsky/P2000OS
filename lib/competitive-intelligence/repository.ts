@@ -22,7 +22,8 @@ import type {
 } from "./types";
 import { CiValidationError } from "./types";
 import type { DatasetFileRow } from "../dataset-files";
-import type { StatementSource } from "../statements";
+import { evidenceIdOf, type StatementSource } from "../statements";
+import { buildCascadeDelete, evidenceActiveSql, type ArchiveEntity, type ArchivedItem, type ForeignKey } from "./archive";
 import { enforceActiveOrganisationLimit, latestSuccessfulUpdate } from "./portfolio";
 
 type Row = Record<string, unknown>;
@@ -403,11 +404,11 @@ export class D1CompetitiveIntelligenceRepository {
             (SELECT COUNT(*) FROM ci_sources s JOIN ci_companies c ON c.id = s.company_id
               WHERE s.enabled = 1 AND c.status = 'active') AS activeSources,
             (SELECT COUNT(*) FROM ci_evidence e JOIN ci_companies c ON c.id = e.company_id
-              WHERE c.status = 'active') AS evidenceCount,
+              WHERE c.status = 'active' AND ${evidenceActiveSql("e")}) AS evidenceCount,
             (SELECT COUNT(*) FROM ci_evidence e JOIN ci_companies c ON c.id = e.company_id
-              WHERE c.status = 'active' AND e.retrieved_at >= datetime('now', '-7 days')) AS recentEvidence,
+              WHERE c.status = 'active' AND ${evidenceActiveSql("e")} AND e.retrieved_at >= datetime('now', '-7 days')) AS recentEvidence,
             (SELECT COUNT(*) FROM ci_insights i JOIN ci_companies c ON c.id = i.company_id
-              WHERE i.status = 'active' AND c.status = 'active') AS activeInsights,
+              WHERE i.status = 'active' AND i.archived_at IS NULL AND c.status = 'active') AS activeInsights,
             (SELECT COUNT(*) FROM ci_operational_issues oi JOIN ci_companies c ON c.id = oi.company_id
               WHERE oi.status = 'open' AND oi.issue_type IN ('analysis','profile_extraction')
                 AND c.status = 'active') AS unresolvedAnalyses,
@@ -436,7 +437,7 @@ export class D1CompetitiveIntelligenceRepository {
           JOIN ci_taxonomy_terms t ON t.id = ec.term_id
           JOIN ci_evidence e ON e.id = ec.evidence_id
           JOIN ci_companies c ON c.id = e.company_id
-          WHERE c.status = 'active'
+          WHERE c.status = 'active' AND ${evidenceActiveSql("e")}
           GROUP BY t.id ORDER BY count DESC, t.label LIMIT 8
         `).all<Row>(),
         this.listEvidence({ limit: 5 }),
@@ -640,6 +641,149 @@ export class D1CompetitiveIntelligenceRepository {
     ]);
   }
 
+  // ---- Archive: one rule for every entity (see archive.ts) ----
+
+  private foreignKeys?: Promise<ForeignKey[]>;
+
+  private loadForeignKeys(): Promise<ForeignKey[]> {
+    this.foreignKeys ??= (async () => {
+      const tables = await this.db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'ci_%'").all<Row>();
+      const lists = await this.db.batch(tables.results.map((table) => this.db.prepare(`PRAGMA foreign_key_list('${String(table.name)}')`)));
+      return lists.flatMap((list, index) => (list.results as Row[]).map((fk) => ({
+        child: String(tables.results[index].name),
+        column: String(fk.from),
+        parent: String(fk.table),
+        parentColumn: fk.to == null ? "id" : String(fk.to),
+      })));
+    })().catch((error) => {
+      this.foreignKeys = undefined;
+      throw error;
+    });
+    return this.foreignKeys;
+  }
+
+  private async cascadeDelete(table: string, ids: string[]) {
+    const statements = buildCascadeDelete(await this.loadForeignKeys(), table, ids);
+    // Evidence is immutable except for rows marked here; the whole batch is one transaction.
+    const list = ids.map((id) => `'${id}'`).join(",");
+    const marker = table === "ci_evidence"
+      ? `INSERT OR IGNORE INTO ci_evidence_purge (evidence_id) SELECT id FROM ci_evidence WHERE id IN (${list})`
+      : table === "ci_companies"
+        ? `INSERT OR IGNORE INTO ci_evidence_purge (evidence_id) SELECT id FROM ci_evidence WHERE company_id IN (${list})`
+        : null;
+    await this.db.batch([
+      ...(marker ? [this.db.prepare(marker)] : []),
+      ...statements.map((sql) => this.db.prepare(sql)),
+      ...(marker ? [this.db.prepare("DELETE FROM ci_evidence_purge")] : []),
+    ]);
+  }
+
+  async archiveEntity(entity: ArchiveEntity, id: string, now: string, extra: { text?: string } = {}) {
+    if (entity === "company") return this.updateCompanyStatus(id, "archived", now);
+    if (entity === "evidence") {
+      await this.db.prepare(`
+        INSERT INTO ci_evidence_workflow_state (evidence_id, review_status, review_status_before_archive, archived_at, updated_at)
+        VALUES (?, 'archived', 'new', ?, ?)
+        ON CONFLICT(evidence_id) DO UPDATE SET
+          review_status_before_archive = CASE WHEN ci_evidence_workflow_state.review_status = 'archived'
+            THEN ci_evidence_workflow_state.review_status_before_archive ELSE ci_evidence_workflow_state.review_status END,
+          review_status = 'archived',
+          archived_at = COALESCE(ci_evidence_workflow_state.archived_at, excluded.archived_at),
+          updated_at = excluded.updated_at
+      `).bind(id, now, now).run();
+      return;
+    }
+    if (entity === "statement") {
+      const evidenceId = evidenceIdOf(id);
+      if (!evidenceId) throw new CiValidationError("Statement not found.", "STATEMENT_NOT_FOUND", 404);
+      await this.db.prepare(`
+        INSERT INTO ci_statement_dismissals (statement_id, evidence_id, text, archived_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(statement_id) DO UPDATE SET archived_at = excluded.archived_at, deleted_at = NULL
+      `).bind(id, evidenceId, extra.text ?? "", now).run();
+      return;
+    }
+    const table = entity === "insight" ? "ci_insights" : "ci_briefs";
+    await this.db.prepare(`UPDATE ${table} SET archived_at = COALESCE(archived_at, ?) WHERE id = ?`).bind(now, id).run();
+  }
+
+  async restoreEntity(entity: ArchiveEntity, id: string, now: string) {
+    if (entity === "company") return this.updateCompanyStatus(id, "active", now);
+    if (entity === "evidence") {
+      await this.db.prepare(`
+        UPDATE ci_evidence_workflow_state SET
+          review_status = COALESCE(review_status_before_archive, 'new'),
+          review_status_before_archive = NULL, archived_at = NULL, updated_at = ?
+        WHERE evidence_id = ? AND review_status = 'archived'
+      `).bind(now, id).run();
+      return;
+    }
+    if (entity === "statement") {
+      await this.db.prepare("DELETE FROM ci_statement_dismissals WHERE statement_id = ? AND deleted_at IS NULL").bind(id).run();
+      return;
+    }
+    const table = entity === "insight" ? "ci_insights" : "ci_briefs";
+    await this.db.prepare(`UPDATE ${table} SET archived_at = NULL WHERE id = ?`).bind(id).run();
+  }
+
+  /** Permanent removal. Only items already in the archive can be deleted. */
+  async deleteArchivedEntity(entity: ArchiveEntity, id: string, now: string) {
+    const archived = (await this.listArchived(entity)).some((item) => item.id === id);
+    if (!archived) throw new CiValidationError("Only archived items can be permanently deleted.", "NOT_ARCHIVED", 409);
+    if (entity === "statement") {
+      // Statements are derived from evidence, so deletion is a tombstone that keeps them out of every view.
+      await this.db.prepare("UPDATE ci_statement_dismissals SET deleted_at = ? WHERE statement_id = ?").bind(now, id).run();
+      return;
+    }
+    const table = { company: "ci_companies", evidence: "ci_evidence", insight: "ci_insights", brief: "ci_briefs" }[entity];
+    await this.cascadeDelete(table, [id]);
+  }
+
+  async listArchived(entity: ArchiveEntity, options: { category?: "competitor" | "industry_governance" } = {}): Promise<ArchivedItem[]> {
+    // Every query joins the owning company as `c`; the optional category scopes Regulators vs competitors.
+    const scope = options.category ? "AND c.category = ?" : "";
+    const queries: Record<ArchiveEntity, string> = {
+      company: `SELECT c.id, c.name AS title, NULL AS companyName, c.updated_at AS archivedAt FROM ci_companies c
+        WHERE c.status = 'archived' ${scope} ORDER BY c.updated_at DESC`,
+      evidence: `SELECT e.id, e.title, c.name AS companyName, ws.archived_at AS archivedAt
+        FROM ci_evidence e JOIN ci_companies c ON c.id = e.company_id
+        JOIN ci_evidence_workflow_state ws ON ws.evidence_id = e.id AND ws.review_status = 'archived'
+        WHERE 1 = 1 ${scope} ORDER BY ws.archived_at DESC LIMIT 500`,
+      statement: `SELECT d.statement_id AS id, d.text AS title, c.name AS companyName, d.archived_at AS archivedAt
+        FROM ci_statement_dismissals d JOIN ci_evidence e ON e.id = d.evidence_id
+        JOIN ci_companies c ON c.id = e.company_id WHERE d.deleted_at IS NULL ${scope} ORDER BY d.archived_at DESC LIMIT 500`,
+      insight: `SELECT i.id, i.title, c.name AS companyName, i.archived_at AS archivedAt
+        FROM ci_insights i JOIN ci_companies c ON c.id = i.company_id
+        WHERE i.archived_at IS NOT NULL ${scope} ORDER BY i.archived_at DESC LIMIT 500`,
+      brief: `SELECT b.id, b.title, c.name AS companyName, b.archived_at AS archivedAt
+        FROM ci_briefs b JOIN ci_companies c ON c.id = b.company_id
+        WHERE b.archived_at IS NOT NULL ${scope} ORDER BY b.archived_at DESC LIMIT 500`,
+    };
+    const statement = this.db.prepare(queries[entity]);
+    const result = await (options.category ? statement.bind(options.category) : statement).all<Row>();
+    return result.results.map((row) => ({
+      entity,
+      id: String(row.id),
+      title: String(row.title),
+      companyName: text(row.companyName),
+      archivedAt: text(row.archivedAt),
+    }));
+  }
+
+  async isEvidenceArchived(id: string): Promise<boolean> {
+    const row = await this.db.prepare("SELECT 1 AS archived FROM ci_evidence_workflow_state WHERE evidence_id = ? AND review_status = 'archived'").bind(id).first<Row>();
+    return row != null;
+  }
+
+  /** Statement ids a person dismissed or deleted; derivation leaves these out. */
+  async listDismissedStatementIds(evidenceIds: string[]): Promise<Set<string>> {
+    if (!evidenceIds.length) return new Set();
+    const result = await this.db.prepare(
+      `SELECT statement_id AS id FROM ci_statement_dismissals WHERE evidence_id IN (${evidenceIds.map(() => "?").join(",")})`,
+    ).bind(...evidenceIds).all<Row>();
+    return new Set(result.results.map((row) => String(row.id)));
+  }
+
   async findCompanyDuplicate(input: { name: string; slug: string; websiteUrl: string | null }) {
     const domain = input.websiteUrl ? new URL(input.websiteUrl).hostname.toLowerCase().replace(/^www\./, "") : null;
     const row = await this.db.prepare(`
@@ -679,7 +823,7 @@ export class D1CompetitiveIntelligenceRepository {
         (SELECT GROUP_CONCAT(l.label, '||') FROM ci_evidence_labels l WHERE l.evidence_id = e.id) AS labels
       FROM ci_evidence e
       JOIN ci_companies c ON c.id = e.company_id
-      WHERE c.status = 'active'
+      WHERE c.status = 'active' AND ${evidenceActiveSql("e")}
       ORDER BY e.retrieved_at DESC LIMIT ?
     `).bind(Math.min(500, Math.max(1, options.limit ?? 200))).all<Row>();
     const rows: DatasetFileRow[] = [];
@@ -711,7 +855,7 @@ export class D1CompetitiveIntelligenceRepository {
       SELECT e.id, e.company_id AS companyId, c.name AS companyName, e.title,
         substr(e.normalized_content, 1, 30000) AS content, e.metadata_json AS metadataJson
       FROM ci_evidence e JOIN ci_companies c ON c.id = e.company_id
-      WHERE c.status = 'active' AND e.duplicate_of_id IS NULL
+      WHERE c.status = 'active' AND e.duplicate_of_id IS NULL AND ${evidenceActiveSql("e")}
       ${ids.length ? `AND e.id IN (${ids.map(() => "?").join(",")})` : ""}
       ORDER BY e.retrieved_at DESC LIMIT ?
     `).bind(...ids, Math.min(200, Math.max(1, options.limit ?? 60))).all<Row>();
@@ -763,7 +907,7 @@ export class D1CompetitiveIntelligenceRepository {
             THEN COALESCE(r.completed_at, r.started_at) END) AS latestScanAt
         FROM ci_companies c
         LEFT JOIN ci_sources s ON s.company_id = c.id
-        LEFT JOIN ci_evidence e ON e.company_id = c.id
+        LEFT JOIN ci_evidence e ON e.company_id = c.id AND ${evidenceActiveSql("e")}
         LEFT JOIN ci_company_profile_scan_runs r ON r.company_id = c.id
         WHERE c.id IN (${placeholders}) GROUP BY c.id
       `).bind(...ids).all<Row>(),
@@ -772,7 +916,7 @@ export class D1CompetitiveIntelligenceRepository {
         FROM ci_evidence e
         JOIN ci_evidence_classifications ec ON ec.evidence_id = e.id
         JOIN ci_taxonomy_terms t ON t.id = ec.term_id
-        WHERE e.company_id IN (${placeholders})
+        WHERE e.company_id IN (${placeholders}) AND ${evidenceActiveSql("e")}
         GROUP BY e.company_id, t.slug
       `).bind(...ids).all<Row>(),
     ]);
@@ -1687,9 +1831,14 @@ export class D1CompetitiveIntelligenceRepository {
     category?: string;
     limit?: number;
     includeArchived?: boolean;
+    /** Evidence a person archived: left out by default, never part of analysis. */
+    archived?: "exclude" | "include" | "only";
   } = {}) {
     const where: string[] = [];
     const values: unknown[] = [];
+    const archivedMode = options.archived ?? "exclude";
+    if (archivedMode === "exclude") where.push(evidenceActiveSql("e"));
+    else if (archivedMode === "only") where.push(`NOT ${evidenceActiveSql("e")}`);
     if (options.companyId) {
       where.push("e.company_id = ?");
       values.push(options.companyId);
@@ -1995,6 +2144,8 @@ export class D1CompetitiveIntelligenceRepository {
     }
     where.push("i.status = ?");
     values.push(options.status ?? "active");
+    where.push("i.archived_at IS NULL");
+    where.push(`NOT EXISTS (SELECT 1 FROM ci_evidence e WHERE e.id = a.evidence_id AND NOT ${evidenceActiveSql("e")})`);
     values.push(Math.min(100, Math.max(1, options.limit ?? 50)));
     const result = await this.db.prepare(`
       ${insightSelect}
@@ -2155,11 +2306,12 @@ export class D1CompetitiveIntelligenceRepository {
         b.generated_at AS generatedAt,
         (SELECT COUNT(*) FROM ci_brief_evidence be WHERE be.brief_id = b.id) AS evidenceCount
       FROM ci_briefs b JOIN ci_companies c ON c.id = b.company_id
+      WHERE b.archived_at IS NULL
       ${companyId
-        ? "WHERE b.company_id = ?"
+        ? "AND b.company_id = ?"
         : options.includeArchived
           ? ""
-          : "WHERE c.status = 'active'"}
+          : "AND c.status = 'active'"}
       ORDER BY b.generated_at DESC
     `);
     const result = await (companyId ? statement.bind(companyId) : statement).all<Row>();
@@ -3178,7 +3330,7 @@ export class D1CompetitiveIntelligenceRepository {
       LEFT JOIN ci_insights i ON i.id = (
         SELECT i2.id FROM ci_insights i2
         JOIN ci_analyses a ON a.id = i2.analysis_id
-        WHERE a.evidence_id = e.id AND i2.status = 'active'
+        WHERE a.evidence_id = e.id AND i2.status = 'active' AND i2.archived_at IS NULL
         ORDER BY i2.generated_at DESC LIMIT 1)
       WHERE e.duplicate_of_id IS NULL
       ORDER BY COALESCE(e.published_at, e.retrieved_at) DESC
@@ -3214,15 +3366,28 @@ export class D1CompetitiveIntelligenceRepository {
     now: string;
   }) {
     const impactGiven = input.impact !== undefined;
+    // "archived" is the shared archive state (archive.ts): keep its timestamp and the status to restore in step.
     await this.db.prepare(`
-      INSERT INTO ci_evidence_workflow_state (evidence_id, review_status, impact, updated_at)
-      VALUES (?, COALESCE(?, 'new'), ?, ?)
+      INSERT INTO ci_evidence_workflow_state (evidence_id, review_status, impact, archived_at, review_status_before_archive, updated_at)
+      VALUES (?, COALESCE(?, 'new'), ?, CASE WHEN ? = 'archived' THEN ? END, CASE WHEN ? = 'archived' THEN 'new' END, ?)
       ON CONFLICT(evidence_id) DO UPDATE SET
+        review_status_before_archive = CASE
+          WHEN ? = 'archived' AND ci_evidence_workflow_state.review_status != 'archived' THEN ci_evidence_workflow_state.review_status
+          WHEN ? IS NOT NULL AND ? != 'archived' THEN NULL
+          ELSE ci_evidence_workflow_state.review_status_before_archive END,
+        archived_at = CASE
+          WHEN ? = 'archived' THEN COALESCE(ci_evidence_workflow_state.archived_at, excluded.updated_at)
+          WHEN ? IS NOT NULL THEN NULL
+          ELSE ci_evidence_workflow_state.archived_at END,
         review_status = COALESCE(?, ci_evidence_workflow_state.review_status),
         impact = CASE WHEN ? = 1 THEN ? ELSE ci_evidence_workflow_state.impact END,
         updated_at = excluded.updated_at
     `).bind(
-      input.evidenceId, input.reviewStatus ?? null, input.impact ?? null, input.now,
+      input.evidenceId, input.reviewStatus ?? null, input.impact ?? null,
+      input.reviewStatus ?? null, input.now, input.reviewStatus ?? null, input.now,
+      input.reviewStatus ?? null,
+      input.reviewStatus ?? null, input.reviewStatus ?? null,
+      input.reviewStatus ?? null, input.reviewStatus ?? null,
       input.reviewStatus ?? null, impactGiven ? 1 : 0, input.impact ?? null,
     ).run();
   }

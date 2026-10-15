@@ -28,6 +28,7 @@ const files = [
   resolve(root, "drizzle/0020_self_company.sql"),
   resolve(root, "drizzle/0021_regulator_review_state.sql"),
   resolve(root, "drizzle/0022_evidence_labels.sql"),
+  resolve(root, "drizzle/0023_archive_state.sql"),
 ];
 
 for (const file of files) {
@@ -307,6 +308,35 @@ for (const file of files) {
         resolve(root, ".wrangler/state"),
         "--command",
         "SELECT COUNT(*) AS ready FROM pragma_table_info('ci_evidence_workflow_state') WHERE name = 'review_status'",
+        "--json",
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          WRANGLER_LOG_PATH: resolve(root, ".wrangler/logs"),
+          WRANGLER_WRITE_LOGS: "false",
+        },
+      },
+    );
+    if (probe.status === 0 && /"ready"\s*:\s*1/.test(probe.stdout)) continue;
+  }
+  if (file.endsWith("0023_archive_state.sql")) {
+    const probe = spawnSync(
+      process.execPath,
+      [
+        wrangler,
+        "d1",
+        "execute",
+        database,
+        "--local",
+        "--config",
+        config,
+        "--persist-to",
+        resolve(root, ".wrangler/state"),
+        "--command",
+        "SELECT COUNT(*) AS ready FROM pragma_table_info('ci_evidence_workflow_state') WHERE name = 'archived_at'",
         "--json",
       ],
       {

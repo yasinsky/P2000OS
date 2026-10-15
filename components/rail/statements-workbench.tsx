@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { CI_TAXONOMY } from "../../lib/competitive-intelligence/types";
 import { lensMatches } from "../../lib/personas/lens";
 import type { Statement } from "../../lib/statements";
+import { DismissButton } from "./archive-controls";
 import { Select, Switch } from "./interactive";
 import { Button, Card, CompanyChip, Pill } from "./primitives";
 
@@ -117,6 +118,7 @@ export function StatementsWorkbench({ sources, statements, companies, lens }: {
                   {statement.themes.slice(0, 3).map((slug) => <Pill key={slug}>{themeLabel.get(slug) ?? slug}</Pill>)}
                   <Link href={`/competitive-intelligence/evidence/${statement.evidenceId}`} className="hover:underline">Source</Link>
                   {matches.length ? <span className="text-brand-ink">Matches: {matches.slice(0, 4).join(", ")}</span> : null}
+                  <DismissButton entity="statement" id={statement.id} text={statement.text} />
                 </div>
               </li>
             ))}

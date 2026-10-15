@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ApiActionButton } from "../../../components/competitive-intelligence-actions";
 import { CompanyLogo } from "../../../components/company-logo";
 import { SourceStatus, formatCiDate } from "../../../components/competitive-intelligence-ui";
+import { ArchiveSection, DismissButton } from "../../../components/rail/archive-controls";
 import { DatasetActions } from "../../../components/rail/dataset-actions";
 import { FilesWorkbench } from "../../../components/rail/files-workbench";
 import { SelfToggle } from "../../../components/rail/self-toggle";
@@ -102,9 +103,10 @@ async function FilesTab({ attention, scope, scopeCompanies }: { attention: boole
 
 async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: { category: CiOrganisationCategory; showArchived: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[] }) {
   const repository = getCiRepository();
-  const [portfolio, counts] = await Promise.all([
+  const [portfolio, counts, archivedCompanies] = await Promise.all([
     safe("companies", () => repository.listCompanyPortfolio({ category, includeArchived: showArchived })),
     safe("counts", () => repository.countActiveCompaniesByCategory()),
+    safe("company_archive", () => repository.listArchived("company", { category })),
   ]);
   if (!portfolio) return <Unavailable what="Companies" />;
   const companies = filterByScope(portfolio, (company) => company.id, scope, scopeCompanies);
@@ -160,6 +162,7 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
                     <Pill tone={status.tone}>{status.label}</Pill>
                   </Link>
                   {company.status === "active" && category === "competitor" ? <SelfToggle companyId={company.id} isSelf={company.isSelf} /> : null}
+                  {company.status === "active" && !company.isSelf ? <DismissButton entity="company" id={company.id} /> : null}
                 </li>
               );
             })}
@@ -170,6 +173,7 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
           </p>
         )}
       </Card>
+      <ArchiveSection entity="company" items={archivedCompanies ?? []} title={category === "competitor" ? "Archived competitors" : "Archived organisations"} />
     </>
   );
 }

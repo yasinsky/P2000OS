@@ -1,3 +1,4 @@
+import { ArchiveSection, DismissButton } from "../../../components/rail/archive-controls";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -7,6 +8,8 @@ import { Button, ButtonLink, Card, CompanyChip, PageHeader, Pill, TabLinks, Unav
 import { loadContextData, type ContextData } from "../../../lib/competitive-intelligence/context-data";
 import { CONTEXT_TABS, contextHref, groupTimelineByMonth, heatLevel, monthLabel, type ContextTab } from "../../../lib/context-view";
 import { resolveView } from "../../../lib/dashboard-format";
+import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
+import type { ArchivedItem } from "../../../lib/competitive-intelligence/archive";
 import { logFailure } from "../../../lib/monitoring";
 import { lensBoost, lensMatches, personaTerms } from "../../../lib/personas/lens";
 import { getPersonaRepository } from "../../../lib/personas/server";
@@ -37,6 +40,14 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
   } catch (error) {
     logFailure("page", "context.load", error);
   }
+  let archived: { insight: ArchivedItem[]; brief: ArchivedItem[] } = { insight: [], brief: [] };
+  try {
+    const repository = getCiRepository();
+    const [insight, brief] = await Promise.all([repository.listArchived("insight"), repository.listArchived("brief")]);
+    archived = { insight, brief };
+  } catch (error) {
+    logFailure("page", "context.archive", error);
+  }
   let personas: { id: string; title: string; terms: string[] }[] = [];
   try {
     personas = (await getPersonaRepository().list()).map((persona) => ({ id: persona.id, title: persona.title, terms: personaTerms(persona) }));
@@ -54,10 +65,10 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
       <TabLinks label="Context sections" tabs={CONTEXT_TABS.map((id) => ({ href: contextHref({ tab: id, showArchived, scope, persona: lens?.id }), label: tabLabels[id], active: id === tab }))} />
       <div className="mt-6 space-y-6">
         {!data ? <Unavailable what="Context" /> : null}
-        {data && tab === "insights" ? <InsightsTab data={data} q={q} scope={scope} showArchived={showArchived} lens={lens} /> : null}
+        {data && tab === "insights" ? <InsightsTab data={data} q={q} scope={scope} showArchived={showArchived} lens={lens} archived={archived.insight} /> : null}
         {data && tab === "matrix" ? <MatrixTab data={data} /> : null}
         {data && tab === "timeline" ? <TimelineTab data={data} /> : null}
-        {data && tab === "briefs" ? <BriefsTab data={data} /> : null}
+        {data && tab === "briefs" ? <BriefsTab data={data} archived={archived.brief} /> : null}
       </div>
     </>
   );
@@ -65,7 +76,7 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
 
 type Lens = { id: string; title: string; terms: string[] } | null;
 
-function InsightsTab({ data, q, scope, showArchived, lens }: { data: ContextData; q: string | undefined; scope: string | undefined; showArchived: boolean; lens: Lens }) {
+function InsightsTab({ data, q, scope, showArchived, lens, archived }: { data: ContextData; q: string | undefined; scope: string | undefined; showArchived: boolean; lens: Lens; archived: ArchivedItem[] }) {
   // With a persona lens, insights that mention the persona's priorities gain up to
   // 15 ranking points. The stored score is untouched; this only changes the order shown.
   const ranked = data.insights
@@ -91,8 +102,8 @@ function InsightsTab({ data, q, scope, showArchived, lens }: { data: ContextData
         {data.insights.length ? (
           <ul className="divide-y divide-line">
             {ranked.map(({ insight, matches }) => (
-              <li key={insight.id}>
-                <Link href={`/competitive-intelligence/insights/${insight.id}`} className="flex items-start gap-4 py-3 hover:bg-subtle">
+              <li key={insight.id} className="flex items-start gap-2">
+                <Link href={`/competitive-intelligence/insights/${insight.id}`} className="flex min-w-0 flex-1 items-start gap-4 py-3 hover:bg-subtle">
                   <div className="w-14 shrink-0 text-center" aria-label={`Score ${insight.finalScore} out of 100`}>
                     <p className="text-xl font-medium text-ink">{insight.finalScore}</p>
                     <p className="text-[10px] text-ink-muted">/100</p>
@@ -105,11 +116,13 @@ function InsightsTab({ data, q, scope, showArchived, lens }: { data: ContextData
                     {lens && matches.length ? <p className="mt-1.5 text-xs text-brand-ink">Matches {lens.title}: {matches.slice(0, 5).join(", ")}</p> : null}
                   </div>
                 </Link>
+                <div className="py-3"><DismissButton entity="insight" id={insight.id} /></div>
               </li>
             ))}
           </ul>
         ) : <p className="py-6 text-center text-sm text-ink-muted">No active insights match.</p>}
       </Card>
+      <ArchiveSection entity="insight" items={archived} title="Archived insights" />
       {actions.length ? (
         <Card title="Recommended actions">
           <p className="mb-3 text-sm text-ink-muted">From the five highest-ranked insights. Confidence repeats the insight&apos;s score.</p>
@@ -189,7 +202,7 @@ function TimelineTab({ data }: { data: ContextData }) {
   );
 }
 
-function BriefsTab({ data }: { data: ContextData }) {
+function BriefsTab({ data, archived }: { data: ContextData; archived: ArchivedItem[] }) {
   const latest = new Map<string, (typeof data.briefs)[number]>();
   for (const brief of data.briefs) if (!latest.has(brief.companyId)) latest.set(brief.companyId, brief);
   return (
@@ -214,19 +227,21 @@ function BriefsTab({ data }: { data: ContextData }) {
         {data.briefs.length ? (
           <ul className="divide-y divide-line">
             {data.briefs.map((brief) => (
-              <li key={brief.id}>
-                <Link href={`/competitive-intelligence/briefs/${brief.id}`} className="flex flex-wrap items-center justify-between gap-3 py-3 hover:bg-subtle">
+              <li key={brief.id} className="flex items-center gap-2">
+                <Link href={`/competitive-intelligence/briefs/${brief.id}`} className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3 py-3 hover:bg-subtle">
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-ink">{brief.title}</p>
                     <p className="text-xs text-ink-muted">{brief.companyName} · v{brief.version} · {brief.evidenceCount} evidence source{brief.evidenceCount === 1 ? "" : "s"} · {formatCiDate(brief.generatedAt)}</p>
                   </div>
                   <Pill tone={brief.status === "active" ? "success" : "neutral"}>{brief.status}</Pill>
                 </Link>
+                <DismissButton entity="brief" id={brief.id} />
               </li>
             ))}
           </ul>
         ) : <p className="py-6 text-center text-sm text-ink-muted">No briefs generated. Open a company profile and generate an evidence-backed brief.</p>}
       </Card>
+      <ArchiveSection entity="brief" items={archived} title="Archived briefs" />
     </>
   );
 }
