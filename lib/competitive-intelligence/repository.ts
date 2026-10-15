@@ -815,7 +815,7 @@ export class D1CompetitiveIntelligenceRepository {
     for (const row of result.results) {
       const metadata = json<{ acquisition?: string; emailId?: string; file?: { name?: string; type?: string } }>(row.metadataJson, {});
       if (!options.includeDiscovery && metadata.acquisition === "search_grounded_discovery") continue;
-      const type = metadata.file?.type === "pdf" ? "pdf" : metadata.file?.type === "eml" || metadata.emailId || metadata.acquisition === "email_intelligence_extraction" ? "eml" : "web";
+      const type = metadata.file?.type === "pdf" || metadata.file?.type === "pptx" ? metadata.file.type : metadata.file?.type === "eml" || metadata.emailId || metadata.acquisition === "email_intelligence_extraction" ? "eml" : "web";
       const processing = text(row.processingStatus);
       const status = processing === "failed" ? "Failed" : processing === "running" || processing === "pending" ? "Processing" : "Converted";
       rows.push({

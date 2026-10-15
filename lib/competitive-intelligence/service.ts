@@ -84,7 +84,7 @@ function parseLabels(value: unknown): string[] {
 function parseFileMeta(value: unknown) {
   if (!value || typeof value !== "object") return null;
   const raw = value as Record<string, unknown>;
-  const type = raw.type === "pdf" || raw.type === "eml" ? raw.type : null;
+  const type = raw.type === "pdf" || raw.type === "eml" || raw.type === "pptx" ? raw.type : null;
   const name = boundedText(raw.name, "File name", { max: 300 });
   if (!type || !name) return null;
   const pages = Number(raw.pages);
