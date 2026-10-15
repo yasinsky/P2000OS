@@ -14,6 +14,8 @@ import { DATASET_TABS, datasetHref, filterByScope, type DatasetTab } from "../..
 import { resolveView } from "../../../lib/dashboard-format";
 import { getSupabaseEmailIntakeRepository } from "../../../lib/email-intake/supabase-repository";
 import { buildTriageQueue } from "../../../lib/email-intake/triage-queue";
+import { getPersonaRepository } from "../../../lib/personas/server";
+import { sharedKnowledge } from "../../../lib/personas/knowledge";
 import { logFailure } from "../../../lib/monitoring";
 import type { ScopeCompany } from "../../../lib/scope";
 
@@ -22,7 +24,7 @@ export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const tabLabels: Record<DatasetTab, string> = { companies: "Companies", sources: "Sources", email: "Email" };
+const tabLabels: Record<DatasetTab, string> = { companies: "Companies", sources: "Sources", email: "Email", personas: "Personas" };
 
 const importantCategories: Record<CiOrganisationCategory, CiTaxonomySlug[]> = {
   competitor: ["product", "pricing", "partnership"],
@@ -70,7 +72,7 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
     <>
       <PageHeader
         title="Dataset"
-        description="Sources, companies and incoming email in one place."
+        description="Companies, sources, incoming email and buyer personas in one place."
         actions={attention ? (
           <Link href="/competitive-intelligence/issues" className="inline-flex items-center gap-2 rounded-full bg-warning-tint px-3 py-1.5 text-sm font-medium text-warning">
             {attention} need{attention === 1 ? "s" : ""} attention · Issue Center
@@ -82,6 +84,7 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
         {tab === "companies" ? <CompaniesTab category={category} showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} /> : null}
         {tab === "sources" ? <SourcesTab showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} /> : null}
         {tab === "email" ? <EmailTab /> : null}
+        {tab === "personas" ? <PersonasTab /> : null}
       </div>
     </>
   );
@@ -218,6 +221,49 @@ async function EmailTab() {
       >
         <p className="mb-3 text-sm text-ink-muted">Raw source is authoritative: the complete message is preserved before parsing, and corrections never overwrite it. Ranked by what needs you first.</p>
         {queue ? <EmailTriageList rows={queue.rows} emptyTitle="No captured emails yet" emptyCopy="Forward an email to your capture address to preserve and parse the first one." /> : <Unavailable what="The inbox" />}
+      </Card>
+    </>
+  );
+}
+
+async function PersonasTab() {
+  const personas = await safe("personas", () => getPersonaRepository().list());
+  if (!personas) return <Unavailable what="Personas" />;
+  const knowledge = personas.reduce((total, persona) => total + sharedKnowledge(persona).knowledge.length, 0);
+  const pending = personas.reduce((total, persona) => total + persona.proposals.filter((update) => update.status === "pending").length, 0);
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <StatTile label="Buyer personas" value={String(personas.length)} hint="Shared across the Persona lens and Customer Journey" />
+        <StatTile label="Source-backed insights" value={String(knowledge)} hint="Usable knowledge, uncertain claims excluded" />
+        <StatTile label="Proposed updates" value={String(pending)} hint="Waiting for owner review" />
+      </div>
+      <Card
+        title="Persona library"
+        actions={<div className="flex flex-wrap gap-2"><ButtonLink href="/personas" variant="text">Manage & create</ButtonLink><ButtonLink href="/personas/sources" variant="text">Source library</ButtonLink><ButtonLink href="/customer-journey" variant="text">Customer Journey</ButtonLink><ButtonLink href="/competitive-intelligence/personas" variant="text">Persona lens</ButtonLink></div>}
+      >
+        <p className="mb-3 text-sm text-ink-muted">Personas are a lens on the market: open one to read its evidence-backed knowledge, or apply the lens to signals in Context.</p>
+        {personas.length ? (
+          <ul className="divide-y divide-line">
+            {personas.map((persona) => {
+              const shared = sharedKnowledge(persona);
+              const review = persona.blocks.length - shared.knowledge.length + shared.pendingUpdates;
+              return (
+                <li key={persona.id}>
+                  <Link href={`/personas/${persona.id}`} className="flex items-center gap-4 py-3 hover:bg-subtle">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs text-ink-muted">{persona.roleGroup}</p>
+                      <p className="truncate text-sm font-medium text-ink">{persona.title}</p>
+                      <p className="line-clamp-2 text-xs text-ink-muted">{persona.summary}</p>
+                    </div>
+                    <span className="hidden text-xs text-ink-muted sm:block">{shared.knowledge.length} insights · {review} to review</span>
+                    <Pill tone={persona.hypothesis ? "warning" : "info"}>{persona.hypothesis ? "Hypothesis" : "Baseline"}</Pill>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        ) : <p className="py-6 text-center text-sm text-ink-muted">No personas yet. Create the first one from Manage & create.</p>}
       </Card>
     </>
   );
