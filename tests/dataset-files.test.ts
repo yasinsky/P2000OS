@@ -9,10 +9,11 @@ const companies = [
   { id: "lucanet", name: "Lucanet", websiteUrl: null },
 ];
 
-test("only .eml and .pdf are accepted", () => {
+test("only .eml, .pdf and .pptx are accepted", () => {
   assert.equal(fileTypeOf("Update.EML"), "eml");
   assert.equal(fileTypeOf("deck.pdf"), "pdf");
-  assert.equal(fileTypeOf("deck.pptx"), null);
+  assert.equal(fileTypeOf("deck.pptx"), "pptx");
+  assert.equal(fileTypeOf("deck.ppt"), null);
   assert.equal(fileTypeOf("noextension"), null);
 });
 

@@ -32,7 +32,8 @@ test("timeline is newest first and grouped by month", () => {
   assert.deepEqual(groups.map((group) => [group.month, group.items.map((entry) => entry.id)]), [["2026-09", ["new", "mid"]], ["2026-07", ["old"]]]);
   assert.equal(monthLabel("2026-09"), "September 2026");
   assert.equal(monthLabel("garbage"), "garbage");
-  assert.equal(contextHref({ tab: "insights", q: "pricing", scope: "a,b" }), "/context?tab=insights&q=pricing&scope=a%2Cb");
+  assert.equal(contextHref({ scope: "a,b", persona: "p1" }), "/context?scope=a%2Cb&persona=p1");
+  assert.equal(contextHref({}), "/context");
 });
 
 test("dossier sections default to all and ignore unknown ids", () => {

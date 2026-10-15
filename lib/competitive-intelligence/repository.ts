@@ -24,6 +24,7 @@ import type {
 import { CiValidationError } from "./types";
 import { contentKey, type DatasetFileRow, type DuplicateKey } from "../dataset-files";
 import { evidenceIdOf, type StatementSource } from "../statements";
+import { AXES_UPSERT_SQL, PLACEMENT_UPSERT_SQL, THINKING_POINT_UPSERT_SQL } from "../context-manual";
 import { STATEMENT_SENTIMENT_UPSERT_SQL, isSentiment, type SentimentRecord } from "../statement-sentiment";
 import { buildCascadeDelete, type ArchiveEntity, type ArchivedItem, type ForeignKey } from "./archive";
 import { enforceActiveOrganisationLimit, latestSuccessfulUpdate } from "./portfolio";
@@ -817,7 +818,7 @@ export class D1CompetitiveIntelligenceRepository {
     for (const row of result.results) {
       const metadata = json<{ acquisition?: string; emailId?: string; file?: { name?: string; type?: string } }>(row.metadataJson, {});
       if (!options.includeDiscovery && metadata.acquisition === "search_grounded_discovery") continue;
-      const type = metadata.file?.type === "pdf" ? "pdf" : metadata.file?.type === "eml" || metadata.emailId || metadata.acquisition === "email_intelligence_extraction" ? "eml" : "web";
+      const type = metadata.file?.type === "pdf" || metadata.file?.type === "pptx" ? metadata.file.type : metadata.file?.type === "eml" || metadata.emailId || metadata.acquisition === "email_intelligence_extraction" ? "eml" : "web";
       const processing = text(row.processingStatus);
       const status = processing === "failed" ? "Failed" : processing === "running" || processing === "pending" ? "Processing" : "Converted";
       rows.push({
@@ -992,6 +993,42 @@ export class D1CompetitiveIntelligenceRepository {
     statements.push(this.db.prepare("DELETE FROM ci_evidence_archive WHERE evidence_id = ?").bind(id));
     await this.db.batch(statements);
     return true;
+  }
+
+  // ---- Context view, manual parts (migration 0026) ----
+  async listPlacements(): Promise<{ companyId: string; x: number; y: number }[]> {
+    const result = await this.db.prepare("SELECT company_id AS companyId, x, y FROM ci_positioning_placements").all<Row>();
+    return result.results.map((row) => ({ companyId: String(row.companyId), x: number(row.x), y: number(row.y) }));
+  }
+
+  async savePlacement(companyId: string, x: number, y: number, now: string) {
+    await this.db.prepare(PLACEMENT_UPSERT_SQL).bind(companyId, x, y, now).run();
+  }
+
+  async clearPlacement(companyId: string) {
+    await this.db.prepare("DELETE FROM ci_positioning_placements WHERE company_id = ?").bind(companyId).run();
+  }
+
+  async getPositioningAxes(): Promise<{ xLabel: string; yLabel: string } | null> {
+    const row = await this.db.prepare("SELECT x_label AS xLabel, y_label AS yLabel FROM ci_positioning_axes WHERE id = 1").first<Row>();
+    return row ? { xLabel: String(row.xLabel), yLabel: String(row.yLabel) } : null;
+  }
+
+  async savePositioningAxes(xLabel: string, yLabel: string, now: string) {
+    await this.db.prepare(AXES_UPSERT_SQL).bind(xLabel, yLabel, now).run();
+  }
+
+  async listThinkingPoints(): Promise<{ id: string; title: string; body: string }[]> {
+    const result = await this.db.prepare("SELECT id, title, body FROM ci_thinking_points ORDER BY created_at DESC, id").all<Row>();
+    return result.results.map((row) => ({ id: String(row.id), title: String(row.title), body: String(row.body) }));
+  }
+
+  async saveThinkingPoint(point: { id: string; title: string; body: string }, now: string) {
+    await this.db.prepare(THINKING_POINT_UPSERT_SQL).bind(point.id, point.title, point.body, now, now).run();
+  }
+
+  async deleteThinkingPoint(id: string) {
+    await this.db.prepare("DELETE FROM ci_thinking_points WHERE id = ?").bind(id).run();
   }
 
   /** Sentiment labels by statement key; unknown keys are simply absent. */

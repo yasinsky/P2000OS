@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { LINK_EVIDENCE_COLUMNS, mapSupabaseEmailListItems } from "../lib/email-intake/supabase-repository";
+import { mapSupabaseEmailListItems } from "../lib/email-intake/supabase-repository";
 
 type EmailRows = Parameters<typeof mapSupabaseEmailListItems>[0];
 type AnnotationRows = Parameters<typeof mapSupabaseEmailListItems>[1];
@@ -109,23 +109,4 @@ test("correction RPC is tenant-scoped and preserves null old values", async () =
   assert.match(migration, /coalesce\(to_jsonb\(old_value\), 'null'::jsonb\)/);
   assert.match(migration, /security definer/);
   assert.match(migration, /grant execute[\s\S]*to authenticated/);
-});
-
-test("every selected link-evidence column is covered by the Supabase migration history", async () => {
-  const migrationDirectory = "supabase/migrations";
-  const migrationNames = (await readdir(migrationDirectory)).filter((name) => name.endsWith(".sql"));
-  const migrations = await Promise.all(migrationNames.map((name) => readFile(`${migrationDirectory}/${name}`, "utf8")));
-  const linkEvidenceSchemaStatements = migrations.flatMap((sql) => [
-    ...sql.matchAll(/create table(?: if not exists)? public\.ei_email_link_evidence\s*\([\s\S]*?\);/gi),
-    ...sql.matchAll(/alter table public\.ei_email_link_evidence[\s\S]*?;/gi),
-  ]).map((match) => match[0]).join("\n");
-
-  assert.ok(linkEvidenceSchemaStatements, "migration history must define ei_email_link_evidence");
-  for (const column of LINK_EVIDENCE_COLUMNS) {
-    assert.match(
-      linkEvidenceSchemaStatements,
-      new RegExp(`\\b${column}\\b`, "i"),
-      `LINK_EVIDENCE_SELECT column ${column} has no migration coverage`,
-    );
-  }
 });

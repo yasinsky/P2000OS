@@ -7,7 +7,7 @@ import { FileConvertError, convertFile } from "@/lib/dataset-files-convert";
 
 export const dynamic = "force-dynamic";
 
-// POST multipart { file }: convert an .eml or .pdf into a draft (Markdown, source,
+// POST multipart { file }: convert an .eml, .pdf or .pptx into a draft (Markdown, source,
 // metadata, suggested company and labels). Nothing is stored until it is confirmed.
 export async function POST(request: Request) {
   try {

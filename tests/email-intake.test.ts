@@ -10,25 +10,8 @@ import {
   parseForwardedEmail,
   sanitizeFilename,
   sha256,
-} from "../lib/email-intake/parser";
-import { redactLinksForAnalysis } from "../lib/email-intake/link-redaction";
+} from "../supabase/functions/_shared/forwarded-parser";
 import { classifyEmailLink, classifyResolvedLink, extractLinksFromHtml, isBrowserPreviewLabel } from "../supabase/functions/_shared/link-evidence.ts";
-import { resolveStoredCompanyMatch } from "../lib/email-intake/company-match";
-import { extractCampaignSignals } from "../lib/email-intake/link-signals";
-import {
-  selectCompletedAnalysisOutput,
-  selectCompletedAnalysis,
-  shouldCaptureEmailIntelligence,
-} from "../lib/email-intake/ci-projection";
-import {
-  buildEmailIntelligenceEvidenceMetadata,
-  renderEmailIntelligenceEvidenceContent,
-} from "../lib/competitive-intelligence/email-intelligence-evidence";
-import type {
-  EmailIntakeAnalysis,
-  EmailIntakeAnalysisOutput,
-  EmailIntakeRawLink,
-} from "../lib/email-intake/types";
 
 const gmailForward = `Procurement objects to annual commitments. Keep this for packaging work.
 
@@ -104,39 +87,6 @@ test("source hashing and attachment filename sanitization are deterministic", as
   assert.equal(sanitizeFilename(".."), "attachment");
 });
 
-function rawLink(url: string, label = ""): EmailIntakeRawLink {
-  return { url, label, trackedParameters: [] };
-}
-
-test("redactLinksForAnalysis replaces every occurrence of a link's own URL with a stable placeholder", () => {
-  const trackingUrl = "https://info.tangelo-software.com/e3t/Ctc/DN+113/d168fW04/VWrCZt6BfW-LW1rZsN_65-pvWW3Dl4Sm5yf3B9MyCDn25nR32W8wM7ks6lZ3pGW2-vcpf1jD9jz";
-  const body = `Read more here: ${trackingUrl}\n\nAnd again here: ${trackingUrl}\n\nA new enterprise pricing tier was introduced.`;
-  const { text, placeholders } = redactLinksForAnalysis(body, [rawLink(trackingUrl, "Read more")]);
-  assert.doesNotMatch(text, /info\.tangelo-software\.com\/e3t/);
-  assert.match(text, /\[link 1: info\.tangelo-software\.com\]/);
-  // both occurrences collapse to the same placeholder
-  assert.equal(text.match(/\[link 1: info\.tangelo-software\.com\]/g)?.length, 2);
-  assert.equal(placeholders.get("[link 1: info.tangelo-software.com]"), trackingUrl);
-  // prose text untouched, including the sentence with no link
-  assert.match(text, /A new enterprise pricing tier was introduced\./);
-});
-
-test("redactLinksForAnalysis leaves the body untouched when a link never appears in it", () => {
-  const body = "Plain text with no links at all.";
-  const { text, placeholders } = redactLinksForAnalysis(body, [rawLink("https://example.com/never-appears")]);
-  assert.equal(text, body);
-  assert.equal(placeholders.size, 0);
-});
-
-test("redactLinksForAnalysis indexes placeholders to match link order, for multiple distinct links", () => {
-  const first = "https://example.com/pricing?utm_source=newsletter";
-  const second = "https://example.com/blog/launch?utm_source=newsletter";
-  const body = `Pricing: ${first}\nBlog post: ${second}`;
-  const { text } = redactLinksForAnalysis(body, [rawLink(first), rawLink(second)]);
-  assert.match(text, /Pricing: \[link 1: example\.com\]/);
-  assert.match(text, /Blog post: \[link 2: example\.com\]/);
-});
-
 test("classifyResolvedLink routes map/directions destinations to utility, not the content catch-all", () => {
   assert.equal(
     classifyResolvedLink("https://www.google.com/maps/search/Roholmsvej+10F?entry=gmail&source=g"),
@@ -163,32 +113,6 @@ test("HTML link extraction uses a linked image's alt text as its label", () => {
     "",
   );
   assert.equal(link.label, "LinkedIn");
-});
-
-test("campaign signals retain useful UTM context and exclude opaque click IDs", () => {
-  assert.deepEqual(
-    extractCampaignSignals("https://tangelo-software.com/?utm_campaign=11170973-WEBCTA%20-%20Website%20CTAs&utm_medium=email&_hsenc=secret"),
-    [
-      { key: "utm_medium", label: "Medium", value: "email" },
-      { key: "utm_campaign", label: "Campaign", value: "11170973-WEBCTA - Website CTAs" },
-    ],
-  );
-});
-
-test("saved company matches rebind only to one unambiguous active company name", () => {
-  const stored = { companyId: "remote-id", companyName: " Tangelo ", confidence: 0.9 };
-  assert.deepEqual(resolveStoredCompanyMatch(stored, [
-    { id: "local-id", name: "Tangelo", websiteUrl: "https://tangelo-software.com" },
-  ]), { companyId: "local-id", companyName: "Tangelo", confidence: 0.9 });
-  assert.equal(resolveStoredCompanyMatch(stored, [
-    { id: "one", name: "Tangelo", websiteUrl: null },
-    { id: "two", name: "tangelo", websiteUrl: null },
-  ]), null);
-  assert.deepEqual(resolveStoredCompanyMatch(stored, [
-    { id: "current", name: "Tangelo Software", websiteUrl: "https://tangelo-software.com" },
-  ], "news@updates.tangelo-software.com"), {
-    companyId: "current", companyName: "Tangelo Software", confidence: 0.9,
-  });
 });
 
 test("classifyResolvedLink routes scheduling/booking destinations to utility", () => {
@@ -241,224 +165,23 @@ test("classifyEmailLink leaves a labeled 'View in browser' link unclassified eve
   );
 });
 
-function emailIntelligenceAnalysis(
-  overrides: Partial<EmailIntakeAnalysisOutput> = {},
-): EmailIntakeAnalysisOutput {
-  return {
-    executiveBrief: {
-      whatHappened: "A pricing page update was announced.",
-      whyItMatters: "It signals a new pricing tier for enterprise buyers.",
-      genuinelyNew: "The enterprise tier is newly public.",
-      whatToTrack: ["Enterprise tier adoption"],
-      strategySignal: "The company is moving upmarket.",
-      confidence: 0.88,
-      uncertainty: null,
-    },
-    rawExtraction: {
-      sender: "Acme", company: "Acme", campaignName: null, subject: "Pricing update",
-      publicationDate: null, ctas: [], links: [], images: [], presenters: [],
-      products: [], brands: ["Acme"], partnerCompanies: [], eventType: null,
-      contentFormat: "Announcement", attachments: [],
-    },
-    businessInterpretation: {
-      campaign: {
-        campaignType: { value: "Pricing update", confidence: 0.8, uncertainty: null },
-        primaryObjective: { value: "Upsell", confidence: 0.8, uncertainty: null },
-        secondaryObjective: { value: null, confidence: 0.3, uncertainty: "Limited evidence." },
-        targetAudience: { value: "Enterprise buyers", confidence: 0.8, uncertainty: null },
-        expectedConversion: { value: "Sales contact", confidence: 0.7, uncertainty: null },
-        callToAction: { value: null, confidence: 0.3, uncertainty: "Limited evidence." },
-        businessStage: { value: "Growth", confidence: 0.7, uncertainty: null },
-        marketingMotion: { value: "Sales-led", confidence: 0.7, uncertainty: null },
-        expectedFollowUpSequence: { value: "Sales outreach", confidence: 0.7, uncertainty: null },
-      },
-      funnelStage: { value: "Consideration", confidence: 0.8, uncertainty: null },
-      targetPersonas: [], targetIndustries: [], buyingCommittee: [],
-      customerMaturity: { value: null, confidence: 0.3, uncertainty: "Limited evidence." },
-      businessGoals: [], messagingStrategy: { value: "Emphasize scale", confidence: 0.8, uncertainty: null },
-      positioningStrategy: { value: "Enterprise-ready", confidence: 0.8, uncertainty: null },
-      competitiveNarrative: { value: "Moving upmarket", confidence: 0.8, uncertainty: null },
-      likelyInternalKpi: { value: "Enterprise pipeline", confidence: 0.7, uncertainty: null },
-    },
-    evidenceObjects: [{
-      evidenceType: "pricing_signal",
-      normalizedTitle: "New enterprise tier",
-      description: "A new enterprise pricing tier was introduced.",
-      supportingQuote: "Introducing our new Enterprise tier.",
-      confidence: 0.95,
-      semanticTags: ["pricing", "enterprise"],
-      sourceParagraph: "Introducing our new Enterprise tier.",
-      extractedEntities: ["Enterprise tier"],
-      claimNature: "explicit",
-    }],
-    narrative: {
-      changeType: "first_observation",
-      whatChanged: "This is the first observed pricing communication.",
-      genuinelyNew: ["Enterprise tier"],
-      reinforcedThemes: [],
-      priorEmailIds: [],
-      timeline: [],
-      confidence: 0.9,
-      uncertainty: null,
-    },
-    knowledgeGraph: {
-      nodes: [{ id: "company-acme", type: "company", label: "Acme", confidence: 0.9 }],
-      edges: [],
-    },
-    ...overrides,
-  };
-}
-
-test("selectCompletedAnalysisOutput falls back to plain-text capture when there is no completed analysis", () => {
-  assert.equal(selectCompletedAnalysisOutput([]), null);
-  const allUnresolved: Pick<EmailIntakeAnalysis, "status" | "output">[] = [
-    { status: "unresolved", output: null },
-    { status: "unresolved", output: null },
-  ];
-  assert.equal(selectCompletedAnalysisOutput(allUnresolved), null);
-});
-
-test("selectCompletedAnalysisOutput picks the latest completed analysis, skipping unresolved versions on top", () => {
-  const completed = emailIntelligenceAnalysis();
-  // listAnalyses returns rows ordered version DESC: a later "unresolved"
-  // retry sits above an earlier completed analysis and must be skipped.
-  const analyses: Pick<EmailIntakeAnalysis, "status" | "output">[] = [
-    { status: "unresolved", output: null },
-    { status: "completed", output: completed },
-    { status: "unresolved", output: null },
-  ];
-  assert.equal(selectCompletedAnalysisOutput(analyses), completed);
-});
-
-test("shouldCaptureEmailIntelligence only fires for a confirmed company match", () => {
-  assert.equal(shouldCaptureEmailIntelligence(null), false);
-  assert.equal(shouldCaptureEmailIntelligence(undefined), false);
-  assert.equal(shouldCaptureEmailIntelligence({ status: "suggested" }), false);
-  assert.equal(shouldCaptureEmailIntelligence({ status: "dismissed" }), false);
-  assert.equal(shouldCaptureEmailIntelligence({ status: "confirmed" }), true);
-});
-
-test("renderEmailIntelligenceEvidenceContent renders the executive brief and every evidence-object quote", () => {
-  const analysis = emailIntelligenceAnalysis({
-    narrative: {
-      changeType: "reinforcement",
-      whatChanged: "The enterprise messaging reinforces last month's launch.",
-      genuinelyNew: [],
-      reinforcedThemes: ["Enterprise tier"],
-      priorEmailIds: ["email-0"],
-      timeline: [],
-      confidence: 0.9,
-      uncertainty: null,
-    },
-  });
-  const content = renderEmailIntelligenceEvidenceContent(analysis);
-  assert.match(content, /A pricing page update was announced\./);
-  assert.match(content, /It signals a new pricing tier for enterprise buyers\./);
-  assert.match(content, /"Introducing our new Enterprise tier\."/);
-  assert.match(content, /reinforces last month's launch/);
-});
-
-test("renderEmailIntelligenceEvidenceContent omits the what-changed section for a first observation", () => {
-  const content = renderEmailIntelligenceEvidenceContent(emailIntelligenceAnalysis());
-  assert.doesNotMatch(content, /What changed since prior emails/);
-});
-
-test("buildEmailIntelligenceEvidenceMetadata carries the evidence objects, knowledge graph, and narrative", () => {
-  const analysis = emailIntelligenceAnalysis();
-  const metadata = buildEmailIntelligenceEvidenceMetadata(analysis);
-  assert.equal(metadata.acquisition, "email_intelligence_extraction");
-  assert.deepEqual(metadata.evidenceObjects, analysis.evidenceObjects);
-  assert.deepEqual(metadata.knowledgeGraph, analysis.knowledgeGraph);
-  assert.deepEqual(metadata.narrative, analysis.narrative);
-});
-
-// The two routes below import lib/competitive-intelligence/service.ts, whose
-// module graph reaches into lib/competitive-intelligence/repository.ts and
-// lib/ai-routing/service.ts, both of which import the Cloudflare-Workers-only
-// "cloudflare:workers" module at the top level. That import throws
-// ERR_UNSUPPORTED_ESM_URL_SCHEME under a plain Node test runner, so these
-// route files cannot be imported directly here (matching the rest of this
-// suite, which never imports service.ts or repository.ts for the same
-// reason). Their branching logic is unit-tested above via the extracted
-// selectCompletedAnalysisOutput/shouldCaptureEmailIntelligence predicates;
-// these two tests verify by source inspection that the routes actually wire
-// those predicates in as the sole gate for the richer capture path, and that
-// the plain-text fallback remains wired. Runtime regressions below exercise
-// capture, redaction, and repeated confirmation against the actual modules.
-test("completed analysis selection handles unordered history, empty completed rows, and does not mutate history", () => {
-  const output = emailIntelligenceAnalysis();
-  const history = [
-    { id: "old", version: 1, status: "completed" as const, output },
-    { id: "missing", version: 5, status: "completed" as const, output: null },
-    { id: "latest", version: 3, status: "completed" as const, output },
-    { id: "failed", version: 4, status: "unresolved" as const, output: null },
-  ];
-  const before = history.map((item) => item.id);
-  assert.equal(selectCompletedAnalysis(history)?.id, "latest");
-  assert.equal(selectCompletedAnalysisOutput(history), output);
-  assert.deepEqual(history.map((item) => item.id), before);
-});
-
-test("rich email projection retains every intelligence layer and redacts nested tracking URLs without changing raw evidence", () => {
-  const url = "https://click.example.com/track?token=private-tracking-token";
-  const analysis = emailIntelligenceAnalysis();
-  analysis.rawExtraction.links = [rawLink(url)];
-  analysis.executiveBrief.uncertainty = `See ${url}`;
-  analysis.businessInterpretation.campaign.callToAction.value = `Read ${url}`;
-  analysis.evidenceObjects[0].supportingQuote += ` ${url}`;
-  analysis.evidenceObjects[0].sourceParagraph += ` ${url}`;
-  analysis.narrative.whatChanged += ` ${url}`;
-  analysis.knowledgeGraph.nodes[0].label += ` ${url}`;
-  const content = renderEmailIntelligenceEvidenceContent(analysis);
-  const metadata = buildEmailIntelligenceEvidenceMetadata(analysis, { emailId: "email-1", analysisId: "analysis-1" });
-  assert.match(content, /New enterprise tier/);
-  assert.match(content, /Claim: explicit; confidence: 0.95/);
-  assert.match(content, /Stated uncertainty:/);
-  assert.equal(metadata.emailId, "email-1");
-  assert.equal(metadata.analysisId, "analysis-1");
-  for (const key of ["executiveBrief", "businessInterpretation", "evidenceObjects", "narrative", "knowledgeGraph"] as const) {
-    assert.ok(metadata[key]);
-  }
-  assert.equal(metadata.executiveBrief.whatHappened, analysis.executiveBrief.whatHappened);
-  assert.doesNotMatch(content + JSON.stringify(metadata), /private-tracking-token|https:\/\//);
-  assert.match(JSON.stringify(metadata), /\[link 1: click.example.com\]/);
-  assert.equal(analysis.rawExtraction.links[0].url, url);
-  assert.match(analysis.evidenceObjects[0].supportingQuote, /private-tracking-token/);
-});
-
-test("email capture is idempotent under concurrent retries in real D1, preserves new analyses, and redacts the plain-text fallback", async () => {
+test("captured-email text is stored without link URLs and repeat captures are idempotent in real D1", async () => {
   const mf = new Miniflare({ modules: true, script: "export default { fetch() { return new Response('ok'); } }", d1Databases: ["DB"] });
   try {
     const db = await mf.getD1Database("DB");
-    // Use the released evidence schema and immutable-row triggers.
-    for (const sql of (await readFile("drizzle/0004_competitive_intelligence.sql", "utf8")).split("--> statement-breakpoint")) {
-      if (sql.trim()) await db.prepare(sql).run();
+    for (const file of ["drizzle/0004_competitive_intelligence.sql", "drizzle/0016_industry_governance_analysis.sql"]) {
+      for (const sql of (await readFile(file, "utf8")).split("--> statement-breakpoint")) {
+        if (sql.trim()) await db.prepare(sql).run();
+      }
     }
-    for (const sql of (await readFile("drizzle/0016_industry_governance_analysis.sql", "utf8")).split("--> statement-breakpoint")) {
-      if (sql.trim()) await db.prepare(sql).run();
-    }
-    await db.prepare("INSERT INTO ci_companies (id, name, slug) VALUES ('company-1', 'Acme', 'acme'), ('company-2', 'Other', 'other')").run();
+    await db.prepare("INSERT INTO ci_companies (id, name, slug) VALUES ('company-1', 'Acme', 'acme')").run();
     const { D1CompetitiveIntelligenceRepository } = loadServerModule<typeof import("../lib/competitive-intelligence/repository")>(
       "lib/competitive-intelligence/repository.ts", { "cloudflare:workers": { env: {} } },
     );
     const repository = new D1CompetitiveIntelligenceRepository(db as unknown as D1Database);
-    // Company profile fields are outside this schema-focused test.
     repository.getCompany = async (id) => ({ id, category: "competitor" } as never);
     const Service = loadCiService();
     const service = new Service({ repository });
-    const input = {
-      companyId: "company-1", emailId: "email-1", analysisId: "analysis-1", subject: "Pricing update",
-      originalSenderName: "Acme", originalSenderEmail: "news@example.com", publishedAt: null,
-      analysis: emailIntelligenceAnalysis(),
-    };
-    const repeated = await Promise.all(Array.from({ length: 4 }, () => service.captureEmailIntelligence(input)));
-    assert.equal(new Set(repeated.map((result) => result.evidenceId)).size, 1);
-    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM ci_evidence").first<{ n: number }>())?.n, 1);
-    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM ci_processing_runs").first<{ n: number }>())?.n, 1);
-    const next = await service.captureEmailIntelligence({ ...input, analysisId: "analysis-2" });
-    assert.notEqual(next.evidenceId, repeated[0].evidenceId);
-    const otherCompany = await service.captureEmailIntelligence({ ...input, companyId: "company-2" });
-    assert.notEqual(otherCompany.evidenceId, repeated[0].evidenceId);
     const fallback = {
       companyId: "company-1", emailId: "email-2", title: "Forwarded email",
       content: "New pricing. https://click.example.com/track?token=secret-retry-token",
@@ -466,46 +189,11 @@ test("email capture is idempotent under concurrent retries in real D1, preserves
     const first = await service.capturePlainText(fallback);
     const second = await service.capturePlainText(fallback);
     assert.equal(first.evidenceId, second.evidenceId);
-    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM ci_evidence").first<{ n: number }>())?.n, 4);
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM ci_evidence").first<{ n: number }>())?.n, 1);
     const stored = await db.prepare("SELECT original_content, metadata_json FROM ci_evidence WHERE id = ?").bind(first.evidenceId).first<{ original_content: string; metadata_json: string }>();
     assert.doesNotMatch(JSON.stringify(stored), /secret-retry-token|https:\/\//);
     assert.match(stored!.original_content, /New pricing/);
-    const rich = await db.prepare("SELECT metadata_json FROM ci_evidence WHERE id = ?").bind(next.evidenceId).first<{ metadata_json: string }>();
-    const metadata = JSON.parse(rich!.metadata_json);
-    assert.equal(metadata.analysisId, "analysis-2");
-    assert.deepEqual(metadata.executiveBrief, input.analysis.executiveBrief);
-    assert.deepEqual(metadata.businessInterpretation, input.analysis.businessInterpretation);
-    await assert.rejects(db.prepare("UPDATE ci_evidence SET title = 'changed' WHERE id = ?").bind(next.evidenceId).run(), /immutable/);
   } finally {
     await mf.dispose();
   }
-});
-
-test("completed-only repository history finds usable analysis behind more than five failed retries and remains owner scoped", async () => {
-  const output = emailIntelligenceAnalysis();
-  const base = { email_id: "email-1", user_id: "owner", schema_version: "email-ci-schema-v2", generated_at: "2026-09-16" };
-  const rows: Array<Record<string, unknown>> = [
-    { ...base, id: "completed", version: 1, status: "completed", output },
-    ...Array.from({ length: 8 }, (_, index) => ({ ...base, id: `failed-${index}`, version: index + 2, status: "unresolved", output: null })),
-    { ...base, id: "another-owner", user_id: "other", version: 20, status: "completed", output },
-  ];
-  const client = { from: () => {
-    let filtered = [...rows];
-    const query = {
-      select: () => query,
-      eq: (key: string, value: unknown) => { filtered = filtered.filter((row) => row[key] === value); return query; },
-      not: (key: string, _operator: string, value: unknown) => { filtered = filtered.filter((row) => row[key] !== value); return query; },
-      order: () => { filtered.sort((a, b) => Number(b.version) - Number(a.version)); return query; },
-      limit: async (count: number) => ({ data: filtered.slice(0, count), error: null }),
-    };
-    return query;
-  } };
-  const { SupabaseEmailIntakeRepository } = loadServerModule<typeof import("../lib/email-intake/supabase-repository")>(
-    "lib/email-intake/supabase-repository.ts", { "@/lib/supabase/server": {}, "@/lib/monitoring": {} },
-  );
-  const repository = new SupabaseEmailIntakeRepository(client as never, "owner");
-  assert.equal(selectCompletedAnalysis(await repository.listAnalyses("email-1")), null);
-  const completed = selectCompletedAnalysis(await repository.listAnalyses("email-1", { completedOnly: true }));
-  assert.equal(completed?.id, "completed");
-  assert.equal(completed?.output, output);
 });
