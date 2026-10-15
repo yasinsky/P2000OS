@@ -318,7 +318,8 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const [attention, setAttention] = useState(attentionOnly);
   const [selected, setSelected] = useState<string[]>([]);
   const [active, setActive] = useState<string | null>(null);
-  const [tab, setTab] = useState<PreviewTab>("Markdown");
+  // null = the default: Source when the original is stored (or linked), otherwise the Markdown.
+  const [chosenTab, setTab] = useState<PreviewTab | null>(null);
   const [previews, setPreviews] = useState<Record<string, Preview | "loading" | "error">>({});
   const [labelOverrides, setLabelOverrides] = useState<Record<string, string[]>>({});
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -337,6 +338,8 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const shown = rows.filter((row) => (type === "All" || row.type === type) && (!attention || row.needsAttention));
   const current = rows.find((row) => row.id === active) ?? null;
   const preview = active ? previews[active] : undefined;
+  const hasSource = typeof preview === "object" && Boolean(preview.sourceHtml || preview.originalUrl);
+  const tab: PreviewTab = chosenTab ?? (hasSource ? "Source" : "Markdown");
 
   async function ingest(list: File[]) {
     if (!list.length) return;
@@ -541,7 +544,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
 
   async function open(id: string) {
     setActive(id);
-    setTab("Markdown");
+    setTab(null);
     if (previews[id] && previews[id] !== "error") return;
     setPreviews((all) => ({ ...all, [id]: "loading" }));
     try {
@@ -730,7 +733,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
         <Card className="lg:col-span-2" title={current?.name ?? "Preview"}>
           {current ? (
             <div className="space-y-3">
-              <Tabs label="Preview" tabs={(["Markdown", "Source", "Metadata"] as const).map((id) => ({ id, label: id }))} value={tab} onChange={setTab} />
+              <Tabs label="Preview" tabs={(["Source", "Markdown", "Metadata"] as const).map((id) => ({ id, label: id }))} value={tab} onChange={setTab} />
               {preview === "loading" || !preview ? <p className="text-sm text-ink-muted">Loading…</p> : null}
               {preview === "error" ? <p role="alert" className="text-sm text-danger">The preview could not be loaded.</p> : null}
               {preview && typeof preview === "object" ? (

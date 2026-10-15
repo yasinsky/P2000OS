@@ -205,3 +205,10 @@ test("the review dialog cannot be closed by a stray click: backdrop is inert, Es
   assert.match(workbench, /Keep editing/);
   assert.match(workbench, /Discard and close/);
 });
+
+test("the file preview opens on Source (Markdown when no original is kept) with tabs ordered Source, Markdown, Metadata", async () => {
+  const workbench = await readFile("components/rail/files-workbench.tsx", "utf8");
+  assert.match(workbench, /\(\["Source", "Markdown", "Metadata"\] as const\)/);
+  assert.match(workbench, /chosenTab \?\? \(hasSource \? "Source" : "Markdown"\)/);
+  assert.match(workbench, /setActive\(id\);\n    setTab\(null\);/, "opening a file resets to the default tab");
+});
