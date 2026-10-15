@@ -30,11 +30,8 @@ test("email verification keeps localhost for local development", () => {
   );
 });
 
-test("Supabase Auth uses the production site and allowlists the exact magic-link callbacks", async () => {
-  const [config, signInForm] = await Promise.all([
-    readFile("supabase/config.toml", "utf8"),
-    readFile("components/email-intake-sign-in-form.tsx", "utf8"),
-  ]);
+test("Supabase Auth keeps the production site URL and callback allowlist", async () => {
+  const config = await readFile("supabase/config.toml", "utf8");
 
   assert.match(config, /site_url = "https:\/\/app\.pmm\.zone"/);
   assert.match(
@@ -44,9 +41,5 @@ test("Supabase Auth uses the production site and allowlists the exact magic-link
   assert.match(
     config,
     /"http:\/\/localhost:3000\/auth\/callback\?next=\/email-intake\/settings"/,
-  );
-  assert.match(
-    signInForm,
-    /emailRedirectTo: `\$\{window\.location\.origin\}\/auth\/callback\?next=\/email-intake\/settings`/,
   );
 });

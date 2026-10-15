@@ -196,6 +196,8 @@ export function FilesWorkbench({ rows, companies, attentionOnly }: { rows: Datas
   const [converting, setConverting] = useState(0);
   const [errors, setErrors] = useState<string[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
+  const [importNote, setImportNote] = useState<string | null>(null);
 
   const labelsOf = (row: DatasetFileRow) => labelOverrides[row.id] ?? row.labels;
   const attentionCount = rows.filter((row) => row.needsAttention).length;
@@ -223,6 +225,47 @@ export function FilesWorkbench({ rows, companies, attentionOnly }: { rows: Datas
     setConverting((count) => count - list.length);
     setErrors(failures);
     setDrafts((queue) => [...queue, ...converted]);
+  }
+
+  // Re-reads every captured email through the same converter, one request per email.
+  async function importCaptured() {
+    setErrors([]);
+    setImportNote(null);
+    try {
+      const response = await fetch("/api/v1/competitive-intelligence/files/import", { cache: "no-store" });
+      if (!response.ok) throw new Error(await readError(response, "Could not list captured emails."));
+      const { emails } = (await response.json()) as { emails: { id: string; subject: string }[] };
+      if (!emails.length) { setImportNote("No captured emails to import."); return; }
+      let imported = 0;
+      const needsCompany: string[] = [];
+      const failed: string[] = [];
+      setImporting({ done: 0, total: emails.length });
+      for (const [index, email] of emails.entries()) {
+        try {
+          const result = await fetch("/api/v1/competitive-intelligence/files/import", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ emailId: email.id }),
+          });
+          if (!result.ok) failed.push(`${email.subject}: ${await readError(result, "Could not import.")}`);
+          else if (((await result.json()) as { status: string }).status === "imported") imported += 1;
+          else needsCompany.push(email.subject);
+        } catch {
+          failed.push(`${email.subject}: could not import.`);
+        }
+        setImporting({ done: index + 1, total: emails.length });
+      }
+      setImportNote(
+        `Imported ${imported} of ${emails.length} captured emails.` +
+        (needsCompany.length ? ` ${needsCompany.length} need a company; upload their .eml to choose one.` : ""),
+      );
+      setErrors(failed);
+      router.refresh();
+    } catch (error) {
+      setErrors([error instanceof Error ? error.message : "Could not import captured emails."]);
+    } finally {
+      setImporting(null);
+    }
   }
 
   async function confirm(draft: Draft): Promise<string | null> {
@@ -330,9 +373,15 @@ export function FilesWorkbench({ rows, companies, attentionOnly }: { rows: Datas
               )}
             </p>
             <p className="text-sm text-ink-muted">Each file is converted, then you confirm the company and labels before it joins the dataset.</p>
+            {importNote ? <p role="status" className="mt-1 text-sm text-ink">{importNote}</p> : null}
             {errors.map((message) => <p key={message} role="alert" className="mt-1 text-sm text-danger">{message}</p>)}
           </div>
-          <Button disabled={converting > 0} onClick={() => input.current?.click()}>Upload files</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outlined" disabled={importing !== null} onClick={() => void importCaptured()}>
+              {importing ? `Importing ${importing.done}/${importing.total}…` : "Import captured emails"}
+            </Button>
+            <Button disabled={converting > 0} onClick={() => input.current?.click()}>Upload files</Button>
+          </div>
         </div>
       </Card>
 

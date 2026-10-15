@@ -1,11 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getSupabaseSession } from "@/lib/supabase/server";
 import { logFailure } from "@/lib/monitoring";
 import { normalizeEmailAddress, sha256 } from "./parser";
 import { extractEmailDomain } from "./company-match";
 import { isTrackingRedirectUrl } from "@/supabase/functions/_shared/link-evidence";
-import type { DuplicateCandidate } from "./near-duplicate";
-import { EMPTY_LINK_SUMMARY, type TriageLinkSummary } from "./triage-priority";
 import type {
   CandidateSource,
   EmailIntakeAnalysis,
@@ -1059,49 +1057,6 @@ export class SupabaseEmailIntakeRepository {
     return Boolean(data);
   }
 
-  // Triage inputs. Both are keyed by email id so the ranked queue can be built
-  // from the rows the list query already returned, without widening the list
-  // payload that reaches the browser.
-  async listLinkSummariesForEmails(emailIds: string[]): Promise<Map<string, TriageLinkSummary>> {
-    const summaries = new Map<string, TriageLinkSummary>();
-    if (!this.userId || !emailIds.length) return summaries;
-    const { data, error } = await this.supabase.from("ei_email_link_evidence")
-      .select("email_id,category,dismissed_at")
-      .eq("user_id", this.userId)
-      .in("email_id", emailIds.slice(0, 200));
-    requireNoError(error, "Link signals for the triage queue could not be loaded.");
-    for (const row of (data ?? []) as Array<{ email_id: string; category: EmailIntakeLinkEvidence["category"]; dismissed_at: string | null }>) {
-      if (row.dismissed_at) continue;
-      const summary = summaries.get(row.email_id) ?? { ...EMPTY_LINK_SUMMARY };
-      summary.total += 1;
-      if (row.category === "content") summary.content += 1;
-      else if (row.category === "social") summary.social += 1;
-      else if (row.category === "tracking") summary.tracking += 1;
-      else if (row.category === "unsubscribe") summary.unsubscribe += 1;
-      summaries.set(row.email_id, summary);
-    }
-    return summaries;
-  }
-
-  async listDuplicateCandidates(emailIds: string[]): Promise<DuplicateCandidate[]> {
-    if (!this.userId || !emailIds.length) return [];
-    const { data, error } = await this.supabase.from("ei_emails")
-      .select("id,subject_raw,original_sender_email_normalized,body_text,received_at,overall_confidence,parsing_status,duplicate_of_email_id")
-      .eq("user_id", this.userId)
-      .in("id", emailIds.slice(0, 200));
-    requireNoError(error, "Duplicate detection inputs could not be loaded.");
-    return ((data ?? []) as Array<Record<string, unknown>>).map((row) => ({
-      id: String(row.id),
-      subject: row.subject_raw == null ? null : String(row.subject_raw),
-      senderEmailNormalized: row.original_sender_email_normalized == null ? null : String(row.original_sender_email_normalized),
-      bodyText: row.body_text == null ? null : String(row.body_text),
-      receivedAt: String(row.received_at),
-      overallConfidence: Number(row.overall_confidence ?? 0),
-      parsingStatus: String(row.parsing_status),
-      duplicateOfEmailId: row.duplicate_of_email_id == null ? null : String(row.duplicate_of_email_id),
-    }));
-  }
-
   async createSenderPattern(input: {
     senderEmailNormalized: string;
     patternType: "not_company" | "company_override" | "instruction";
@@ -1331,14 +1286,7 @@ export class SupabaseEmailIntakeRepository {
 }
 
 export async function getSupabaseEmailIntakeRepository() {
-  const supabase = await createSupabaseServerClient();
-  try {
-    const { data: { user } } = await supabase.auth.getUser();
-    return new SupabaseEmailIntakeRepository(supabase, user?.id ?? null);
-  } catch (error) {
-    // Never let a session-lookup failure (bad/rotated key, network error) throw
-    // out of every page that reads Email Intake status; treat as signed out.
-    logFailure("auth", "email_intake.supabase_user_lookup", error);
-    return new SupabaseEmailIntakeRepository(supabase, null);
-  }
+  const { supabase, user } = await getSupabaseSession();
+  // Without a session the repository answers from no client: every read is gated on userId.
+  return new SupabaseEmailIntakeRepository((supabase ?? null) as SupabaseClient, user?.id ?? null);
 }

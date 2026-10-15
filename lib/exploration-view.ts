@@ -1,6 +1,6 @@
 import { SCOPE_PARAM } from "./scope";
 
-export const EXPLORATION_TABS = ["statements", "evidence", "email"] as const;
+export const EXPLORATION_TABS = ["statements", "evidence"] as const;
 export type ExplorationTab = (typeof EXPLORATION_TABS)[number];
 
 export type ExplorationQuery = {

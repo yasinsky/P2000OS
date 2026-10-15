@@ -8,7 +8,7 @@ test("exploration links carry only the filters that are set", () => {
     explorationHref({ tab: "evidence", q: "pricing page", category: "pricing", showArchived: true, scope: "a,b" }),
     "/exploration?tab=evidence&q=pricing+page&category=pricing&showArchived=1&scope=a%2Cb",
   );
-  assert.equal(explorationHref({ tab: "email", status: "needs_review", minConfidence: "0.7", note: true }), "/exploration?tab=email&status=needs_review&minConfidence=0.7&note=1");
+  assert.equal(explorationHref({ tab: "evidence", status: "needs_review", minConfidence: "0.7", note: true }), "/exploration?tab=evidence&status=needs_review&minConfidence=0.7&note=1");
 });
 
 test("evidence groups by company, sorted by name, keeping row order", () => {

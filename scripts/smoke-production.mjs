@@ -1,10 +1,7 @@
 import { pathToFileURL } from "node:url";
 
 export function smokeRoutes(env) {
-  // The email detail render needs a Supabase session, which only SMOKE_COOKIE
-  // carries; an Access service token cannot satisfy it. Without a cookie that
-  // one route is skipped rather than failing the whole deploy.
-  const required = ["SMOKE_COMPANY_ID", "SMOKE_EVIDENCE_ID", ...(env.SMOKE_COOKIE ? ["SMOKE_EMAIL_ID"] : [])];
+  const required = ["SMOKE_COMPANY_ID", "SMOKE_EVIDENCE_ID"];
   for (const key of required) {
     if (!env[key]) throw new Error(`${key} must identify an existing smoke-test record.`);
   }
@@ -12,22 +9,20 @@ export function smokeRoutes(env) {
   // renders the shared shell, so shell/nav text would pass on a broken page.
   return [
     ["/", "PMM OS"],
-    ["/email-intake/sign-in", "Sign in to manage your inbound address"],
     ["/settings", "Cost &amp; currency"],
     // Rail shell (dark-launched): proves the new layout renders in production.
-    ["/dataset", "Companies, sources, incoming email and buyer personas in one place."],
+    ["/dataset", "Files, companies, sources and buyer personas in one place."],
     ["/exploration?tab=evidence", "Every captured version keeps its original"],
     ["/regulators", "Filter updates"],
     ["/dashboards", "How PMM OS uses AI and what it costs"],
     ["/competitive-intelligence/issues", "Issue Center"],
     ["/dataset?tab=companies", "Tracked companies"],
     ["/dataset?tab=sources", "Configured sources"],
-    ["/dataset?tab=files", "Convert content into dataset"],
+    ["/dataset?tab=files", "Import captured emails"],
     ["/dataset?tab=personas", "Persona library"],
     ["/exploration?tab=statements", "Ask about the evidence"],
     [`/competitive-intelligence/companies/${encodeURIComponent(env.SMOKE_COMPANY_ID)}`, "Company profile"],
     [`/competitive-intelligence/evidence/${encodeURIComponent(env.SMOKE_EVIDENCE_ID)}`, "Normalized readable text"],
-    ...(env.SMOKE_COOKIE ? [[`/email-intake/emails/${encodeURIComponent(env.SMOKE_EMAIL_ID)}`, "Field provenance"]] : []),
     ["/context?tab=briefs", "Stakeholder briefings"],
     ["/context?tab=insights", "Thinking points, ranked"],
     ["/competitive-intelligence/personas", "Give every signal buyer context"],
@@ -81,7 +76,6 @@ export async function main(env = process.env) {
   if (clientId && !clientId.endsWith(".access")) {
     throw new Error("SMOKE_ACCESS_CLIENT_ID must be the bare Client ID ending in .access, without the CF-Access-Client-Id: header name.");
   }
-  if (!cookie) console.log("SKIP /email-intake/emails/<id> (no SMOKE_COOKIE; Supabase session required)");
   for (const [path, marker] of routes) {
     await checkPage(fetch, new URL(path, "https://app.pmm.zone"), marker, headers);
     console.log(`PASS ${path}`);

@@ -1,10 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { ApiActionButton } from "../../../components/competitive-intelligence-actions";
 import { CompanyLogo } from "../../../components/company-logo";
 import { SourceStatus, formatCiDate } from "../../../components/competitive-intelligence-ui";
-import { EmailTriageList } from "../../../components/email-intake-triage";
 import { DatasetActions } from "../../../components/rail/dataset-actions";
 import { FilesWorkbench } from "../../../components/rail/files-workbench";
 import { SelfToggle } from "../../../components/rail/self-toggle";
@@ -13,8 +11,6 @@ import { getCiRepository } from "../../../lib/competitive-intelligence/repositor
 import type { CiCompanyPortfolioSummary, CiOrganisationCategory, CiTaxonomySlug } from "../../../lib/competitive-intelligence/types";
 import { DATASET_TABS, datasetHref, filterByScope, type DatasetTab } from "../../../lib/dataset-view";
 import { resolveView } from "../../../lib/dashboard-format";
-import { getSupabaseEmailIntakeRepository } from "../../../lib/email-intake/supabase-repository";
-import { buildTriageQueue } from "../../../lib/email-intake/triage-queue";
 import { getPersonaRepository } from "../../../lib/personas/server";
 import { sharedKnowledge } from "../../../lib/personas/knowledge";
 import { logFailure } from "../../../lib/monitoring";
@@ -25,7 +21,7 @@ export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const tabLabels: Record<DatasetTab, string> = { files: "Files", companies: "Companies", sources: "Sources", email: "Email", personas: "Personas" };
+const tabLabels: Record<DatasetTab, string> = { files: "Files", companies: "Companies", sources: "Sources", personas: "Personas" };
 
 const importantCategories: Record<CiOrganisationCategory, CiTaxonomySlug[]> = {
   competitor: ["product", "pricing", "partnership"],
@@ -75,7 +71,7 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
     <>
       <PageHeader
         title="Dataset"
-        description="Companies, sources, incoming email and buyer personas in one place."
+        description="Files, companies, sources and buyer personas in one place."
         actions={fileAttention ? (
           <Link href={datasetHref({ tab: "files", attention: true, scope })} className="inline-flex items-center gap-2 rounded-full bg-warning-tint px-3 py-1.5 text-sm font-medium text-warning">
             {fileAttention} file{fileAttention === 1 ? "" : "s"} need{fileAttention === 1 ? "s" : ""} attention
@@ -91,7 +87,6 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
         {tab === "files" ? <FilesTab attention={params.attention === "1"} scope={scope} scopeCompanies={scopeCompanies} /> : null}
         {tab === "companies" ? <CompaniesTab category={category} showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} /> : null}
         {tab === "sources" ? <SourcesTab showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} /> : null}
-        {tab === "email" ? <EmailTab /> : null}
         {tab === "personas" ? <PersonasTab /> : null}
       </div>
     </>
@@ -211,32 +206,6 @@ async function SourcesTab({ showArchived, scope, scopeCompanies }: { showArchive
         ) : <p className="py-6 text-center text-sm text-ink-muted">No sources configured. Add sources from a company profile.</p>}
       </Card>
       <p className="text-xs text-ink-muted">Capture runs only when triggered. No scheduler is configured, so nothing is checked continuously.</p>
-    </>
-  );
-}
-
-async function EmailTab() {
-  const repository = await safe("email_repository", () => getSupabaseEmailIntakeRepository());
-  if (!repository) return <Unavailable what="Email Intake" />;
-  if (!repository.authenticated) redirect("/email-intake/sign-in");
-  const dashboard = await safe("email_dashboard", () => repository.getDashboard());
-  if (!dashboard) return <Unavailable what="Email Intake" />;
-  const queue = await safe("email_queue", () => buildTriageQueue(repository, dashboard.latest));
-  return (
-    <>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatTile label="Preserved emails" value={String(dashboard.total)} hint={`${dashboard.processed} ready to use`} />
-        <StatTile label="Needs attention" value={String(dashboard.needsReview)} hint="Parsing still needs owner review" />
-        <StatTile label="User notes" value={String(dashboard.withNotes)} hint="Stored separately from source text" />
-        <StatTile label="Exact duplicates" value={String(dashboard.duplicates)} hint="Linked, never deleted" />
-      </div>
-      <Card
-        title="Inbox"
-        actions={<div className="flex gap-2"><ButtonLink href="/email-intake/review" variant="text">Issues</ButtonLink><ButtonLink href="/exploration?tab=email" variant="text">Explore evidence</ButtonLink><ButtonLink href="/email-intake/settings" variant="text">Capture address</ButtonLink></div>}
-      >
-        <p className="mb-3 text-sm text-ink-muted">Raw source is authoritative: the complete message is preserved before parsing, and corrections never overwrite it. Ranked by what needs you first.</p>
-        {queue ? <EmailTriageList rows={queue.rows} emptyTitle="No captured emails yet" emptyCopy="Forward an email to your capture address to preserve and parse the first one." /> : <Unavailable what="The inbox" />}
-      </Card>
     </>
   );
 }
