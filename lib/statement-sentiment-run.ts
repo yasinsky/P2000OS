@@ -46,7 +46,8 @@ export async function classifyStatements(
       qualityTier: "economy",
       latencyPreference: "interactive",
       dataSensitivity: "confidential",
-      expectedOutputTokens: 30 * batch.length + 300,
+      // The economy model is a reasoning model: hidden reasoning tokens count against this cap, so it needs headroom far beyond the visible reply.
+      expectedOutputTokens: 25 * batch.length + 4500,
       requiresJsonSchema: true,
       maxCostUsd: SENTIMENT_MAX_COST_PER_BATCH_USD,
       maxLatencyMs: 60_000,
