@@ -107,6 +107,7 @@ function ConfirmDialog({ drafts, companies, progress, onConfirm, onDismiss, onCa
   const [edits, setEdits] = useState<Partial<FileDraft>>({});
   const [pane, setPane] = useState<"Markdown" | "Source">("Markdown");
   const [busy, setBusy] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const base = drafts[0];
   const d: Draft = { ...base, ...edits };
@@ -124,6 +125,7 @@ function ConfirmDialog({ drafts, companies, progress, onConfirm, onDismiss, onCa
   function leave(action: () => void) {
     setEdits({});
     setError(null);
+    setLeaving(false);
     action();
   }
   async function dismiss() {
@@ -140,13 +142,24 @@ function ConfirmDialog({ drafts, companies, progress, onConfirm, onDismiss, onCa
       open
       wide
       onClose={() => leave(onCancel)}
+      onRequestClose={() => setLeaving(true)}
       title="Review before adding"
       footer={
-        <>
-          <Button variant="text" onClick={() => leave(onCancel)}>Cancel all</Button>
-          <Button variant="outlined" disabled={busy} onClick={() => void dismiss()}>Dismiss</Button>
-          <Button disabled={busy || !d.companyId || !d.markdown.trim()} onClick={() => void add()}>{busy ? "Adding…" : "Add to dataset"}</Button>
-        </>
+        leaving ? (
+          <>
+            <p role="alertdialog" aria-label="Discard this review?" className="mr-auto self-center text-sm text-ink">
+              Discard this review? Changes to this file{progress.total - progress.index > 0 ? ` and the ${progress.total - progress.index} left in the queue` : ""} are lost.
+            </p>
+            <Button variant="outlined" autoFocus onClick={() => setLeaving(false)}>Keep editing</Button>
+            <Button onClick={() => leave(onCancel)}>Discard and close</Button>
+          </>
+        ) : (
+          <>
+            <Button variant="text" onClick={() => setLeaving(true)}>Cancel all</Button>
+            <Button variant="outlined" disabled={busy} onClick={() => void dismiss()}>Dismiss</Button>
+            <Button disabled={busy || !d.companyId || !d.markdown.trim()} onClick={() => void add()}>{busy ? "Adding…" : "Add to dataset"}</Button>
+          </>
+        )
       }
     >
       <QueueProgress index={progress.index} total={progress.total} />
@@ -305,7 +318,8 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const [attention, setAttention] = useState(attentionOnly);
   const [selected, setSelected] = useState<string[]>([]);
   const [active, setActive] = useState<string | null>(null);
-  const [tab, setTab] = useState<PreviewTab>("Markdown");
+  // null = the default: Source when the original is stored (or linked), otherwise the Markdown.
+  const [chosenTab, setTab] = useState<PreviewTab | null>(null);
   const [previews, setPreviews] = useState<Record<string, Preview | "loading" | "error">>({});
   const [labelOverrides, setLabelOverrides] = useState<Record<string, string[]>>({});
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -324,6 +338,8 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const shown = rows.filter((row) => (type === "All" || row.type === type) && (!attention || row.needsAttention));
   const current = rows.find((row) => row.id === active) ?? null;
   const preview = active ? previews[active] : undefined;
+  const hasSource = typeof preview === "object" && Boolean(preview.sourceHtml || preview.originalUrl);
+  const tab: PreviewTab = chosenTab ?? (hasSource ? "Source" : "Markdown");
 
   async function ingest(list: File[]) {
     if (!list.length) return;
@@ -528,7 +544,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
 
   async function open(id: string) {
     setActive(id);
-    setTab("Markdown");
+    setTab(null);
     if (previews[id] && previews[id] !== "error") return;
     setPreviews((all) => ({ ...all, [id]: "loading" }));
     try {
@@ -717,7 +733,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
         <Card className="lg:col-span-2" title={current?.name ?? "Preview"}>
           {current ? (
             <div className="space-y-3">
-              <Tabs label="Preview" tabs={(["Markdown", "Source", "Metadata"] as const).map((id) => ({ id, label: id }))} value={tab} onChange={setTab} />
+              <Tabs label="Preview" tabs={(["Source", "Markdown", "Metadata"] as const).map((id) => ({ id, label: id }))} value={tab} onChange={setTab} />
               {preview === "loading" || !preview ? <p className="text-sm text-ink-muted">Loading…</p> : null}
               {preview === "error" ? <p role="alert" className="text-sm text-danger">The preview could not be loaded.</p> : null}
               {preview && typeof preview === "object" ? (
