@@ -1,6 +1,6 @@
 import { SCOPE_PARAM } from "./scope";
 
-export const CONTEXT_TABS = ["insights", "matrix", "timeline", "briefs"] as const;
+export const CONTEXT_TABS = ["insights", "matrix", "timeline", "journey", "briefs"] as const;
 export type ContextTab = (typeof CONTEXT_TABS)[number];
 
 export function contextHref(query: { tab: ContextTab; q?: string; showArchived?: boolean; scope?: string; persona?: string }): string {

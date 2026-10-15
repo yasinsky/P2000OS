@@ -28,7 +28,7 @@ export function smokeRoutes(env) {
     ["/competitive-intelligence/personas", "Give every signal buyer context"],
     ["/personas", "Know the people behind the decision"],
     ["/personas/sources", "The research behind the roles"],
-    ["/customer-journey", "Connect the buyer to the journey"],
+    ["/context?tab=journey", "The buying committee, stage by stage"],
   ];
 }
 

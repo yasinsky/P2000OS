@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, type DragEvent } from "react";
+import { useRef, useState, type DragEvent, type ReactNode } from "react";
 import { SUGGESTED_LABELS, findDuplicate, contentKey, isGenericName, type DatasetFileRow, type FileDraft } from "../../lib/dataset-files";
 import { Label, Modal, Select, Tabs } from "./interactive";
 import { Button, Card, CompanyChip, Pill, type PillTone } from "./primitives";
@@ -298,6 +298,15 @@ function TriageDialog({ drafts, onContinue, onCancel }: {
   );
 }
 
+function FormatChip({ emoji, tone = "brand", children }: { emoji: string; tone?: "brand" | "muted"; children: ReactNode }) {
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${tone === "brand" ? "bg-brand-tint text-brand-ink" : "bg-subtle text-ink-muted"}`}>
+      <span aria-hidden="true">{emoji}</span>
+      {children}
+    </span>
+  );
+}
+
 export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOnly }: { rows: DatasetFileRow[]; archivedRows?: DatasetFileRow[]; companies: Company[]; attentionOnly: boolean }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
@@ -582,8 +591,19 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   return (
     <div className="space-y-4">
       <Card
-        title="Convert content into dataset"
-        actions={<span className="hidden text-xs text-ink-muted sm:block">.eml, .pdf → Markdown, Source, Metadata</span>}
+        title={(
+          <>
+            <span>Convert content into dataset</span>
+            <span className="flex flex-wrap items-center gap-1.5" aria-label="Accepted formats and what each file becomes">
+              <FormatChip emoji="📧" tone="muted">.eml</FormatChip>
+              <FormatChip emoji="📄" tone="muted">.pdf</FormatChip>
+              <span aria-hidden="true" className="px-0.5 text-ink-muted">→</span>
+              <FormatChip emoji="📝">Markdown</FormatChip>
+              <FormatChip emoji="📦">Source</FormatChip>
+              <FormatChip emoji="🏷️">Metadata</FormatChip>
+            </span>
+          </>
+        )}
       >
         <div
           onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
@@ -610,6 +630,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
             {errors.map((message) => <p key={message} role="alert" className="mt-1 text-sm text-danger">{message}</p>)}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <a href="/settings?tab=intake" className="text-sm text-brand-ink hover:underline">Capture address</a>
             <Button variant="outlined" disabled={importing !== null} onClick={() => void importCaptured()}>
               {importing ? `Importing ${importing.done}/${importing.total}…` : "Import captured emails"}
             </Button>

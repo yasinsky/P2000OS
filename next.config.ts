@@ -8,6 +8,8 @@ const archived = { type: "query", key: "showArchived", value: "1" } as const;
 // Views that moved into the Dataset view keep their old URLs working. Most
 // specific rules come first so the matching query parameters are carried over.
 const moved: Redirect[] = [
+  { source: "/customer-journey", destination: "/context?tab=journey", permanent: false },
+  { source: "/competitive-intelligence", destination: "/context", permanent: false },
   { source: "/competitive-intelligence/companies", has: [industry, archived], destination: "/dataset?tab=companies&category=industry_governance&showArchived=1", permanent: false },
   { source: "/competitive-intelligence/companies", has: [industry], destination: "/dataset?tab=companies&category=industry_governance", permanent: false },
   { source: "/competitive-intelligence/companies", has: [archived], destination: "/dataset?tab=companies&showArchived=1", permanent: false },
@@ -18,8 +20,9 @@ const moved: Redirect[] = [
   { source: "/competitive-intelligence/briefs", destination: "/context?tab=briefs", permanent: false },
   { source: "/competitive-intelligence/briefing", destination: "/context?tab=briefs", permanent: false },
   { source: "/competitive-intelligence/evidence", destination: "/exploration?tab=evidence", permanent: false },
-  { source: "/email-intake/search", destination: "/exploration?tab=email", permanent: false },
-  { source: "/email-intake", destination: "/dataset?tab=email", permanent: false },
+  { source: "/email-intake/search", destination: "/exploration?tab=evidence", permanent: false },
+  { source: "/email-intake", destination: "/dataset?tab=files", permanent: false },
+  { source: "/email-intake/settings", destination: "/settings?tab=intake", permanent: false },
 ];
 
 const nextConfig: NextConfig = {

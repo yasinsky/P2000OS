@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
+import { PersonaLayer } from "../../../components/persona-layer";
 import { PersonaSelect } from "../../../components/rail/persona-select";
 import { Button, ButtonLink, Card, CompanyChip, PageHeader, Pill, TabLinks, Unavailable } from "../../../components/rail/primitives";
 import { loadContextData, type ContextData } from "../../../lib/competitive-intelligence/context-data";
@@ -20,7 +21,7 @@ export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const tabLabels: Record<ContextTab, string> = { insights: "Insights", matrix: "Matrix", timeline: "Timeline", briefs: "Briefs" };
+const tabLabels: Record<ContextTab, string> = { insights: "Insights", matrix: "Matrix", timeline: "Timeline", journey: "Journey", briefs: "Briefs" };
 const heatClasses = ["bg-subtle text-ink-muted", "bg-brand-tint text-brand-ink", "bg-brand/40 text-ink", "bg-brand text-on-brand"];
 const inputClass = "h-9 rounded-md border border-line-strong bg-surface px-2 text-sm text-ink placeholder:text-ink-muted";
 
@@ -54,20 +55,22 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
   } catch (error) {
     logFailure("page", "context.personas", error);
   }
+  const journeyPersonas = tab === "journey" ? await getPersonaRepository().list().catch((error) => { logFailure("page", "context.journey", error); return null; }) : [];
   const lens = personas.find((persona) => persona.id === single(params.persona)) ?? null;
   return (
     <>
       <PageHeader
         title="Context"
-        description="Insights, themes and briefs, with the evidence behind each. Ranking and counts are rule-based."
-        actions={<><Suspense fallback={null}><PersonaSelect personas={personas} /></Suspense><ButtonLink href="/dataset?tab=personas" variant="text">Persona library</ButtonLink></>}
+        description="Insights, themes, the buyer journey and briefs, with the evidence behind each. Ranking and counts are rule-based."
+        actions={<>{tab === "journey" ? null : <Suspense fallback={null}><PersonaSelect personas={personas} /></Suspense>}<ButtonLink href="/dataset?tab=personas" variant="text">Persona library</ButtonLink></>}
       />
       <TabLinks label="Context sections" tabs={CONTEXT_TABS.map((id) => ({ href: contextHref({ tab: id, showArchived, scope, persona: lens?.id }), label: tabLabels[id], active: id === tab }))} />
       <div className="mt-6 space-y-6">
-        {!data ? <Unavailable what="Context" /> : null}
+        {!data && tab !== "journey" ? <Unavailable what="Context" /> : null}
         {data && tab === "insights" ? <InsightsTab data={data} q={q} scope={scope} showArchived={showArchived} lens={lens} archived={archived.insight} /> : null}
         {data && tab === "matrix" ? <MatrixTab data={data} /> : null}
         {data && tab === "timeline" ? <TimelineTab data={data} /> : null}
+        {tab === "journey" ? (journeyPersonas ? <div className="persona-page"><PersonaLayer personas={journeyPersonas} mode="journey" initialId={single(params.persona)} /></div> : <Unavailable what="Customer journey" />) : null}
         {data && tab === "briefs" ? <BriefsTab data={data} archived={archived.brief} /> : null}
       </div>
     </>

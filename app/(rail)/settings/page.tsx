@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { SettingsForm } from "../../../components/settings-form";
 import { DataTable } from "../../../components/rail/charts";
+import { EmailIntakeSettings, type VerifiedAddress } from "../../../components/rail/email-intake-settings";
 import { ButtonLink, Card, PageHeader, Pill, TabLinks } from "../../../components/rail/primitives";
+import { getSupabaseSession } from "../../../lib/supabase/server";
 import { getCostLabDetail } from "../../../lib/cost-lab-data";
 import { resolveCostPeriodSelection } from "../../../lib/cost-periods";
 import { SETTINGS_TABS, formatUsd, formatMs, resolveView, type SettingsTab } from "../../../lib/dashboard-format";
@@ -14,7 +16,7 @@ export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const tabLabels: Record<SettingsTab, string> = { budgets: "Budgets & quotas", models: "Models & routing", intake: "Intake" };
+const tabLabels: Record<SettingsTab, string> = { budgets: "Budgets & quotas", models: "Models & routing", intake: "Email capture" };
 
 export default async function SettingsPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
@@ -24,6 +26,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
   // plain synchronous render (the page can be rendered to static markup).
   const budgets = tab === "budgets" ? await loadBudgets(params) : null;
   const health = tab === "models" ? await getAiRouterHealth() : null;
+  const intake = tab === "intake" ? await loadIntake() : null;
+  const verification = typeof params.verification === "string" ? params.verification : undefined;
   return (
     <>
       <PageHeader
@@ -35,7 +39,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
       <div className="mt-6 space-y-6">
         {budgets ? <SettingsForm budget={budgets.budget} exchangeRate={budgets.exchangeRate} quotas={budgets.quotas} /> : null}
         {health ? <ModelsTab health={health} /> : null}
-        {tab === "intake" ? <IntakeTab /> : null}
+        {intake ? <EmailIntakeSettings {...intake} verification={verification} /> : null}
       </div>
     </>
   );
@@ -103,11 +107,18 @@ function ModelsTab({ health }: { health: Awaited<ReturnType<typeof getAiRouterHe
   );
 }
 
-function IntakeTab() {
-  return (
-    <Card title="Email capture">
-      <p className="text-sm text-ink-muted">Your capture address, verified senders and the guide email are managed in Email Intake settings. They move into this tab when Email Intake joins the Dataset view.</p>
-      <div className="mt-4"><ButtonLink href="/email-intake/settings">Open Email Intake settings</ButtonLink></div>
-    </Card>
-  );
+async function loadIntake() {
+  const { supabase, user, reason } = await getSupabaseSession();
+  if (!user) return { unavailableReason: reason ?? "unavailable" } as const;
+  const [{ data: activeHandle }, { data: addresses }, { data: guideSent }] = await Promise.all([
+    supabase.from("ei_capture_handles").select("id, handle, created_at").eq("status", "active").maybeSingle(),
+    supabase
+      .from("ei_verified_email_addresses")
+      .select("id, email_raw, is_verified, disabled_at, created_at")
+      .is("disabled_at", null)
+      .order("created_at", { ascending: true })
+      .returns<VerifiedAddress[]>(),
+    supabase.from("ei_lifecycle_emails").select("id").eq("email_type", "manual_guide_request").maybeSingle(),
+  ]);
+  return { handle: activeHandle?.handle ?? null, addresses: addresses ?? [], guideSent: Boolean(guideSent) } as const;
 }

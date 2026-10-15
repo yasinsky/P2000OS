@@ -8,6 +8,7 @@ import {
 } from "../../../../../components/competitive-intelligence-actions";
 import { ScoreBreakdown, formatCiDate } from "../../../../../components/competitive-intelligence-ui";
 import { Badge, Section } from "../../../../../components/ui";
+import { DetailHeader, Pill } from "../../../../../components/rail/primitives";
 import { getCiRepository } from "../../../../../lib/competitive-intelligence/repository";
 
 export const metadata: Metadata = { title: "Insight detail · Market dossier" };
@@ -26,15 +27,13 @@ export default async function InsightDetailPage({ params }: { params: Promise<{ 
   const annotations = await repository.listAnnotations("insight", insightId);
   return (
     <div className="page-stack ci-page">
-      <div className="back-row"><Link href="/competitive-intelligence/insights">← Insights</Link></div>
-      <div className="ci-insight-heading">
-        <div>
-          <div className="badge-row"><Badge tone="info">{insight.companyName}</Badge><Badge tone="positive">{insight.status}</Badge></div>
-          <h1>{insight.title}</h1>
-          <p>{insight.summary}</p>
-        </div>
-        <div className="ci-hero-score"><strong>{insight.finalScore}</strong><span>out of 100</span><small>Policy {insight.rankingPolicyVersion}</small></div>
-      </div>
+      <DetailHeader
+        back={{ href: "/context?tab=insights", label: "Insights" }}
+        badges={<><Pill tone="info">{insight.companyName}</Pill><Pill tone="success">{insight.status}</Pill></>}
+        title={insight.title}
+        description={insight.summary}
+        actions={<div className="ci-hero-score"><strong>{insight.finalScore}</strong><span>out of 100</span><small>Policy {insight.rankingPolicyVersion}</small></div>}
+      />
       <div className="ci-two-column ci-two-column--wide">
         <Section title="Why this matters" description="Concise evidence-grounded rationale, not hidden reasoning.">
           <p className="ci-lead-copy">{insight.rationale}</p>

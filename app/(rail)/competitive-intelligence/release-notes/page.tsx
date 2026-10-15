@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Badge, PageHeader, Section } from "../../../components/ui";
+import { Badge, PageHeader, Section } from "../../../../components/ui";
 
 export const metadata: Metadata = { title: "Release Notes · Market Signals" };
 

@@ -19,7 +19,8 @@ import {
   SourceStatus,
   formatCiDate,
 } from "../../../../../components/competitive-intelligence-ui";
-import { Badge, PageHeader, Section } from "../../../../../components/ui";
+import { Badge, Section } from "../../../../../components/ui";
+import { DetailHeader, Pill } from "../../../../../components/rail/primitives";
 import { getCiRepository } from "../../../../../lib/competitive-intelligence/repository";
 
 export const metadata: Metadata = { title: "Company · Market dossier" };
@@ -55,9 +56,9 @@ export default async function CompanyPage({
   const duplicateEvidence = evidence.filter((item) => item.duplicateOfId);
   return (
     <div className="page-stack ci-page">
-      <div className="back-row"><Link href={`/competitive-intelligence/companies${company.category === "industry_governance" ? "?category=industry_governance" : ""}`}>← Companies</Link></div>
-      <PageHeader
-        eyebrow={`Market dossier · ${company.status}`}
+      <DetailHeader
+        back={{ href: `/dataset?tab=companies${company.category === "industry_governance" ? "&category=industry_governance" : ""}`, label: "Companies" }}
+        badges={<Pill tone={company.status === "active" ? "success" : "neutral"}>{company.status === "active" ? "Active" : "Archived"}</Pill>}
         title={company.name}
         description={company.notes || "Evidence-backed competitor profile. Facts and interpretations remain traceable to immutable sources."}
         actions={

@@ -8,7 +8,8 @@ import {
 } from "../../../../../components/competitive-intelligence-actions";
 import { formatCiDate } from "../../../../../components/competitive-intelligence-ui";
 import { EvidenceProfileProposalForm } from "../../../../../components/competitive-intelligence-recovery-actions";
-import { Badge, Section } from "../../../../../components/ui";
+import { Section } from "../../../../../components/ui";
+import { ButtonLink, Card, DetailHeader, Pill } from "../../../../../components/rail/primitives";
 import { getCiRepository } from "../../../../../lib/competitive-intelligence/repository";
 
 export const metadata: Metadata = { title: "Evidence detail · Market dossier" };
@@ -39,22 +40,20 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
     : [];
   return (
     <div className="page-stack ci-page">
-      <div className="back-row"><Link href="/competitive-intelligence/evidence">← Evidence library</Link></div>
-      <div className="detail-heading">
-        <div>
-          <div className="badge-row">
-            <Badge tone="info">{evidence.companyName}</Badge>
-            <Badge tone={evidence.processingStatus === "completed" ? "positive" : evidence.processingStatus === "unresolved" ? "warning" : "neutral"}>{evidence.processingStatus.replaceAll("_", " ")}</Badge>
-            {evidence.duplicateOfId ? <Badge tone="neutral">Exact duplicate linked</Badge> : null}
-            {evidence.companyStatus === "archived" ? <Badge tone="neutral">Archived · read-only</Badge> : null}
-            {evidence.reviewedAt ? <Badge tone="info">Reviewed</Badge> : null}
-            {evidence.profileLinkedAt ? <Badge tone="positive">Profile-linked</Badge> : null}
-            {searchGrounded ? <Badge tone="warning">Secondary · search-grounded</Badge> : null}
-          </div>
-          <h1>{evidence.title}</h1>
-          <p>Immutable evidence {evidence.id} · version {evidence.versionNumber}</p>
-        </div>
-        {evidence.companyStatus !== "archived" && !searchGrounded ? <ApiActionButton
+      <DetailHeader
+        back={{ href: "/exploration?tab=evidence", label: "Evidence library" }}
+        badges={<>
+          <Pill tone="info">{evidence.companyName}</Pill>
+          <Pill tone={evidence.processingStatus === "completed" ? "success" : evidence.processingStatus === "unresolved" ? "warning" : "neutral"}>{evidence.processingStatus.replaceAll("_", " ")}</Pill>
+          {evidence.duplicateOfId ? <Pill>Exact duplicate linked</Pill> : null}
+          {evidence.companyStatus === "archived" ? <Pill>Archived · read-only</Pill> : null}
+          {evidence.reviewedAt ? <Pill tone="info">Reviewed</Pill> : null}
+          {evidence.profileLinkedAt ? <Pill tone="success">Profile-linked</Pill> : null}
+          {searchGrounded ? <Pill tone="warning">Secondary · search-grounded</Pill> : null}
+        </>}
+        title={evidence.title}
+        description={`Immutable evidence ${evidence.id} · version ${evidence.versionNumber}`}
+        actions={evidence.companyStatus !== "archived" && !searchGrounded ? <ApiActionButton
           endpoint={`/api/v1/competitive-intelligence/evidence/${evidence.id}/process`}
           pendingLabel="Analyzing…"
           success="Evidence processing finished."
@@ -62,14 +61,20 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
         >
           {evidence.processingStatus === "unresolved" ? "Retry AI analysis" : "Run AI analysis"}
         </ApiActionButton> : null}
-      </div>
+      />
       <div className="ci-evidence-meta">
         <div><span>Published</span><strong>{formatCiDate(evidence.publishedAt)}</strong></div>
         <div><span>Retrieved</span><strong>{formatCiDate(evidence.retrievedAt)}</strong></div>
         <div><span>Media type</span><strong>{evidence.mediaType}</strong></div>
         <div><span>Language</span><strong>{evidence.language ?? "Unknown"}</strong></div>
       </div>
-      <div className="ci-command-strip"><div><strong>Connect this evidence to a buyer</strong><span>Propose a source-backed update to shared persona knowledge.</span></div><Link className="button secondary" href={`/competitive-intelligence/personas?evidence=${encodeURIComponent(evidence.id)}`}>Update a persona ↗</Link></div>
+      <Card className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p className="text-sm font-medium text-ink">Connect this evidence to a buyer</p>
+          <p className="mt-0.5 text-xs text-ink-muted">Propose a source-backed update to shared persona knowledge.</p>
+        </div>
+        <ButtonLink href={`/competitive-intelligence/personas?evidence=${encodeURIComponent(evidence.id)}`}>Update a persona ↗</ButtonLink>
+      </Card>
       <div className="ci-two-column ci-two-column--wide">
         <Section title="Normalized readable text" description="Deterministic derivative used for search and analysis.">
           <pre className="ci-evidence-text">{evidence.normalizedContent}</pre>

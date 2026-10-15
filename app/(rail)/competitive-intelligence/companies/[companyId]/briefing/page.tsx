@@ -1,15 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { StakeholderHeadlineCard } from "../../../../../components/competitive-intelligence-stakeholder-ui";
-import { BriefContent, formatCiDate } from "../../../../../components/competitive-intelligence-ui";
-import { PageHeader, Section } from "../../../../../components/ui";
-import { getCiRepository } from "../../../../../lib/competitive-intelligence/repository";
+import { StakeholderHeadlineCard } from "../../../../../../components/competitive-intelligence-stakeholder-ui";
+import { BriefContent, formatCiDate } from "../../../../../../components/competitive-intelligence-ui";
+import { PageHeader, Section } from "../../../../../../components/ui";
+import { getCiRepository } from "../../../../../../lib/competitive-intelligence/repository";
 import {
   isBriefNotReady,
   parseWhatChangedHeadlines,
   stripBriefSections,
-} from "../../../../../lib/competitive-intelligence/stakeholder-brief";
+} from "../../../../../../lib/competitive-intelligence/stakeholder-brief";
 
 export const metadata: Metadata = { title: "Briefing · Market dossier" };
 export const revalidate = 30;
