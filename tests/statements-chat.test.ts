@@ -55,3 +55,18 @@ test("a completed model answer is returned with its citations; a bad one is unre
   assert.equal(refused.status, "unresolved");
   assert.deepEqual(refused.citations, []);
 });
+
+test("wrapped lines are rejoined and mail boilerplate is dropped", () => {
+  const wrapped = [
+    "Data governance frameworks that help mitigate liability and drive",
+    "better decisions are now a board-level topic for finance teams.",
+    "",
+    "To view this email as a web page, click here to open it in your browser.",
+    "underneath the surface there is more to say about this particular topic here.",
+    "- Security is included in every plan we sell to enterprise customers.",
+  ].join("\n");
+  assert.deepEqual(splitStatements(wrapped), [
+    "Data governance frameworks that help mitigate liability and drive better decisions are now a board-level topic for finance teams.",
+    "Security is included in every plan we sell to enterprise customers.",
+  ]);
+});

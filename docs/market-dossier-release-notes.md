@@ -15,7 +15,7 @@
 The earlier layout followed pipeline objects. The new layout follows the PMM's workflow (collect, explore, interpret, monitor) and keeps operational AI detail out of the work views.
 
 ### Not included
-Cross-evidence AI chat, positioning map, file upload, a scheduler, an editable monthly budget, and channel/customer-profile filters on Regulators. Company, evidence, insight and brief detail pages, the Issue Center and Email Intake review/settings/detail still use the earlier shell and its AI cost hints.
+Cross-evidence AI chat, positioning map, file upload, a scheduler, an editable monthly budget, and channel/customer-profile filters on Regulators. The overview, stakeholder briefing, persona lens, release notes and Email Intake review/settings/detail pages still use the earlier shell, task bar and (for the email Evidence Copilot) AI cost hint. Company, evidence, insight and brief detail pages and the Issue Center now render in the rail shell with their earlier content styling.
 
 ## Files, statements and persona lens
 
@@ -30,4 +30,4 @@ Cross-evidence AI chat, positioning map, file upload, a scheduler, an editable m
 - Light theme is the default; dark is opt-in from the rail.
 
 ### Not included
-`.pptx` conversion, positioning map, per-regulator scan cadence, retiring the Email inbox/triage UI (existing emails still live in Supabase and are not yet importable into Files), and the single sign-in.
+`.pptx` conversion, sentiment, positioning map and per-regulator scan cadence.

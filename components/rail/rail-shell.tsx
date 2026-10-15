@@ -13,6 +13,20 @@ import { DossierDialog } from "./dossier-dialog";
 import { SelfPrompt } from "./self-prompt";
 import { ThemeToggle } from "./theme-toggle";
 
+// Sub-pages that live under a rail view keep that view's rail item highlighted.
+const sections: { href: string; label: string; match: RegExp }[] = [
+  { href: "/dataset", label: "Dataset", match: /^\/(dataset|competitive-intelligence\/companies\/[^/]+)(\/|$)/ },
+  { href: "/exploration", label: "Exploration", match: /^\/(exploration|competitive-intelligence\/evidence\/[^/]+)(\/|$)/ },
+  { href: "/context", label: "Context", match: /^\/(context|competitive-intelligence\/(insights|briefs)\/[^/]+)(\/|$)/ },
+  { href: "/regulators", label: "Regulators", match: /^\/regulators(\/|$)/ },
+  { href: "/dashboards", label: "Dashboards", match: /^\/(dashboards|competitive-intelligence\/issues)(\/|$)/ },
+  { href: "/settings", label: "Settings", match: /^\/settings(\/|$)/ },
+];
+
+export function railSectionFor(pathname: string) {
+  return sections.find((section) => section.match.test(pathname));
+}
+
 const navigation = [
   { href: "/dataset", label: "Dataset", icon: icons.dataset },
   { href: "/exploration", label: "Exploration", icon: icons.exploration },
@@ -104,12 +118,12 @@ function RailNav() {
     >
       <Link href="/" aria-label="PMM OS home" className="mb-4 hidden size-10 items-center justify-center rounded-xl bg-brand font-medium text-on-brand md:flex">D</Link>
       {navigation.map((item) => (
-        <RailLink key={item.href} {...item} active={pathname === item.href || pathname.startsWith(`${item.href}/`)} scopeParam={scopeParam} />
+        <RailLink key={item.href} {...item} active={railSectionFor(pathname)?.href === item.href} scopeParam={scopeParam} />
       ))}
       <div className="md:mt-auto md:pb-4">
-        <RailLink href="/dashboards" label="Dashboards" icon={icons.dashboards} active={pathname.startsWith("/dashboards")} scopeParam={scopeParam} />
+        <RailLink href="/dashboards" label="Dashboards" icon={icons.dashboards} active={railSectionFor(pathname)?.href === "/dashboards"} scopeParam={scopeParam} />
         <ThemeToggle />
-        <RailLink href="/settings" label="Settings" icon={icons.settings} active={pathname.startsWith("/settings")} scopeParam={scopeParam} />
+        <RailLink href="/settings" label="Settings" icon={icons.settings} active={railSectionFor(pathname)?.href === "/settings"} scopeParam={scopeParam} />
       </div>
     </nav>
   );
@@ -117,7 +131,7 @@ function RailNav() {
 
 export function RailShell({ companies, children }: { companies: ScopeCompany[]; children: ReactNode }) {
   const pathname = usePathname();
-  const current = [...navigation, { href: "/dashboards", label: "Dashboards" }, { href: "/settings", label: "Settings" }].find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
+  const current = railSectionFor(pathname);
   return (
     <div className="rail-app min-h-screen pb-20 md:pb-0 md:pl-20">
       <Suspense fallback={null}><RailNav /></Suspense>
@@ -130,7 +144,8 @@ export function RailShell({ companies, children }: { companies: ScopeCompany[]; 
         </div>
       </header>
       <SelfPrompt companies={companies} />
-      <main className="p-4 md:p-6">{children}</main>
+      {/* Detail pages still use the earlier light styling; in dark mode they sit on a light surface. */}
+      <main className="p-4 md:p-6">{pathname.startsWith("/competitive-intelligence/") ? <div className="rail-legacy">{children}</div> : children}</main>
     </div>
   );
 }

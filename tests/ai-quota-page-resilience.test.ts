@@ -15,8 +15,6 @@ import { companyProfileReviewQueue } from "../lib/competitive-intelligence/profi
 const require = createRequire(import.meta.url);
 const pages = [
   ["app/(rail)/settings/page.tsx", "quotas", "Settings"],
-  ["app/competitive-intelligence/companies/[companyId]/page.tsx", "costAdvice", "Fixture company"],
-  ["app/competitive-intelligence/evidence/[evidenceId]/page.tsx", "costAdvice", "Fixture evidence"],
 ] as const;
 const company = { id: "company", name: "Fixture company", status: "active", category: "competitor" };
 const evidence = { id: "evidence", title: "Fixture evidence", metadata: {}, processingStatus: "completed", aliases: [], stages: [], categories: [] };
@@ -92,7 +90,7 @@ test("healthy quota results still reach all four page widgets", async () => {
   await renderPages(() => ({ getActionCostAdvice: async () => ({ label: "estimate" }), listScopes: async () => [] }), false);
 });
 
-test("real local D1 without migration 0015 rejects advisor queries but all four pages render", async () => {
+test("real local D1 without migration 0015 rejects advisor queries but the pages render", async () => {
   const mf = new Miniflare({ modules: true, script: "export default { fetch() { return new Response('ok'); } }", d1Databases: ["DB"] });
   try {
     const db = await mf.getD1Database("DB");
