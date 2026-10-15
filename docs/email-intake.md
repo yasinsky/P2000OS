@@ -318,3 +318,9 @@ Phase 3 was regression-verified against the linked live project after the person
 - Jobs use a durable PostgreSQL ledger with immediate `pg_net` dispatch and scheduled recovery, not `pgmq`; UI retry/dead-letter controls remain Phase 5.
 
 See [Email Intake release notes](email-intake-release-notes.md) for implemented scope, enablement actions, and the complete ordered roadmap.
+
+## Files pipeline and single sign-in (current)
+
+- Dataset → Files is the one pipeline. **Import captured emails** reads each preserved raw email from Supabase, converts it with the deterministic forwarded-email parser (no AI) and stores it through `capturePlainText`. Evidence ids derive from (company, email id), so re-running never duplicates.
+- The capture address and Postmark inbound remain as an optional way in; triage, confidence/review UI and AI reading of forwarded emails were retired.
+- Sign-in is Cloudflare Access only. `lib/supabase/server.ts#getSupabaseSession` mints a short-lived Supabase JWT per request from the Access identity (`EMAIL_INTAKE_ACCESS_BRIDGE_ENABLED=true`, `SUPABASE_BRIDGE_JWT_TTL_SECONDS`). There is no Supabase sign-in page, callback or session cookie. Requires the bridge migration and `SUPABASE_BRIDGE_SIGNING_JWK` / `SUPABASE_BRIDGE_SECRET_KEY` secrets in the Worker.

@@ -97,10 +97,8 @@ export function AppShell({
           {pathname.startsWith("/email-intake") ? (
             <nav className="ci-portfolio-tabs" aria-label="Email Intake navigation">
               {[
-                { href: "/email-intake", label: "Inbox" },
-                { href: "/email-intake/search", label: "Evidence" },
-                { href: "/email-intake/review", label: "Issues" },
-                { href: "/email-intake/settings", label: "Settings" },
+                { href: "/dataset?tab=files", label: "Files" },
+                { href: "/email-intake/settings", label: "Capture address" },
               ].map((item) => <Link key={item.href} href={item.href} className={pathname === item.href ? "active" : ""} aria-current={pathname === item.href ? "page" : undefined}>{item.label}</Link>)}
             </nav>
           ) : null}

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getSupabaseSession } from "@/lib/supabase/server";
 import { formatCaptureAddress } from "@/supabase/functions/_shared/capture-address";
 
 export const dynamic = "force-dynamic";
@@ -15,13 +15,10 @@ function escapeVCardValue(value: string): string {
 }
 
 export async function GET() {
-  const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { supabase, user } = await getSupabaseSession();
 
   if (!user) {
-    return NextResponse.json({ error: "Sign in required." }, { status: 401 });
+    return NextResponse.json({ error: "Your account is not connected to email capture." }, { status: 401 });
   }
 
   const { data: activeHandle } = await supabase

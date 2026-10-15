@@ -10,6 +10,8 @@ import {
 import { icons } from "./icons";
 import { ActivityIndicator } from "./activity-indicator";
 import { DossierDialog } from "./dossier-dialog";
+import { SelfPrompt } from "./self-prompt";
+import { ThemeToggle } from "./theme-toggle";
 
 // Sub-pages that live under a rail view keep that view's rail item highlighted.
 const sections: { href: string; label: string; match: RegExp }[] = [
@@ -30,7 +32,6 @@ const navigation = [
   { href: "/exploration", label: "Exploration", icon: icons.exploration },
   { href: "/context", label: "Context", icon: icons.context },
   { href: "/regulators", label: "Regulators", icon: icons.regulators },
-  { href: "/dashboards", label: "Dashboards", icon: icons.dashboards },
 ];
 
 function withScope(href: string, scopeParam: string | null) {
@@ -56,7 +57,7 @@ function ScopeControl({ companies }: { companies: ScopeCompany[] }) {
 
   const modes: { id: Scope["mode"]; label: string }[] = [
     { id: "all", label: "All" },
-    ...(hasSelf ? [{ id: "others" as const, label: "Only others" }] : []),
+    ...(hasSelf ? [{ id: "others" as const, label: "Competitors only" }] : []),
   ];
 
   return (
@@ -86,7 +87,7 @@ function ScopeControl({ companies }: { companies: ScopeCompany[] }) {
           >
             <span aria-hidden="true" className="size-2 rounded-full" style={{ background: companyColor(company.id) }} />
             {company.name}
-            {company.self ? <span className="rounded bg-brand-tint px-1 text-[10px] font-medium text-brand-ink">Self</span> : null}
+            {company.self ? <span className="rounded bg-brand-tint px-1 text-[10px] font-medium text-brand-ink">You</span> : null}
           </button>
         );
       })}
@@ -120,6 +121,8 @@ function RailNav() {
         <RailLink key={item.href} {...item} active={railSectionFor(pathname)?.href === item.href} scopeParam={scopeParam} />
       ))}
       <div className="md:mt-auto md:pb-4">
+        <RailLink href="/dashboards" label="Dashboards" icon={icons.dashboards} active={railSectionFor(pathname)?.href === "/dashboards"} scopeParam={scopeParam} />
+        <ThemeToggle />
         <RailLink href="/settings" label="Settings" icon={icons.settings} active={railSectionFor(pathname)?.href === "/settings"} scopeParam={scopeParam} />
       </div>
     </nav>
@@ -140,6 +143,7 @@ export function RailShell({ companies, children }: { companies: ScopeCompany[]; 
           <Suspense fallback={null}><DossierDialog /></Suspense>
         </div>
       </header>
+      <SelfPrompt companies={companies} />
       {/* Detail pages still use the earlier light styling; in dark mode they sit on a light surface. */}
       <main className="p-4 md:p-6">{pathname.startsWith("/competitive-intelligence/") ? <div className="rail-legacy">{children}</div> : children}</main>
     </div>

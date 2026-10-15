@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge, PageHeader, Section } from "../../../components/ui";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getSupabaseSession, SESSION_UNAVAILABLE_MESSAGE } from "@/lib/supabase/server";
 import {
   AddVerifiedAddressForm,
   CaptureAddressManager,
@@ -57,23 +57,18 @@ export default async function EmailIntakeSettingsPage({ searchParams }: { search
   const params = await searchParams;
   const verification = typeof params.verification === "string" ? VERIFICATION_MESSAGES[params.verification] : undefined;
 
-  const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { supabase, user, reason } = await getSupabaseSession();
 
   if (!user) {
     return (
       <div className="page-stack email-intake-page">
         <PageHeader
           eyebrow="Email Intake · Settings"
-          title="Sign in to manage your inbound address"
+          title="Capture address unavailable"
           description="Your personal capture address and approved senders are private to your account."
         />
-        <Section title="Sign in required" description="No settings are visible until you're authenticated">
-          <Link className="button primary" href="/email-intake/sign-in">
-            Sign in
-          </Link>
+        <Section title="Not connected" description={SESSION_UNAVAILABLE_MESSAGE[reason ?? "unavailable"]}>
+          <p className="text-sm text-ink-muted">You are already signed in through Cloudflare Access; no separate sign-in is needed.</p>
         </Section>
       </div>
     );

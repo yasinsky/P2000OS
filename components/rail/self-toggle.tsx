@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Button } from "./primitives";
 
 // Marks a company as Self (your own company: the reference in matrices and the
-// "Only others" scope). Only one company can be Self.
+// "Competitors only" scope). Only one company can be Self.
 export function SelfToggle({ companyId, isSelf }: { companyId: string; isSelf: boolean }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
@@ -30,7 +30,7 @@ export function SelfToggle({ companyId, isSelf }: { companyId: string; isSelf: b
   return (
     <span className="inline-flex items-center gap-2">
       <Button variant={isSelf ? "outlined" : "text"} disabled={pending} onClick={() => void toggle()} aria-pressed={isSelf}>
-        {isSelf ? "Self ✓" : "Mark as Self"}
+        {isSelf ? "You ✓" : "Mark as you"}
       </Button>
       {error ? <span role="status" className="text-xs text-danger">{error}</span> : null}
     </span>

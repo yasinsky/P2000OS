@@ -1,11 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Suspense } from "react";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
+import { PersonaSelect } from "../../../components/rail/persona-select";
 import { Button, ButtonLink, Card, CompanyChip, PageHeader, Pill, TabLinks, Unavailable } from "../../../components/rail/primitives";
 import { loadContextData, type ContextData } from "../../../lib/competitive-intelligence/context-data";
 import { CONTEXT_TABS, contextHref, groupTimelineByMonth, heatLevel, monthLabel, type ContextTab } from "../../../lib/context-view";
 import { resolveView } from "../../../lib/dashboard-format";
 import { logFailure } from "../../../lib/monitoring";
+import { lensBoost, lensMatches, personaTerms } from "../../../lib/personas/lens";
+import { getPersonaRepository } from "../../../lib/personas/server";
 import { SCOPE_PARAM } from "../../../lib/scope";
 
 export const metadata: Metadata = { title: "Context" };
@@ -33,17 +37,24 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
   } catch (error) {
     logFailure("page", "context.load", error);
   }
+  let personas: { id: string; title: string; terms: string[] }[] = [];
+  try {
+    personas = (await getPersonaRepository().list()).map((persona) => ({ id: persona.id, title: persona.title, terms: personaTerms(persona) }));
+  } catch (error) {
+    logFailure("page", "context.personas", error);
+  }
+  const lens = personas.find((persona) => persona.id === single(params.persona)) ?? null;
   return (
     <>
       <PageHeader
         title="Context"
         description="Insights, themes and briefs, with the evidence behind each. Ranking and counts are rule-based."
-        actions={<ButtonLink href="/competitive-intelligence/personas" variant="outlined">Persona lens</ButtonLink>}
+        actions={<><Suspense fallback={null}><PersonaSelect personas={personas} /></Suspense><ButtonLink href="/dataset?tab=personas" variant="text">Persona library</ButtonLink></>}
       />
-      <TabLinks label="Context sections" tabs={CONTEXT_TABS.map((id) => ({ href: contextHref({ tab: id, showArchived, scope }), label: tabLabels[id], active: id === tab }))} />
+      <TabLinks label="Context sections" tabs={CONTEXT_TABS.map((id) => ({ href: contextHref({ tab: id, showArchived, scope, persona: lens?.id }), label: tabLabels[id], active: id === tab }))} />
       <div className="mt-6 space-y-6">
         {!data ? <Unavailable what="Context" /> : null}
-        {data && tab === "insights" ? <InsightsTab data={data} q={q} scope={scope} showArchived={showArchived} /> : null}
+        {data && tab === "insights" ? <InsightsTab data={data} q={q} scope={scope} showArchived={showArchived} lens={lens} /> : null}
         {data && tab === "matrix" ? <MatrixTab data={data} /> : null}
         {data && tab === "timeline" ? <TimelineTab data={data} /> : null}
         {data && tab === "briefs" ? <BriefsTab data={data} /> : null}
@@ -52,8 +63,18 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
   );
 }
 
-function InsightsTab({ data, q, scope, showArchived }: { data: ContextData; q: string | undefined; scope: string | undefined; showArchived: boolean }) {
-  const actions = data.insights.slice(0, 5).flatMap((insight) => insight.recommendedActions.slice(0, 2).map((action) => ({ action, insight })));
+type Lens = { id: string; title: string; terms: string[] } | null;
+
+function InsightsTab({ data, q, scope, showArchived, lens }: { data: ContextData; q: string | undefined; scope: string | undefined; showArchived: boolean; lens: Lens }) {
+  // With a persona lens, insights that mention the persona's priorities gain up to
+  // 15 ranking points. The stored score is untouched; this only changes the order shown.
+  const ranked = data.insights
+    .map((insight) => {
+      const matches = lens ? lensMatches(lens.terms, [insight.title, insight.summary, ...insight.recommendedActions].join(" ")) : [];
+      return { insight, matches, weighted: insight.finalScore + lensBoost(matches) };
+    })
+    .sort((left, right) => right.weighted - left.weighted || right.insight.finalScore - left.insight.finalScore);
+  const actions = ranked.slice(0, 5).map(({ insight }) => insight).slice(0, 5).flatMap((insight) => insight.recommendedActions.slice(0, 2).map((action) => ({ action, insight })));
   return (
     <>
       <Card title="Search">
@@ -64,12 +85,12 @@ function InsightsTab({ data, q, scope, showArchived }: { data: ContextData; q: s
           <input name="q" defaultValue={q} placeholder="Search insight titles and summaries" aria-label="Search insights" className={`${inputClass} min-w-64 flex-1`} />
           <Button type="submit">Search</Button>
         </form>
-        <p className="mt-3 text-xs text-ink-muted">{data.insights.length} active insight{data.insights.length === 1 ? "" : "s"} for {data.scopeLabel.toLowerCase()}. Each insight links to the evidence it cites. Scores are computed by rule, not by AI.</p>
+        <p className="mt-3 text-xs text-ink-muted">{data.insights.length} active insight{data.insights.length === 1 ? "" : "s"} for {data.scopeLabel.toLowerCase()}. Each insight links to the evidence it cites. Scores are computed by rule, not by AI.{lens ? ` Re-weighted for ${lens.title}: insights that mention their priorities move up by up to 15 points.` : ""}</p>
       </Card>
       <Card title="Thinking points, ranked">
         {data.insights.length ? (
           <ul className="divide-y divide-line">
-            {data.insights.map((insight) => (
+            {ranked.map(({ insight, matches }) => (
               <li key={insight.id}>
                 <Link href={`/competitive-intelligence/insights/${insight.id}`} className="flex items-start gap-4 py-3 hover:bg-subtle">
                   <div className="w-14 shrink-0 text-center" aria-label={`Score ${insight.finalScore} out of 100`}>
@@ -81,6 +102,7 @@ function InsightsTab({ data, q, scope, showArchived }: { data: ContextData; q: s
                     <p className="text-sm font-medium text-ink">{insight.title}</p>
                     <p className="mt-0.5 text-sm text-ink-muted">{insight.summary}</p>
                     {insight.categories.length ? <div className="mt-1.5 flex flex-wrap gap-1.5">{insight.categories.slice(0, 4).map((category) => <Pill key={category}>{category.replaceAll("-", " ")}</Pill>)}</div> : null}
+                    {lens && matches.length ? <p className="mt-1.5 text-xs text-brand-ink">Matches {lens.title}: {matches.slice(0, 5).join(", ")}</p> : null}
                   </div>
                 </Link>
               </li>

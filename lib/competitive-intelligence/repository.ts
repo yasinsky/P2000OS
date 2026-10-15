@@ -21,6 +21,8 @@ import type {
   CiSource,
 } from "./types";
 import { CiValidationError } from "./types";
+import type { DatasetFileRow } from "../dataset-files";
+import type { StatementSource } from "../statements";
 import { enforceActiveOrganisationLimit, latestSuccessfulUpdate } from "./portfolio";
 
 type Row = Record<string, unknown>;
@@ -663,6 +665,66 @@ export class D1CompetitiveIntelligenceRepository {
   async setSelfCompany(id: string | null) {
     const statements = [this.db.prepare("UPDATE ci_companies SET is_self = 0 WHERE is_self = 1")];
     if (id) statements.push(this.db.prepare("UPDATE ci_companies SET is_self = 1 WHERE id = ? AND status = 'active'").bind(id));
+    await this.db.batch(statements);
+  }
+
+  /** Files table rows: every captured evidence version, newest first. Discovery lookups are hidden unless asked for. */
+  async listDatasetFiles(options: { includeDiscovery?: boolean; limit?: number } = {}): Promise<DatasetFileRow[]> {
+    const result = await this.db.prepare(`
+      SELECT e.id, e.title, e.company_id AS companyId, c.name AS companyName,
+        e.retrieved_at AS retrievedAt, e.published_at AS publishedAt,
+        e.metadata_json AS metadataJson,
+        (SELECT pr.status FROM ci_processing_runs pr WHERE pr.evidence_id = e.id
+          ORDER BY pr.started_at DESC LIMIT 1) AS processingStatus,
+        (SELECT GROUP_CONCAT(l.label, '||') FROM ci_evidence_labels l WHERE l.evidence_id = e.id) AS labels
+      FROM ci_evidence e
+      JOIN ci_companies c ON c.id = e.company_id
+      WHERE c.status = 'active'
+      ORDER BY e.retrieved_at DESC LIMIT ?
+    `).bind(Math.min(500, Math.max(1, options.limit ?? 200))).all<Row>();
+    const rows: DatasetFileRow[] = [];
+    for (const row of result.results) {
+      const metadata = json<{ acquisition?: string; emailId?: string; file?: { name?: string; type?: string } }>(row.metadataJson, {});
+      if (!options.includeDiscovery && metadata.acquisition === "search_grounded_discovery") continue;
+      const type = metadata.file?.type === "pdf" ? "pdf" : metadata.file?.type === "eml" || metadata.emailId || metadata.acquisition === "email_intelligence_extraction" ? "eml" : "web";
+      const processing = text(row.processingStatus);
+      const status = processing === "failed" ? "Failed" : processing === "running" || processing === "pending" ? "Processing" : "Converted";
+      rows.push({
+        id: String(row.id),
+        name: metadata.file?.name ?? String(row.title),
+        type,
+        companyId: String(row.companyId),
+        companyName: String(row.companyName),
+        status,
+        labels: text(row.labels) ? String(row.labels).split("||") : [],
+        date: text(row.publishedAt) ?? String(row.retrievedAt).slice(0, 10),
+        needsAttention: status !== "Converted",
+      });
+    }
+    return rows;
+  }
+
+  /** Evidence text for statement derivation: active companies, exact duplicates and discovery lookups left out. */
+  async listStatementSources(options: { evidenceIds?: string[]; limit?: number } = {}): Promise<StatementSource[]> {
+    const ids = options.evidenceIds?.slice(0, 200) ?? [];
+    const result = await this.db.prepare(`
+      SELECT e.id, e.company_id AS companyId, c.name AS companyName, e.title,
+        substr(e.normalized_content, 1, 30000) AS content, e.metadata_json AS metadataJson
+      FROM ci_evidence e JOIN ci_companies c ON c.id = e.company_id
+      WHERE c.status = 'active' AND e.duplicate_of_id IS NULL
+      ${ids.length ? `AND e.id IN (${ids.map(() => "?").join(",")})` : ""}
+      ORDER BY e.retrieved_at DESC LIMIT ?
+    `).bind(...ids, Math.min(200, Math.max(1, options.limit ?? 60))).all<Row>();
+    return result.results
+      .filter((row) => json<{ acquisition?: string }>(row.metadataJson, {}).acquisition !== "search_grounded_discovery")
+      .map((row) => ({ id: String(row.id), companyId: String(row.companyId), companyName: String(row.companyName), title: String(row.title), content: String(row.content ?? "") }));
+  }
+
+  async setEvidenceLabels(evidenceId: string, labels: string[], now: string) {
+    const statements = [this.db.prepare("DELETE FROM ci_evidence_labels WHERE evidence_id = ?").bind(evidenceId)];
+    for (const label of labels) {
+      statements.push(this.db.prepare("INSERT OR IGNORE INTO ci_evidence_labels (evidence_id, label, created_at) VALUES (?, ?, ?)").bind(evidenceId, label, now));
+    }
     await this.db.batch(statements);
   }
 

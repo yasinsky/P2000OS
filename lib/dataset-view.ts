@@ -1,12 +1,13 @@
 import { SCOPE_PARAM, parseScope, scopeIds, type ScopeCompany } from "./scope";
 
-export const DATASET_TABS = ["companies", "sources", "email", "personas"] as const;
+export const DATASET_TABS = ["files", "companies", "sources", "personas"] as const;
 export type DatasetTab = (typeof DATASET_TABS)[number];
 
 export type DatasetQuery = {
   tab: DatasetTab;
   category: "competitor" | "industry_governance";
   showArchived: boolean;
+  attention: boolean;
   scope?: string;
 };
 
@@ -14,6 +15,7 @@ export function datasetHref(query: Partial<DatasetQuery> & { tab: DatasetTab }):
   const params = new URLSearchParams({ tab: query.tab });
   if (query.category === "industry_governance") params.set("category", "industry_governance");
   if (query.showArchived) params.set("showArchived", "1");
+  if (query.attention) params.set("attention", "1");
   if (query.scope) params.set(SCOPE_PARAM, query.scope);
   return `/dataset?${params.toString()}`;
 }

@@ -9,10 +9,8 @@ import {
   CI_COMPLIANCE_TYPES, CI_IMPACTS, CI_REVIEW_STATUSES,
   type CiGovernanceUpdate, type CiImpact, type CiReviewStatus,
 } from "../../../lib/competitive-intelligence/types";
-import { filterByScope } from "../../../lib/dataset-view";
 import { logFailure } from "../../../lib/monitoring";
 import { distinctJurisdictions, filterUpdates, newCountsByRegulator, regulatorsHref, sortUpdates, type RegulatorFilters } from "../../../lib/regulators-view";
-import type { ScopeCompany } from "../../../lib/scope";
 
 export const metadata: Metadata = { title: "Regulators" };
 export const dynamic = "force-dynamic";
@@ -49,13 +47,12 @@ export default async function RegulatorsPage({ searchParams }: { searchParams: S
   const results = await Promise.all([
     repository.listCompanyPortfolio({ category: "industry_governance" }).catch((error) => (logFailure("page", "regulators.portfolio", error), null)),
     repository.listGovernanceUpdates().catch((error) => (logFailure("page", "regulators.updates", error), null)),
-    repository.listCompanies().catch((error) => (logFailure("page", "regulators.scope", error), null)),
   ]);
-  const [portfolio, allUpdates, companies] = results;
+  const [portfolio, allUpdates] = results;
   if (!portfolio || !allUpdates) return (<><PageHeader title="Regulators" description="Regulatory and standards bodies you track, and what they changed." /><Unavailable what="Regulators" /></>);
-  const scopeCompanies: ScopeCompany[] = (companies ?? []).map((company) => ({ id: company.id, name: company.name }));
-  const regulators = filterByScope(portfolio, (company) => company.id, filters.scope, scopeCompanies);
-  const inScope = filterByScope(allUpdates, (item) => item.companyId, filters.scope, scopeCompanies);
+  // The company scope bar compares competitors; regulators are never filtered by it.
+  const regulators = portfolio;
+  const inScope = allUpdates;
   const visible = sortUpdates(filterUpdates(inScope, filters));
   const newCounts = newCountsByRegulator(inScope);
   const selected = visible.find((item) => item.evidenceId === filters.update) ?? null;

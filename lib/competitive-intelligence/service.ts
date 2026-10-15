@@ -70,6 +70,32 @@ function isRetryableProfileScanFailure(code: string | null | undefined) {
     code !== "PROVIDER_AUTH_ERROR";
 }
 
+function parseLabels(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const labels = value
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim().replace(/\s+/g, " "))
+    .filter((item) => item.length > 0 && item.length <= 40);
+  return [...new Set(labels)].slice(0, 12);
+}
+
+// Provenance of an uploaded file: bounded and typed so metadata_json stays small and safe.
+function parseFileMeta(value: unknown) {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  const type = raw.type === "pdf" || raw.type === "eml" ? raw.type : null;
+  const name = boundedText(raw.name, "File name", { max: 300 });
+  if (!type || !name) return null;
+  const pages = Number(raw.pages);
+  return {
+    name,
+    type,
+    pages: Number.isFinite(pages) ? Math.min(10_000, Math.max(1, Math.round(pages))) : 1,
+    sender: boundedText(raw.sender, "Sender", { max: 320 }) || null,
+    sourceHtml: typeof raw.sourceHtml === "string" && raw.sourceHtml ? raw.sourceHtml.slice(0, 150_000) : null,
+  };
+}
+
 export class CompetitiveIntelligenceService {
   private readonly repository: D1CompetitiveIntelligenceRepository;
   private readonly fetcher?: FetchLike;
@@ -1349,6 +1375,8 @@ export class CompetitiveIntelligenceService {
     const normalizedContent = normalizeEvidenceText(originalContent);
     const normalizedHash = await sha256(normalizedContent);
     const originalUrl = boundedText(input.originalUrl, "Original URL", { max: 2_000 });
+    const labels = parseLabels(input.labels);
+    const file = parseFileMeta(input.file);
     const duplicateOfId = await this.repository.findEvidenceByHash(
       companyId,
       normalizedHash,
@@ -1374,8 +1402,9 @@ export class CompetitiveIntelligenceService {
       originalHash: await sha256(originalContent),
       normalizedHash,
       isOfficialSource: company.category === "industry_governance" && isTruthyFlag(input.isOfficialSource),
-      metadata: { acquisition: "user_submitted_text", ...(emailId ? { emailId } : {}) },
+      metadata: { acquisition: "user_submitted_text", ...(emailId ? { emailId } : {}), ...(file ? { file } : {}) },
     }, Boolean(emailId));
+    if (labels.length) await this.repository.setEvidenceLabels(evidenceId, labels, now);
     return { evidenceId, duplicateOfId };
   }
 

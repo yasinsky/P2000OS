@@ -38,7 +38,7 @@ test("toggling companies builds a custom set and falls back to all when emptied"
 
 test("scope labels and company colours are stable", () => {
   assert.equal(scopeLabel(DEFAULT_SCOPE, companies), "All companies");
-  assert.equal(scopeLabel({ mode: "others", ids: [] }, companies), "Only others");
+  assert.equal(scopeLabel({ mode: "others", ids: [] }, companies), "Competitors only");
   assert.equal(scopeLabel(parseScope("b,c"), companies), "Bolt, Cirrus");
   assert.equal(scopeLabel(parseScope("a,b,c"), companies), "3 companies");
   assert.equal(companyColor("b"), companyColor("b"));
