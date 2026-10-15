@@ -1,0 +1,30 @@
+import { NextResponse } from "next/server";
+import { ciErrorResponse } from "@/lib/competitive-intelligence/http";
+import { getCiRepository } from "@/lib/competitive-intelligence/repository";
+import { CiValidationError } from "@/lib/competitive-intelligence/types";
+import { FileConvertError, convertFile } from "@/lib/dataset-files-convert";
+
+export const dynamic = "force-dynamic";
+
+// POST multipart { file }: convert an .eml or .pdf into a draft (Markdown, source,
+// metadata, suggested company and labels). Nothing is stored until it is confirmed.
+export async function POST(request: Request) {
+  try {
+    const form = await request.formData();
+    const file = form.get("file");
+    if (!(file instanceof File)) throw new CiValidationError("Choose a file to convert.", "FILE_REQUIRED", 400);
+    const companies = (await getCiRepository().listCompanies())
+      .filter((company) => company.status === "active")
+      .map((company) => ({ id: company.id, name: company.name, websiteUrl: company.websiteUrl }));
+    try {
+      return NextResponse.json({ draft: await convertFile(file, companies) });
+    } catch (error) {
+      if (error instanceof FileConvertError) {
+        throw new CiValidationError(error.message, "FILE_CONVERT_FAILED", error.status);
+      }
+      throw error;
+    }
+  } catch (error) {
+    return ciErrorResponse(error);
+  }
+}

@@ -6,6 +6,7 @@ import { CompanyLogo } from "../../../components/company-logo";
 import { SourceStatus, formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { EmailTriageList } from "../../../components/email-intake-triage";
 import { DatasetActions } from "../../../components/rail/dataset-actions";
+import { FilesWorkbench } from "../../../components/rail/files-workbench";
 import { SelfToggle } from "../../../components/rail/self-toggle";
 import { ButtonLink, Card, PageHeader, Pill, StatTile, TabLinks, Unavailable, buttonClass, type PillTone } from "../../../components/rail/primitives";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
@@ -24,7 +25,7 @@ export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const tabLabels: Record<DatasetTab, string> = { companies: "Companies", sources: "Sources", email: "Email", personas: "Personas" };
+const tabLabels: Record<DatasetTab, string> = { files: "Files", companies: "Companies", sources: "Sources", email: "Email", personas: "Personas" };
 
 const importantCategories: Record<CiOrganisationCategory, CiTaxonomySlug[]> = {
   competitor: ["product", "pricing", "partnership"],
@@ -64,7 +65,7 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
   const showArchived = single(params.showArchived) === "1";
   const scope = single(params.scope);
   const repository = getCiRepository();
-  const scopeCompanies: ScopeCompany[] = (await safe("scope", () => repository.listCompanies()))?.map((company) => ({ id: company.id, name: company.name })) ?? [];
+  const scopeCompanies: ScopeCompany[] = (await safe("scope", () => repository.listCompanies()))?.map((company) => ({ id: company.id, name: company.name, self: company.isSelf })) ?? [];
   const issueCounts = await safe("issues", () => repository.getIssueCounts());
   const attention = issueCounts ? issueCounts.source + issueCounts.scan + issueCounts.analysis + issueCounts.review : 0;
   const base = { category, showArchived, scope };
@@ -81,6 +82,7 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
       />
       <TabLinks label="Dataset sections" tabs={DATASET_TABS.map((id) => ({ href: datasetHref({ ...base, tab: id }), label: tabLabels[id], active: id === tab }))} />
       <div className="mt-6 space-y-6">
+        {tab === "files" ? <FilesTab attention={params.attention === "1"} scope={scope} scopeCompanies={scopeCompanies} /> : null}
         {tab === "companies" ? <CompaniesTab category={category} showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} /> : null}
         {tab === "sources" ? <SourcesTab showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} /> : null}
         {tab === "email" ? <EmailTab /> : null}
@@ -88,6 +90,13 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
       </div>
     </>
   );
+}
+
+async function FilesTab({ attention, scope, scopeCompanies }: { attention: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[] }) {
+  const all = await safe("files", () => getCiRepository().listDatasetFiles());
+  if (!all) return <Unavailable what="Files" />;
+  const rows = filterByScope(all, (row) => row.companyId, scope, scopeCompanies);
+  return <FilesWorkbench rows={rows} companies={scopeCompanies} attentionOnly={attention} />;
 }
 
 async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: { category: CiOrganisationCategory; showArchived: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[] }) {

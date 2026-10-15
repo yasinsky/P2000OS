@@ -1,0 +1,97 @@
+import PostalMime from "postal-mime";
+import sanitizeHtml from "sanitize-html";
+import { extractText, getDocumentProxy } from "unpdf";
+import { extractHtmlDocument } from "./competitive-intelligence/content";
+import {
+  MAX_FILE_BYTES, MAX_SOURCE_HTML_CHARS, emailMarkdown, fileTypeOf, guessCompany, pdfMarkdown, suggestLabels,
+  type CompanyCandidate, type FileDraft,
+} from "./dataset-files";
+import { parseForwardedEmail } from "../supabase/functions/_shared/forwarded-parser";
+
+export class FileConvertError extends Error {
+  constructor(message: string, readonly status = 400) {
+    super(message);
+  }
+}
+
+function sanitizeEmailHtml(html: string): string {
+  return sanitizeHtml(html, {
+    allowedTags: [...sanitizeHtml.defaults.allowedTags, "img", "h1", "h2", "span", "center", "font"],
+    allowedAttributes: { a: ["href"], img: ["src", "alt", "width", "height"], font: ["color", "size"] },
+    allowedSchemes: ["http", "https", "mailto"],
+    allowedSchemesByTag: { img: ["http", "https"] },
+    transformTags: { a: sanitizeHtml.simpleTransform("a", { rel: "noopener noreferrer", target: "_blank" }) },
+  }).slice(0, MAX_SOURCE_HTML_CHARS);
+}
+
+function participant(value: { name?: string; address?: string } | undefined): string | null {
+  if (!value?.address) return null;
+  return value.name ? `${value.name} <${value.address}>` : value.address;
+}
+
+async function convertEml(bytes: ArrayBuffer, name: string, companies: CompanyCandidate[]): Promise<FileDraft> {
+  const email = await PostalMime.parse(bytes);
+  const text = email.text?.trim() || (email.html ? extractHtmlDocument(email.html).text : "");
+  if (!text && !email.html) throw new FileConvertError("This email has no readable body.");
+  // A forwarded email's real sender sits in the body; read it deterministically.
+  const forwarded = parseForwardedEmail(text);
+  const originalSender = forwarded.original.sender.value;
+  const senderEmail = originalSender?.emailNormalized ?? email.from?.address?.toLowerCase() ?? null;
+  const subject = (forwarded.original.subject.value ?? email.subject ?? "").trim() || name.replace(/\.[^.]+$/, "");
+  const body = forwarded.original.bodyText.value?.trim() || text;
+  const sentAt = forwarded.original.sentAt.value ?? email.date ?? null;
+  const date = (sentAt ? new Date(sentAt) : new Date());
+  const isoDate = Number.isNaN(date.getTime()) ? new Date().toISOString().slice(0, 10) : date.toISOString().slice(0, 10);
+  const senderLabel = originalSender
+    ? (originalSender.displayName ? `${originalSender.displayName} <${originalSender.emailRaw}>` : originalSender.emailRaw)
+    : participant(email.from);
+  const guess = guessCompany(companies, { senderEmail, fileName: name, subject, text: body });
+  return {
+    name,
+    type: "eml",
+    date: isoDate,
+    pages: 1,
+    title: subject,
+    markdown: emailMarkdown({ subject, from: senderLabel, to: participant(email.to?.[0]), date: isoDate, body }),
+    sourceHtml: email.html ? sanitizeEmailHtml(email.html) : null,
+    sender: senderEmail,
+    companyId: guess.companyId,
+    confidence: guess.confidence,
+    labels: suggestLabels(`${subject}\n${body}`),
+  };
+}
+
+async function convertPdf(bytes: ArrayBuffer, name: string, companies: CompanyCandidate[], modifiedAt: number): Promise<FileDraft> {
+  const pdf = await getDocumentProxy(new Uint8Array(bytes));
+  const { text } = await extractText(pdf, { mergePages: false });
+  const pages = Array.isArray(text) ? text : [text];
+  const title = name.replace(/\.[^.]+$/, "");
+  const markdown = pdfMarkdown(title, pages);
+  const guess = guessCompany(companies, { fileName: name, subject: title, text: pages.join("\n") });
+  return {
+    name,
+    type: "pdf",
+    date: new Date(modifiedAt || Date.now()).toISOString().slice(0, 10),
+    pages: pdf.numPages,
+    title,
+    markdown,
+    sourceHtml: null,
+    sender: null,
+    companyId: guess.companyId,
+    confidence: guess.confidence,
+    labels: suggestLabels(`${title}\n${pages.join("\n")}`),
+  };
+}
+
+export async function convertFile(file: { name: string; size: number; lastModified?: number; arrayBuffer(): Promise<ArrayBuffer> }, companies: CompanyCandidate[]): Promise<FileDraft> {
+  const type = fileTypeOf(file.name);
+  if (!type) throw new FileConvertError("Only .eml and .pdf files are supported for now.");
+  if (file.size > MAX_FILE_BYTES) throw new FileConvertError("File is larger than 8 MB.", 413);
+  const bytes = await file.arrayBuffer();
+  try {
+    return type === "eml" ? await convertEml(bytes, file.name, companies) : await convertPdf(bytes, file.name, companies, file.lastModified ?? 0);
+  } catch (error) {
+    if (error instanceof FileConvertError) throw error;
+    throw new FileConvertError(`Could not read ${file.name}. The file may be damaged or password-protected.`, 422);
+  }
+}
