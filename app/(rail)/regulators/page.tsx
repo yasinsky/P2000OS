@@ -3,7 +3,8 @@ import Link from "next/link";
 import { CompanyLogo } from "../../../components/company-logo";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { ArchiveSection } from "../../../components/rail/archive-controls";
-import { ArchivedRegulatorsStrip, RegulatorSettingsButton, UploadUpdateButton } from "../../../components/rail/regulator-controls";
+import { CompanyProfileScanAction } from "../../../components/competitive-intelligence-actions";
+import { AddRegulatorButton, ArchivedRegulatorsStrip, RegulatorSettingsButton, UploadUpdateButton } from "../../../components/rail/regulator-controls";
 import { UpdateReviewControls } from "../../../components/rail/update-review-controls";
 import { ButtonLink, Card, PageHeader, Pill, Unavailable, type PillTone } from "../../../components/rail/primitives";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
@@ -25,6 +26,15 @@ const statusTone: Record<CiReviewStatus, PillTone> = { new: "info", under_review
 const statusLabel = Object.fromEntries(CI_REVIEW_STATUSES) as Record<CiReviewStatus, string>;
 const impactLabel = Object.fromEntries(CI_IMPACTS) as Record<CiImpact, string>;
 const complianceLabel = Object.fromEntries(CI_COMPLIANCE_TYPES) as Record<string, string>;
+
+function hostnameOf(url: string | null) {
+  if (!url) return "No website";
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
+}
 
 function single(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
@@ -78,7 +88,7 @@ export default async function RegulatorsPage({ searchParams }: { searchParams: S
       <PageHeader
         title="Regulators"
         description="Regulatory and standards bodies you track, and what they changed. Impact and status are your own triage; nothing here is scored by AI."
-        actions={<><ButtonLink href="/dataset?tab=companies&category=industry_governance">Add a regulator</ButtonLink><UploadUpdateButton /></>}
+        actions={<><AddRegulatorButton /><UploadUpdateButton /></>}
       />
       <div className="space-y-6">
         <section aria-label="Regulators" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -114,8 +124,14 @@ export default async function RegulatorsPage({ searchParams }: { searchParams: S
                   {channels.map((channel) => <span key={channel} className="rounded border border-line px-1.5 py-0.5 text-[11px]">{channel}</span>)}
                   {cadence !== "off" ? <span className="ml-auto rounded bg-success-tint px-1.5 py-0.5 text-[11px] text-success" title={scanStatus}>Scan: {describeCadence(cadence, dates)}</span> : null}
                 </div>
+                {regulator.scanState === "failed" ? (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-warning-tint px-3 py-2 text-xs text-warning">
+                    <span>The last scan didn&apos;t finish.</span>
+                    <CompanyProfileScanAction companyId={regulator.id} hasScans label="Retry scan" />
+                  </div>
+                ) : null}
                 <div className="mt-2 flex items-center justify-between text-xs text-ink-muted">
-                  <span>{regulator.websiteUrl ? new URL(regulator.websiteUrl).hostname : "No website"}</span>
+                  <span>{hostnameOf(regulator.websiteUrl)}</span>
                   <Link href={`/competitive-intelligence/companies/${regulator.id}`} className="text-brand-ink hover:underline">Manage</Link>
                 </div>
               </div>

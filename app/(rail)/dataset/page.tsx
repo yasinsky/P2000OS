@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ApiActionButton } from "../../../components/competitive-intelligence-actions";
+import { ApiActionButton, CompanyProfileScanAction } from "../../../components/competitive-intelligence-actions";
 import { CompanyLogo } from "../../../components/company-logo";
 import { SourceStatus, formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { ArchiveSection, DismissButton } from "../../../components/rail/archive-controls";
@@ -169,6 +169,7 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
                     </div>
                     <Pill tone={status.tone}>{status.label}</Pill>
                   </Link>
+                  {company.status === "active" && company.scanState === "failed" ? <CompanyProfileScanAction companyId={company.id} hasScans label="Retry scan" /> : null}
                   {company.status === "active" && category === "competitor" ? <SelfToggle companyId={company.id} isSelf={company.isSelf} /> : null}
                   {company.status === "active" && !company.isSelf ? <DismissButton entity="company" id={company.id} /> : null}
                 </li>

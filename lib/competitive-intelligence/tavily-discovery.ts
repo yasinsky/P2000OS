@@ -34,6 +34,7 @@ export async function runTavilySearch(input: {
   searchDepth?: "basic" | "advanced";
   maxResults?: number;
   includeAnswer?: boolean | "advanced";
+  includeDomains?: string[];
 }): Promise<TavilySearchResponse | null> {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TAVILY_TIMEOUT_MS;
   const fetcher = input.fetcher ?? fetch;
@@ -54,6 +55,7 @@ export async function runTavilySearch(input: {
           max_results: input.maxResults ?? TAVILY_MAX_RESULTS_PER_QUERY,
           include_answer: input.includeAnswer ?? "advanced",
           include_usage: true,
+          ...(input.includeDomains?.length ? { include_domains: input.includeDomains.slice(0, 20) } : {}),
         }),
       });
       if (!response.ok) return null;
@@ -116,6 +118,7 @@ export function createCompanyProfileTavilyDiscoverer(options: {
       apiKey,
       fetcher: options.fetcher,
       timeoutMs,
+      includeDomains: input.allowedDomains,
     })));
 
     const answers: string[] = [];

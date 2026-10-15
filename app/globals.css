@@ -633,3 +633,11 @@ code, pre { font-family: "SFMono-Regular", Consolas, monospace; }
 .rail-app .ci-issue-filters a { font-size: 13px; }
 .rail-app .ci-issue-filters a { border-color: var(--rl-line); background: var(--rl-surface); }
 .rail-app .ci-issue-filters a.active { border-color: var(--rl-brand); background: var(--rl-brand-tint); color: var(--rl-brand-ink); }
+.rail-app .ci-form-footer { flex-wrap: wrap; }
+.rail-app .ci-form-footer .button { flex: none; white-space: nowrap; }
+.rail-app .ci-form-footer .ci-form-message { flex: 1 0 100%; }
+.rail-app .ci-duplicate-notice { display: grid; gap: 12px; padding: 12px 14px; border-radius: 8px; background: var(--rl-warning-tint); color: var(--rl-warning); font-size: 14px; }
+.rail-app .ci-duplicate-notice p { margin: 0; }
+.rail-app .ci-duplicate-notice .button.secondary { background: var(--rl-surface); }
+.rail-app .ci-scan-summary p { font-size: 13px; }
+.rail-app .ci-scan-summary > div strong { font-size: 13px; }

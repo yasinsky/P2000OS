@@ -14,7 +14,9 @@ export async function PATCH(
     const service = getCompetitiveIntelligenceService();
     const result = Object.hasOwn(body, "logoUrl")
       ? await service.updateCompanyLogo(companyId, body)
-      : await service.updateCompany(companyId, body);
+      : Object.hasOwn(body, "dataSources")
+        ? await service.updateCompanyDataSources(companyId, body)
+        : await service.updateCompany(companyId, body);
     return NextResponse.json(result);
   } catch (error) {
     return ciErrorResponse(error);

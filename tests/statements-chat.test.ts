@@ -70,3 +70,47 @@ test("wrapped lines are rejoined and mail boilerplate is dropped", () => {
     "Security is included in every plan we sell to enterprise customers.",
   ]);
 });
+
+import { allowedSearchDomains, answerRegulatorQuestion, regulatorExamplePrompts, searchOfficialChannels, validateRegulatorOutput } from "../lib/competitive-intelligence/regulator-chat";
+
+const regulatorStatements = deriveStatements([{ id: "ev9", companyId: "esma", companyName: "ESMA", title: "Guidance", content: "The authority published new sustainability reporting guidance for listed companies this quarter." }]);
+
+test("regulator chat: no collected data asks for a search instead of calling the model", async () => {
+  const router = { execute: async () => { throw new Error("must not be called"); } };
+  const result = await answerRegulatorQuestion("What changed?", { regulatorName: "ESMA", statements: [], updates: [], today: "2026-10-15" }, { router: router as never });
+  assert.equal(result.status, "needs_search");
+  assert.equal(result.taskId, null);
+  assert.match(result.answer, /Nothing has been collected from ESMA/);
+});
+
+test("regulator chat: insufficient answers ask for a search, sufficient ones cite supplied statements only", async () => {
+  const run = (output: unknown) => answerRegulatorQuestion("What changed?", { regulatorName: "ESMA", statements: regulatorStatements, updates: [], today: "2026-10-15" }, { router: { execute: async () => ({ status: "completed", taskId: "t", output }) } as never });
+  assert.equal((await run({ answer: "The data does not cover the last six months.", citations: [], sufficient: false })).status, "needs_search");
+  const done = await run({ answer: "New guidance was published.", citations: ["ev9#0"], sufficient: true });
+  assert.deepEqual([done.status, done.citations], ["completed", ["ev9#0"]]);
+  assert.equal((await run({ answer: "Invented.", citations: ["other#1"], sufficient: true })).status, "unresolved");
+  assert.equal(validateRegulatorOutput({ answer: "x", citations: [] }, new Set()), null);
+  assert.match(regulatorExamplePrompts("ESMA")[0], /ESMA say and do in the past 6 months that affects Swedish companies/);
+});
+
+test("official-channel search is limited to the regulator's own hosts and kept as secondary evidence", async () => {
+  const company = {
+    id: "esma", name: "ESMA", websiteUrl: "https://www.esma.europa.eu/",
+    dataSources: [{ type: "website" as const, url: "https://www.esma.europa.eu/press-news" }, { type: "linkedin" as const, url: "https://www.linkedin.com/company/esma" }],
+    updateSources: [{ label: "RSS", sourceType: "rss", url: "https://feeds.esma.europa.eu/news.xml", checkedAt: "2026-10-01" }],
+  };
+  assert.deepEqual(allowedSearchDomains(company), ["esma.europa.eu", "linkedin.com", "feeds.esma.europa.eu"]);
+  let asked: { allowedDomains?: string[]; topics?: string[] } | null = null;
+  const stored: { metadata: Record<string, unknown>; companyId: string }[] = [];
+  const result = await searchOfficialChannels("What changed?", company, {
+    discover: async (input) => { asked = input; return { providerId: "tavily", modelId: "m", queries: ["q"], reportText: "Report\n\nCited sources\n[1] News — https://www.esma.europa.eu/n", citations: [{ url: "https://www.esma.europa.eu/n", title: "News" }] }; },
+    insertEvidence: async (input) => { stored.push(input); },
+  });
+  assert.deepEqual(asked!.allowedDomains, ["esma.europa.eu", "linkedin.com", "feeds.esma.europa.eu"]);
+  assert.deepEqual(asked!.topics, ["What changed?"]);
+  assert.equal(result.status, "completed");
+  assert.equal(stored[0].metadata.acquisition, "search_grounded_discovery");
+  assert.equal(stored[0].metadata.evidence_tier, "secondary");
+  const none = await searchOfficialChannels("?", { ...company, websiteUrl: null, dataSources: [], updateSources: [] }, { discover: async () => { throw new Error("no"); }, insertEvidence: async () => undefined });
+  assert.equal(none.status, "unresolved");
+});

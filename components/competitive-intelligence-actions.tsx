@@ -39,11 +39,9 @@ function actionFailureMessage(
     (typeof result.unresolvedReason === "string"
       ? result.unresolvedReason
       : fallback);
-  const context = [
-    failureCode,
-    result.operationId ? `operation ${result.operationId}` : null,
-  ].filter(Boolean).join(" · ");
-  return `${reason}${context ? ` (${context})` : ""}`;
+  // Codes and operation ids stay in the API payload and logs; people read the reason.
+  void failureCode;
+  return reason;
 }
 
 function useApiAction() {
@@ -139,6 +137,18 @@ export function CreateCompanyForm({
   const [website, setWebsite] = useState("");
   const [recognizing, setRecognizing] = useState(false);
   const [recognitionError, setRecognitionError] = useState<string | null>(null);
+  const [existing, setExisting] = useState<{ id: string; name: string; status: string } | null>(null);
+  const router = useRouter();
+
+  async function restoreExisting() {
+    if (!existing) return;
+    const response = await fetch(`/api/v1/competitive-intelligence/companies/${existing.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ status: "active" }),
+    });
+    if (response.ok) router.push(`/competitive-intelligence/companies/${existing.id}`);
+  }
 
   async function recognize(officialWebsite?: string) {
     setRecognizing(true);
@@ -186,6 +196,12 @@ export function CreateCompanyForm({
       },
       {
         success: scan ? "Organisation saved and initial scan started." : "Organisation saved as unscanned.",
+        onFailure: (result) => {
+          const found = (result.details as { existing?: { id: string; name: string; status: string } } | undefined)?.existing;
+          if (result.code !== "COMPANY_ALREADY_EXISTS" || !found) return false;
+          setExisting(found);
+          return true;
+        },
         redirect: (result) => {
           const company = result.company as { id?: string } | undefined;
           return company?.id
@@ -258,29 +274,30 @@ export function CreateCompanyForm({
           <span>{candidate.updateSources.length} official update source{candidate.updateSources.length === 1 ? "" : "s"}</span>
         </div>
       ) : null}
-      <p className="ci-confirm-question">Is this the right {category === "competitor" ? "company" : "organisation"}?</p>
-      <div className="ci-form-footer">
-        <button
-          type="submit"
-          name="intent"
-          className="button primary"
-          value="scan"
-          disabled={pending}
-        >
-          {pending ? "Saving & scanning…" : "Save & scan"}
-        </button>
-        <button
-          type="submit"
-          name="intent"
-          className="button secondary"
-          value="without-scan"
-          disabled={pending}
-        >
-          Save without scan
-        </button>
-        <button type="button" className="button quiet" disabled={pending} onClick={() => { setCandidate(null); setRecognition(null); }}>Correct name or website</button>
-        <StatusMessage message={message} tone={tone} />
-      </div>
+      {existing ? (
+        <div className="ci-duplicate-notice" role="status">
+          <p><strong>{existing.name}</strong> is already in your portfolio{existing.status === "archived" ? " (archived)" : ""}.</p>
+          <div className="ci-form-footer">
+            <a className="button primary" href={`/competitive-intelligence/companies/${existing.id}`}>Open {existing.name}</a>
+            {existing.status === "archived" ? <button type="button" className="button secondary" onClick={() => void restoreExisting()}>Restore</button> : null}
+            <button type="button" className="button quiet" onClick={() => { setExisting(null); setCandidate(null); setRecognition(null); }}>Try another name</button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <p className="ci-confirm-question">Is this the right {category === "competitor" ? "company" : "organisation"}?</p>
+          <div className="ci-form-footer">
+            <button type="submit" name="intent" className="button primary" value="scan" disabled={pending}>
+              {pending ? "Saving & scanning…" : "Save & scan"}
+            </button>
+            <button type="submit" name="intent" className="button secondary" value="without-scan" disabled={pending}>
+              Save without scan
+            </button>
+            <button type="button" className="button quiet" disabled={pending} onClick={() => { setCandidate(null); setRecognition(null); }}>Correct name or website</button>
+            <StatusMessage message={message} tone={tone} />
+          </div>
+        </>
+      )}
     </form>
   );
 }
@@ -343,7 +360,7 @@ export function CompanyEditGate({
   return <>{children}</>;
 }
 
-export function CompanyProfileForm({ company }: { company: CiCompany }) {
+export function CompanyProfileForm({ company, regulator = false }: { company: CiCompany; regulator?: boolean }) {
   const { act, pending, message, tone } = useApiAction();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -364,7 +381,7 @@ export function CompanyProfileForm({ company }: { company: CiCompany }) {
     <form className="ci-form" onSubmit={submit}>
       <div className="ci-field-grid">
         <label>
-          <span>Official company name</span>
+          <span>{regulator ? "Official name" : "Official company name"}</span>
           <input name="name" required maxLength={160} defaultValue={company.name} />
         </label>
         <label>
@@ -376,14 +393,18 @@ export function CompanyProfileForm({ company }: { company: CiCompany }) {
         <span>Known legal entities</span>
         <textarea name="legalEntities" rows={2} defaultValue={company.legalEntities.join("\n")} />
       </label>
-      <label>
-        <span>Product URLs</span>
-        <textarea name="productUrls" rows={3} defaultValue={company.productUrls.join("\n")} />
-      </label>
-      <label>
-        <span>Social account URLs</span>
-        <textarea name="socialUrls" rows={3} defaultValue={company.socialUrls.join("\n")} />
-      </label>
+      {regulator ? null : (
+        <>
+          <label>
+            <span>Product URLs</span>
+            <textarea name="productUrls" rows={3} defaultValue={company.productUrls.join("\n")} />
+          </label>
+          <label>
+            <span>Social account URLs</span>
+            <textarea name="socialUrls" rows={3} defaultValue={company.socialUrls.join("\n")} />
+          </label>
+        </>
+      )}
       <label>
         <span>Context</span>
         <textarea name="notes" rows={4} maxLength={4000} defaultValue={company.notes ?? ""} />
@@ -428,10 +449,14 @@ export function CompanyProfileScanAction({
   companyId,
   hasScans,
   disabled = false,
+  label,
+  primary = false,
 }: {
   companyId: string;
   hasScans: boolean;
   disabled?: boolean;
+  label?: string;
+  primary?: boolean;
 }) {
   const { act, pending, message, tone } = useApiAction();
   const trigger = hasScans ? "manual" : "initial";
@@ -439,7 +464,7 @@ export function CompanyProfileScanAction({
     <div className="ci-inline-action">
       <button
         type="button"
-        className="button secondary"
+        className={primary ? "button primary" : "button secondary"}
         disabled={pending || disabled}
         title="Runs up to 2 AI tasks; spend is tracked in Dashboards."
         onClick={() => void act(
@@ -454,9 +479,9 @@ export function CompanyProfileScanAction({
       >
         {pending
           ? "Collecting & analyzing…"
-          : hasScans
+          : label ?? (hasScans
             ? "Refresh company scan"
-            : "Run initial scan"}
+            : "Run initial scan")}
       </button>
       <StatusMessage message={message} tone={tone} />
     </div>
