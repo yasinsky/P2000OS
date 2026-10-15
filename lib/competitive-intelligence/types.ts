@@ -634,3 +634,13 @@ export interface CiGovernanceUpdate {
   complianceType: CiComplianceType | null;
   categories: string[];
 }
+
+/** Per-regulator settings kept beside the company profile (migration 0027). */
+export interface CiRegulatorSettings {
+  companyId: string;
+  shortCode: string | null;
+  jurisdiction: string | null;
+  scanCadence: import("../regulator-schedule").ScanCadence;
+  lastScheduledRunAt: string | null;
+  lastScheduledRunSummary: string | null;
+}
