@@ -10,13 +10,14 @@ import {
 import { icons } from "./icons";
 import { ActivityIndicator } from "./activity-indicator";
 import { DossierDialog } from "./dossier-dialog";
+import { SelfPrompt } from "./self-prompt";
+import { ThemeToggle } from "./theme-toggle";
 
 const navigation = [
   { href: "/dataset", label: "Dataset", icon: icons.dataset },
   { href: "/exploration", label: "Exploration", icon: icons.exploration },
   { href: "/context", label: "Context", icon: icons.context },
   { href: "/regulators", label: "Regulators", icon: icons.regulators },
-  { href: "/dashboards", label: "Dashboards", icon: icons.dashboards },
 ];
 
 function withScope(href: string, scopeParam: string | null) {
@@ -106,6 +107,8 @@ function RailNav() {
         <RailLink key={item.href} {...item} active={pathname === item.href || pathname.startsWith(`${item.href}/`)} scopeParam={scopeParam} />
       ))}
       <div className="md:mt-auto md:pb-4">
+        <RailLink href="/dashboards" label="Dashboards" icon={icons.dashboards} active={pathname.startsWith("/dashboards")} scopeParam={scopeParam} />
+        <ThemeToggle />
         <RailLink href="/settings" label="Settings" icon={icons.settings} active={pathname.startsWith("/settings")} scopeParam={scopeParam} />
       </div>
     </nav>
@@ -114,7 +117,7 @@ function RailNav() {
 
 export function RailShell({ companies, children }: { companies: ScopeCompany[]; children: ReactNode }) {
   const pathname = usePathname();
-  const current = [...navigation, { href: "/settings", label: "Settings" }].find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
+  const current = [...navigation, { href: "/dashboards", label: "Dashboards" }, { href: "/settings", label: "Settings" }].find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
   return (
     <div className="rail-app min-h-screen pb-20 md:pb-0 md:pl-20">
       <Suspense fallback={null}><RailNav /></Suspense>
@@ -126,6 +129,7 @@ export function RailShell({ companies, children }: { companies: ScopeCompany[]; 
           <Suspense fallback={null}><DossierDialog /></Suspense>
         </div>
       </header>
+      <SelfPrompt companies={companies} />
       <main className="p-4 md:p-6">{children}</main>
     </div>
   );

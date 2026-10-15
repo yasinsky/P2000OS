@@ -8,7 +8,10 @@ import type { ScopeCompany } from "../../lib/scope";
 async function loadScopeCompanies(): Promise<ScopeCompany[]> {
   try {
     const companies = await getCiRepository().listCompanies();
-    return companies.map((company) => ({ id: company.id, name: company.name, self: company.isSelf }));
+    // The scope bar is for the companies being compared; regulators have their own view.
+    return companies
+      .filter((company) => company.category === "competitor" && company.status === "active")
+      .map((company) => ({ id: company.id, name: company.name, self: company.isSelf }));
   } catch (error) {
     logFailure("page", "rail_shell.companies", error);
     return [];

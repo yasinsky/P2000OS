@@ -1289,27 +1289,26 @@ body:has(.os-shell) {
   color: var(--rl-ink);
   font-family: var(--rl-font);
 }
-@media (prefers-color-scheme: dark) {
-  .rail-app {
-    --rl-canvas: #0f1117;
-    --rl-surface: #171a23;
-    --rl-subtle: #1f2330;
-    --rl-ink: #e5e7eb;
-    --rl-ink-muted: #9ca3af;
-    --rl-line: #2a2f3a;
-    --rl-line-strong: #3a4150;
-    --rl-brand: #6366f1;
-    --rl-brand-hover: #818cf8;
-    --rl-on-brand: #ffffff;
-    --rl-brand-tint: #25255a;
-    --rl-brand-ink: #c7d2fe;
-    --rl-success: #86efac;
-    --rl-success-tint: #14301f;
-    --rl-warning: #fcd34d;
-    --rl-warning-tint: #3a2b0c;
-    --rl-danger: #fca5a5;
-    --rl-danger-tint: #3b1414;
-  }
+/* Light is the default; dark is an explicit choice (theme toggle in the rail). */
+.rail-app[data-theme="dark"] {
+  --rl-canvas: #0f1117;
+  --rl-surface: #171a23;
+  --rl-subtle: #1f2330;
+  --rl-ink: #e5e7eb;
+  --rl-ink-muted: #9ca3af;
+  --rl-line: #2a2f3a;
+  --rl-line-strong: #3a4150;
+  --rl-brand: #6366f1;
+  --rl-brand-hover: #818cf8;
+  --rl-on-brand: #ffffff;
+  --rl-brand-tint: #25255a;
+  --rl-brand-ink: #c7d2fe;
+  --rl-success: #86efac;
+  --rl-success-tint: #14301f;
+  --rl-warning: #fcd34d;
+  --rl-warning-tint: #3a2b0c;
+  --rl-danger: #fca5a5;
+  --rl-danger-tint: #3b1414;
 }
 
 @theme inline {
