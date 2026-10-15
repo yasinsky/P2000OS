@@ -15,6 +15,7 @@ const typeOptions = [
   { value: "All", label: "All" },
   { value: "eml", label: "EML" },
   { value: "pdf", label: "PDF" },
+  { value: "pptx", label: "PPTX" },
   { value: "web", label: "Web" },
 ];
 
@@ -599,7 +600,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
     <div className="space-y-4">
       <Card
         title="Convert content into dataset"
-        actions={<span className="hidden text-xs text-ink-muted sm:block">.eml, .pdf → Markdown, Source, Metadata</span>}
+        actions={<span className="hidden text-xs text-ink-muted sm:block">.eml, .pdf, .pptx → Markdown, Source, Metadata</span>}
       >
         <div
           onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
@@ -611,7 +612,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
             ref={input}
             type="file"
             multiple
-            accept=".eml,.pdf"
+            accept=".eml,.pdf,.pptx"
             className="hidden"
             onChange={(event) => { void ingest(Array.from(event.target.files ?? [])); event.target.value = ""; }}
           />
@@ -722,7 +723,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
             </div>
           ) : (
             <p className="py-8 text-center text-sm text-ink-muted">
-              {rows.length ? "No files match these filters." : "No files yet. Drop an .eml or .pdf above to start the dataset."}
+              {rows.length ? "No files match these filters." : "No files yet. Drop an .eml, .pdf or .pptx above to start the dataset."}
               {rows.length && (attention || type !== "All") ? (
                 <> <button type="button" onClick={() => { setAttention(false); setType("All"); }} className="text-brand-ink hover:underline">Clear filters</button></>
               ) : null}
