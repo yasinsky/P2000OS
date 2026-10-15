@@ -184,7 +184,7 @@ function QuotaSettingsRow({ initialScope }: { initialScope: AiQuotaScopeView }) 
     <div className="py-4">
       {/* One shared column template for every row (name | state | amount | actions) so the columns line up
           down the list; stacked below 1024px. */}
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_12rem_9.5rem_17rem] lg:items-center lg:gap-x-4">
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_12rem_9.5rem_20rem] lg:items-center lg:gap-x-4">
         <div className="min-w-0">
           <p className="text-sm font-medium capitalize text-ink">{scopeName(scope)}</p>
           <p className="text-xs text-ink-muted">{scope.scopeType.replace("_", " ")} · {scope.scopeId}</p>
@@ -200,7 +200,7 @@ function QuotaSettingsRow({ initialScope }: { initialScope: AiQuotaScopeView }) 
                 : "Waiting for history"}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2 lg:justify-end">
+        <div className="flex flex-wrap gap-2 lg:flex-nowrap lg:justify-end">
           {scope.suggestionAvailable ? (
             <>
               <Button disabled={pending} onClick={() => void decide("accept")}>Accept</Button>
