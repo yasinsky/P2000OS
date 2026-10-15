@@ -1769,7 +1769,27 @@ type ProfileScanProgress = {
   scanId?: string;
 };
 
-export async function analyzeCompanyProfileEvidence(input: {
+type AnalyzeInput = Parameters<typeof analyzeCompanyProfileEvidenceUnguarded>[0];
+
+/**
+ * Anything that throws after the router call (validation, persisting suggestions) would leave
+ * the scan "analyzing" and block every retry, so it is closed as unresolved instead.
+ */
+export async function analyzeCompanyProfileEvidence(input: AnalyzeInput) {
+  try {
+    return await analyzeCompanyProfileEvidenceUnguarded(input);
+  } catch {
+    await input.repository.updateCompanyProfileScanRun(input.scanId, {
+      status: "unresolved",
+      safeErrorCode: "PROFILE_ANALYSIS_FAILED",
+      unresolvedReason: "The analysis stopped before it finished. Retry it from the preserved evidence.",
+      completedAt: (input.now ?? (() => new Date()))().toISOString(),
+    }).catch(() => undefined);
+    return { scanId: input.scanId, status: "unresolved" as const, attemptCount: 0 };
+  }
+}
+
+async function analyzeCompanyProfileEvidenceUnguarded(input: {
   company: CiCompany;
   scanId: string;
   evidenceDocuments: ProfileScanEvidenceDocument[];

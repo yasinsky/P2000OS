@@ -182,6 +182,18 @@ export interface CiOrganisationUpdateSource {
   checkedAt: string;
 }
 
+export const CI_DATA_SOURCE_TYPES = [
+  ["website", "Website"],
+  ["linkedin", "LinkedIn"],
+  ["instagram", "Instagram"],
+  ["other", "Other"],
+] as const;
+export type CiDataSourceType = (typeof CI_DATA_SOURCE_TYPES)[number][0];
+export interface CiDataSource {
+  type: CiDataSourceType;
+  url: string;
+}
+
 export interface CiCompany {
   id: string;
   name: string;
@@ -202,6 +214,8 @@ export interface CiCompany {
   organisationType: string | null;
   relationships: CiOrganisationRelationship[];
   updateSources: CiOrganisationUpdateSource[];
+  /** Typed places to collect from or reference; derived from the URL lists until first edited. */
+  dataSources: CiDataSource[];
   // Profile fields a user has explicitly accepted/edited at least once; future scans
   // may only propose an overwrite here when the evidence is a correction/contradiction.
   validatedFields: CiCompanyProfileField[];
@@ -592,6 +606,7 @@ export class CiValidationError extends Error {
     message: string,
     readonly code = "VALIDATION_ERROR",
     readonly status = 400,
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "CiValidationError";

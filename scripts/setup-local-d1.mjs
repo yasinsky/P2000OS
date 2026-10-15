@@ -33,6 +33,7 @@ const files = [
   resolve(root, "drizzle/0025_archive_state.sql"),
   resolve(root, "drizzle/0026_context_manual.sql"),
   resolve(root, "drizzle/0027_regulator_settings.sql"),
+  resolve(root, "drizzle/0028_company_data_sources.sql"),
 ];
 
 for (const file of files) {

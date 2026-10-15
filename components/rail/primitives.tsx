@@ -49,12 +49,39 @@ export function PageHeader({ title, description, actions }: { title: string; des
   );
 }
 
-export function Card({ title, actions, children, className = "" }: { title?: string; actions?: ReactNode; children: ReactNode; className?: string }) {
+export function BackLink({ href, children }: { href: string; children: ReactNode }) {
+  return <Link href={href} className="mb-3 inline-flex items-center gap-1 text-sm font-medium text-brand-ink hover:underline">← {children}</Link>;
+}
+
+/** Header for a record opened from a rail view: way back, status pills, title and primary actions. */
+export function DetailHeader({ back, badges, title, description, actions }: {
+  back: { href: string; label: string };
+  badges?: ReactNode;
+  title: string;
+  description?: string;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="mb-6">
+      <BackLink href={back.href}>{back.label}</BackLink>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          {badges ? <div className="mb-2 flex flex-wrap items-center gap-2">{badges}</div> : null}
+          <h1 className="break-words text-xl font-medium text-ink">{title}</h1>
+          {description ? <p className="mt-1 max-w-2xl text-sm text-ink-muted">{description}</p> : null}
+        </div>
+        {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      </div>
+    </div>
+  );
+}
+
+export function Card({ title, actions, children, className = "" }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <section className={`rounded-xl bg-surface shadow-sm ring-1 ring-line ${className}`}>
       {title ? (
-        <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
-          <h2 className="text-sm font-medium text-ink">{title}</h2>
+        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line px-4 py-3">
+          {typeof title === "string" ? <h2 className="text-sm font-medium text-ink">{title}</h2> : <h2 className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm font-medium text-ink">{title}</h2>}
           {actions}
         </header>
       ) : null}

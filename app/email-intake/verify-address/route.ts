@@ -5,7 +5,7 @@ import { consumeAddressVerificationToken } from "@/lib/supabase/email-intake";
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const token = url.searchParams.get("token");
-  const settingsUrl = new URL("/email-intake/settings", url.origin);
+  const settingsUrl = new URL("/settings?tab=intake", url.origin);
 
   if (!token) {
     settingsUrl.searchParams.set("verification", "invalid");

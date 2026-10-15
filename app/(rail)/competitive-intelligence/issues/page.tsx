@@ -6,7 +6,8 @@ import {
   IssueResolutionAction,
   ProfileScanRetryAction,
 } from "../../../../components/competitive-intelligence-recovery-actions";
-import { Badge, PageHeader, Section } from "../../../../components/ui";
+import { Badge, Section } from "../../../../components/ui";
+import { PageHeader } from "../../../../components/rail/primitives";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
 
 export const metadata: Metadata = { title: "Issue Center · Market dossier" };
@@ -63,7 +64,6 @@ export default async function CompetitiveIntelligenceIssuesPage({
   return (
     <div className="page-stack ci-page">
       <PageHeader
-        eyebrow="Market dossier · Recovery"
         title="Issue Center"
         description="Current distinct malfunctions and external blocks are separate from user decisions. Historical occurrences remain immutable."
       />

@@ -28,6 +28,7 @@ import {
   CI_PROFILE_SCAN_VERSION,
   CI_TAXONOMY,
   type CiCompany,
+  type CiDataSource,
   type CiOrganisationRelationship,
   type CiOrganisationUpdateSource,
   type CiCompanyProfileScan,
@@ -59,6 +60,7 @@ import {
   buildInsufficientBrief,
 } from "./brief-readiness";
 import { redactEmailIntelligenceText } from "./email-intelligence-evidence";
+import { mirrorToProfileUrls, normalizeDataSources } from "./data-sources";
 
 function isRetryableProfileScanFailure(code: string | null | undefined) {
   return code !== "PROVIDER_REQUEST_REJECTED" &&
@@ -235,6 +237,7 @@ export class CompetitiveIntelligenceService {
         `${duplicate.name} is already in the portfolio.`,
         "COMPANY_ALREADY_EXISTS",
         409,
+        { existing: { id: duplicate.id, name: duplicate.name, status: duplicate.status } },
       );
     }
     const relationships = Array.isArray(input.relationships)
@@ -282,6 +285,7 @@ export class CompetitiveIntelligenceService {
       organisationType: boundedText(input.organisationType, "Organisation type", { max: 160 }) || null,
       relationships,
       updateSources,
+      dataSources: [],
       validatedFields: [],
       isSelf: false,
       createdAt: now,
@@ -355,6 +359,49 @@ export class CompetitiveIntelligenceService {
       scanId: null,
     });
     return { updated: true, company: { ...company, ...after, updatedAt } };
+  }
+
+  /** Typed data sources (chips). The profile's URL lists are kept in step so scans collect from them. */
+  async updateCompanyDataSources(companyId: string, input: Record<string, unknown>) {
+    const company = await this.repository.getCompany(companyId);
+    if (!company) throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
+    if (company.status !== "active") {
+      throw new CiValidationError("Restore the company before editing its data sources.", "ARCHIVED_COMPANY_READ_ONLY", 409);
+    }
+    const dataSources = normalizeDataSources(input.dataSources);
+    await this.repository.updateCompanyDataSources(companyId, { dataSources, ...mirrorToProfileUrls(dataSources, company.websiteUrl) });
+    if (company.category === "industry_governance") await this.syncMonitoredSources(company, dataSources);
+    return { updated: true, dataSources };
+  }
+
+  /**
+   * A regulator's website data sources are what the scheduled scan collects, so each one becomes
+   * a monitored source (official), and a removed one stops being collected. History is kept.
+   */
+  private async syncMonitoredSources(company: CiCompany, next: CiDataSource[]) {
+    const collectable = (sources: CiDataSource[]) => new Set(sources.filter((source) => source.type === "website" || source.type === "other").map((source) => source.url));
+    const wanted = collectable(next);
+    const previous = collectable(company.dataSources);
+    const existing = new Map((await this.repository.listSources(company.id)).map((source) => [source.canonicalUrl, source]));
+    const now = this.now().toISOString();
+    for (const url of wanted) {
+      const known = existing.get(url);
+      if (known) {
+        if (!known.enabled) await this.repository.setSourceEnabledByUrl(company.id, url, true, now);
+        continue;
+      }
+      const parsed = new URL(url);
+      await this.createSource(company.id, {
+        url,
+        label: `${parsed.hostname.replace(/^www\./, "")}${parsed.pathname === "/" ? "" : parsed.pathname}`,
+        sourceType: "website",
+        isOfficialSource: true,
+        cadenceHours: 24,
+      }).catch(() => undefined);
+    }
+    for (const url of previous) {
+      if (!wanted.has(url) && existing.get(url)?.enabled) await this.repository.setSourceEnabledByUrl(company.id, url, false, now);
+    }
   }
 
   async scanCompanyProfile(
@@ -629,6 +676,8 @@ export class CompetitiveIntelligenceService {
         operationId: operation.id,
       };
     } catch (error) {
+      // The scan row this request opened can no longer finish; close it so a retry is not blocked.
+      await this.repository.failStaleProfileScans({ now: this.now().toISOString(), companyId, olderThanMinutes: 0 }).catch(() => undefined);
       await this.repository.updateCompanyScanState(companyId, "failed");
       await this.failOperation(
         operation.id,
@@ -672,6 +721,7 @@ export class CompetitiveIntelligenceService {
     companyId: string,
     sourceScanId: string,
   ) {
+    await this.repository.failStaleProfileScans({ now: this.now().toISOString(), companyId });
     const [company, sourceScan] = await Promise.all([
       this.repository.getCompany(companyId),
       this.repository.getCompanyProfileScan(companyId, sourceScanId),

@@ -16,7 +16,7 @@ export async function readRequestObject(request: Request) {
 export function ciErrorResponse(error: unknown) {
   if (error instanceof CiValidationError) {
     return NextResponse.json(
-      { error: error.message, code: error.code },
+      { error: error.message, code: error.code, ...(error.details ? { details: error.details } : {}) },
       { status: error.status },
     );
   }

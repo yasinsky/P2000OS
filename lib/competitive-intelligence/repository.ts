@@ -4,6 +4,7 @@ import type {
   CiAnalysisOutput,
   CiBrief,
   CiCompany,
+  CiDataSource,
   CiCompanyPortfolioSummary,
   CiCompanyFieldSuggestion,
   CiCompanyKnowledgeCandidate,
@@ -22,6 +23,7 @@ import type {
   CiSource,
 } from "./types";
 import { CiValidationError } from "./types";
+import { resolveDataSources } from "./data-sources";
 import { contentKey, type DatasetFileRow, type DuplicateKey } from "../dataset-files";
 import { evidenceIdOf, type StatementSource } from "../statements";
 import { AXES_UPSERT_SQL, PLACEMENT_UPSERT_SQL, THINKING_POINT_UPSERT_SQL } from "../context-manual";
@@ -71,6 +73,12 @@ function mapCompany(row: Row): CiCompany {
     organisationType: text(row.organisationType),
     relationships: json<CiCompany["relationships"]>(row.relationshipsJson, []),
     updateSources: json<CiCompany["updateSources"]>(row.updateSourceUrlsJson, []),
+    dataSources: resolveDataSources(json<CiDataSource[]>(row.dataSourcesJson, []), {
+      websiteUrl: text(row.websiteUrl),
+      productUrls: json<string[]>(row.productUrlsJson, []),
+      socialUrls: json<string[]>(row.socialUrlsJson, []),
+      updateSourceUrls: json<{ url: string }[]>(row.updateSourceUrlsJson, []).map((source) => source.url),
+    }),
     validatedFields: json<CiCompany["validatedFields"]>(row.validatedFieldsJson, []),
     isSelf: Number(row.isSelf ?? 0) === 1,
     createdAt: String(row.createdAt),
@@ -398,6 +406,8 @@ export interface SourceCheckInsert {
   durationMs: number;
 }
 
+const STALE_PROFILE_SCAN_MINUTES = 20;
+
 export class D1CompetitiveIntelligenceRepository {
   constructor(readonly db: D1Database = env.DB) {}
 
@@ -510,7 +520,7 @@ export class D1CompetitiveIntelligenceRepository {
     const result = await this.db.prepare(`
       SELECT id, name, slug, legal_entities_json AS legalEntitiesJson,
         website_url AS websiteUrl, product_urls_json AS productUrlsJson,
-        social_urls_json AS socialUrlsJson, notes, status,
+        social_urls_json AS socialUrlsJson, data_sources_json AS dataSourcesJson, notes, status,
         category, website_validated_at AS websiteValidatedAt,
         logo_url AS logoUrl, logo_source AS logoSource,
         logo_updated_at AS logoUpdatedAt, recognition_state AS recognitionState,
@@ -548,7 +558,7 @@ export class D1CompetitiveIntelligenceRepository {
     const row = await this.db.prepare(`
       SELECT id, name, slug, legal_entities_json AS legalEntitiesJson,
         website_url AS websiteUrl, product_urls_json AS productUrlsJson,
-        social_urls_json AS socialUrlsJson, notes, status,
+        social_urls_json AS socialUrlsJson, data_sources_json AS dataSourcesJson, notes, status,
         category, website_validated_at AS websiteValidatedAt,
         logo_url AS logoUrl, logo_source AS logoSource,
         logo_updated_at AS logoUpdatedAt, recognition_state AS recognitionState,
@@ -775,7 +785,7 @@ export class D1CompetitiveIntelligenceRepository {
   async findCompanyDuplicate(input: { name: string; slug: string; websiteUrl: string | null }) {
     const domain = input.websiteUrl ? new URL(input.websiteUrl).hostname.toLowerCase().replace(/^www\./, "") : null;
     const row = await this.db.prepare(`
-      SELECT id, name, website_url AS websiteUrl
+      SELECT id, name, status, website_url AS websiteUrl
       FROM ci_companies
       WHERE (slug = ? OR lower(trim(name)) = lower(trim(?)))
         OR (? IS NOT NULL AND (
@@ -790,7 +800,7 @@ export class D1CompetitiveIntelligenceRepository {
       domain ? `${domain}/%` : null,
       domain ? `${domain}:%` : null,
     ).first<Row>();
-    return row ? { id: String(row.id), name: String(row.name), websiteUrl: text(row.websiteUrl) } : null;
+    return row ? { id: String(row.id), name: String(row.name), status: String(row.status), websiteUrl: text(row.websiteUrl) } : null;
   }
 
   /** Marks one company as Self (or clears it with null). Atomic: the unique index allows only one. */
@@ -1066,6 +1076,13 @@ export class D1CompetitiveIntelligenceRepository {
     await this.db.batch(statements);
   }
 
+  async updateCompanyDataSources(id: string, input: { dataSources: CiDataSource[]; productUrls: string[]; socialUrls: string[] }) {
+    await this.db.prepare(`
+      UPDATE ci_companies SET data_sources_json = ?, product_urls_json = ?, social_urls_json = ?
+      WHERE id = ?
+    `).bind(JSON.stringify(input.dataSources), JSON.stringify(input.productUrls), JSON.stringify(input.socialUrls), id).run();
+  }
+
   async updateCompanyScanState(id: string, scanState: CiCompany["scanState"]) {
     await this.db.prepare("UPDATE ci_companies SET scan_state = ? WHERE id = ?")
       .bind(scanState, id).run();
@@ -1200,7 +1217,36 @@ export class D1CompetitiveIntelligenceRepository {
     }
   }
 
+  /**
+   * A scan whose request died mid-flight stays "collecting"/"analyzing" for ever, and the
+   * one-active-scan-per-company index then rejects every new scan. Rows past the cutoff are
+   * closed as failed, and a company still marked "scanning" is released so it can be retried.
+   */
+  async failStaleProfileScans(input: { now: string; companyId?: string; olderThanMinutes?: number }) {
+    const cutoff = `-${input.olderThanMinutes ?? STALE_PROFILE_SCAN_MINUTES} minutes`;
+    const scope = input.companyId ? "AND company_id = ?" : "";
+    const values = input.companyId ? [input.companyId] : [];
+    const stale = await this.db.prepare(`
+      SELECT DISTINCT company_id AS companyId FROM ci_company_profile_scan_runs
+      WHERE status IN ('collecting','analyzing') AND datetime(started_at) <= datetime(?, ?) ${scope}
+    `).bind(input.now, cutoff, ...values).all<{ companyId: string }>();
+    if (!stale.results.length) return 0;
+    const result = await this.db.prepare(`
+      UPDATE ci_company_profile_scan_runs SET
+        status = 'failed',
+        safe_error_code = 'PROFILE_SCAN_STALE',
+        unresolved_reason = 'The scan stopped before it finished. Retry it to collect again.',
+        completed_at = ?
+      WHERE status IN ('collecting','analyzing') AND datetime(started_at) <= datetime(?, ?) ${scope}
+    `).bind(input.now, input.now, cutoff, ...values).run();
+    await this.db.batch(stale.results.map((row) => this.db.prepare(
+      "UPDATE ci_companies SET scan_state = 'failed' WHERE id = ? AND scan_state = 'scanning'",
+    ).bind(row.companyId)));
+    return Number(result.meta.changes ?? 0);
+  }
+
   async createCompanyProfileScanRun(scan: CiCompanyProfileScan) {
+    await this.failStaleProfileScans({ now: new Date().toISOString(), companyId: scan.companyId });
     try {
       await this.db.prepare(`
         INSERT INTO ci_company_profile_scan_runs (
@@ -1234,7 +1280,7 @@ export class D1CompetitiveIntelligenceRepository {
     } catch (error) {
       if (error instanceof Error && /UNIQUE/i.test(error.message)) {
         throw new CiValidationError(
-          "This company already has an active or equivalent initial profile scan.",
+          "A scan for this company is already running. Wait for it to finish, then refresh.",
           "COMPANY_PROFILE_SCAN_CONFLICT",
           409,
         );
@@ -1749,6 +1795,11 @@ export class D1CompetitiveIntelligenceRepository {
       throw error;
     }
     return source;
+  }
+
+  async setSourceEnabledByUrl(companyId: string, canonicalUrl: string, enabled: boolean, now: string) {
+    await this.db.prepare("UPDATE ci_sources SET enabled = ?, updated_at = ? WHERE company_id = ? AND canonical_url = ?")
+      .bind(enabled ? 1 : 0, now, companyId, canonicalUrl).run();
   }
 
   async listDueSources(now: string, limit: number) {
@@ -2781,6 +2832,7 @@ export class D1CompetitiveIntelligenceRepository {
       WHERE state IN ('queued','running')
         AND datetime(COALESCE(heartbeat_at, started_at, created_at)) <= datetime(?, '-15 minutes')
     `).bind(now, now).run();
+    await this.failStaleProfileScans({ now });
     return Number(result.meta.changes ?? 0);
   }
 

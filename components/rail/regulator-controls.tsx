@@ -6,6 +6,7 @@ import { useState } from "react";
 import { SCAN_CADENCES, SCAN_CADENCE_HINT, SCAN_CADENCE_LABEL, type ScanCadence } from "../../lib/regulator-schedule";
 import { sendArchiveAction } from "./archive-controls";
 import { Modal, SegmentedControl } from "./interactive";
+import { CreateCompanyForm } from "../competitive-intelligence-actions";
 import { Button } from "./primitives";
 
 export type RegulatorSettingsData = {
@@ -167,6 +168,19 @@ export function UploadUpdateButton() {
       }>
         <p className="text-sm text-ink">Upload a PDF, PPT or image in Dataset Files. You confirm the regulator there, the file is processed, and it appears here as an update.</p>
         <p className="mt-2 text-sm text-ink-muted">Summary will appear once the file is processed.</p>
+      </Modal>
+    </>
+  );
+}
+
+/** Same validated add flow as Dataset, opened in place with the regulator category preselected. */
+export function AddRegulatorButton() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button onClick={() => setOpen(true)}>Add a regulator</Button>
+      <Modal open={open} onClose={() => setOpen(false)} title="Add a regulator">
+        {open ? <CreateCompanyForm defaultCategory="industry_governance" onCancel={() => setOpen(false)} /> : null}
       </Modal>
     </>
   );

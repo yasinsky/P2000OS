@@ -19,7 +19,10 @@ import {
   SourceStatus,
   formatCiDate,
 } from "../../../../../components/competitive-intelligence-ui";
-import { Badge, PageHeader, Section } from "../../../../../components/ui";
+import { Badge, Section } from "../../../../../components/ui";
+import { DataSourcesEditor } from "../../../../../components/rail/data-sources-editor";
+import { RegulatorHighlights } from "../../../../../components/rail/regulator-highlights";
+import { DetailHeader, Pill } from "../../../../../components/rail/primitives";
 import { getCiRepository } from "../../../../../lib/competitive-intelligence/repository";
 
 export const metadata: Metadata = { title: "Company · Market dossier" };
@@ -35,8 +38,11 @@ export default async function CompanyPage({
   const { companyId } = await params;
   const query = await searchParams;
   const repository = getCiRepository();
+  // A scan whose request died would otherwise stay "analyzing" and block every retry.
+  await repository.failStaleProfileScans({ now: new Date().toISOString(), companyId }).catch(() => undefined);
   const company = await repository.getCompany(companyId);
   if (!company) notFound();
+  const isRegulator = company.category === "industry_governance";
   const [sources, evidence, insights, scans, revisions, proposals, knowledgeItems] = await Promise.all([
     repository.listSources(companyId),
     repository.listEvidence({ companyId, limit: 12 }),
@@ -55,11 +61,11 @@ export default async function CompanyPage({
   const duplicateEvidence = evidence.filter((item) => item.duplicateOfId);
   return (
     <div className="page-stack ci-page">
-      <div className="back-row"><Link href={`/competitive-intelligence/companies${company.category === "industry_governance" ? "?category=industry_governance" : ""}`}>← Companies</Link></div>
-      <PageHeader
-        eyebrow={`Market dossier · ${company.status}`}
+      <DetailHeader
+        back={{ href: `/dataset?tab=companies${company.category === "industry_governance" ? "&category=industry_governance" : ""}`, label: "Companies" }}
+        badges={<Pill tone={company.status === "active" ? "success" : "neutral"}>{company.status === "active" ? "Active" : "Archived"}</Pill>}
         title={company.name}
-        description={company.notes || "Evidence-backed competitor profile. Facts and interpretations remain traceable to immutable sources."}
+        description={company.notes || (isRegulator ? "Official updates from this regulator. Every statement stays traceable to its source." : "Evidence-backed competitor profile. Facts and interpretations remain traceable to immutable sources.")}
         actions={
           <>
             <ApiActionButton
@@ -113,8 +119,8 @@ export default async function CompanyPage({
                 companyId={company.id}
                 lockedMessage="Manual edits are disabled until the running scan or analysis finishes, so it can't be overwritten mid-update."
               >
-                <CompanyProfileForm company={company} />
-                <CompanyLogoForm company={company} />
+                <CompanyProfileForm company={company} regulator={isRegulator} />
+                {isRegulator ? <div className="mt-6 border-t border-line pt-4"><DataSourcesEditor companyId={company.id} initial={company.dataSources} /></div> : <CompanyLogoForm company={company} />}
               </CompanyEditGate>
             )
             : <div className="empty-state"><strong>Archived · read-only</strong><p>Configuration and history are retained. Restore the company to edit its profile.</p></div>}
@@ -124,6 +130,7 @@ export default async function CompanyPage({
           description="Direct public pages first; blocked sites fall back to bounded, citation-preserving web discovery."
         >
           {latestScan ? (
+            <>
             <div className="ci-scan-summary">
               <div>
                 <Badge
@@ -147,12 +154,23 @@ export default async function CompanyPage({
                     : ` · collection failed before any page was stored`
                   : " · no collection failures"}
               </p>
-              {latestScan.unresolvedReason ? <p>{latestScan.unresolvedReason}</p> : null}
-              {latestScan.safeErrorCode ? <code>{latestScan.safeErrorCode}</code> : null}
               {latestScan.providerId || latestScan.modelId ? (
                 <p>AI: {latestScan.providerId ?? "provider"} / {latestScan.modelId ?? "model"} · policy {latestScan.policyVersion ?? "unknown"}</p>
               ) : null}
             </div>
+              {latestScan.status === "failed" || latestScan.status === "unresolved" ? (
+                <div className="mt-3 space-y-3 rounded-lg bg-warning-tint p-3 text-sm text-warning">
+                  <p className="font-medium">The last scan didn&apos;t finish.</p>
+                  <p>{latestScan.unresolvedReason ?? "Collection or analysis stopped early."} Nothing was lost: what was collected is kept.</p>
+                  {company.status === "active" ? (
+                    <div className="flex flex-wrap items-center gap-3">
+                      <CompanyProfileScanAction companyId={company.id} hasScans label="Retry scan" primary />
+                      <a href="#data-sources" className="text-brand-ink hover:underline">{isRegulator ? "Add or fix data sources" : "Check the website and sources"}</a>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
           ) : (
             <div className="empty-state">
               <strong>No company-profile scan yet</strong>
@@ -163,8 +181,8 @@ export default async function CompanyPage({
       </div>
       {company.category === "industry_governance" ? (
         <Section
-          title="Governance structure & official updates"
-          description="Recognised relationships stay linked to their source; update locations feed the existing evidence scan."
+          title="Governance structure"
+          description="Recognised relationships stay linked to their source."
         >
           <div className="ci-governance-grid">
             <div>
@@ -177,19 +195,10 @@ export default async function CompanyPage({
                 </article>
               )) : <p>No sourced relationships found yet.</p>}
             </div>
-            <div>
-              <h3>Official update locations · {company.updateSources.length}</h3>
-              {company.updateSources.length ? company.updateSources.map((source) => (
-                <article key={source.url}>
-                  <strong>{source.label}</strong>
-                  <span>{source.sourceType.replaceAll("_", " ")}</span>
-                  <a href={source.url} target="_blank" rel="noreferrer">{new URL(source.url).hostname} ↗</a>
-                </article>
-              )) : <p>No official update locations confirmed yet.</p>}
-            </div>
           </div>
         </Section>
       ) : null}
+      {isRegulator ? null : (
       <Section
         title="Discover additional facts"
         description="Search by PMM topic across official and trusted sources, then turn cited findings into reusable company knowledge."
@@ -200,6 +209,7 @@ export default async function CompanyPage({
           <div className="empty-state"><strong>Archived · read-only</strong><p>Restore the company before running targeted research.</p></div>
         )}
       </Section>
+      )}
       {reviews.length ? (
         <div id="profile-review">
           <div id="profile-scan-review" />
@@ -211,6 +221,9 @@ export default async function CompanyPage({
           </Section>
         </div>
       ) : null}
+      {isRegulator ? (
+        <RegulatorHighlights companyId={company.id} regulatorName={company.name} disabled={company.status !== "active"} />
+      ) : (
       <Section
         title={`Company knowledge · ${knowledgeItems.length}`}
         description="Accepted facts remain connected to immutable evidence and their original public sources."
@@ -240,6 +253,7 @@ export default async function CompanyPage({
           )}
         </div>
       </Section>
+      )}
       <div className="ci-two-column ci-two-column--wide">
         <Section title="Monitored sources" description="Public HTML/text only in v1">
           <div className="ci-source-list">

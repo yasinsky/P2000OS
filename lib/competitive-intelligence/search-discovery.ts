@@ -18,6 +18,8 @@ export interface CompanySearchDiscoveryInput {
   companyName: string;
   websiteUrl: string;
   topics?: string[];
+  /** Restricts results to these hosts (and their subdomains), e.g. a regulator's official channels. */
+  allowedDomains?: string[];
   telemetryContext?: {
     scanId: string;
     traceId: string;
@@ -285,7 +287,9 @@ export function createCompanyProfileWebSearchDiscoverer(options: {
           tools: [{
             type: "web_search",
             search_context_size: "low",
-            filters: { blocked_domains: BLOCKED_SEARCH_DOMAINS },
+            filters: input.allowedDomains?.length
+              ? { allowed_domains: input.allowedDomains.slice(0, 20) }
+              : { blocked_domains: BLOCKED_SEARCH_DOMAINS },
           }],
           tool_choice: "required",
           max_tool_calls: MAX_SEARCH_TOOL_CALLS,

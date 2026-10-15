@@ -293,6 +293,7 @@ export const ciCompanies = sqliteTable("ci_companies", {
   websiteUrl: text("website_url"),
   productUrlsJson: text("product_urls_json").notNull().default("[]"),
   socialUrlsJson: text("social_urls_json").notNull().default("[]"),
+  dataSourcesJson: text("data_sources_json").notNull().default("[]"),
   notes: text("notes"),
   status: text("status").notNull().default("active"),
   category: text("category").notNull().default("competitor"),

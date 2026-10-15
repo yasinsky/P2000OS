@@ -14,13 +14,14 @@ import { SelfPrompt } from "./self-prompt";
 import { ThemeToggle } from "./theme-toggle";
 
 // Sub-pages that live under a rail view keep that view's rail item highlighted.
+// Order matters: the briefing sits under a company URL but belongs to Context.
 const sections: { href: string; label: string; match: RegExp }[] = [
-  { href: "/dataset", label: "Dataset", match: /^\/(dataset|competitive-intelligence\/companies\/[^/]+)(\/|$)/ },
+  { href: "/dataset", label: "Dataset", match: /^\/(dataset|personas)(\/|$)|^\/competitive-intelligence\/companies\/[^/]+\/?$/ },
   { href: "/exploration", label: "Exploration", match: /^\/(exploration|competitive-intelligence\/evidence\/[^/]+)(\/|$)/ },
-  { href: "/context", label: "Context", match: /^\/(context|competitive-intelligence\/(insights|briefs)\/[^/]+)(\/|$)/ },
+  { href: "/context", label: "Context", match: /^\/(context|customer-journey|competitive-intelligence\/(insights|briefs|personas)(\/|$)|competitive-intelligence\/companies\/[^/]+\/briefing)/ },
   { href: "/regulators", label: "Regulators", match: /^\/regulators(\/|$)/ },
   { href: "/dashboards", label: "Dashboards", match: /^\/(dashboards|competitive-intelligence\/issues)(\/|$)/ },
-  { href: "/settings", label: "Settings", match: /^\/settings(\/|$)/ },
+  { href: "/settings", label: "Settings", match: /^\/(settings|email-intake|competitive-intelligence\/release-notes)(\/|$)/ },
 ];
 
 export function railSectionFor(pathname: string) {
@@ -144,8 +145,7 @@ export function RailShell({ companies, children }: { companies: ScopeCompany[]; 
         </div>
       </header>
       <SelfPrompt companies={companies} />
-      {/* Detail pages still use the earlier light styling; in dark mode they sit on a light surface. */}
-      <main className="p-4 md:p-6">{pathname.startsWith("/competitive-intelligence/") ? <div className="rail-legacy">{children}</div> : children}</main>
+      <main className="p-4 md:p-6">{children}</main>
     </div>
   );
 }
