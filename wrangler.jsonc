@@ -14,6 +14,10 @@
 			"custom_domain": true
 		}
 	],
+	// Daily at 05:00 UTC: scans only regulators whose "Background scan" cadence says they are due.
+	"triggers": {
+		"crons": ["0 5 * * *"]
+	},
 	"assets": {
 		"binding": "ASSETS"
 	},

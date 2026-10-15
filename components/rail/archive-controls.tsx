@@ -10,7 +10,7 @@ import { Button, Card } from "./primitives";
 // The one archive pattern: Dismiss archives, the Archive view restores or deletes
 // permanently (after confirmation). Archived items never reach analysis.
 
-async function send(entity: ArchiveEntity, id: string, action: ArchiveAction, text?: string): Promise<string | null> {
+export async function sendArchiveAction(entity: ArchiveEntity, id: string, action: ArchiveAction, text?: string): Promise<string | null> {
   try {
     const response = await fetch("/api/v1/competitive-intelligence/archive", {
       method: "POST",
@@ -38,7 +38,7 @@ export function DismissButton({ entity, id, text, label = "Dismiss", variant = "
   const [error, setError] = useState<string | null>(null);
   async function dismiss() {
     setPending(true);
-    setError(await send(entity, id, "archive", text));
+    setError(await sendArchiveAction(entity, id, "archive", text));
     setPending(false);
     router.refresh();
   }
@@ -63,7 +63,7 @@ export function ArchiveSection({ entity, items, title }: { entity: ArchiveEntity
   async function run(item: ArchivedItem, action: ArchiveAction) {
     setBusy(item.id);
     setError(null);
-    const failure = await send(entity, item.id, action);
+    const failure = await sendArchiveAction(entity, item.id, action);
     setBusy(null);
     if (failure) setError(failure);
     else {

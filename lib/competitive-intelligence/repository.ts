@@ -17,6 +17,7 @@ import type {
   CiOperation,
   CiOperationalIssue,
   CiProfileProposalRun,
+  CiRegulatorSettings,
   CiScanManifestEntry,
   CiSource,
 } from "./types";
@@ -27,6 +28,7 @@ import { AXES_UPSERT_SQL, PLACEMENT_UPSERT_SQL, THINKING_POINT_UPSERT_SQL } from
 import { STATEMENT_SENTIMENT_UPSERT_SQL, isSentiment, type SentimentRecord } from "../statement-sentiment";
 import { buildCascadeDelete, type ArchiveEntity, type ArchivedItem, type ForeignKey } from "./archive";
 import { enforceActiveOrganisationLimit, latestSuccessfulUpdate } from "./portfolio";
+import { isScanCadence, type ScanCadence } from "../regulator-schedule";
 
 type Row = Record<string, unknown>;
 
@@ -869,6 +871,58 @@ export class D1CompetitiveIntelligenceRepository {
         key: contentKey(String(row.content ?? "")),
       };
     });
+  }
+
+  async listRegulatorSettings(): Promise<Map<string, CiRegulatorSettings>> {
+    const result = await this.db.prepare(`
+      SELECT company_id AS companyId, short_code AS shortCode, jurisdiction, scan_cadence AS scanCadence,
+        last_scheduled_run_at AS lastScheduledRunAt, last_scheduled_run_summary AS lastScheduledRunSummary
+      FROM ci_regulator_settings
+    `).all<Row>();
+    return new Map(result.results.map((row) => [String(row.companyId), {
+      companyId: String(row.companyId),
+      shortCode: text(row.shortCode),
+      jurisdiction: text(row.jurisdiction),
+      scanCadence: isScanCadence(row.scanCadence) ? row.scanCadence : "off",
+      lastScheduledRunAt: text(row.lastScheduledRunAt),
+      lastScheduledRunSummary: text(row.lastScheduledRunSummary),
+    }]));
+  }
+
+  /** Saves display fields and cadence; the scheduler's own run record is left untouched. */
+  async saveRegulatorSettings(companyId: string, input: { shortCode: string | null; jurisdiction: string | null; scanCadence: ScanCadence }, now: string) {
+    await this.db.prepare(`
+      INSERT INTO ci_regulator_settings (company_id, short_code, jurisdiction, scan_cadence, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(company_id) DO UPDATE SET short_code = excluded.short_code, jurisdiction = excluded.jurisdiction,
+        scan_cadence = excluded.scan_cadence, updated_at = excluded.updated_at
+    `).bind(companyId, input.shortCode, input.jurisdiction, input.scanCadence, now).run();
+  }
+
+  /** Marks a regulator as handled by the scheduler at `at`, whatever the outcome, so one failure cannot retry every day. */
+  async recordScheduledRun(companyId: string, at: string, summary: string) {
+    await this.db.prepare(`
+      INSERT INTO ci_regulator_settings (company_id, scan_cadence, last_scheduled_run_at, last_scheduled_run_summary, updated_at)
+      VALUES (?, 'off', ?, ?, ?)
+      ON CONFLICT(company_id) DO UPDATE SET last_scheduled_run_at = excluded.last_scheduled_run_at,
+        last_scheduled_run_summary = excluded.last_scheduled_run_summary
+    `).bind(companyId, at, summary, at).run();
+  }
+
+  /** Dates of a regulator's past updates (published, else retrieved), for the Automatic cadence. */
+  async listRegulatorUpdateDates(): Promise<Map<string, string[]>> {
+    const result = await this.db.prepare(`
+      SELECT e.company_id AS companyId, COALESCE(e.published_at, e.retrieved_at) AS at
+      FROM ci_evidence e
+      JOIN ci_companies c ON c.id = e.company_id AND c.category = 'industry_governance' AND c.status = 'active'
+      WHERE e.duplicate_of_id IS NULL AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
+    `).all<Row>();
+    const dates = new Map<string, string[]>();
+    for (const row of result.results) {
+      const key = String(row.companyId);
+      dates.set(key, [...(dates.get(key) ?? []), String(row.at)]);
+    }
+    return dates;
   }
 
   /** Captured emails dismissed before they became evidence; import never offers them again. */

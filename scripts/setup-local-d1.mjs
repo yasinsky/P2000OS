@@ -32,6 +32,7 @@ const files = [
   resolve(root, "drizzle/0024_statement_sentiment.sql"),
   resolve(root, "drizzle/0025_archive_state.sql"),
   resolve(root, "drizzle/0026_context_manual.sql"),
+  resolve(root, "drizzle/0027_regulator_settings.sql"),
 ];
 
 for (const file of files) {

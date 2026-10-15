@@ -217,7 +217,7 @@ async function SourcesTab({ showArchived, scope, scopeCompanies }: { showArchive
           </ul>
         ) : <p className="py-6 text-center text-sm text-ink-muted">No sources configured. Add sources from a company profile.</p>}
       </Card>
-      <p className="text-xs text-ink-muted">Capture runs only when triggered. No scheduler is configured, so nothing is checked continuously.</p>
+      <p className="text-xs text-ink-muted">Capture runs when you trigger it. The one exception is regulators with a Background scan set in Regulators: a daily job (05:00 UTC) checks those that are due. Nothing else is checked on its own.</p>
     </>
   );
 }

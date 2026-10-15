@@ -3,6 +3,7 @@ import Link from "next/link";
 import { CompanyLogo } from "../../../components/company-logo";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { ArchiveSection } from "../../../components/rail/archive-controls";
+import { ArchivedRegulatorsStrip, RegulatorSettingsButton, UploadUpdateButton } from "../../../components/rail/regulator-controls";
 import { UpdateReviewControls } from "../../../components/rail/update-review-controls";
 import { ButtonLink, Card, PageHeader, Pill, Unavailable, type PillTone } from "../../../components/rail/primitives";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
@@ -11,6 +12,7 @@ import {
   type CiGovernanceUpdate, type CiImpact, type CiReviewStatus,
 } from "../../../lib/competitive-intelligence/types";
 import { logFailure } from "../../../lib/monitoring";
+import { describeCadence, nextScheduledScanRun } from "../../../lib/regulator-schedule";
 import { distinctJurisdictions, filterUpdates, newCountsByRegulator, regulatorsHref, sortUpdates, type RegulatorFilters } from "../../../lib/regulators-view";
 
 export const metadata: Metadata = { title: "Regulators" };
@@ -50,6 +52,11 @@ export default async function RegulatorsPage({ searchParams }: { searchParams: S
     repository.listGovernanceUpdates().catch((error) => (logFailure("page", "regulators.updates", error), null)),
   ]);
   const [portfolio, allUpdates] = results;
+  const [settings, updateDates, sources] = await Promise.all([
+    repository.listRegulatorSettings().catch(() => new Map()),
+    repository.listRegulatorUpdateDates().catch(() => new Map<string, string[]>()),
+    repository.listSources().catch(() => []),
+  ]);
   const [archivedRegulators, archivedUpdates] = await Promise.all([
     repository.listArchived("company", { category: "industry_governance" }).catch(() => []),
     repository.listArchived("evidence", { category: "industry_governance" }).catch(() => []),
@@ -61,6 +68,8 @@ export default async function RegulatorsPage({ searchParams }: { searchParams: S
   const visible = sortUpdates(filterUpdates(inScope, filters));
   const newCounts = newCountsByRegulator(inScope);
   const selected = visible.find((item) => item.evidenceId === filters.update) ?? null;
+  const now = new Date();
+  const when = (date: Date) => formatCiDate(date.toISOString());
   const toggle = (patch: Partial<RegulatorFilters>) => regulatorsHref({ ...filters, update: undefined, ...patch });
   const chip = (active: boolean) => `rounded-full px-3 py-1 text-xs ${active ? "bg-brand-tint font-medium text-brand-ink" : "bg-subtle text-ink-muted hover:text-ink"}`;
 
@@ -69,24 +78,43 @@ export default async function RegulatorsPage({ searchParams }: { searchParams: S
       <PageHeader
         title="Regulators"
         description="Regulatory and standards bodies you track, and what they changed. Impact and status are your own triage; nothing here is scored by AI."
-        actions={<ButtonLink href="/dataset?tab=companies&category=industry_governance">Add a regulator</ButtonLink>}
+        actions={<><ButtonLink href="/dataset?tab=companies&category=industry_governance">Add a regulator</ButtonLink><UploadUpdateButton /></>}
       />
       <div className="space-y-6">
         <section aria-label="Regulators" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {regulators.length ? regulators.map((regulator) => {
             const active = filters.regulator === regulator.id;
             const fresh = newCounts.get(regulator.id) ?? 0;
+            const setting = settings.get(regulator.id);
+            const cadence = setting?.scanCadence ?? "off";
+            const dates = updateDates.get(regulator.id) ?? [];
+            const nextRun = nextScheduledScanRun(cadence, setting?.lastScheduledRunAt ?? null, now, dates);
+            const scanStatus = cadence === "off"
+              ? "Background scanning is off. Use Capture in Dataset to check this regulator."
+              : `Last scheduled scan: ${setting?.lastScheduledRunAt ? `${formatCiDate(setting.lastScheduledRunAt)}${setting.lastScheduledRunSummary ? ` (${setting.lastScheduledRunSummary})` : ""}` : "none yet"}. Next: ${nextRun ? when(nextRun) : "—"}.`;
+            const channels = [...new Set(sources.filter((source) => source.companyId === regulator.id && source.enabled).map((source) => source.sourceType.replaceAll("_", " ")))];
             return (
               <div key={regulator.id} className={`rounded-xl bg-surface p-4 shadow-sm ring-1 ${active ? "ring-2 ring-brand" : "ring-line"}`}>
-                <Link href={toggle({ regulator: active ? undefined : regulator.id })} aria-pressed={active} className="flex items-center gap-3">
-                  <CompanyLogo name={regulator.name} logoUrl={regulator.logoUrl} />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-ink">{regulator.name}</p>
-                    <p className="text-xs text-ink-muted">{regulator.evidenceCount} item{regulator.evidenceCount === 1 ? "" : "s"} · {regulator.latestSuccessfulUpdateAt ? `Updated ${formatCiDate(regulator.latestSuccessfulUpdateAt)}` : "Not scanned yet"}</p>
-                  </div>
-                  {fresh ? <Pill tone="info">{fresh} new</Pill> : null}
-                </Link>
-                <div className="mt-3 flex items-center justify-between text-xs text-ink-muted">
+                <div className="flex items-center gap-2">
+                  <Link href={toggle({ regulator: active ? undefined : regulator.id })} aria-pressed={active} className="flex min-w-0 flex-1 items-center gap-3">
+                    <CompanyLogo name={regulator.name} logoUrl={regulator.logoUrl} />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-ink">{regulator.name}{setting?.shortCode ? <span className="ml-1.5 text-xs font-normal text-ink-muted">{setting.shortCode}</span> : null}</p>
+                      <p className="text-xs text-ink-muted">Regulator{setting?.jurisdiction ? ` · ${setting.jurisdiction}` : ""} · {regulator.evidenceCount} item{regulator.evidenceCount === 1 ? "" : "s"} · {regulator.latestSuccessfulUpdateAt ? `Updated ${formatCiDate(regulator.latestSuccessfulUpdateAt)}` : "Not scanned yet"}</p>
+                    </div>
+                    {fresh ? <Pill tone="info">{fresh} new</Pill> : null}
+                  </Link>
+                  <RegulatorSettingsButton data={{
+                    id: regulator.id, name: regulator.name, expectedUpdatedAt: regulator.updatedAt,
+                    shortCode: setting?.shortCode ?? "", jurisdiction: setting?.jurisdiction ?? "", websiteUrl: regulator.websiteUrl ?? "",
+                    scanCadence: cadence, channels, updateCount: regulator.evidenceCount, scanStatus,
+                  }} />
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-ink-muted">
+                  {channels.map((channel) => <span key={channel} className="rounded border border-line px-1.5 py-0.5 text-[11px]">{channel}</span>)}
+                  {cadence !== "off" ? <span className="ml-auto rounded bg-success-tint px-1.5 py-0.5 text-[11px] text-success" title={scanStatus}>Scan: {describeCadence(cadence, dates)}</span> : null}
+                </div>
+                <div className="mt-2 flex items-center justify-between text-xs text-ink-muted">
                   <span>{regulator.websiteUrl ? new URL(regulator.websiteUrl).hostname : "No website"}</span>
                   <Link href={`/competitive-intelligence/companies/${regulator.id}`} className="text-brand-ink hover:underline">Manage</Link>
                 </div>
@@ -98,6 +126,8 @@ export default async function RegulatorsPage({ searchParams }: { searchParams: S
             </div>
           )}
         </section>
+
+        <ArchivedRegulatorsStrip items={archivedRegulators.map((item) => ({ id: item.id, name: item.title }))} />
 
         <Card title="Filter updates" actions={(filters.status || filters.impact || filters.compliance || filters.jurisdiction || filters.regulator || filters.showArchived) ? <Link className="text-xs text-brand-ink hover:underline" href={regulatorsHref({ scope: filters.scope })}>Clear filters</Link> : undefined}>
           <div className="space-y-3">
@@ -141,7 +171,7 @@ export default async function RegulatorsPage({ searchParams }: { searchParams: S
                     </li>
                   ))}
                 </ul>
-              ) : <p className="py-6 text-center text-sm text-ink-muted">{inScope.length ? "No updates match these filters." : "No regulatory updates have been collected yet. Scan a regulator from Dataset to start."}</p>}
+              ) : <p className="py-6 text-center text-sm text-ink-muted">{inScope.length ? <>No updates match these filters. <Link className="text-brand-ink hover:underline" href={regulatorsHref({ scope: filters.scope })}>Clear filters</Link></> : "No regulatory updates have been collected yet. Scan a regulator from Dataset to start."}</p>}
             </Card>
           </div>
           <div className="lg:col-span-2">
@@ -169,7 +199,7 @@ function UpdateDetail({ item }: { item: CiGovernanceUpdate | null }) {
   return (
     <Card title="Update detail">
       <h3 className="text-sm font-medium text-ink">{item.title}</h3>
-      {item.summary ? <p className="mt-2 text-sm text-ink-muted">{item.summary}</p> : <p className="mt-2 text-sm text-ink-muted">No analysis yet. The original text is preserved in the evidence record.</p>}
+      {item.summary ? <p className="mt-2 text-sm text-ink-muted">{item.summary}</p> : <p className="mt-2 text-sm text-ink-muted">Summary will appear once the file is processed. The original text is preserved in the evidence record.</p>}
       <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
         {rows.filter(([, value]) => value).map(([label, value]) => (
           <div key={label} className="contents"><dt className="text-ink-muted">{label}</dt><dd className="text-ink">{value}</dd></div>
