@@ -78,7 +78,7 @@ async function renderPages(advisor: () => unknown, expectFallback: boolean) {
   }
 }
 
-test("all four pages survive advisor initialization and async query failures", async () => {
+test("both pages survive advisor initialization and async query failures", async () => {
   await renderPages(() => { throw new Error("binding unavailable"); }, true);
   await renderPages(() => ({
     getActionCostAdvice: async () => { throw new Error("D1_ERROR: no such table: ai_quota_scopes"); },
@@ -86,7 +86,7 @@ test("all four pages survive advisor initialization and async query failures", a
   }), true);
 });
 
-test("healthy quota results still reach all four page widgets", async () => {
+test("healthy quota results still reach both page widgets", async () => {
   await renderPages(() => ({ getActionCostAdvice: async () => ({ label: "estimate" }), listScopes: async () => [] }), false);
 });
 

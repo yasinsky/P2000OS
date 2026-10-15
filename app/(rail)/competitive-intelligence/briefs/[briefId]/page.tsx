@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { CopyBriefButton } from "../../../../components/competitive-intelligence-actions";
-import { BriefContent, formatCiDate } from "../../../../components/competitive-intelligence-ui";
-import { Badge } from "../../../../components/ui";
-import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
-import { isBriefNotReady } from "../../../../lib/competitive-intelligence/stakeholder-brief";
+import { CopyBriefButton } from "../../../../../components/competitive-intelligence-actions";
+import { BriefContent, formatCiDate } from "../../../../../components/competitive-intelligence-ui";
+import { Badge } from "../../../../../components/ui";
+import { getCiRepository } from "../../../../../lib/competitive-intelligence/repository";
+import { isBriefNotReady } from "../../../../../lib/competitive-intelligence/stakeholder-brief";
 
 export const metadata: Metadata = { title: "Competitive brief · Market dossier" };
 export const revalidate = 30;

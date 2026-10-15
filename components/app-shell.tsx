@@ -40,7 +40,10 @@ export function AppShell({
   const journey = pathname === "/customer-journey";
   const competitive = pathname === "/competitive-intelligence" || pathname.startsWith("/competitive-intelligence/")
     || pathname === "/email-intake" || pathname.startsWith("/email-intake/");
-  if (!competitive && !personas && !journey) return <>{children}</>;
+  // Detail pages and the Issue Center render inside the rail shell (app/(rail)/competitive-intelligence).
+  const inRailShell = /^\/competitive-intelligence\/(companies|evidence|insights|briefs)\/[^/]+$/.test(pathname)
+    || pathname === "/competitive-intelligence/issues";
+  if (inRailShell || (!competitive && !personas && !journey)) return <>{children}</>;
   // Focus mode: a distraction-free reading view for one company's brief,
   // which has its own "Open full company workspace" exit link. The
   // /competitive-intelligence/briefing picker (the list of companies with a

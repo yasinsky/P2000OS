@@ -1332,3 +1332,111 @@ body:has(.os-shell) {
   --color-danger-tint: var(--rl-danger-tint);
   --font-mono: var(--rl-font-mono);
 }
+
+/* Earlier-styled pages inside the rail shell: restore their light tokens, and give them a light surface in dark mode. */
+.rail-legacy {
+  --ink: #16231f;
+  --muted: #68736f;
+  --faint: #8b9591;
+  --border: #dfe4e1;
+  --border-strong: #cbd3cf;
+  --canvas: #f4f6f3;
+  --panel: #ffffff;
+  color: var(--ink);
+  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  .rail-legacy { background: var(--canvas); border-radius: 16px; padding: 20px; }
+}
+
+/* ---------------------------------------------------------------------------
+   Rail adapter: the earlier form, review and inbox-list classes, restyled with
+   rail tokens whenever they appear inside the rail shell. Pages outside the
+   shell keep the earlier look. In dark mode, earlier-styled pages sit on a
+   light surface, so they get the light rail tokens back.
+   ------------------------------------------------------------------------- */
+@media (prefers-color-scheme: dark) {
+  .rail-legacy {
+    --rl-canvas: #f5f6fa; --rl-surface: #ffffff; --rl-subtle: #f3f4f6; --rl-ink: #1f2937; --rl-ink-muted: #6b7280;
+    --rl-line: #e5e7eb; --rl-line-strong: #d1d5db; --rl-brand: #4f46e5; --rl-brand-hover: #4338ca; --rl-on-brand: #ffffff;
+    --rl-brand-tint: #e0e7ff; --rl-brand-ink: #4338ca; --rl-success: #15803d; --rl-success-tint: #dcfce7;
+    --rl-warning: #b45309; --rl-warning-tint: #fef3c7; --rl-danger: #b91c1c; --rl-danger-tint: #fee2e2;
+    color: var(--rl-ink);
+  }
+}
+.rail-app .button { min-height: 36px; padding: 0 16px; border-radius: 9999px; font-size: 14px; font-weight: 500; gap: 8px; box-shadow: none; transition: background-color .15s; }
+.rail-app .button:disabled { opacity: .5; pointer-events: none; }
+.rail-app .button:focus-visible { outline: 2px solid var(--rl-brand); outline-offset: 2px; }
+.rail-app .button.primary { background: var(--rl-brand); border-color: var(--rl-brand); color: var(--rl-on-brand); box-shadow: none; }
+.rail-app .button.primary:hover { background: var(--rl-brand-hover); border-color: var(--rl-brand-hover); }
+.rail-app .button.secondary { background: transparent; border-color: var(--rl-line-strong); color: var(--rl-ink); }
+.rail-app .button.secondary:hover { background: var(--rl-subtle); }
+.rail-app .button.quiet { background: transparent; border-color: transparent; color: var(--rl-brand-ink); }
+.rail-app .button.quiet:hover { background: var(--rl-brand-tint); }
+.rail-app .text-link { color: var(--rl-brand-ink); font-size: 14px; font-weight: 500; }
+
+.rail-app .ci-form { gap: 16px; }
+.rail-app .ci-form label > span, .rail-app .ci-form legend, .rail-app .ci-manual-website label > span { margin-bottom: 4px; color: var(--rl-ink-muted); font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.rail-app .ci-form input, .rail-app .ci-form textarea, .rail-app .ci-form select,
+.rail-app .ci-manual-website input, .rail-app .ci-review-comparison textarea, .rail-app .ci-reject-reason select {
+  min-height: 36px; border: 1px solid var(--rl-line-strong); border-radius: 6px; background: var(--rl-surface); color: var(--rl-ink); font-size: 14px; padding: 7px 10px;
+}
+.rail-app .ci-form textarea, .rail-app .ci-review-comparison textarea { min-height: 80px; line-height: 1.5; }
+.rail-app .ci-form input::placeholder, .rail-app .ci-form textarea::placeholder { color: var(--rl-ink-muted); }
+.rail-app .ci-form input:focus, .rail-app .ci-form textarea:focus, .rail-app .ci-form select:focus,
+.rail-app .ci-manual-website input:focus { outline: 2px solid var(--rl-brand); outline-offset: 0; border-color: var(--rl-brand); }
+.rail-app .ci-form-help, .rail-app .ci-stale-warning, .rail-app .ci-recognition-type { color: var(--rl-ink-muted); font-size: 12px; }
+.rail-app .ci-form-message { font-size: 12px; }
+.rail-app .ci-form-message--success { color: var(--rl-success); }
+.rail-app .ci-form-message--error { color: var(--rl-danger); }
+.rail-app .ci-bulk-scan-action .ci-form-message { color: var(--rl-ink-muted); }
+.rail-app .ci-check { border: 1px solid var(--rl-line); border-radius: 8px; background: var(--rl-subtle); min-height: 36px; }
+.rail-app .ci-check > span { color: var(--rl-ink) !important; font-size: 13px !important; }
+.rail-app .ci-topic-options span { border: 1px solid var(--rl-line); border-radius: 9999px; background: var(--rl-subtle); color: var(--rl-ink-muted); font-size: 12px; font-weight: 500; padding: 5px 12px; }
+.rail-app .ci-topic-options input:checked + span { border-color: var(--rl-brand); background: var(--rl-brand-tint); color: var(--rl-brand-ink); box-shadow: none; }
+.rail-app .ci-feedback-choice button, .rail-app .ci-merge-mode-choice button { min-height: 32px; border: 1px solid var(--rl-line-strong); border-radius: 9999px; background: transparent; color: var(--rl-ink-muted); font-size: 13px; font-weight: 500; }
+.rail-app .ci-feedback-choice button.active, .rail-app .ci-merge-mode-choice button.active { border-color: var(--rl-brand); background: var(--rl-brand-tint); color: var(--rl-brand-ink); }
+
+.rail-app .ci-recognition-results, .rail-app .ci-recognition-confirmation, .rail-app .ci-review-toolbar, .rail-app .ci-review-version-notice {
+  border: 1px solid var(--rl-line); border-radius: 12px; background: var(--rl-subtle);
+}
+.rail-app .ci-review-version-notice--conflict { border-color: var(--rl-danger); background: var(--rl-danger-tint); }
+.rail-app .ci-recognition-candidates > button { border: 1px solid var(--rl-line); border-radius: 8px; background: var(--rl-surface); color: var(--rl-ink); }
+.rail-app .ci-recognition-candidates > button:hover, .rail-app .ci-recognition-candidates > button:focus-visible { border-color: var(--rl-brand); }
+.rail-app .ci-recognition-candidates small, .rail-app .ci-review-toolbar span, .rail-app .ci-review-version-notice p, .rail-app .ci-review-heading p { color: var(--rl-ink-muted); font-size: 12px; }
+.rail-app .ci-recognition-candidates > button > span:last-child, .rail-app .ci-recognition-confirmation a, .rail-app .ci-review-evidence a { color: var(--rl-brand-ink); font-size: 12px; }
+.rail-app .ci-recognition-metadata span, .rail-app .ci-tag-row > span { border-radius: 9999px; background: var(--rl-subtle); color: var(--rl-ink-muted); font-size: 12px; font-weight: 500; padding: 2px 10px; text-transform: none; }
+.rail-app .ci-confirm-question { font-size: 14px; font-weight: 500; }
+.rail-app .ci-review-card { border: 1px solid var(--rl-line); border-radius: 12px; background: var(--rl-surface); }
+.rail-app .ci-review-heading > div span, .rail-app .ci-review-comparison span, .rail-app .ci-review-evidence span { color: var(--rl-ink-muted); font-size: 11px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.rail-app .ci-review-heading > div strong { font-size: 14px; }
+.rail-app .ci-review-comparison { border: 1px solid var(--rl-line); border-radius: 8px; background: var(--rl-surface); }
+.rail-app .ci-review-comparison > div + div { border-left-color: var(--rl-line); background: var(--rl-brand-tint); }
+.rail-app .ci-review-comparison pre { color: var(--rl-ink); font-size: 13px; }
+.rail-app .ci-review-evidence > div { border-left: 3px solid var(--rl-brand); background: var(--rl-subtle); }
+.rail-app .ci-review-evidence blockquote { color: var(--rl-ink); font-size: 13px; }
+.rail-app .ci-review-evidence p { color: var(--rl-ink-muted); font-size: 12px; }
+.rail-app .ci-fact-card { border-left: 3px solid var(--rl-brand); }
+.rail-app .ci-fact-statement { border: 1px solid var(--rl-line); border-radius: 8px; background: var(--rl-surface); color: var(--rl-ink); font-size: 14px; }
+.rail-app .ci-recovery-details { border: 1px solid var(--rl-warning); border-radius: 8px; background: var(--rl-warning-tint); }
+.rail-app .ci-recovery-details summary { color: var(--rl-warning); font-size: 13px; }
+.rail-app .ci-logo-form { border-top-color: var(--rl-line); }
+.rail-app .ci-company-logo { border: 1px solid var(--rl-line); border-radius: 10px; background: var(--rl-subtle); color: var(--rl-ink-muted); }
+
+/* Inbox list and triage queue */
+.rail-app .email-row, .rail-app .triage-row { border-top-color: var(--rl-line); }
+.rail-app .email-row:hover { background: var(--rl-subtle); }
+.rail-app .email-row-mark { border-radius: 9999px; background: var(--rl-brand-tint); color: var(--rl-brand-ink); font-size: 13px; font-weight: 500; }
+.rail-app .email-row-mark--needs_review { background: var(--rl-warning-tint); color: var(--rl-warning); }
+.rail-app .email-row-mark--failed, .rail-app .email-row-mark--quarantined { background: var(--rl-danger-tint); color: var(--rl-danger); }
+.rail-app .email-row-topline strong { font-size: 14px; font-weight: 500; color: var(--rl-ink); }
+.rail-app .email-row-topline time, .rail-app .email-row-subline { color: var(--rl-ink-muted); font-size: 12px; }
+.rail-app .email-note-indicator, .rail-app .email-match-label, .rail-app .triage-chip { border-radius: 9999px; background: var(--rl-subtle); color: var(--rl-ink-muted); font-size: 11px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.rail-app .triage-chip--boost { background: var(--rl-brand-tint); color: var(--rl-brand-ink); }
+.rail-app .triage-chip--demoted { background: var(--rl-subtle); color: var(--rl-ink-muted); }
+.rail-app .triage-bulk-bar, .rail-app .triage-suggestion { border: 1px solid var(--rl-line); border-radius: 12px; background: var(--rl-subtle); }
+.rail-app .triage-toast { border: 1px solid var(--rl-brand); border-radius: 12px; background: var(--rl-brand-tint); color: var(--rl-brand-ink); font-size: 13px; }
+.rail-app .triage-toast--warning { border-color: var(--rl-warning); background: var(--rl-warning-tint); color: var(--rl-warning); }
+.rail-app .triage-bulk-count, .rail-app .triage-suggestion p, .rail-app .triage-duplicates li { color: var(--rl-ink-muted); font-size: 12px; }
+.rail-app .empty-state { color: var(--rl-ink-muted); }
+.rail-app .empty-state strong { color: var(--rl-ink); }
