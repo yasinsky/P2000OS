@@ -28,6 +28,7 @@ const files = [
   resolve(root, "drizzle/0020_self_company.sql"),
   resolve(root, "drizzle/0021_regulator_review_state.sql"),
   resolve(root, "drizzle/0022_evidence_labels.sql"),
+  resolve(root, "drizzle/0024_statement_sentiment.sql"),
 ];
 
 for (const file of files) {
