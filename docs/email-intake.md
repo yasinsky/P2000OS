@@ -35,36 +35,18 @@ onboarded. See the
 
 ```text
 app/email-intake/
-  page.tsx
-  emails/[emailId]/page.tsx
-  review/page.tsx
-  search/page.tsx
   settings/page.tsx
+  verify-address/route.ts
   release-notes/page.tsx
 app/api/v1/email-intake/
-  captures/route.ts
-  emails/[emailId]/corrections/route.ts
-  emails/[emailId]/source/route.ts
-  settings/handle/route.ts
+  settings/{handle,addresses,guide-email,vcard}/route.ts
 components/
-  email-intake-actions.tsx
   email-intake-settings-actions.tsx
-  email-intake-triage.tsx
-  email-intake-ui.tsx
 lib/email-intake/
-  analysis.ts
-  analysis-output.ts
-  company-confirmation.ts
-  near-duplicate.ts
-  raw-evidence.ts
-  semantic-index.ts
-  parser.ts
-  repository.ts
-  supabase-repository.ts
-  service.ts
-  triage-priority.ts
-  triage-queue.ts
+  supabase-repository.ts   (read-only: listEmails, getEmail, getRawSource, getShellStatus)
+  lifecycle-emails.ts
   types.ts
+lib/supabase/email-intake.ts
 supabase/functions/
   _shared/capture-address.ts
   _shared/forwarded-parser.ts
@@ -320,6 +302,8 @@ Phase 3 was regression-verified against the linked live project after the person
 See [Email Intake release notes](email-intake-release-notes.md) for implemented scope, enablement actions, and the complete ordered roadmap.
 
 ## Files pipeline and single sign-in (current)
+
+> The sections above describe the original Phase 1-4 design. The Inbox, Review, search, triage, corrections, AI analysis/chat UI and the manual-capture API (`/api/v1/email-intake/captures`) are retired and their app-side code is removed. Only the settings pages, the capture-address and verification routes, and the read-only Supabase repository above remain. Supabase tables and migrations for analyses, chat and sender patterns are untouched.
 
 - Dataset → Files is the one pipeline. **Import captured emails** reads each preserved raw email from Supabase, converts it with the deterministic forwarded-email parser (no AI) and stores it through `capturePlainText`. Evidence ids derive from (company, email id), so re-running never duplicates.
 - The capture address and Postmark inbound remain as an optional way in; triage, confidence/review UI and AI reading of forwarded emails were retired.
