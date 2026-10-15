@@ -1,4 +1,5 @@
 import type { ArchiveAction, ArchiveEntity } from "./archive";
+import { isScanCadence, isScanDue } from "../regulator-schedule";
 import { classifyEvidenceText, normalizeEvidenceText, sha256 } from "./content";
 import {
   acquirePublicDocument,
@@ -57,12 +58,7 @@ import {
   assessBriefReadiness,
   buildInsufficientBrief,
 } from "./brief-readiness";
-import type { EmailIntakeAnalysisOutput } from "../email-intake/types";
-import {
-  buildEmailIntelligenceEvidenceMetadata,
-  renderEmailIntelligenceEvidenceContent,
-  redactEmailIntelligenceText,
-} from "./email-intelligence-evidence";
+import { redactEmailIntelligenceText } from "./email-intelligence-evidence";
 
 function isRetryableProfileScanFailure(code: string | null | undefined) {
   return code !== "PROVIDER_REQUEST_REJECTED" &&
@@ -84,7 +80,7 @@ function parseLabels(value: unknown): string[] {
 function parseFileMeta(value: unknown) {
   if (!value || typeof value !== "object") return null;
   const raw = value as Record<string, unknown>;
-  const type = raw.type === "pdf" || raw.type === "eml" ? raw.type : null;
+  const type = raw.type === "pdf" || raw.type === "eml" || raw.type === "pptx" ? raw.type : null;
   const name = boundedText(raw.name, "File name", { max: 300 });
   if (!type || !name) return null;
   const pages = Number(raw.pages);
@@ -1422,55 +1418,6 @@ export class CompetitiveIntelligenceService {
     return { evidenceId, duplicateOfId };
   }
 
-  async captureEmailIntelligence(input: {
-    companyId: string;
-    emailId: string;
-    analysisId: string | null;
-    subject: string;
-    originalSenderName: string | null;
-    originalSenderEmail: string | null;
-    publishedAt: string | null;
-    analysis: EmailIntakeAnalysisOutput;
-  }) {
-    const companyId = input.companyId;
-    if (!await this.repository.getCompany(companyId)) {
-      throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
-    }
-    const originalContent = renderEmailIntelligenceEvidenceContent(input.analysis);
-    const normalizedContent = normalizeEvidenceText(originalContent);
-    const normalizedHash = await sha256(normalizedContent);
-    const duplicateOfId = await this.repository.findEvidenceByHash(
-      companyId,
-      normalizedHash,
-    );
-    const now = this.now().toISOString();
-    const metadata = buildEmailIntelligenceEvidenceMetadata(input.analysis, { emailId: input.emailId, analysisId: input.analysisId });
-    // A completed analysis is projected once, including concurrent retries. New analyses remain append-only.
-    const projectionVersion = input.analysisId ?? await sha256(JSON.stringify(metadata));
-    const evidenceId = await this.persistAndProcessEvidence({
-      id: `email-analysis-${await sha256(JSON.stringify([companyId, input.emailId, projectionVersion]))}`,
-      companyId,
-      sourceId: null,
-      versionNumber: 1,
-      previousEvidenceId: null,
-      duplicateOfId,
-      originalUrl: null,
-      canonicalUrl: null,
-      title: redactEmailIntelligenceText(input.subject || "Forwarded email intelligence", input.analysis.rawExtraction.links),
-      author: redactEmailIntelligenceText(input.originalSenderName || input.originalSenderEmail || "", input.analysis.rawExtraction.links) || null,
-      language: null,
-      mediaType: "text/plain",
-      publishedAt: input.publishedAt,
-      retrievedAt: now,
-      originalContent,
-      normalizedContent,
-      originalHash: await sha256(originalContent),
-      normalizedHash,
-      metadata,
-    }, true);
-    return { evidenceId, duplicateOfId };
-  }
-
   async useArchivedSnapshot(input: Record<string, unknown>) {
     const companyId = boundedText(input.companyId, "Company", { required: true });
     const company = await this.repository.getCompany(companyId);
@@ -1908,6 +1855,69 @@ export class CompetitiveIntelligenceService {
       }, nextDueAt);
       throw acquisition;
     }
+  }
+
+  /** Display fields and cadence for one regulator; name and website go through the normal profile update. */
+  async updateRegulatorSettings(companyId: string, input: Record<string, unknown>) {
+    const company = await this.repository.getCompany(companyId);
+    if (!company || company.category !== "industry_governance") {
+      throw new CiValidationError("Regulator not found.", "COMPANY_NOT_FOUND", 404);
+    }
+    if (!isScanCadence(input.scanCadence)) {
+      throw new CiValidationError("Background scan must be Off, Every day, Every week or Automatic.", "INVALID_SCAN_CADENCE");
+    }
+    const shortCode = boundedText(input.shortCode, "Short code", { max: 8 })?.toUpperCase() || null;
+    const jurisdiction = boundedText(input.jurisdiction, "Jurisdiction", { max: 80 }) || null;
+    const name = typeof input.name === "string" ? input.name.trim() : company.name;
+    const websiteUrl = typeof input.websiteUrl === "string" ? input.websiteUrl.trim() : (company.websiteUrl ?? "");
+    if (name !== company.name || websiteUrl !== (company.websiteUrl ?? "")) {
+      await this.updateCompany(companyId, { name, websiteUrl, expectedUpdatedAt: input.expectedUpdatedAt });
+    }
+    await this.repository.saveRegulatorSettings(companyId, { shortCode, jurisdiction, scanCadence: input.scanCadence }, this.now().toISOString());
+    return { updated: true };
+  }
+
+  /**
+   * The daily Cron Trigger: scans the enabled sources of regulators whose cadence says they are due.
+   * It is the same per-source path as the Capture button (robots, conflict and archive checks included),
+   * capped per run, and records the attempt so a failing regulator is retried on its next interval, not daily.
+   */
+  async scanDueRegulators(options: { maxRegulators?: number; maxSources?: number } = {}) {
+    const now = this.now();
+    const [regulators, settings, dates] = await Promise.all([
+      this.repository.listCompanies({ category: "industry_governance" }),
+      this.repository.listRegulatorSettings(),
+      this.repository.listRegulatorUpdateDates(),
+    ]);
+    const due = regulators
+      .filter((company) => company.status === "active")
+      .map((company) => ({ company, setting: settings.get(company.id) }))
+      .filter(({ company, setting }) => setting && isScanDue(setting.scanCadence, setting.lastScheduledRunAt, now, dates.get(company.id) ?? []))
+      .sort((left, right) => (left.setting?.lastScheduledRunAt ?? "").localeCompare(right.setting?.lastScheduledRunAt ?? ""))
+      .slice(0, Math.min(25, Math.max(1, options.maxRegulators ?? 10)));
+    let sourceBudget = Math.min(50, Math.max(1, options.maxSources ?? 25));
+    const results: { companyId: string; checked: number; captured: number; failed: number }[] = [];
+    for (const { company } of due) {
+      const sources = (await this.repository.listSources(company.id)).filter((source) => source.enabled);
+      let checked = 0, captured = 0, failed = 0;
+      for (const source of sources) {
+        if (sourceBudget <= 0) break;
+        sourceBudget -= 1;
+        try {
+          const result = await this.scanSource(source.id);
+          checked += 1;
+          if (result.status === "captured") captured += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      if (!sources.length || checked + failed > 0) {
+        const summary = sources.length ? `${checked} checked, ${captured} new, ${failed} failed` : "No enabled sources to check";
+        await this.repository.recordScheduledRun(company.id, now.toISOString(), summary);
+      }
+      results.push({ companyId: company.id, checked, captured, failed });
+    }
+    return results;
   }
 
   async scanDueSources(limit = 10) {

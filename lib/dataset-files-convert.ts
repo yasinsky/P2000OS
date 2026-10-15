@@ -3,9 +3,10 @@ import sanitizeHtml from "sanitize-html";
 import { extractText, getDocumentProxy } from "unpdf";
 import { extractHtmlDocument } from "./competitive-intelligence/content";
 import {
-  MAX_FILE_BYTES, MAX_SOURCE_HTML_CHARS, emailMarkdown, fileTypeOf, guessCompany, pdfMarkdown, suggestLabels,
+  MAX_FILE_BYTES, MAX_SOURCE_HTML_CHARS, emailMarkdown, fileTypeOf, guessCompany, pdfMarkdown, pptxMarkdown, suggestLabels,
   type CompanyCandidate, type FileDraft,
 } from "./dataset-files";
+import { PptxError, readPptx } from "./pptx";
 import { parseForwardedEmail } from "../supabase/functions/_shared/forwarded-parser";
 
 export class FileConvertError extends Error {
@@ -83,15 +84,42 @@ async function convertPdf(bytes: ArrayBuffer, name: string, companies: CompanyCa
   };
 }
 
+async function convertPptx(bytes: ArrayBuffer, name: string, companies: CompanyCandidate[], modifiedAt: number): Promise<FileDraft> {
+  const deck = await readPptx(new Uint8Array(bytes));
+  const title = deck.title || name.replace(/\.[^.]+$/, "");
+  const allText = deck.slides.map((slide) => `${slide.text}\n${slide.notes}`).join("\n");
+  const guess = guessCompany(companies, { fileName: name, subject: title, text: allText });
+  return {
+    name,
+    type: "pptx",
+    date: new Date(modifiedAt || Date.now()).toISOString().slice(0, 10),
+    pages: deck.slides.length,
+    title,
+    markdown: pptxMarkdown(title, deck.slides),
+    sourceHtml: null,
+    sender: null,
+    companyId: guess.companyId,
+    confidence: guess.confidence,
+    labels: suggestLabels(`${title}\n${allText}`),
+  };
+}
+
 export async function convertFile(file: { name: string; size: number; lastModified?: number; arrayBuffer(): Promise<ArrayBuffer> }, companies: CompanyCandidate[]): Promise<FileDraft> {
   const type = fileTypeOf(file.name);
-  if (!type) throw new FileConvertError("Only .eml and .pdf files are supported for now.");
+  if (!type) {
+    throw new FileConvertError(/\.ppt$/i.test(file.name)
+      ? "Older .ppt files are not supported. Save the deck as .pptx in PowerPoint and upload that."
+      : "Only .eml, .pdf and .pptx files are supported for now.");
+  }
   if (file.size > MAX_FILE_BYTES) throw new FileConvertError("File is larger than 8 MB.", 413);
   const bytes = await file.arrayBuffer();
   try {
-    return type === "eml" ? await convertEml(bytes, file.name, companies) : await convertPdf(bytes, file.name, companies, file.lastModified ?? 0);
+    if (type === "eml") return await convertEml(bytes, file.name, companies);
+    if (type === "pdf") return await convertPdf(bytes, file.name, companies, file.lastModified ?? 0);
+    return await convertPptx(bytes, file.name, companies, file.lastModified ?? 0);
   } catch (error) {
     if (error instanceof FileConvertError) throw error;
+    if (error instanceof PptxError) throw new FileConvertError(`Could not read ${file.name}. ${error.message}`, 422);
     throw new FileConvertError(`Could not read ${file.name}. The file may be damaged or password-protected.`, 422);
   }
 }

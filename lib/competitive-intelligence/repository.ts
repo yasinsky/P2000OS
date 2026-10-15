@@ -17,15 +17,18 @@ import type {
   CiOperation,
   CiOperationalIssue,
   CiProfileProposalRun,
+  CiRegulatorSettings,
   CiScanManifestEntry,
   CiSource,
 } from "./types";
 import { CiValidationError } from "./types";
 import { contentKey, type DatasetFileRow, type DuplicateKey } from "../dataset-files";
 import { evidenceIdOf, type StatementSource } from "../statements";
+import { AXES_UPSERT_SQL, PLACEMENT_UPSERT_SQL, THINKING_POINT_UPSERT_SQL } from "../context-manual";
 import { STATEMENT_SENTIMENT_UPSERT_SQL, isSentiment, type SentimentRecord } from "../statement-sentiment";
 import { buildCascadeDelete, type ArchiveEntity, type ArchivedItem, type ForeignKey } from "./archive";
 import { enforceActiveOrganisationLimit, latestSuccessfulUpdate } from "./portfolio";
+import { isScanCadence, type ScanCadence } from "../regulator-schedule";
 
 type Row = Record<string, unknown>;
 
@@ -815,7 +818,7 @@ export class D1CompetitiveIntelligenceRepository {
     for (const row of result.results) {
       const metadata = json<{ acquisition?: string; emailId?: string; file?: { name?: string; type?: string } }>(row.metadataJson, {});
       if (!options.includeDiscovery && metadata.acquisition === "search_grounded_discovery") continue;
-      const type = metadata.file?.type === "pdf" ? "pdf" : metadata.file?.type === "eml" || metadata.emailId || metadata.acquisition === "email_intelligence_extraction" ? "eml" : "web";
+      const type = metadata.file?.type === "pdf" || metadata.file?.type === "pptx" ? metadata.file.type : metadata.file?.type === "eml" || metadata.emailId || metadata.acquisition === "email_intelligence_extraction" ? "eml" : "web";
       const processing = text(row.processingStatus);
       const status = processing === "failed" ? "Failed" : processing === "running" || processing === "pending" ? "Processing" : "Converted";
       rows.push({
@@ -868,6 +871,58 @@ export class D1CompetitiveIntelligenceRepository {
         key: contentKey(String(row.content ?? "")),
       };
     });
+  }
+
+  async listRegulatorSettings(): Promise<Map<string, CiRegulatorSettings>> {
+    const result = await this.db.prepare(`
+      SELECT company_id AS companyId, short_code AS shortCode, jurisdiction, scan_cadence AS scanCadence,
+        last_scheduled_run_at AS lastScheduledRunAt, last_scheduled_run_summary AS lastScheduledRunSummary
+      FROM ci_regulator_settings
+    `).all<Row>();
+    return new Map(result.results.map((row) => [String(row.companyId), {
+      companyId: String(row.companyId),
+      shortCode: text(row.shortCode),
+      jurisdiction: text(row.jurisdiction),
+      scanCadence: isScanCadence(row.scanCadence) ? row.scanCadence : "off",
+      lastScheduledRunAt: text(row.lastScheduledRunAt),
+      lastScheduledRunSummary: text(row.lastScheduledRunSummary),
+    }]));
+  }
+
+  /** Saves display fields and cadence; the scheduler's own run record is left untouched. */
+  async saveRegulatorSettings(companyId: string, input: { shortCode: string | null; jurisdiction: string | null; scanCadence: ScanCadence }, now: string) {
+    await this.db.prepare(`
+      INSERT INTO ci_regulator_settings (company_id, short_code, jurisdiction, scan_cadence, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(company_id) DO UPDATE SET short_code = excluded.short_code, jurisdiction = excluded.jurisdiction,
+        scan_cadence = excluded.scan_cadence, updated_at = excluded.updated_at
+    `).bind(companyId, input.shortCode, input.jurisdiction, input.scanCadence, now).run();
+  }
+
+  /** Marks a regulator as handled by the scheduler at `at`, whatever the outcome, so one failure cannot retry every day. */
+  async recordScheduledRun(companyId: string, at: string, summary: string) {
+    await this.db.prepare(`
+      INSERT INTO ci_regulator_settings (company_id, scan_cadence, last_scheduled_run_at, last_scheduled_run_summary, updated_at)
+      VALUES (?, 'off', ?, ?, ?)
+      ON CONFLICT(company_id) DO UPDATE SET last_scheduled_run_at = excluded.last_scheduled_run_at,
+        last_scheduled_run_summary = excluded.last_scheduled_run_summary
+    `).bind(companyId, at, summary, at).run();
+  }
+
+  /** Dates of a regulator's past updates (published, else retrieved), for the Automatic cadence. */
+  async listRegulatorUpdateDates(): Promise<Map<string, string[]>> {
+    const result = await this.db.prepare(`
+      SELECT e.company_id AS companyId, COALESCE(e.published_at, e.retrieved_at) AS at
+      FROM ci_evidence e
+      JOIN ci_companies c ON c.id = e.company_id AND c.category = 'industry_governance' AND c.status = 'active'
+      WHERE e.duplicate_of_id IS NULL AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
+    `).all<Row>();
+    const dates = new Map<string, string[]>();
+    for (const row of result.results) {
+      const key = String(row.companyId);
+      dates.set(key, [...(dates.get(key) ?? []), String(row.at)]);
+    }
+    return dates;
   }
 
   /** Captured emails dismissed before they became evidence; import never offers them again. */
@@ -938,6 +993,42 @@ export class D1CompetitiveIntelligenceRepository {
     statements.push(this.db.prepare("DELETE FROM ci_evidence_archive WHERE evidence_id = ?").bind(id));
     await this.db.batch(statements);
     return true;
+  }
+
+  // ---- Context view, manual parts (migration 0026) ----
+  async listPlacements(): Promise<{ companyId: string; x: number; y: number }[]> {
+    const result = await this.db.prepare("SELECT company_id AS companyId, x, y FROM ci_positioning_placements").all<Row>();
+    return result.results.map((row) => ({ companyId: String(row.companyId), x: number(row.x), y: number(row.y) }));
+  }
+
+  async savePlacement(companyId: string, x: number, y: number, now: string) {
+    await this.db.prepare(PLACEMENT_UPSERT_SQL).bind(companyId, x, y, now).run();
+  }
+
+  async clearPlacement(companyId: string) {
+    await this.db.prepare("DELETE FROM ci_positioning_placements WHERE company_id = ?").bind(companyId).run();
+  }
+
+  async getPositioningAxes(): Promise<{ xLabel: string; yLabel: string } | null> {
+    const row = await this.db.prepare("SELECT x_label AS xLabel, y_label AS yLabel FROM ci_positioning_axes WHERE id = 1").first<Row>();
+    return row ? { xLabel: String(row.xLabel), yLabel: String(row.yLabel) } : null;
+  }
+
+  async savePositioningAxes(xLabel: string, yLabel: string, now: string) {
+    await this.db.prepare(AXES_UPSERT_SQL).bind(xLabel, yLabel, now).run();
+  }
+
+  async listThinkingPoints(): Promise<{ id: string; title: string; body: string }[]> {
+    const result = await this.db.prepare("SELECT id, title, body FROM ci_thinking_points ORDER BY created_at DESC, id").all<Row>();
+    return result.results.map((row) => ({ id: String(row.id), title: String(row.title), body: String(row.body) }));
+  }
+
+  async saveThinkingPoint(point: { id: string; title: string; body: string }, now: string) {
+    await this.db.prepare(THINKING_POINT_UPSERT_SQL).bind(point.id, point.title, point.body, now, now).run();
+  }
+
+  async deleteThinkingPoint(id: string) {
+    await this.db.prepare("DELETE FROM ci_thinking_points WHERE id = ?").bind(id).run();
   }
 
   /** Sentiment labels by statement key; unknown keys are simply absent. */

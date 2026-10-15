@@ -50,12 +50,15 @@ function paragraphs(content: string): string[] {
   return units;
 }
 
+// Converted PDFs and decks can leave a page marker ("Page 1", "Slide 3") glued to the first sentence.
+const LEADING_PAGE_MARKER = /^(?:page|slide)\s*\d+(?:\s*(?:of|\/)\s*\d+)?\s*[:\-–.]?\s*(?=\S)/i;
+
 export function splitStatements(content: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const unit of paragraphs(content)) {
     for (const piece of unit.split(/(?<=[.!?])\s+(?=[\p{Lu}\p{N}"“(])/u)) {
-      const text = piece.trim();
+      const text = piece.trim().replace(LEADING_PAGE_MARKER, "");
       const words = text.split(/\s+/).length;
       if (text.length < MIN_STATEMENT_CHARS || text.length > MAX_STATEMENT_CHARS || words < 6) continue;
       if (/^\p{Ll}/u.test(text) || BOILERPLATE.test(text)) continue;

@@ -8,7 +8,6 @@ const archived = { type: "query", key: "showArchived", value: "1" } as const;
 // Views that moved into the Dataset view keep their old URLs working. Most
 // specific rules come first so the matching query parameters are carried over.
 const moved: Redirect[] = [
-  { source: "/customer-journey", destination: "/context?tab=journey", permanent: false },
   { source: "/competitive-intelligence", destination: "/context", permanent: false },
   { source: "/competitive-intelligence/companies", has: [industry, archived], destination: "/dataset?tab=companies&category=industry_governance&showArchived=1", permanent: false },
   { source: "/competitive-intelligence/companies", has: [industry], destination: "/dataset?tab=companies&category=industry_governance", permanent: false },

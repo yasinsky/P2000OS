@@ -11,7 +11,7 @@ test("production smoke requires real detail records and covers all affected rout
   assert.ok(routes.some(([path, marker]) => path === "/dataset?tab=files" && marker === "Import captured emails"));
   // The persona-backed routes went dark in production behind a missing schema
   // while smoke still passed; they stay covered here.
-  for (const path of ["/personas", "/personas/sources", "/competitive-intelligence/personas", "/context?tab=briefs", "/context?tab=insights", "/dataset", "/regulators", "/dashboards", "/exploration?tab=evidence"]) {
+  for (const path of ["/personas", "/personas/sources", "/customer-journey", "/competitive-intelligence/personas", "/context", "/dataset", "/regulators", "/dashboards", "/exploration?tab=evidence"]) {
     assert.ok(routes.some(([route]) => route === path), `${path} must be smoke-covered`);
   }
 });

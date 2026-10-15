@@ -1,15 +1,13 @@
+import { claimStrength } from "./context-manual";
 import { SCOPE_PARAM } from "./scope";
 
-export const CONTEXT_TABS = ["insights", "matrix", "timeline", "journey", "briefs"] as const;
-export type ContextTab = (typeof CONTEXT_TABS)[number];
-
-export function contextHref(query: { tab: ContextTab; q?: string; showArchived?: boolean; scope?: string; persona?: string }): string {
-  const params = new URLSearchParams({ tab: query.tab });
-  if (query.q) params.set("q", query.q);
+export function contextHref(query: { scope?: string; persona?: string; showArchived?: boolean }): string {
+  const params = new URLSearchParams();
   if (query.showArchived) params.set("showArchived", "1");
   if (query.scope) params.set(SCOPE_PARAM, query.scope);
   if (query.persona) params.set("persona", query.persona);
-  return `/context?${params.toString()}`;
+  const text = params.toString();
+  return text ? `/context?${text}` : "/context";
 }
 
 export type MatrixColumn = { id: string; name: string; isSelf: boolean };
@@ -32,13 +30,8 @@ export function buildMatrix(companies: MatrixCompany[], themes: readonly (readon
   return { columns: columns.map(({ id, name, isSelf }) => ({ id, name, isSelf })), rows };
 }
 
-/** 0 = none, 1 = 1–2, 2 = 3–5, 3 = 6 or more evidence items. */
-export function heatLevel(count: number): 0 | 1 | 2 | 3 {
-  if (count <= 0) return 0;
-  if (count <= 2) return 1;
-  if (count <= 5) return 2;
-  return 3;
-}
+/** Shading level for an evidence count; the same rule as claim strength (see context-manual). */
+export const heatLevel = claimStrength;
 
 export type TimelineItem = { id: string; companyId: string; companyName: string; title: string; date: string; categories: string[] };
 

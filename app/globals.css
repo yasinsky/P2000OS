@@ -376,18 +376,14 @@ code, pre { font-family: "SFMono-Regular", Consolas, monospace; }
 .ci-form-footer { align-items: stretch; flex-direction: column; }
 }
 .email-intake-page { --email-navy: #17353f; --email-blue: #236c83; --email-cyan: #dceff3; }
-.email-capture-form { display: grid; gap: 13px; }
-.email-capture-form label { display: grid; gap: 6px; color: var(--muted); font-size: 9px; font-weight: 750; text-transform: uppercase; letter-spacing: .04em; }
-.email-capture-form input, .email-capture-form textarea { width: 100%; border: 1px solid var(--border-strong); border-radius: 8px; color: var(--ink); background: white; font-size: 11px; text-transform: none; letter-spacing: 0; outline: none; }
-.email-capture-form input { height: 38px; padding: 0 10px; }
+.email-capture-form{ display: grid; gap: 13px; }
+.email-capture-form label{ display: grid; gap: 6px; color: var(--muted); font-size: 9px; font-weight: 750; text-transform: uppercase; letter-spacing: .04em; }
+.email-capture-form input, .email-capture-form textarea{ width: 100%; border: 1px solid var(--border-strong); border-radius: 8px; color: var(--ink); background: white; font-size: 11px; text-transform: none; letter-spacing: 0; outline: none; }
+.email-capture-form input{ height: 38px; padding: 0 10px; }
 .email-capture-form textarea { padding: 11px; resize: vertical; line-height: 1.55; font-family: "SFMono-Regular", Consolas, monospace; }
-.email-capture-form input:focus, .email-capture-form textarea:focus { border-color: #72aab5; box-shadow: 0 0 0 3px rgb(35 108 131 / 10%); }
+.email-capture-form input:focus, .email-capture-form textarea:focus{ border-color: #72aab5; box-shadow: 0 0 0 3px rgb(35 108 131 / 10%); }
 .email-capture-form > .button, .email-capture-form > button { justify-self: start; }
 .email-form-error { margin: 0; color: var(--red); font-size: 10px; font-weight: 700; }
-.email-preview { overflow: hidden; border: 1px solid var(--border); border-radius: 9px; background: #fafbfa; }
-.email-preview > div { display: grid; grid-template-columns: 72px 1fr; gap: 10px; padding: 7px 11px; border-bottom: 1px solid var(--border); font-size: 10px; }
-.email-preview > div span { color: var(--faint); text-transform: uppercase; letter-spacing: .04em; }
-.email-preview pre { min-height: 180px; max-height: 420px; overflow: auto; margin: 0; padding: 15px; color: #33423e; background: white; font-family: Georgia, "Times New Roman", serif; font-size: 13px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 .email-setting-state { display: grid; justify-items: start; gap: 10px; }
 .email-setting-state code { font-size: 10px; }
 .email-setting-state p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.55; }
@@ -428,31 +424,12 @@ code, pre { font-family: "SFMono-Regular", Consolas, monospace; }
 .email-acceptance-grid strong, .email-acceptance-grid span { display: block; }
 .email-acceptance-grid strong { font-size: 10px; }
 .email-acceptance-grid span { margin-top: 5px; color: var(--muted); font-size: 9px; line-height: 1.5; }
-@media (max-width: 620px) {
-.email-release-list, .email-boundary-grid, .email-acceptance-grid { grid-template-columns: 1fr; }
+@media (max-width: 620px) { .email-release-list, .email-boundary-grid, .email-acceptance-grid { grid-template-columns: 1fr; }
 .email-address-chip { align-items: stretch; flex-direction: column; }
 .email-address-chip .button { width: 100%; }
 .email-address-input-row { align-items: stretch; flex-direction: column; }
 .email-address-input-row input { width: 100%; }
 .email-address-input-row span { min-height: 30px; padding: 0 10px 8px; white-space: normal; }
-}
-.email-analysis-output blockquote { margin: 0; color: #41534e; font-family: Georgia, "Times New Roman", serif; font-size: 10px; line-height: 1.5; }
-.email-analysis-output blockquote::before { content: "“"; color: var(--email-blue); }
-.email-analysis-output blockquote::after { content: "”"; color: var(--email-blue); }
-.email-analysis-output { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.email-analysis-output > div { padding: 13px; border: 1px solid var(--border); border-radius: 9px; background: #fafbfa; }
-.email-analysis-output h3 { margin: 0 0 7px; font-size: 10px; }
-.email-analysis-output p { margin: 0; color: #46534f; font-size: 10px; line-height: 1.6; }
-.email-analysis-output ul, .email-analysis-output ol { display: grid; gap: 9px; margin: 0; padding-left: 18px; }
-.email-analysis-output li { color: #46534f; font-size: 9px; line-height: 1.5; }
-.email-analysis-output li strong, .email-analysis-output li span { display: block; }
-.email-analysis-output li blockquote { margin-top: 4px; }
-.email-analysis-output li span { margin-top: 3px; color: var(--faint); font-size: 8px; text-transform: uppercase; }
-.email-analysis-history { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
-.email-analysis-history summary { cursor: pointer; color: var(--email-blue); font-size: 9px; font-weight: 750; }
-.email-analysis-history > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 9px; }
-@media (max-width: 720px) {
-.email-analysis-output { grid-template-columns: 1fr; }
 }
 
 /* ---------------------------------------------------------------------------
@@ -531,7 +508,9 @@ code, pre { font-family: "SFMono-Regular", Consolas, monospace; }
 
 /* ---------------------------------------------------------------------------
    Rail adapter: the earlier form, review and inbox-list classes, restyled with
-   rail tokens whenever they appear inside the rail shell. 
+   rail tokens whenever they appear inside the rail shell. Pages outside the
+   shell keep the earlier look. In dark mode, earlier-styled pages sit on a
+   light surface, so they get the light rail tokens back.
    ------------------------------------------------------------------------- */
 .rail-app .button { min-height: 36px; padding: 0 16px; border-radius: 9999px; font-size: 14px; font-weight: 500; gap: 8px; box-shadow: none; transition: background-color .15s; }
 .rail-app .button:disabled { opacity: .5; pointer-events: none; }
@@ -591,8 +570,6 @@ code, pre { font-family: "SFMono-Regular", Consolas, monospace; }
 .rail-app .ci-recovery-details summary { color: var(--rl-warning); font-size: 13px; }
 .rail-app .ci-logo-form { border-top-color: var(--rl-line); }
 .rail-app .ci-company-logo { border: 1px solid var(--rl-line); border-radius: 10px; background: var(--rl-subtle); color: var(--rl-ink-muted); }
-
-/* Inbox list and triage queue */
 .rail-app .empty-state { color: var(--rl-ink-muted); }
 .rail-app .empty-state strong { color: var(--rl-ink); }
 

@@ -18,7 +18,7 @@ import { ThemeToggle } from "./theme-toggle";
 const sections: { href: string; label: string; match: RegExp }[] = [
   { href: "/dataset", label: "Dataset", match: /^\/(dataset|personas)(\/|$)|^\/competitive-intelligence\/companies\/[^/]+\/?$/ },
   { href: "/exploration", label: "Exploration", match: /^\/(exploration|competitive-intelligence\/evidence\/[^/]+)(\/|$)/ },
-  { href: "/context", label: "Context", match: /^\/(context|competitive-intelligence\/(insights|briefs|personas)(\/|$)|competitive-intelligence\/companies\/[^/]+\/briefing)/ },
+  { href: "/context", label: "Context", match: /^\/(context|customer-journey|competitive-intelligence\/(insights|briefs|personas)(\/|$)|competitive-intelligence\/companies\/[^/]+\/briefing)/ },
   { href: "/regulators", label: "Regulators", match: /^\/regulators(\/|$)/ },
   { href: "/dashboards", label: "Dashboards", match: /^\/(dashboards|competitive-intelligence\/issues)(\/|$)/ },
   { href: "/settings", label: "Settings", match: /^\/(settings|email-intake|competitive-intelligence\/release-notes)(\/|$)/ },

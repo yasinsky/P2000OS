@@ -1,7 +1,7 @@
 // Shared, dependency-free parts of the Dataset "files" pipeline: a file becomes
 // Markdown + Source + Metadata, then a person confirms company and labels.
 
-export const FILE_TYPES = ["eml", "pdf"] as const;
+export const FILE_TYPES = ["eml", "pdf", "pptx"] as const;
 export type FileType = (typeof FILE_TYPES)[number];
 
 export const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -9,7 +9,7 @@ export const MAX_SOURCE_HTML_CHARS = 150_000;
 
 export function fileTypeOf(name: string): FileType | null {
   const extension = name.split(".").pop()?.toLowerCase();
-  return extension === "eml" || extension === "pdf" ? extension : null;
+  return (FILE_TYPES as readonly string[]).includes(extension ?? "") ? (extension as FileType) : null;
 }
 
 export type FileDraft = {
@@ -108,10 +108,85 @@ export function emailMarkdown(input: { subject: string; from: string | null; to:
   return [`# ${input.subject || "(no subject)"}`, meta.join("  \n"), input.body.trim()].filter(Boolean).join("\n\n");
 }
 
+// A page number on its own ("12", "Page 3", "3 of 20") or glued to the next text ("Page 1Putting…").
+const PAGE_MARKER = /^page\s*\d+(\s*(of|\/)\s*\d+)?\s*/i;
+const BARE_PAGE_MARKER = /^(page\s*)?\d+(\s*(of|\/)\s*\d+)?$/i;
+const EDGE_LINES = 2;
+const MAX_FURNITURE_LINE = 120;
+
+function pageLines(page: string): string[] {
+  return page.replace(/\r\n?/g, "\n").split("\n").map((line) => line.replace(/[ \t]+/g, " ").trim()).filter(Boolean);
+}
+
+const shape = (line: string) => line.toLowerCase().replace(/\d+/g, "#");
+const exact = (line: string) => line.toLowerCase();
+
+/** Words shared by the same edge of at least half the pages (and at least two). */
+function sharedEdgeWords(edges: string[][], fromEnd: boolean): number {
+  const need = Math.max(2, Math.ceil(edges.length / 2));
+  let best = 0;
+  for (const candidate of edges) {
+    const norm = fromEnd ? shape : exact;
+    const words = fromEnd ? [...candidate].reverse() : candidate;
+    for (let length = words.length; length >= 3 && length > best; length--) {
+      const prefix = words.slice(0, length).map(norm).join(" ");
+      if (prefix.length < 15) break;
+      const support = edges.filter((other) => {
+        const otherWords = fromEnd ? [...other].reverse() : other;
+        return otherWords.length >= length && otherWords.slice(0, length).map(norm).join(" ") === prefix;
+      }).length;
+      if (support >= need) { best = length; break; }
+    }
+  }
+  return best;
+}
+
+/**
+ * Removes what repeats on every page and is not content: page-number markers,
+ * running headers and footers (whole lines, or glued onto the first/last line).
+ */
+export function stripPageFurniture(pages: string[]): string[] {
+  const lines = pages.map(pageLines).map((list) => {
+    if (list.length) list[0] = list[0].replace(PAGE_MARKER, "");
+    return list.filter((line) => line && !BARE_PAGE_MARKER.test(line));
+  });
+  const populated = lines.filter((list) => list.length).length;
+  if (populated >= 2) {
+    const need = Math.max(2, Math.ceil(populated / 2));
+    const counts = new Map<string, number>();
+    for (const list of lines) {
+      const edge = new Set([...list.slice(0, EDGE_LINES), ...list.slice(-EDGE_LINES)].map(shape));
+      for (const key of edge) if (key.length <= MAX_FURNITURE_LINE) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const repeated = new Set([...counts].filter(([, count]) => count >= need).map(([key]) => key));
+    lines.forEach((list, index) => {
+      lines[index] = list.filter((line, position) => !(repeated.has(shape(line)) && (position < EDGE_LINES || position >= list.length - EDGE_LINES)));
+    });
+    // Headers glued to the first line of body text, and footers to the last.
+    for (const fromEnd of [false, true]) {
+      const edges = lines.map((list) => (list.length > 1 ? list[fromEnd ? list.length - 1 : 0].split(" ") : []));
+      const shared = sharedEdgeWords(edges.filter((words) => words.length), fromEnd);
+      if (!shared) continue;
+      const key = (words: string[]) => (fromEnd ? [...words].reverse() : words).slice(0, shared).map(fromEnd ? shape : exact).join(" ");
+      const reference = edges.filter((words) => words.length >= shared).map(key);
+      const wanted = reference.sort((a, b) => reference.filter((x) => x === b).length - reference.filter((x) => x === a).length)[0];
+      lines.forEach((list, index) => {
+        const words = edges[index];
+        if (words.length < shared || key(words) !== wanted) return;
+        const rest = fromEnd ? words.slice(0, words.length - shared) : words.slice(shared);
+        const position = fromEnd ? list.length - 1 : 0;
+        if (rest.length) list[position] = rest.join(" ");
+      });
+    }
+  }
+  return lines.map((list) => list.join("\n"));
+}
+
 export function pdfMarkdown(title: string, pages: string[]): string {
-  const body = pages
+  const cleaned = stripPageFurniture(pages);
+  const body = cleaned
     .map((page, index) => {
-      const text = page.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+      const text = page.replace(/\n{3,}/g, "\n\n").trim();
       return text ? (pages.length > 1 ? `## Page ${index + 1}\n\n${text}` : text) : "";
     })
     .filter(Boolean)
@@ -119,11 +194,22 @@ export function pdfMarkdown(title: string, pages: string[]): string {
   return `# ${title}\n\n${body || "_No extractable text. This PDF may be scanned images._"}`;
 }
 
+export function pptxMarkdown(title: string, slides: { text: string; notes: string }[]): string {
+  const body = slides
+    .map((slide, index) => {
+      const parts = [`## Slide ${index + 1}`, slide.text.trim() || "_No text on this slide._"];
+      if (slide.notes.trim()) parts.push(`**Speaker notes**\n\n${slide.notes.trim()}`);
+      return parts.join("\n\n");
+    })
+    .join("\n\n");
+  return `# ${title}\n\n${body || "_This presentation has no slides._"}`;
+}
+
 /** Document a record shown in the Files table. */
 export type DatasetFileRow = {
   id: string;
   name: string;
-  type: "eml" | "pdf" | "web";
+  type: FileType | "web";
   companyId: string;
   companyName: string;
   status: "Converted" | "Processing" | "Failed";

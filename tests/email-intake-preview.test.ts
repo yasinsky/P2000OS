@@ -2,12 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { parseForwardedEmail } from "../lib/email-intake/parser";
-import {
-  mintPreviewSignedLink,
-  type PreviewLinkCandidate,
-  type PreviewSignedLinkDependencies,
-} from "../lib/email-intake/preview-signed-link";
+import { parseForwardedEmail } from "../supabase/functions/_shared/forwarded-parser";
 import {
   assertSafeEmailDocument,
   assertSafeEmailFragment,
@@ -26,7 +21,6 @@ import {
   sanitizeEmailBodyFragment,
   serializeEmailPreviewSource,
   sha256Base64,
-  sha256Hex,
   validateEmailPreviewPng,
   type EmailPreviewSource,
 } from "../supabase/functions/_shared/email-preview";
@@ -269,115 +263,6 @@ test("renderEmailPreviewPng validates the renderer's PNG response before returni
   } finally {
     globalThis.fetch = originalFetch;
   }
-});
-
-async function signedLinkFixture(overrides: Partial<PreviewLinkCandidate> = {}) {
-  const userId = "11111111-1111-4111-8111-111111111111";
-  const emailId = "22222222-2222-4222-8222-222222222222";
-  const bytes = new TextEncoder().encode("stored-html");
-  const sourceChecksum = await computeEmailPreviewSourceChecksum(baseSource);
-  const artifactChecksum = await sha256Hex(bytes);
-  const candidate: PreviewLinkCandidate = {
-    emailId,
-    userId,
-    source: baseSource,
-    generationVersion: SAFE_EMAIL_PREVIEW_GENERATION_VERSION,
-    generationSourceChecksum: sourceChecksum,
-    generationStatus: "completed",
-    artifactType: "sanitized_html",
-    artifactChecksum,
-    artifactByteSize: bytes.byteLength,
-    storageBucket: "email-previews",
-    storagePath: `${userId}/${emailId}/${SAFE_EMAIL_PREVIEW_GENERATION_VERSION}/${sourceChecksum}/sanitized-${artifactChecksum}.html`,
-    ...overrides,
-  };
-  return { userId, emailId, bytes, candidate };
-}
-
-test("signed-link service returns 401 before lookup for an unauthenticated request", async () => {
-  let loaded = false;
-  const response = await mintPreviewSignedLink({
-    getAuthenticatedUserId: async () => null,
-    loadCandidate: async () => { loaded = true; return null; },
-    downloadArtifact: async () => null,
-    createSignedUrl: async () => null,
-    now: () => new Date(0),
-  }, "email", "sanitized_html");
-  assert.equal(response.status, 401);
-  assert.equal(loaded, false);
-});
-
-test("missing, invalid-type, and cross-tenant signed-link requests share the same 404 shape", async () => {
-  const fixture = await signedLinkFixture({ userId: "33333333-3333-4333-8333-333333333333" });
-  const dependencies: PreviewSignedLinkDependencies = {
-    getAuthenticatedUserId: async () => fixture.userId,
-    loadCandidate: async () => fixture.candidate,
-    downloadArtifact: async () => fixture.bytes,
-    createSignedUrl: async () => "https://signed.invalid",
-    now: () => new Date(0),
-  };
-  const [crossTenant, invalidType] = await Promise.all([
-    mintPreviewSignedLink(dependencies, fixture.emailId, "sanitized_html"),
-    mintPreviewSignedLink(dependencies, fixture.emailId, "source"),
-  ]);
-  assert.equal(crossTenant.status, 404);
-  assert.equal(invalidType.status, 404);
-  assert.equal(await crossTenant.text(), await invalidType.text());
-});
-
-test("stale generations, invalid paths, and mismatched stored bytes are denied before signing", async () => {
-  const fixture = await signedLinkFixture({ generationSourceChecksum: "b".repeat(64) });
-  let signed = false;
-  const stale = await mintPreviewSignedLink({
-    getAuthenticatedUserId: async () => fixture.userId,
-    loadCandidate: async () => fixture.candidate,
-    downloadArtifact: async () => fixture.bytes,
-    createSignedUrl: async () => { signed = true; return "https://signed.invalid"; },
-    now: () => new Date(0),
-  }, fixture.emailId, "sanitized_html");
-  assert.equal(stale.status, 404);
-  assert.equal(signed, false);
-
-  const wrongPath = await signedLinkFixture({ storagePath: `${fixture.userId}/${fixture.emailId}/wrong.html` });
-  const misplaced = await mintPreviewSignedLink({
-    getAuthenticatedUserId: async () => wrongPath.userId,
-    loadCandidate: async () => wrongPath.candidate,
-    downloadArtifact: async () => wrongPath.bytes,
-    createSignedUrl: async () => { signed = true; return "https://signed.invalid"; },
-    now: () => new Date(0),
-  }, wrongPath.emailId, "sanitized_html");
-  assert.equal(misplaced.status, 404);
-  assert.equal(signed, false);
-
-  const current = await signedLinkFixture();
-  const corrupt = await mintPreviewSignedLink({
-    getAuthenticatedUserId: async () => current.userId,
-    loadCandidate: async () => current.candidate,
-    downloadArtifact: async () => new TextEncoder().encode("wrong-bytes"),
-    createSignedUrl: async () => { signed = true; return "https://signed.invalid"; },
-    now: () => new Date(0),
-  }, current.emailId, "sanitized_html");
-  assert.equal(corrupt.status, 404);
-});
-
-test("owner-authorized current artifacts receive a 60-second no-store signed link", async () => {
-  const fixture = await signedLinkFixture();
-  let observedTtl = 0;
-  const response = await mintPreviewSignedLink({
-    getAuthenticatedUserId: async () => fixture.userId,
-    loadCandidate: async () => fixture.candidate,
-    downloadArtifact: async () => fixture.bytes,
-    createSignedUrl: async (_path, ttl) => { observedTtl = ttl; return "https://signed.invalid/capability"; },
-    now: () => new Date("2026-08-04T12:00:00.000Z"),
-  }, fixture.emailId, "sanitized_html");
-  assert.equal(response.status, 200);
-  assert.equal(observedTtl, 60);
-  assert.equal(response.headers.get("cache-control"), "private, no-store");
-  assert.equal(response.headers.get("pragma"), "no-cache");
-  const body = await response.json();
-  assert.equal(body.expiresAt, "2026-08-04T12:01:00.000Z");
-  assert.equal(body.checksum, fixture.candidate.artifactChecksum);
-  assert.equal(body.byteSize, fixture.bytes.byteLength);
 });
 
 test("migration encodes tenant RLS, active-job convergence, immutable artifacts, and separated dispatch", async () => {

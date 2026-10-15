@@ -1,6 +1,7 @@
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
+import { getCompetitiveIntelligenceService } from "../lib/competitive-intelligence/service";
 import { validateAccessAtWorkerBoundary } from "../lib/auth/cloudflare-access-boundary";
 
 interface Env {
@@ -16,6 +17,11 @@ interface Env {
       };
     };
   };
+}
+
+interface ScheduledController {
+  scheduledTime: number;
+  cron: string;
 }
 
 interface ExecutionContext {
@@ -48,6 +54,16 @@ const worker = {
     }
 
     return handler.fetch(request, env, ctx);
+  },
+
+  /** Cron Trigger (wrangler.jsonc triggers.crons): background scans for regulators that are due. */
+  async scheduled(_controller: ScheduledController, _env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(
+      getCompetitiveIntelligenceService().scanDueRegulators().then(
+        (results) => console.log(JSON.stringify({ event: "regulator_scan_cron", regulators: results.length, results })),
+        (error) => console.error("regulator_scan_cron failed", error instanceof Error ? error.message : error),
+      ),
+    );
   },
 };
 
