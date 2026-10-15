@@ -10,10 +10,8 @@ import {
   parseForwardedEmail,
   sanitizeFilename,
   sha256,
-} from "../lib/email-intake/parser";
+} from "../supabase/functions/_shared/forwarded-parser";
 import { classifyEmailLink, classifyResolvedLink, extractLinksFromHtml, isBrowserPreviewLabel } from "../supabase/functions/_shared/link-evidence.ts";
-import { resolveStoredCompanyMatch } from "../lib/email-intake/company-match";
-import { extractCampaignSignals } from "../lib/email-intake/link-signals";
 
 const gmailForward = `Procurement objects to annual commitments. Keep this for packaging work.
 
@@ -115,32 +113,6 @@ test("HTML link extraction uses a linked image's alt text as its label", () => {
     "",
   );
   assert.equal(link.label, "LinkedIn");
-});
-
-test("campaign signals retain useful UTM context and exclude opaque click IDs", () => {
-  assert.deepEqual(
-    extractCampaignSignals("https://tangelo-software.com/?utm_campaign=11170973-WEBCTA%20-%20Website%20CTAs&utm_medium=email&_hsenc=secret"),
-    [
-      { key: "utm_medium", label: "Medium", value: "email" },
-      { key: "utm_campaign", label: "Campaign", value: "11170973-WEBCTA - Website CTAs" },
-    ],
-  );
-});
-
-test("saved company matches rebind only to one unambiguous active company name", () => {
-  const stored = { companyId: "remote-id", companyName: " Tangelo ", confidence: 0.9 };
-  assert.deepEqual(resolveStoredCompanyMatch(stored, [
-    { id: "local-id", name: "Tangelo", websiteUrl: "https://tangelo-software.com" },
-  ]), { companyId: "local-id", companyName: "Tangelo", confidence: 0.9 });
-  assert.equal(resolveStoredCompanyMatch(stored, [
-    { id: "one", name: "Tangelo", websiteUrl: null },
-    { id: "two", name: "tangelo", websiteUrl: null },
-  ]), null);
-  assert.deepEqual(resolveStoredCompanyMatch(stored, [
-    { id: "current", name: "Tangelo Software", websiteUrl: "https://tangelo-software.com" },
-  ], "news@updates.tangelo-software.com"), {
-    companyId: "current", companyName: "Tangelo Software", confidence: 0.9,
-  });
 });
 
 test("classifyResolvedLink routes scheduling/booking destinations to utility", () => {

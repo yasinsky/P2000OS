@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { parseForwardedEmail } from "../lib/email-intake/parser";
+import { parseForwardedEmail } from "../supabase/functions/_shared/forwarded-parser";
 import {
   ALLOWED_ATTACHMENT_CONTENT_TYPES,
   detectContentType,
