@@ -57,12 +57,7 @@ import {
   assessBriefReadiness,
   buildInsufficientBrief,
 } from "./brief-readiness";
-import type { EmailIntakeAnalysisOutput } from "../email-intake/types";
-import {
-  buildEmailIntelligenceEvidenceMetadata,
-  renderEmailIntelligenceEvidenceContent,
-  redactEmailIntelligenceText,
-} from "./email-intelligence-evidence";
+import { redactEmailIntelligenceText } from "./email-intelligence-evidence";
 
 function isRetryableProfileScanFailure(code: string | null | undefined) {
   return code !== "PROVIDER_REQUEST_REJECTED" &&
@@ -1419,55 +1414,6 @@ export class CompetitiveIntelligenceService {
       metadata: { acquisition: "user_submitted_text", ...(emailId ? { emailId } : {}), ...(file ? { file } : {}) },
     }, Boolean(emailId));
     if (labels.length) await this.repository.setEvidenceLabels(evidenceId, labels, now);
-    return { evidenceId, duplicateOfId };
-  }
-
-  async captureEmailIntelligence(input: {
-    companyId: string;
-    emailId: string;
-    analysisId: string | null;
-    subject: string;
-    originalSenderName: string | null;
-    originalSenderEmail: string | null;
-    publishedAt: string | null;
-    analysis: EmailIntakeAnalysisOutput;
-  }) {
-    const companyId = input.companyId;
-    if (!await this.repository.getCompany(companyId)) {
-      throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
-    }
-    const originalContent = renderEmailIntelligenceEvidenceContent(input.analysis);
-    const normalizedContent = normalizeEvidenceText(originalContent);
-    const normalizedHash = await sha256(normalizedContent);
-    const duplicateOfId = await this.repository.findEvidenceByHash(
-      companyId,
-      normalizedHash,
-    );
-    const now = this.now().toISOString();
-    const metadata = buildEmailIntelligenceEvidenceMetadata(input.analysis, { emailId: input.emailId, analysisId: input.analysisId });
-    // A completed analysis is projected once, including concurrent retries. New analyses remain append-only.
-    const projectionVersion = input.analysisId ?? await sha256(JSON.stringify(metadata));
-    const evidenceId = await this.persistAndProcessEvidence({
-      id: `email-analysis-${await sha256(JSON.stringify([companyId, input.emailId, projectionVersion]))}`,
-      companyId,
-      sourceId: null,
-      versionNumber: 1,
-      previousEvidenceId: null,
-      duplicateOfId,
-      originalUrl: null,
-      canonicalUrl: null,
-      title: redactEmailIntelligenceText(input.subject || "Forwarded email intelligence", input.analysis.rawExtraction.links),
-      author: redactEmailIntelligenceText(input.originalSenderName || input.originalSenderEmail || "", input.analysis.rawExtraction.links) || null,
-      language: null,
-      mediaType: "text/plain",
-      publishedAt: input.publishedAt,
-      retrievedAt: now,
-      originalContent,
-      normalizedContent,
-      originalHash: await sha256(originalContent),
-      normalizedHash,
-      metadata,
-    }, true);
     return { evidenceId, duplicateOfId };
   }
 
