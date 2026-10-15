@@ -16,3 +16,18 @@ The earlier layout followed pipeline objects. The new layout follows the PMM's w
 
 ### Not included
 Cross-evidence AI chat, positioning map, file upload, a scheduler, an editable monthly budget, and channel/customer-profile filters on Regulators. Company, evidence, insight and brief detail pages, the Issue Center and Email Intake review/settings/detail still use the earlier shell and its AI cost hints.
+
+## Files, statements and persona lens
+
+**Status:** implemented on `claude/market-dossier-redesign-review-4ed713`. Migration `0022` (labels) must be applied to production before deploying.
+
+### What changed
+- **Dataset → Files** is the default tab: drop `.eml` or `.pdf`, review the converted Markdown, company and labels, then **Add to dataset**. Conversion is deterministic (postal-mime, unpdf); no AI runs during ingestion. Forwarded emails are attributed to the original sender; the company is guessed from the sender's domain, then names, and always confirmed by a person.
+- **Needs attention** filter on Files replaces the Issue Center link in the Dataset header. Issue Center remains reachable from Dashboards because stored issue records link to it.
+- **Exploration → Statements**: sentence-level excerpts of captured evidence with theme filter, source checklist and **Ask about the evidence** (an AI call that answers only from statements in scope and must cite them). Statements are derived on read, never stored. Sentiment is not shown: there is no labelled set to check a model against yet.
+- **Persona lens** selector in Context and Exploration: insights that mention the persona's priorities move up by at most 15 points (the stored score is unchanged); statements that match are listed first. Deterministic; no model call.
+- Copy follows the Figma Make file: "Competitors only", "You", "Generate dossier".
+- Light theme is the default; dark is opt-in from the rail.
+
+### Not included
+`.pptx` conversion, positioning map, per-regulator scan cadence, retiring the Email inbox/triage UI (existing emails still live in Supabase and are not yet importable into Files), and the single sign-in.
