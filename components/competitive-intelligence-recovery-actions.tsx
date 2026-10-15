@@ -5,8 +5,6 @@ import { type FormEvent, useState } from "react";
 import type {
   CiOperationalIssue,
 } from "../lib/competitive-intelligence/types";
-import type { AiActionCostAdvice } from "../lib/ai-routing/quota-advisor";
-import { AiActionCostHint } from "./ai-quota-advisor";
 
 async function post(endpoint: string, body: Record<string, unknown>) {
   window.dispatchEvent(new Event("ci-operations-refresh"));
@@ -177,11 +175,9 @@ export function ArchivedSnapshotForm({ issue }: { issue: CiOperationalIssue }) {
 export function EvidenceProfileProposalForm({
   evidenceId,
   annotations,
-  costAdvice,
 }: {
   evidenceId: string;
   annotations: Array<{ id: string; body: string }>;
-  costAdvice: AiActionCostAdvice | null;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
@@ -238,10 +234,9 @@ export function EvidenceProfileProposalForm({
         <span>Optional proposal context</span>
         <textarea name="context" rows={3} maxLength={2000} />
       </label>
-      <button type="submit" className="button primary" disabled={pending}>
+      <button type="submit" className="button primary" disabled={pending} title="Runs one AI task; spend is tracked in Dashboards.">
         {pending ? "Proposing…" : "Propose profile update"}
       </button>
-      <AiActionCostHint advice={costAdvice} />
       {message ? <p role="status">{message}</p> : null}
     </form>
   );
