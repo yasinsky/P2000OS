@@ -25,14 +25,15 @@ export async function classifyStatements(
   const router = dependencies.router ?? (await import("./ai-routing/service")).getServerAiRouter();
   const newId = dependencies.id ?? (() => crypto.randomUUID());
   for (const batch of batchesOf(scoped, SENTIMENT_BATCH_SIZE)) {
-    const ids = batch.map((statement) => statement.id);
+    // Short local ids keep the reply small: long evidence ids made the model run out of output tokens.
+    const ids = batch.map((_, index) => `s${index + 1}`);
     const result = await router.execute<Record<string, unknown>, { results: SentimentResult[] }>({
       taskId: newId(),
       projectId: "pmm-os",
       moduleId: CI_MODULE_ID,
       workflowId: "ci-statement-sentiment",
       taskKind: "classification",
-      input: { statements: batch.map((statement) => ({ id: statement.id, company: statement.companyName, text: statement.text })) },
+      input: { statements: batch.map((statement, index) => ({ id: ids[index], company: statement.companyName, text: statement.text })) },
       instructions: [
         "Label the sentiment of each statement: the tone of that statement toward the company or product it describes, as a product marketing reader would judge it.",
         "positive: a favourable claim, achievement, launch, or good news. negative: a problem, risk, criticism, loss, delay, or bad news. neutral: factual or informational with no favourable or unfavourable slant. mixed: clearly contains both.",
@@ -45,7 +46,7 @@ export async function classifyStatements(
       qualityTier: "economy",
       latencyPreference: "interactive",
       dataSensitivity: "confidential",
-      expectedOutputTokens: 30 * batch.length + 60,
+      expectedOutputTokens: 30 * batch.length + 300,
       requiresJsonSchema: true,
       maxCostUsd: SENTIMENT_MAX_COST_PER_BATCH_USD,
       maxLatencyMs: 60_000,
@@ -68,7 +69,7 @@ export async function classifyStatements(
       run.reason ??= result.unresolvedReason ?? "The model's answer could not be used.";
       continue;
     }
-    const byId = new Map(batch.map((statement) => [statement.id, statement]));
+    const byId = new Map(batch.map((statement, index) => [ids[index], statement]));
     for (const item of parsed) {
       run.labelled.set(byId.get(item.id)!.key, { label: item.label, confidence: item.confidence, taskId: result.taskId ?? null });
     }
