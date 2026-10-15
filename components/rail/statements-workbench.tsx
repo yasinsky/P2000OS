@@ -6,6 +6,7 @@ import { CI_TAXONOMY } from "../../lib/competitive-intelligence/types";
 import { lensMatches } from "../../lib/personas/lens";
 import { MAX_SENTIMENT_STATEMENTS, SENTIMENTS, SENTIMENT_BATCH_SIZE, SENTIMENT_MAX_COST_PER_BATCH_USD, type Sentiment, type SentimentRecord } from "../../lib/statement-sentiment";
 import type { Statement } from "../../lib/statements";
+import { DismissButton } from "./archive-controls";
 import { Modal, Select, Switch } from "./interactive";
 import { Button, Card, CompanyChip, Pill, type PillTone } from "./primitives";
 
@@ -206,6 +207,7 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
                   <Link href={`/competitive-intelligence/evidence/${statement.evidenceId}`} className="hover:underline">Source</Link>
                   <SentimentControl record={sentimentOf(statement)} onChange={(value) => void correct(statement, value)} />
                   {matches.length ? <span className="text-brand-ink">Matches: {matches.slice(0, 4).join(", ")}</span> : null}
+                  <DismissButton entity="statement" id={statement.id} text={statement.text} />
                 </div>
               </li>
             ))}

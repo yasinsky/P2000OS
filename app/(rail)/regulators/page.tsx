@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CompanyLogo } from "../../../components/company-logo";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
+import { ArchiveSection } from "../../../components/rail/archive-controls";
 import { UpdateReviewControls } from "../../../components/rail/update-review-controls";
 import { ButtonLink, Card, PageHeader, Pill, Unavailable, type PillTone } from "../../../components/rail/primitives";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
@@ -49,6 +50,10 @@ export default async function RegulatorsPage({ searchParams }: { searchParams: S
     repository.listGovernanceUpdates().catch((error) => (logFailure("page", "regulators.updates", error), null)),
   ]);
   const [portfolio, allUpdates] = results;
+  const [archivedRegulators, archivedUpdates] = await Promise.all([
+    repository.listArchived("company", { category: "industry_governance" }).catch(() => []),
+    repository.listArchived("evidence", { category: "industry_governance" }).catch(() => []),
+  ]);
   if (!portfolio || !allUpdates) return (<><PageHeader title="Regulators" description="Regulatory and standards bodies you track, and what they changed." /><Unavailable what="Regulators" /></>);
   // The company scope bar compares competitors; regulators are never filtered by it.
   const regulators = portfolio;
@@ -143,6 +148,8 @@ export default async function RegulatorsPage({ searchParams }: { searchParams: S
             <UpdateDetail item={selected} />
           </div>
         </div>
+        <ArchiveSection entity="evidence" items={archivedUpdates} title="Archived updates" />
+        <ArchiveSection entity="company" items={archivedRegulators} title="Archived regulators" />
       </div>
     </>
   );

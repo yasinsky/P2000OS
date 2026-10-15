@@ -98,3 +98,8 @@ export function evidenceIdOf(statementId: string): string | null {
   const at = statementId.lastIndexOf("#");
   return at > 0 ? statementId.slice(0, at) : null;
 }
+
+/** Leaves out statements a person dismissed or deleted. */
+export function withoutDismissed(statements: Statement[], dismissed: ReadonlySet<string>): Statement[] {
+  return dismissed.size ? statements.filter((statement) => !dismissed.has(statement.id)) : statements;
+}

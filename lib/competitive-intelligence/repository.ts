@@ -21,9 +21,10 @@ import type {
   CiSource,
 } from "./types";
 import { CiValidationError } from "./types";
-import type { DatasetFileRow } from "../dataset-files";
-import type { StatementSource } from "../statements";
+import { contentKey, type DatasetFileRow, type DuplicateKey } from "../dataset-files";
+import { evidenceIdOf, type StatementSource } from "../statements";
 import { STATEMENT_SENTIMENT_UPSERT_SQL, isSentiment, type SentimentRecord } from "../statement-sentiment";
+import { buildCascadeDelete, type ArchiveEntity, type ArchivedItem, type ForeignKey } from "./archive";
 import { enforceActiveOrganisationLimit, latestSuccessfulUpdate } from "./portfolio";
 
 type Row = Record<string, unknown>;
@@ -190,6 +191,7 @@ function categories(value: unknown) {
 function mapEvidence(row: Row): CiEvidenceSummary {
   return {
     id: String(row.id),
+    archivedAt: text(row.archivedAt),
     companyId: String(row.companyId),
     companyName: String(row.companyName),
     sourceId: text(row.sourceId),
@@ -262,7 +264,7 @@ const evidenceSelect = `
     e.media_type AS mediaType, e.published_at AS publishedAt,
     e.retrieved_at AS retrievedAt, e.normalized_hash AS normalizedHash,
     e.is_official_source AS isOfficialSource,
-    e.duplicate_of_id AS duplicateOfId,
+    e.duplicate_of_id AS duplicateOfId, (SELECT ar.archived_at FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id) AS archivedAt,
     e.previous_evidence_id AS previousEvidenceId, c.status AS companyStatus,
     ws.reviewed_at AS reviewedAt, ws.profile_linked_at AS profileLinkedAt,
     (SELECT pr.status FROM ci_processing_runs pr WHERE pr.evidence_id = e.id
@@ -295,6 +297,7 @@ const insightSelect = `
   FROM ci_insights i
   JOIN ci_companies c ON c.id = i.company_id
   JOIN ci_analyses a ON a.id = i.analysis_id
+  JOIN ci_evidence ev ON ev.id = a.evidence_id AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = ev.id)
 `;
 
 function mapOperation(row: Row): CiOperation {
@@ -404,11 +407,11 @@ export class D1CompetitiveIntelligenceRepository {
             (SELECT COUNT(*) FROM ci_sources s JOIN ci_companies c ON c.id = s.company_id
               WHERE s.enabled = 1 AND c.status = 'active') AS activeSources,
             (SELECT COUNT(*) FROM ci_evidence e JOIN ci_companies c ON c.id = e.company_id
-              WHERE c.status = 'active') AS evidenceCount,
+              WHERE c.status = 'active' AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)) AS evidenceCount,
             (SELECT COUNT(*) FROM ci_evidence e JOIN ci_companies c ON c.id = e.company_id
-              WHERE c.status = 'active' AND e.retrieved_at >= datetime('now', '-7 days')) AS recentEvidence,
+              WHERE c.status = 'active' AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id) AND e.retrieved_at >= datetime('now', '-7 days')) AS recentEvidence,
             (SELECT COUNT(*) FROM ci_insights i JOIN ci_companies c ON c.id = i.company_id
-              WHERE i.status = 'active' AND c.status = 'active') AS activeInsights,
+              WHERE i.status = 'active' AND i.archived_at IS NULL AND c.status = 'active') AS activeInsights,
             (SELECT COUNT(*) FROM ci_operational_issues oi JOIN ci_companies c ON c.id = oi.company_id
               WHERE oi.status = 'open' AND oi.issue_type IN ('analysis','profile_extraction')
                 AND c.status = 'active') AS unresolvedAnalyses,
@@ -437,7 +440,7 @@ export class D1CompetitiveIntelligenceRepository {
           JOIN ci_taxonomy_terms t ON t.id = ec.term_id
           JOIN ci_evidence e ON e.id = ec.evidence_id
           JOIN ci_companies c ON c.id = e.company_id
-          WHERE c.status = 'active'
+          WHERE c.status = 'active' AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
           GROUP BY t.id ORDER BY count DESC, t.label LIMIT 8
         `).all<Row>(),
         this.listEvidence({ limit: 5 }),
@@ -641,6 +644,131 @@ export class D1CompetitiveIntelligenceRepository {
     ]);
   }
 
+  // ---- Archive: one rule for every entity (see archive.ts) ----
+
+  private foreignKeys?: Promise<ForeignKey[]>;
+
+  private loadForeignKeys(): Promise<ForeignKey[]> {
+    this.foreignKeys ??= (async () => {
+      const tables = await this.db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'ci_%'").all<Row>();
+      const lists = await this.db.batch(tables.results.map((table) => this.db.prepare(`PRAGMA foreign_key_list('${String(table.name)}')`)));
+      return lists.flatMap((list, index) => (list.results as Row[]).map((fk) => ({
+        child: String(tables.results[index].name),
+        column: String(fk.from),
+        parent: String(fk.table),
+        parentColumn: fk.to == null ? "id" : String(fk.to),
+      })));
+    })().catch((error) => {
+      this.foreignKeys = undefined;
+      throw error;
+    });
+    return this.foreignKeys;
+  }
+
+  private async cascadeDelete(table: string, ids: string[]) {
+    const statements = buildCascadeDelete(await this.loadForeignKeys(), table, ids);
+    // Evidence may only be deleted while archived (see migration 0023), so a company purge archives its rows first.
+    const list = ids.map((id) => `'${id}'`).join(",");
+    const purgesEvidence = table === "ci_companies";
+    await this.db.batch([
+      ...(purgesEvidence ? [this.db.prepare(`INSERT OR IGNORE INTO ci_evidence_archive (evidence_id, archived_at) SELECT id, datetime('now') FROM ci_evidence WHERE company_id IN (${list})`)] : []),
+      ...statements.map((sql) => this.db.prepare(sql)),
+      ...(purgesEvidence ? [this.db.prepare("DELETE FROM ci_evidence_archive WHERE evidence_id NOT IN (SELECT id FROM ci_evidence)")] : []),
+    ]);
+  }
+
+  async archiveEntity(entity: ArchiveEntity, id: string, now: string, extra: { text?: string } = {}) {
+    if (entity === "company") return this.updateCompanyStatus(id, "archived", now);
+    if (entity === "evidence") {
+      await this.archiveEvidence(id, now);
+      return;
+    }
+    if (entity === "statement") {
+      const evidenceId = evidenceIdOf(id);
+      if (!evidenceId) throw new CiValidationError("Statement not found.", "STATEMENT_NOT_FOUND", 404);
+      await this.db.prepare(`
+        INSERT INTO ci_statement_dismissals (statement_id, evidence_id, text, archived_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(statement_id) DO UPDATE SET archived_at = excluded.archived_at, deleted_at = NULL
+      `).bind(id, evidenceId, extra.text ?? "", now).run();
+      return;
+    }
+    const table = entity === "insight" ? "ci_insights" : "ci_briefs";
+    await this.db.prepare(`UPDATE ${table} SET archived_at = COALESCE(archived_at, ?) WHERE id = ?`).bind(now, id).run();
+  }
+
+  async restoreEntity(entity: ArchiveEntity, id: string, now: string) {
+    if (entity === "company") return this.updateCompanyStatus(id, "active", now);
+    if (entity === "evidence") {
+      await this.restoreEvidence(id);
+      return;
+    }
+    if (entity === "statement") {
+      await this.db.prepare("DELETE FROM ci_statement_dismissals WHERE statement_id = ? AND deleted_at IS NULL").bind(id).run();
+      return;
+    }
+    const table = entity === "insight" ? "ci_insights" : "ci_briefs";
+    await this.db.prepare(`UPDATE ${table} SET archived_at = NULL WHERE id = ?`).bind(id).run();
+  }
+
+  /** Permanent removal. Only items already in the archive can be deleted. */
+  async deleteArchivedEntity(entity: ArchiveEntity, id: string, now: string) {
+    const archived = (await this.listArchived(entity)).some((item) => item.id === id);
+    if (!archived) throw new CiValidationError("Only archived items can be permanently deleted.", "NOT_ARCHIVED", 409);
+    if (entity === "statement") {
+      // Statements are derived from evidence, so deletion is a tombstone that keeps them out of every view.
+      await this.db.prepare("UPDATE ci_statement_dismissals SET deleted_at = ? WHERE statement_id = ?").bind(now, id).run();
+      return;
+    }
+    if (entity === "evidence") {
+      // Evidence has its own guarded path: it refuses items other versions or company facts still depend on.
+      if (!await this.deleteArchivedEvidence(id)) throw new CiValidationError("Only archived items can be permanently deleted.", "NOT_ARCHIVED", 409);
+      return;
+    }
+    const table = { company: "ci_companies", insight: "ci_insights", brief: "ci_briefs" }[entity];
+    await this.cascadeDelete(table, [id]);
+  }
+
+  async listArchived(entity: ArchiveEntity, options: { category?: "competitor" | "industry_governance" } = {}): Promise<ArchivedItem[]> {
+    // Every query joins the owning company as `c`; the optional category scopes Regulators vs competitors.
+    const scope = options.category ? "AND c.category = ?" : "";
+    const queries: Record<ArchiveEntity, string> = {
+      company: `SELECT c.id, c.name AS title, NULL AS companyName, c.updated_at AS archivedAt FROM ci_companies c
+        WHERE c.status = 'archived' ${scope} ORDER BY c.updated_at DESC`,
+      evidence: `SELECT e.id, e.title, c.name AS companyName, ar.archived_at AS archivedAt
+        FROM ci_evidence e JOIN ci_companies c ON c.id = e.company_id
+        JOIN ci_evidence_archive ar ON ar.evidence_id = e.id
+        WHERE 1 = 1 ${scope} ORDER BY ar.archived_at DESC LIMIT 500`,
+      statement: `SELECT d.statement_id AS id, d.text AS title, c.name AS companyName, d.archived_at AS archivedAt
+        FROM ci_statement_dismissals d JOIN ci_evidence e ON e.id = d.evidence_id
+        JOIN ci_companies c ON c.id = e.company_id WHERE d.deleted_at IS NULL ${scope} ORDER BY d.archived_at DESC LIMIT 500`,
+      insight: `SELECT i.id, i.title, c.name AS companyName, i.archived_at AS archivedAt
+        FROM ci_insights i JOIN ci_companies c ON c.id = i.company_id
+        WHERE i.archived_at IS NOT NULL ${scope} ORDER BY i.archived_at DESC LIMIT 500`,
+      brief: `SELECT b.id, b.title, c.name AS companyName, b.archived_at AS archivedAt
+        FROM ci_briefs b JOIN ci_companies c ON c.id = b.company_id
+        WHERE b.archived_at IS NOT NULL ${scope} ORDER BY b.archived_at DESC LIMIT 500`,
+    };
+    const statement = this.db.prepare(queries[entity]);
+    const result = await (options.category ? statement.bind(options.category) : statement).all<Row>();
+    return result.results.map((row) => ({
+      entity,
+      id: String(row.id),
+      title: String(row.title),
+      companyName: text(row.companyName),
+      archivedAt: text(row.archivedAt),
+    }));
+  }
+
+  /** Statement ids a person dismissed or deleted; derivation leaves these out. */
+  async listDismissedStatementIds(evidenceIds: string[]): Promise<Set<string>> {
+    if (!evidenceIds.length) return new Set();
+    const result = await this.db.prepare(
+      `SELECT statement_id AS id FROM ci_statement_dismissals WHERE evidence_id IN (${evidenceIds.map(() => "?").join(",")})`,
+    ).bind(...evidenceIds).all<Row>();
+    return new Set(result.results.map((row) => String(row.id)));
+  }
+
   async findCompanyDuplicate(input: { name: string; slug: string; websiteUrl: string | null }) {
     const domain = input.websiteUrl ? new URL(input.websiteUrl).hostname.toLowerCase().replace(/^www\./, "") : null;
     const row = await this.db.prepare(`
@@ -670,7 +798,7 @@ export class D1CompetitiveIntelligenceRepository {
   }
 
   /** Files table rows: every captured evidence version, newest first. Discovery lookups are hidden unless asked for. */
-  async listDatasetFiles(options: { includeDiscovery?: boolean; limit?: number } = {}): Promise<DatasetFileRow[]> {
+  async listDatasetFiles(options: { includeDiscovery?: boolean; limit?: number; archived?: boolean } = {}): Promise<DatasetFileRow[]> {
     const result = await this.db.prepare(`
       SELECT e.id, e.title, e.company_id AS companyId, c.name AS companyName,
         e.retrieved_at AS retrievedAt, e.published_at AS publishedAt,
@@ -680,7 +808,7 @@ export class D1CompetitiveIntelligenceRepository {
         (SELECT GROUP_CONCAT(l.label, '||') FROM ci_evidence_labels l WHERE l.evidence_id = e.id) AS labels
       FROM ci_evidence e
       JOIN ci_companies c ON c.id = e.company_id
-      WHERE c.status = 'active'
+      WHERE c.status = 'active' AND ${options.archived ? "EXISTS" : "NOT EXISTS"} (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
       ORDER BY e.retrieved_at DESC LIMIT ?
     `).bind(Math.min(500, Math.max(1, options.limit ?? 200))).all<Row>();
     const rows: DatasetFileRow[] = [];
@@ -712,13 +840,104 @@ export class D1CompetitiveIntelligenceRepository {
       SELECT e.id, e.company_id AS companyId, c.name AS companyName, e.title,
         substr(e.normalized_content, 1, 30000) AS content, e.metadata_json AS metadataJson
       FROM ci_evidence e JOIN ci_companies c ON c.id = e.company_id
-      WHERE c.status = 'active' AND e.duplicate_of_id IS NULL
+      WHERE c.status = 'active' AND e.duplicate_of_id IS NULL AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
       ${ids.length ? `AND e.id IN (${ids.map(() => "?").join(",")})` : ""}
       ORDER BY e.retrieved_at DESC LIMIT ?
     `).bind(...ids, Math.min(200, Math.max(1, options.limit ?? 60))).all<Row>();
     return result.results
       .filter((row) => json<{ acquisition?: string }>(row.metadataJson, {}).acquisition !== "search_grounded_discovery")
       .map((row) => ({ id: String(row.id), companyId: String(row.companyId), companyName: String(row.companyName), title: String(row.title), content: String(row.content ?? "") }));
+  }
+
+  /** Live (not archived) files reduced to the keys duplicate detection compares. */
+  async listDuplicateKeys(limit = 500): Promise<DuplicateKey[]> {
+    const result = await this.db.prepare(`
+      SELECT id, company_id AS companyId, title, published_at AS publishedAt, retrieved_at AS retrievedAt,
+        metadata_json AS metadataJson, substr(normalized_content, 1, 6000) AS content
+      FROM ci_evidence e WHERE NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id) AND duplicate_of_id IS NULL
+      ORDER BY retrieved_at DESC LIMIT ?
+    `).bind(Math.min(1000, Math.max(1, limit))).all<Row>();
+    return result.results.map((row) => {
+      const file = json<{ file?: { sender?: string | null } }>(row.metadataJson, {}).file;
+      return {
+        id: String(row.id),
+        companyId: String(row.companyId),
+        title: String(row.title),
+        sender: file?.sender ?? null,
+        date: (text(row.publishedAt) ?? String(row.retrievedAt)).slice(0, 10),
+        key: contentKey(String(row.content ?? "")),
+      };
+    });
+  }
+
+  /** Captured emails dismissed before they became evidence; import never offers them again. */
+  async dismissImport(emailId: string, now: string) {
+    await this.db.prepare("INSERT OR IGNORE INTO ci_dismissed_imports (email_id, dismissed_at) VALUES (?, ?)").bind(emailId, now).run();
+  }
+
+  async listDismissedImportIds(): Promise<Set<string>> {
+    const result = await this.db.prepare("SELECT email_id AS emailId FROM ci_dismissed_imports").all<Row>();
+    return new Set(result.results.map((row) => String(row.emailId)));
+  }
+
+  /** Dismiss: hide evidence from every analysis, list and export. Reversible until permanently deleted. */
+  async archiveEvidence(id: string, now: string): Promise<boolean> {
+    const result = await this.db.prepare("INSERT OR IGNORE INTO ci_evidence_archive (evidence_id, archived_at) SELECT id, ? FROM ci_evidence WHERE id = ?").bind(now, id).run();
+    return Number(result.meta?.changes ?? 0) > 0;
+  }
+
+  async restoreEvidence(id: string): Promise<boolean> {
+    const result = await this.db.prepare("DELETE FROM ci_evidence_archive WHERE evidence_id = ?").bind(id).run();
+    return Number(result.meta?.changes ?? 0) > 0;
+  }
+
+  /** Permanent delete is only possible from the archive. Returns false for live or unknown evidence. */
+  async deleteArchivedEvidence(id: string): Promise<boolean> {
+    const row = await this.db.prepare("SELECT 1 AS ok FROM ci_evidence_archive WHERE evidence_id = ?").bind(id).first<Row>();
+    if (!row) return false;
+    // Foreign keys are read from the schema, so tables added later are covered. Children go first.
+    const tables = await this.db.prepare("PRAGMA table_list").all<Row>();
+    const fkRows: Row[] = [];
+    for (const table of tables.results) {
+      const name = String(table.name);
+      if (!/^ci_[a-z0-9_]+$/.test(name)) continue;
+      const list = await this.db.prepare(`PRAGMA foreign_key_list(${name})`).all<Row>();
+      for (const fk of list.results) fkRows.push({ child: name, parent: fk.table, column: fk.from });
+    }
+    const fks = { results: fkRows };
+    const ident = (value: unknown) => String(value).replace(/[^A-Za-z0-9_]/g, "");
+    const refs = (table: string) => fks.results.filter((fk) => ident(fk.parent) === table).map((fk) => ({ child: ident(fk.child), column: ident(fk.column) }));
+    const statements: D1PreparedStatement[] = [];
+    const purge = async (table: string, ids: string[], depth = 0): Promise<void> => {
+      if (!ids.length || depth > 6) return;
+      const marks = ids.map(() => "?").join(",");
+      for (const ref of refs(table)) {
+        if (ref.child === table) {
+          // Evidence rows are immutable, so a file that other versions or copies point at cannot be removed.
+          const dependents = await this.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${ref.column} IN (${marks}) AND id NOT IN (${marks})`).bind(...ids, ...ids).first<Row>();
+          if (number(dependents?.n) > 0) throw new CiValidationError("Other files are versions or copies of this one, so it cannot be deleted.", "EVIDENCE_HAS_DEPENDENTS", 409);
+          continue;
+        }
+        const hasId = await this.db.prepare(`SELECT 1 AS ok FROM pragma_table_info('${ref.child}') WHERE name = 'id'`).first<Row>();
+        if (hasId) {
+          const children = await this.db.prepare(`SELECT id FROM ${ref.child} WHERE ${ref.column} IN (${marks})`).bind(...ids).all<Row>();
+          await purge(ref.child, children.results.map((child) => String(child.id)), depth + 1);
+        } else {
+          statements.push(this.db.prepare(`DELETE FROM ${ref.child} WHERE ${ref.column} IN (${marks})`).bind(...ids));
+        }
+      }
+      statements.push(this.db.prepare(`DELETE FROM ${table} WHERE id IN (${marks})`).bind(...ids));
+    };
+    // Company-profile facts that cite this evidence keep their provenance; deleting it would orphan them.
+    for (const [table, column] of [["ci_profile_field_provenance", "evidence_id"], ["ci_company_knowledge_item_sources", "evidence_id"]] as const) {
+      const used = await this.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${column} = ?`).bind(id).first<Row>().catch(() => null);
+      if (number(used?.n) > 0) throw new CiValidationError("This file is the source of company profile facts, so it cannot be deleted. Keep it archived.", "EVIDENCE_IN_USE", 409);
+    }
+    await purge("ci_evidence", [id]);
+    // The delete trigger allows removal only while the archive row exists, so it goes last.
+    statements.push(this.db.prepare("DELETE FROM ci_evidence_archive WHERE evidence_id = ?").bind(id));
+    await this.db.batch(statements);
+    return true;
   }
 
   /** Sentiment labels by statement key; unknown keys are simply absent. */
@@ -791,7 +1010,7 @@ export class D1CompetitiveIntelligenceRepository {
             THEN COALESCE(r.completed_at, r.started_at) END) AS latestScanAt
         FROM ci_companies c
         LEFT JOIN ci_sources s ON s.company_id = c.id
-        LEFT JOIN ci_evidence e ON e.company_id = c.id
+        LEFT JOIN ci_evidence e ON e.company_id = c.id AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
         LEFT JOIN ci_company_profile_scan_runs r ON r.company_id = c.id
         WHERE c.id IN (${placeholders}) GROUP BY c.id
       `).bind(...ids).all<Row>(),
@@ -800,7 +1019,7 @@ export class D1CompetitiveIntelligenceRepository {
         FROM ci_evidence e
         JOIN ci_evidence_classifications ec ON ec.evidence_id = e.id
         JOIN ci_taxonomy_terms t ON t.id = ec.term_id
-        WHERE e.company_id IN (${placeholders})
+        WHERE e.company_id IN (${placeholders}) AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
         GROUP BY e.company_id, t.slug
       `).bind(...ids).all<Row>(),
     ]);
@@ -1715,8 +1934,10 @@ export class D1CompetitiveIntelligenceRepository {
     category?: string;
     limit?: number;
     includeArchived?: boolean;
+    /** Archived (dismissed) evidence only; it is otherwise excluded everywhere. */
+    archivedOnly?: boolean;
   } = {}) {
-    const where: string[] = [];
+    const where: string[] = [options.archivedOnly ? "EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)" : "NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)"];
     const values: unknown[] = [];
     if (options.companyId) {
       where.push("e.company_id = ?");
@@ -1753,7 +1974,7 @@ export class D1CompetitiveIntelligenceRepository {
       e.original_url AS originalUrl, e.canonical_url AS canonicalUrl,
       e.media_type AS mediaType, e.published_at AS publishedAt,
       e.retrieved_at AS retrievedAt, e.normalized_hash AS normalizedHash,
-      e.duplicate_of_id AS duplicateOfId,
+      e.duplicate_of_id AS duplicateOfId, (SELECT ar.archived_at FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id) AS archivedAt,
       e.previous_evidence_id AS previousEvidenceId, c.status AS companyStatus,
       ws.reviewed_at AS reviewedAt, ws.profile_linked_at AS profileLinkedAt,
       (SELECT pr.status FROM ci_processing_runs pr WHERE pr.evidence_id = e.id
@@ -2023,6 +2244,7 @@ export class D1CompetitiveIntelligenceRepository {
     }
     where.push("i.status = ?");
     values.push(options.status ?? "active");
+    where.push("i.archived_at IS NULL");
     values.push(Math.min(100, Math.max(1, options.limit ?? 50)));
     const result = await this.db.prepare(`
       ${insightSelect}
@@ -2044,7 +2266,7 @@ export class D1CompetitiveIntelligenceRepository {
         e.retrieved_at AS retrievedAt
       FROM ci_insight_evidence ie
       JOIN ci_evidence e ON e.id = ie.evidence_id
-      WHERE ie.insight_id = ? ORDER BY e.retrieved_at DESC
+      WHERE ie.insight_id = ? AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id) ORDER BY e.retrieved_at DESC
     `).bind(id).all<Row>();
     insight.evidence = evidence.results.map((item) => ({
       id: String(item.id),
@@ -2183,11 +2405,12 @@ export class D1CompetitiveIntelligenceRepository {
         b.generated_at AS generatedAt,
         (SELECT COUNT(*) FROM ci_brief_evidence be WHERE be.brief_id = b.id) AS evidenceCount
       FROM ci_briefs b JOIN ci_companies c ON c.id = b.company_id
+      WHERE b.archived_at IS NULL
       ${companyId
-        ? "WHERE b.company_id = ?"
+        ? "AND b.company_id = ?"
         : options.includeArchived
           ? ""
-          : "WHERE c.status = 'active'"}
+          : "AND c.status = 'active'"}
       ORDER BY b.generated_at DESC
     `);
     const result = await (companyId ? statement.bind(companyId) : statement).all<Row>();
@@ -3206,9 +3429,9 @@ export class D1CompetitiveIntelligenceRepository {
       LEFT JOIN ci_insights i ON i.id = (
         SELECT i2.id FROM ci_insights i2
         JOIN ci_analyses a ON a.id = i2.analysis_id
-        WHERE a.evidence_id = e.id AND i2.status = 'active'
+        WHERE a.evidence_id = e.id AND i2.status = 'active' AND i2.archived_at IS NULL
         ORDER BY i2.generated_at DESC LIMIT 1)
-      WHERE e.duplicate_of_id IS NULL
+      WHERE e.duplicate_of_id IS NULL AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
       ORDER BY COALESCE(e.published_at, e.retrieved_at) DESC
       LIMIT ?
     `).bind(Math.min(300, Math.max(1, options.limit ?? 200))).all<Row>();

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { AddEvidenceForm } from "../../../components/competitive-intelligence-actions";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
+import { ArchiveSection, DismissButton } from "../../../components/rail/archive-controls";
 import { PersonaSelect } from "../../../components/rail/persona-select";
 import { StatementsWorkbench } from "../../../components/rail/statements-workbench";
 import { Button, Card, PageHeader, Pill, TabLinks, Unavailable, type PillTone } from "../../../components/rail/primitives";
@@ -14,7 +15,7 @@ import { EXPLORATION_TABS, explorationHref, groupByCompany, type ExplorationTab 
 import { logFailure } from "../../../lib/monitoring";
 import { personaTerms } from "../../../lib/personas/lens";
 import { getPersonaRepository } from "../../../lib/personas/server";
-import { deriveStatements } from "../../../lib/statements";
+import { deriveStatements, withoutDismissed } from "../../../lib/statements";
 import { SCOPE_PARAM, type ScopeCompany } from "../../../lib/scope";
 
 export const metadata: Metadata = { title: "Exploration" };
@@ -66,25 +67,30 @@ export default async function ExplorationPage({ searchParams }: { searchParams: 
 
 async function StatementsTab({ scope, lens }: { scope: string | undefined; lens: { title: string; terms: string[] } | null }) {
   const repository = getCiRepository();
-  const [sources, companies] = await Promise.all([
+  const [sources, companies, archivedStatements] = await Promise.all([
     safe("statement_sources", () => repository.listStatementSources({ limit: 60 })),
     safe("statement_companies", () => repository.listCompanies()),
+    safe("statement_archive", () => repository.listArchived("statement")),
   ]);
   if (!sources || !companies) return <Unavailable what="Statements" />;
   const scopeCompanies: ScopeCompany[] = companies.map((company) => ({ id: company.id, name: company.name, self: company.isSelf }));
   const visible = filterByScope(sources, (source) => source.companyId, scope, scopeCompanies);
-  const statements = deriveStatements(visible);
+  const dismissed = (await safe("statement_dismissals", () => repository.listDismissedStatementIds(visible.map((source) => source.id)))) ?? new Set<string>();
+  const statements = withoutDismissed(deriveStatements(visible), dismissed);
   // Before migration 0024 exists the table is missing; the page must still work, just unlabelled.
   const sentiments = (await safe("statement_sentiments", () => repository.getStatementSentiments(statements.map((statement) => statement.key)))) ?? {};
   const withStatements = new Set(statements.map((statement) => statement.evidenceId));
   return (
-    <StatementsWorkbench
-      sources={visible.filter((source) => withStatements.has(source.id)).map((source) => ({ id: source.id, title: source.title, companyId: source.companyId, companyName: source.companyName }))}
-      statements={statements}
-      companies={scopeCompanies}
-      lens={lens}
-      sentiments={sentiments}
-    />
+    <>
+      <StatementsWorkbench
+        sources={visible.filter((source) => withStatements.has(source.id)).map((source) => ({ id: source.id, title: source.title, companyId: source.companyId, companyName: source.companyName }))}
+        statements={statements}
+        companies={scopeCompanies}
+        lens={lens}
+        sentiments={sentiments}
+      />
+      <ArchiveSection entity="statement" items={archivedStatements ?? []} title="Archived statements" />
+    </>
   );
 }
 
@@ -93,9 +99,10 @@ async function EvidenceTab({ params, scope }: { params: Record<string, string | 
   const category = single(params.category) || undefined;
   const showArchived = single(params.showArchived) === "1";
   const repository = getCiRepository();
-  const [evidence, companies] = await Promise.all([
+  const [evidence, companies, archivedEvidence] = await Promise.all([
     safe("evidence", () => repository.listEvidence({ query: q, category, limit: 100, includeArchived: showArchived })),
     safe("companies", () => repository.listCompanies({ includeArchived: showArchived })),
+    safe("evidence_archive", () => repository.listArchived("evidence")),
   ]);
   if (!evidence || !companies) return <Unavailable what="The evidence library" />;
   const scopeCompanies: ScopeCompany[] = companies.map((company) => ({ id: company.id, name: company.name }));
@@ -131,8 +138,8 @@ async function EvidenceTab({ params, scope }: { params: Record<string, string | 
         <Card key={group.companyId} title={`${group.companyName} · ${group.rows.length} version${group.rows.length === 1 ? "" : "s"}`} actions={group.rows[0].companyStatus === "archived" ? <Pill>Archived · read-only</Pill> : undefined}>
           <ul className="divide-y divide-line">
             {group.rows.map((item) => (
-              <li key={item.id}>
-                <Link href={`/competitive-intelligence/evidence/${item.id}`} className="flex flex-wrap items-start justify-between gap-3 py-3 hover:bg-subtle">
+              <li key={item.id} className="flex items-start gap-2">
+                <Link href={`/competitive-intelligence/evidence/${item.id}`} className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-3 py-3 hover:bg-subtle">
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-ink">{item.title}</p>
                     <p className="text-xs text-ink-muted">Version {item.versionNumber} · {formatCiDate(item.publishedAt ?? item.retrievedAt)}{item.duplicateOfId ? " · exact duplicate linked" : ""}</p>
@@ -140,6 +147,7 @@ async function EvidenceTab({ params, scope }: { params: Record<string, string | 
                   </div>
                   <Pill tone={processingTone(item.processingStatus)}>{item.processingStatus.replaceAll("_", " ")}</Pill>
                 </Link>
+                {item.companyStatus === "archived" ? null : <div className="py-3"><DismissButton entity="evidence" id={item.id} /></div>}
               </li>
             ))}
           </ul>
@@ -147,6 +155,7 @@ async function EvidenceTab({ params, scope }: { params: Record<string, string | 
       )) : (
         <Card><p className="py-6 text-center text-sm text-ink-muted">No evidence matches. Adjust the filters, or submit the first item below.</p></Card>
       )}
+      <ArchiveSection entity="evidence" items={archivedEvidence ?? []} title="Archived evidence" />
       <div id="capture">
         <Card title="Submit plain-text evidence">
           <p className="mb-3 text-sm text-ink-muted">For public content you already have permission to use.</p>

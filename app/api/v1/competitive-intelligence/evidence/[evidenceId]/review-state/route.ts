@@ -24,6 +24,11 @@ export async function POST(
     const repository = getCiRepository();
     const evidence = await repository.getEvidence(evidenceId);
     if (!evidence) throw new CiValidationError("The evidence item could not be found.", "EVIDENCE_NOT_FOUND", 404);
+    // "archived" is the shared archive (Archive view restores or deletes it), not a triage status.
+    if (body.status === "archived") {
+      await repository.archiveEntity("evidence", evidenceId, new Date().toISOString());
+      return NextResponse.json({ evidenceId, status: "archived" });
+    }
     await repository.setEvidenceReviewState({
       evidenceId,
       reviewStatus: hasStatus ? (body.status as CiReviewStatus) : undefined,
