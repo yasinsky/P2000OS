@@ -16,7 +16,7 @@ Provide runner secrets through environment variables, never command arguments or
 - `SMOKE_ACCESS_CLIENT_ID` and `SMOKE_ACCESS_CLIENT_SECRET`: optional Access service-token headers if the existing Access policy permits them.
 - `SMOKE_COMPANY_ID`, `SMOKE_EVIDENCE_ID`: existing, retained test records accessible to that user.
 
-`npm run smoke:production` checks the hub, Settings, Dataset Files, Market Signals Issue Center, companies list, company detail, and evidence detail. It requires HTTP 200, HTML, and route-specific content. It rejects redirects, missing records, Cloudflare 1101 pages, and streamed error responses. It never prints response bodies or credentials. A browser session is also appropriate for manual verification, but login pages never count as coverage of protected detail routes.
+`npm run smoke:production` checks the home redirect, Settings, Dataset Files, Market Signals Issue Center, companies list, company detail, and evidence detail. The home route must return HTTP 307 to the same-origin `/dataset`; that destination must then pass the page check. Page checks require HTTP 200, HTML, and route-specific content. They reject all other redirects (including login redirects), missing records, Cloudflare 1101 pages, and streamed error responses. The script never prints response bodies or credentials. A browser session is also appropriate for manual verification, but login pages never count as coverage of protected detail routes.
 
 ## PR review rule
 

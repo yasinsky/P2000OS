@@ -8,7 +8,7 @@ export function smokeRoutes(env) {
   // Markers must be success-only page content: a segment error boundary still
   // renders the shared shell, so shell/nav text would pass on a broken page.
   return [
-    ["/", "PMM OS"],
+    ["/", "Files, companies, sources and buyer personas in one place.", "/dataset"],
     ["/settings", "Cost &amp; currency"],
     // Rail shell (dark-launched): proves the new layout renders in production.
     ["/dataset", "Files, companies, sources and buyer personas in one place."],
@@ -47,8 +47,16 @@ export function accessVerdict(location) {
   }
 }
 
-export async function checkPage(fetchPage, url, marker, headers) {
+export async function checkPage(fetchPage, url, marker, headers, expectedRedirect) {
   const response = await fetchPage(url, { headers, redirect: "manual", signal: AbortSignal.timeout(30_000) });
+  if (expectedRedirect) {
+    const location = response.headers.get("location");
+    const target = new URL(expectedRedirect, url);
+    if (response.status === 307 && location && new URL(location, url).href === target.href) {
+      return checkPage(fetchPage, target, marker, headers);
+    }
+    throw new Error(`Smoke failed: ${new URL(url).pathname} (HTTP ${response.status}, expected redirect to ${target.pathname}).`);
+  }
   const body = await response.text();
   if (response.status !== 200 || !response.headers.get("content-type")?.includes("text/html") ||
       /Worker threw exception|Error 1101|Internal Server Error/i.test(body) || !body.includes(marker)) {
@@ -76,8 +84,8 @@ export async function main(env = process.env) {
   if (clientId && !clientId.endsWith(".access")) {
     throw new Error("SMOKE_ACCESS_CLIENT_ID must be the bare Client ID ending in .access, without the CF-Access-Client-Id: header name.");
   }
-  for (const [path, marker] of routes) {
-    await checkPage(fetch, new URL(path, "https://app.pmm.zone"), marker, headers);
+  for (const [path, marker, expectedRedirect] of routes) {
+    await checkPage(fetch, new URL(path, "https://app.pmm.zone"), marker, headers, expectedRedirect);
     console.log(`PASS ${path}`);
   }
 }
