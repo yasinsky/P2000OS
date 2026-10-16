@@ -1,6 +1,14 @@
 import { SCOPE_PARAM } from "./scope";
 import type { CiGovernanceUpdate, CiImpact, CiReviewStatus } from "./competitive-intelligence/types";
 
+export function regulatorExamplePrompts(name: string) {
+  return [
+    `What did ${name} say and do in the past 6 months that affects Swedish companies?`,
+    `Which consultations or deadlines from ${name} are coming up?`,
+    `What changed in ${name}'s standards or guidance recently?`,
+  ];
+}
+
 export type RegulatorFilters = {
   status?: CiReviewStatus;
   impact?: CiImpact | "unset";

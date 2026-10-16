@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRef, useState } from "react";
-import { regulatorExamplePrompts } from "../../lib/competitive-intelligence/regulator-chat";
+import { regulatorExamplePrompts } from "../../lib/regulators-view";
 import { evidenceIdOf } from "../../lib/statements";
 import { Button, Card } from "./primitives";
 

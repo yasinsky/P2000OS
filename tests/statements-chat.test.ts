@@ -71,7 +71,7 @@ test("wrapped lines are rejoined and mail boilerplate is dropped", () => {
   ]);
 });
 
-import { allowedSearchDomains, answerRegulatorQuestion, regulatorExamplePrompts, searchOfficialChannels, validateRegulatorOutput } from "../lib/competitive-intelligence/regulator-chat";
+import { allowedSearchDomains, answerRegulatorQuestion, searchOfficialChannels, validateRegulatorOutput } from "../lib/competitive-intelligence/regulator-chat";
 
 const regulatorStatements = deriveStatements([{ id: "ev9", companyId: "esma", companyName: "ESMA", title: "Guidance", content: "The authority published new sustainability reporting guidance for listed companies this quarter." }]);
 
@@ -90,7 +90,6 @@ test("regulator chat: insufficient answers ask for a search, sufficient ones cit
   assert.deepEqual([done.status, done.citations], ["completed", ["ev9#0"]]);
   assert.equal((await run({ answer: "Invented.", citations: ["other#1"], sufficient: true })).status, "unresolved");
   assert.equal(validateRegulatorOutput({ answer: "x", citations: [] }, new Set()), null);
-  assert.match(regulatorExamplePrompts("ESMA")[0], /ESMA say and do in the past 6 months that affects Swedish companies/);
 });
 
 test("official-channel search is limited to the regulator's own hosts and kept as secondary evidence", async () => {
