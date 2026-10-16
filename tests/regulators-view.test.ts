@@ -1,7 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { distinctJurisdictions, filterUpdates, newCountsByRegulator, regulatorsHref, sortUpdates } from "../lib/regulators-view";
+import { fileURLToPath } from "node:url";
+import { build } from "vite";
+import { distinctJurisdictions, filterUpdates, newCountsByRegulator, regulatorExamplePrompts, regulatorsHref, sortUpdates } from "../lib/regulators-view";
 import type { CiGovernanceUpdate } from "../lib/competitive-intelligence/types";
+
+test("regulator example prompts preserve the regulator's name", () => {
+  assert.deepEqual(regulatorExamplePrompts("ESMA"), [
+    "What did ESMA say and do in the past 6 months that affects Swedish companies?",
+    "Which consultations or deadlines from ESMA are coming up?",
+    "What changed in ESMA's standards or guidance recently?",
+  ]);
+});
+
+test("regulator highlights builds for browsers without server-only dependencies", async () => {
+  await build({
+    configFile: false,
+    logLevel: "error",
+    build: {
+      write: false,
+      minify: false,
+      rolldownOptions: {
+        input: fileURLToPath(new URL("../components/rail/regulator-highlights.tsx", import.meta.url)),
+      },
+    },
+  });
+});
 
 function update(overrides: Partial<CiGovernanceUpdate> & { evidenceId: string }): CiGovernanceUpdate {
   return {

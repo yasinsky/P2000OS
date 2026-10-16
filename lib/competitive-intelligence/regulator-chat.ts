@@ -33,14 +33,6 @@ export type RegulatorAnswer = {
   taskId: string | null;
 };
 
-export function regulatorExamplePrompts(name: string) {
-  return [
-    `What did ${name} say and do in the past 6 months that affects Swedish companies?`,
-    `Which consultations or deadlines from ${name} are coming up?`,
-    `What changed in ${name}'s standards or guidance recently?`,
-  ];
-}
-
 export function validateRegulatorOutput(value: unknown, allowedIds: Set<string>): ChatOutput | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Record<string, unknown>;
