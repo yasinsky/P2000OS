@@ -957,6 +957,11 @@ export class D1CompetitiveIntelligenceRepository {
   }
 
   /** Permanent delete is only possible from the archive. Returns false for live or unknown evidence. */
+  async isAssetReferenced(key: string): Promise<boolean> {
+    const row = await this.db.prepare("SELECT 1 AS ok FROM ci_evidence WHERE metadata_json LIKE ? LIMIT 1").bind(`%"key":"${key}"%`).first<Row>();
+    return Boolean(row);
+  }
+
   async deleteArchivedEvidence(id: string): Promise<boolean> {
     const row = await this.db.prepare("SELECT 1 AS ok FROM ci_evidence_archive WHERE evidence_id = ?").bind(id).first<Row>();
     if (!row) return false;

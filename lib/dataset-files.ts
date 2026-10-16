@@ -30,6 +30,8 @@ export type FileDraft = {
   emailId?: string;
   /** Set when the draft looks like a file that is already in the dataset. */
   duplicate?: DuplicateMatch | null;
+  /** Pointer to the stored original (R2), when a bucket is bound. */
+  asset?: { key: string; size: number; contentType: string; name: string } | null;
 };
 
 export type CompanyCandidate = { id: string; name: string; websiteUrl: string | null };

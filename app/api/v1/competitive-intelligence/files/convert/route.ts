@@ -4,6 +4,7 @@ import { getCiRepository } from "@/lib/competitive-intelligence/repository";
 import { CiValidationError } from "@/lib/competitive-intelligence/types";
 import { contentKey, findDuplicate } from "@/lib/dataset-files";
 import { FileConvertError, convertFile } from "@/lib/dataset-files-convert";
+import { storeOriginal } from "@/lib/file-assets";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,9 @@ export async function POST(request: Request) {
         { title: draft.title, companyId: draft.companyId, sender: draft.sender, date: draft.date, key: contentKey(draft.markdown) },
         await getCiRepository().listDuplicateKeys(),
       );
-      return NextResponse.json({ draft: { ...draft, duplicate } });
+      // Keep the uploaded original so the preview can open or download it after the file is confirmed.
+      const asset = await storeOriginal(await file.arrayBuffer(), draft.type, file.name).catch(() => null);
+      return NextResponse.json({ draft: { ...draft, duplicate, asset } });
     } catch (error) {
       if (error instanceof FileConvertError) {
         throw new CiValidationError(error.message, "FILE_CONVERT_FAILED", error.status);

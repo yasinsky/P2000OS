@@ -24,6 +24,13 @@
 	"images": {
 		"binding": "IMAGES"
 	},
+	// Originals of uploaded files (.pdf, .pptx, .eml). Create once: wrangler r2 bucket create p2000-files
+	"r2_buckets": [
+		{
+			"binding": "FILES",
+			"bucket_name": "p2000-files"
+		}
+	],
 	"d1_databases": [
 		{
 			"binding": "DB",

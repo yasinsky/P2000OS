@@ -7,7 +7,8 @@ import { Label, Modal, Select, Tabs } from "./interactive";
 import { Button, Card, CompanyChip, Pill, type PillTone } from "./primitives";
 
 type Company = { id: string; name: string; self?: boolean };
-type Preview = { markdown: string; sourceHtml: string | null; originalUrl: string | null; metadata: Record<string, unknown> };
+type FileAsset = { size: number; contentType: string; name: string };
+type Preview = { markdown: string; sourceHtml: string | null; originalUrl: string | null; asset: FileAsset | null; metadata: Record<string, unknown> };
 type PreviewTab = "Markdown" | "Source" | "Metadata";
 
 const statusTone: Record<DatasetFileRow["status"], PillTone> = { Converted: "success", Processing: "warning", Failed: "danger" };
@@ -18,6 +19,48 @@ const typeOptions = [
   { value: "pptx", label: "PPTX" },
   { value: "web", label: "Web" },
 ];
+
+const fileKinds: Record<string, { label: string; tone: string }> = {
+  pdf: { label: "PDF", tone: "bg-danger-tint text-danger" },
+  pptx: { label: "PPTX", tone: "bg-warning-tint text-warning" },
+  eml: { label: "EML", tone: "bg-brand/10 text-brand-ink" },
+  web: { label: "WEB", tone: "bg-subtle text-ink-muted" },
+};
+
+function formatBytes(bytes: number) {
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+// File-type visual for the preview header: a document glyph with the type on it, the full name
+// (clamped, never overflowing the card) and, when the original is stored, Open and Download.
+function FileTile({ id, name, type, pages, asset }: { id: string; name: string; type: string; pages: number; asset: FileAsset | null }) {
+  const kind = fileKinds[type] ?? fileKinds.web;
+  const href = `/api/v1/competitive-intelligence/files/${id}/original`;
+  return (
+    <div className="flex items-start gap-3 rounded-lg border border-line p-3">
+      <span aria-hidden="true" className={`relative flex h-14 w-11 shrink-0 flex-col items-center justify-end rounded-md pb-1.5 font-mono text-[10px] font-medium ${kind.tone}`}>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="mb-0.5">
+          <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" />
+        </svg>
+        {kind.label}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="line-clamp-2 break-words text-sm font-medium" title={name}>{name}</p>
+        <p className="mt-0.5 text-xs text-ink-muted">
+          {kind.label}{asset ? ` · ${formatBytes(asset.size)}` : ""}{type === "pdf" || type === "pptx" ? ` · ${pages} ${pages === 1 ? "page" : "pages"}` : ""}
+        </p>
+        {asset ? (
+          <div className="mt-2 flex flex-wrap gap-2">
+            <a href={href} target="_blank" rel="noreferrer" className="rounded-full border border-line px-3 py-1 text-sm hover:bg-subtle">Open in new tab</a>
+            <a href={`${href}?download=1`} className="rounded-full border border-line px-3 py-1 text-sm hover:bg-subtle">Download</a>
+          </div>
+        ) : type === "pdf" || type === "pptx" || type === "eml" ? (
+          <p className="mt-2 text-xs text-ink-muted">The original file was not kept when this was imported. The Markdown is the preserved text.</p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 
 async function readError(response: Response, fallback: string) {
   try {
@@ -538,7 +581,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
           publishedAt: draft.date,
           labels: draft.labels,
           ...(draft.emailId ? { emailId: draft.emailId } : {}),
-          file: { name: draft.name, type: draft.type, pages: draft.pages, sender: draft.sender, sourceHtml: draft.sourceHtml },
+          file: { name: draft.name, type: draft.type, pages: draft.pages, sender: draft.sender, sourceHtml: draft.sourceHtml, asset: draft.asset ?? null },
         }),
       });
       if (!response.ok) return await readError(response, "Could not add the file.");
@@ -753,9 +796,10 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
           )}
         </Card>
 
-        <Card className="lg:col-span-2" title={current?.name ?? "Preview"}>
+        <Card className="lg:col-span-2" title="Preview">
           {current ? (
             <div className="space-y-3">
+              <FileTile id={current.id} name={current.name} type={String(preview && typeof preview === "object" ? preview.metadata.type ?? current.type : current.type)} pages={Number(preview && typeof preview === "object" ? preview.metadata.pages ?? 1 : 1)} asset={preview && typeof preview === "object" ? preview.asset : null} />
               <Tabs label="Preview" tabs={(["Source", "Markdown", "Metadata"] as const).map((id) => ({ id, label: id }))} value={tab} onChange={setTab} />
               {preview === "loading" || !preview ? <p className="text-sm text-ink-muted">Loading…</p> : null}
               {preview === "error" ? <p role="alert" className="text-sm text-danger">The preview could not be loaded.</p> : null}
