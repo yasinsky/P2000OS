@@ -61,6 +61,7 @@ import {
 } from "./brief-readiness";
 import { redactEmailIntelligenceText } from "./email-intelligence-evidence";
 import { mirrorToProfileUrls, normalizeDataSources } from "./data-sources";
+import { parseAsset } from "../file-asset-keys";
 
 function isRetryableProfileScanFailure(code: string | null | undefined) {
   return code !== "PROVIDER_REQUEST_REJECTED" &&
@@ -92,6 +93,7 @@ function parseFileMeta(value: unknown) {
     pages: Number.isFinite(pages) ? Math.min(10_000, Math.max(1, Math.round(pages))) : 1,
     sender: boundedText(raw.sender, "Sender", { max: 320 }) || null,
     sourceHtml: typeof raw.sourceHtml === "string" && raw.sourceHtml ? raw.sourceHtml.slice(0, 150_000) : null,
+    asset: parseAsset(raw.asset),
   };
 }
 

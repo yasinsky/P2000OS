@@ -25,6 +25,8 @@ interface Fetcher {
 declare module "cloudflare:workers" {
   export const env: {
     DB: D1Database;
+    /** R2 bucket for original uploads (p2000-files); optional so local dev works without it. */
+    FILES?: unknown;
     INGESTION_API_KEY?: string;
     NEXT_PUBLIC_SUPABASE_URL?: string;
     NEXT_PUBLIC_SUPABASE_ANON_KEY?: string;

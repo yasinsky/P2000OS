@@ -581,7 +581,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
           publishedAt: draft.date,
           labels: draft.labels,
           ...(draft.emailId ? { emailId: draft.emailId } : {}),
-          file: { name: draft.name, type: draft.type, pages: draft.pages, sender: draft.sender, sourceHtml: draft.sourceHtml },
+          file: { name: draft.name, type: draft.type, pages: draft.pages, sender: draft.sender, sourceHtml: draft.sourceHtml, asset: draft.asset ?? null },
         }),
       });
       if (!response.ok) return await readError(response, "Could not add the file.");
