@@ -28,6 +28,53 @@ test("production smoke rejects auth redirects, 1101, and streamed error pages", 
   await checkPage(async () => new Response("<h2>Cost &amp; currency</h2>", { headers: { "content-type": "text/html" } }), "https://app.pmm.zone/settings", "Cost &amp; currency", {});
 });
 
+test("production smoke validates the home redirect and the destination page", async () => {
+  const [path, marker, expectedRedirect] = smokeRoutes({ SMOKE_COMPANY_ID: "company", SMOKE_EVIDENCE_ID: "evidence" })[0];
+  assert.equal(path, "/");
+  assert.equal(expectedRedirect, "/dataset");
+  const headers = { Cookie: "test-session" };
+  const calls: string[] = [];
+  await checkPage(async (url, options) => {
+    calls.push(String(url));
+    assert.equal(options.redirect, "manual");
+    assert.equal(options.headers, headers);
+    return calls.length === 1
+      ? new Response(null, { status: 307, headers: { location: "/dataset" } })
+      : new Response("Files, companies, sources and buyer personas in one place.", { headers: { "content-type": "text/html" } });
+  }, "https://app.pmm.zone/", marker, headers, expectedRedirect);
+  assert.deepEqual(calls, ["https://app.pmm.zone/", "https://app.pmm.zone/dataset"]);
+});
+
+test("home smoke rejects unexpected redirects and broken destination pages", async () => {
+  const marker = "Files, companies, sources and buyer personas in one place.";
+  for (const [status, location] of [
+    [307, "/login"],
+    [307, "https://other.example/dataset"],
+    [307, "https://team.cloudflareaccess.com/cdn-cgi/access/login"],
+    [307, "/dataset?unexpected=1"],
+    [307, ""],
+    [302, "/dataset"],
+    [200, "/dataset"],
+  ] as const) {
+    await assert.rejects(
+      checkPage(async () => new Response(null, { status, headers: { location } }), "https://app.pmm.zone/", marker, {}, "/dataset"),
+      /Smoke failed/,
+    );
+  }
+  for (const destination of [
+    new Response(null, { status: 307, headers: { location: "/login" } }),
+    new Response("Internal Server Error", { headers: { "content-type": "text/html" } }),
+    new Response("Shared shell only", { headers: { "content-type": "text/html" } }),
+  ]) {
+    await assert.rejects(
+      checkPage(async (url) => new URL(url).pathname === "/"
+        ? new Response(null, { status: 307, headers: { location: "/dataset" } })
+        : destination, "https://app.pmm.zone/", marker, {}, "/dataset"),
+      /Smoke failed/,
+    );
+  }
+});
+
 test("an Access login redirect reports whether the service token was validated", async () => {
   const meta = Buffer.from(JSON.stringify({ service_token_status: false, auth_status: "NONE" })).toString("base64url");
   const location = `https://team.cloudflareaccess.com/cdn-cgi/access/login/app.pmm.zone?meta=header.${meta}.sig`;
