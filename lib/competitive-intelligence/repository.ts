@@ -3580,6 +3580,9 @@ export class D1CompetitiveIntelligenceRepository {
         WHERE a.evidence_id = e.id AND i2.status = 'active' AND i2.archived_at IS NULL
         ORDER BY i2.generated_at DESC LIMIT 1)
       WHERE e.duplicate_of_id IS NULL AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
+        -- Profile-scan discovery reports describe the regulator, they are not regulatory updates.
+        AND NOT (json_valid(e.metadata_json) AND json_extract(e.metadata_json, '$.acquisition') = 'search_grounded_discovery'
+          AND json_extract(e.metadata_json, '$.asked_in') IS NULL)
       ORDER BY COALESCE(e.published_at, e.retrieved_at) DESC
       LIMIT ?
     `).bind(Math.min(300, Math.max(1, options.limit ?? 200))).all<Row>();
