@@ -5,6 +5,7 @@ import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { ArchiveSection } from "../../../components/rail/archive-controls";
 import { CompanyProfileScanAction } from "../../../components/competitive-intelligence-actions";
 import { AddRegulatorButton, ArchivedRegulatorsStrip, RegulatorSettingsButton, UploadUpdateButton } from "../../../components/rail/regulator-controls";
+import { RegulatorsChat } from "../../../components/rail/regulators-chat";
 import { UpdateReviewControls } from "../../../components/rail/update-review-controls";
 import { ButtonLink, Card, PageHeader, Pill, Unavailable, type PillTone } from "../../../components/rail/primitives";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
@@ -190,8 +191,9 @@ export default async function RegulatorsPage({ searchParams }: { searchParams: S
               ) : <p className="py-6 text-center text-sm text-ink-muted">{inScope.length ? <>No updates match these filters. <Link className="text-brand-ink hover:underline" href={regulatorsHref({ scope: filters.scope })}>Clear filters</Link></> : "No regulatory updates have been collected yet. Scan a regulator from Dataset to start."}</p>}
             </Card>
           </div>
-          <div className="lg:col-span-2">
+          <div className="space-y-6 lg:col-span-2">
             <UpdateDetail item={selected} />
+            {regulators.length ? <RegulatorsChat key={filters.regulator ?? selected?.companyId ?? "all"} regulators={regulators.map((regulator) => ({ id: regulator.id, name: regulator.name }))} initialId={filters.regulator ?? selected?.companyId} /> : null}
           </div>
         </div>
         <ArchiveSection entity="evidence" items={archivedUpdates} title="Archived updates" />

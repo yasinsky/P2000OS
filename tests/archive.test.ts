@@ -212,3 +212,21 @@ test("the file preview opens on Source (Markdown when no original is kept) with 
   assert.match(workbench, /chosenTab \?\? \(hasSource \? "Source" : "Markdown"\)/);
   assert.match(workbench, /setActive\(id\);\n    setTab\(null\);/, "opening a file resets to the default tab");
 });
+
+test("regulator updates leave out profile-scan discovery reports but keep real updates and asked-for searches", async () => {
+  const { mf, db, repository } = await openRepository();
+  try {
+    const run = (sql: string, ...values: unknown[]) => db.prepare(sql).bind(...values).run();
+    await run("INSERT INTO ci_companies (id, name, slug, category) VALUES ('reg', 'ESMA', 'esma', 'industry_governance')");
+    const add = (id: string, metadata: object) => run(
+      `INSERT INTO ci_evidence (id, company_id, title, retrieved_at, original_content, normalized_content, original_hash, normalized_hash, metadata_json)
+       VALUES (?, 'reg', ?, '2026-10-01', 'c', 'c', ?, ?, ?)`, id, `Title ${id}`, `h${id}`, `n${id}`, JSON.stringify(metadata));
+    await add("scan-discovery", { acquisition: "search_grounded_discovery", company_profile_scan_id: "s1" });
+    await add("asked-search", { acquisition: "search_grounded_discovery", asked_in: "regulator_highlights" });
+    await add("real-update", { acquisition: "public_source" });
+    await run("INSERT INTO ci_evidence (id, company_id, title, retrieved_at, original_content, normalized_content, original_hash, normalized_hash, metadata_json) VALUES ('plain', 'reg', 'Plain', '2026-10-01', 'c', 'c', 'hp', 'np', 'not json')");
+    same((await repository.listGovernanceUpdates()).map((item) => item.evidenceId).sort(), ["asked-search", "plain", "real-update"]);
+  } finally {
+    await mf.dispose();
+  }
+});
