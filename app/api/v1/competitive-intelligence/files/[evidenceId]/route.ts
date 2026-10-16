@@ -11,13 +11,14 @@ export async function GET(_request: Request, context: { params: Promise<{ eviden
     const { evidenceId } = await context.params;
     const evidence = await getCiRepository().getEvidence(evidenceId);
     if (!evidence) throw new CiValidationError("The file could not be found.", "EVIDENCE_NOT_FOUND", 404);
-    const metadata = (evidence.metadata ?? {}) as { file?: { name?: string; type?: string; pages?: number; sender?: string | null; sourceHtml?: string | null }; acquisition?: string };
+    const metadata = (evidence.metadata ?? {}) as { file?: { name?: string; type?: string; pages?: number; sender?: string | null; sourceHtml?: string | null; asset?: { size: number; contentType: string; name: string } | null }; acquisition?: string };
     return NextResponse.json({
       id: evidence.id,
       title: evidence.title,
       markdown: evidence.normalizedContent,
       sourceHtml: metadata.file?.sourceHtml ?? null,
       originalUrl: evidence.originalUrl,
+      asset: metadata.file?.asset ?? null,
       metadata: {
         company: evidence.companyName,
         type: metadata.file?.type ?? (metadata.acquisition === "email_intelligence_extraction" ? "eml" : "web"),
