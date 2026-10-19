@@ -1,4 +1,5 @@
 import { normalizeEvidenceText } from "./content";
+import { CI_BUYING_STAGE_SLUGS, isBuyingStageSlug } from "./stage-prior";
 import {
   CI_COMPLIANCE_TYPES,
   CI_TAXONOMY,
@@ -19,9 +20,21 @@ const evidenceClaimSchema = {
 
 export const ciStructuredAnalysisSchema = {
   type: "object",
-  required: ["companyOverview", "insights"],
+  required: ["companyOverview", "insights", "buyingStage"],
   additionalProperties: false,
   properties: {
+    // Buying stage of the content (signals PRD). Constrained to the seeded slugs and cited
+    // with an exact excerpt; null when the page does not address one stage.
+    buyingStage: {
+      type: ["object", "null"],
+      required: ["slug", "confidence", "excerpt"],
+      additionalProperties: false,
+      properties: {
+        slug: { type: "string", enum: [...CI_BUYING_STAGE_SLUGS] },
+        confidence: { type: "number", minimum: 0, maximum: 100 },
+        excerpt: { type: "string", minLength: 1, maxLength: 1_000 },
+      },
+    },
     companyOverview: {
       type: "object",
       required: ["summary", "topFacts"],
@@ -110,10 +123,14 @@ export const ciStructuredAnalysisSchema = {
 // Preserve the competitor contract; governance excludes commercial opportunities.
 const governanceInsightProperties = { ...ciStructuredAnalysisSchema.properties.insights.items.properties };
 Reflect.deleteProperty(governanceInsightProperties, "opportunities");
+const { buyingStage: _buyingStage, ...governanceTopProperties } = ciStructuredAnalysisSchema.properties;
+void _buyingStage;
 export const ciGovernanceAnalysisSchema = {
   ...ciStructuredAnalysisSchema,
+  // Governance evidence is not a buying-journey asset, so no stage is requested.
+  required: ["companyOverview", "insights"] as unknown as typeof ciStructuredAnalysisSchema.required,
   properties: {
-    ...ciStructuredAnalysisSchema.properties,
+    ...governanceTopProperties,
     insights: {
       ...ciStructuredAnalysisSchema.properties.insights,
       items: {
@@ -243,9 +260,23 @@ export function validateStructuredAnalysisOutput(
       evidenceRefs: evidenceRefs as CiAnalysisOutput["insights"][number]["evidenceRefs"],
     });
   }
+  // Stage is advisory: an unknown slug or an excerpt that is not in the evidence drops the
+  // stage only, so a good analysis is never lost to a bad stage.
+  const rawStage = governance ? null : candidate.buyingStage as Record<string, unknown> | null | undefined;
+  const buyingStage = rawStage && typeof rawStage === "object" &&
+    isBuyingStageSlug(rawStage.slug) &&
+    typeof rawStage.excerpt === "string" && validExcerpt(rawStage.excerpt) &&
+    Number.isFinite(Number(rawStage.confidence))
+    ? {
+        slug: rawStage.slug,
+        confidence: Math.min(100, Math.max(0, Number(rawStage.confidence))),
+        excerpt: rawStage.excerpt.trim(),
+      }
+    : null;
   return {
     companyOverview: { summary: overview.summary.trim(), topFacts },
     insights: parsedInsights,
+    buyingStage,
   };
 }
 

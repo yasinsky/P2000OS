@@ -31,6 +31,7 @@ import { STATEMENT_SENTIMENT_UPSERT_SQL, isSentiment, type SentimentRecord } fro
 import { buildCascadeDelete, type ArchiveEntity, type ArchivedItem, type ForeignKey } from "./archive";
 import { enforceActiveOrganisationLimit, latestSuccessfulUpdate } from "./portfolio";
 import { markProcessedStatements, type CiEvidenceProduct, type CiEvidenceProductLink } from "./evidence-products";
+import { D1SignalRepository } from "./signals-repository";
 import { isScanCadence, type ScanCadence } from "../regulator-schedule";
 
 type Row = Record<string, unknown>;
@@ -287,7 +288,7 @@ const evidenceSelect = `
       ORDER BY pr.started_at DESC LIMIT 1) AS processingStatus,
     (SELECT GROUP_CONCAT(t.label, '||')
       FROM ci_evidence_classifications ec
-      JOIN ci_taxonomy_terms t ON t.id = ec.term_id
+      JOIN ci_taxonomy_terms t ON t.id = ec.term_id AND t.dimension = 'topic'
       WHERE ec.evidence_id = e.id) AS categories
   FROM ci_evidence e
   JOIN ci_companies c ON c.id = e.company_id
@@ -416,6 +417,13 @@ const STALE_PROFILE_SCAN_MINUTES = 20;
 export class D1CompetitiveIntelligenceRepository {
   constructor(readonly db: D1Database = env.DB) {}
 
+  private signalRepository?: D1SignalRepository;
+  /** Signals, buying stage and the feedback reads (migration 0031). */
+  get signals(): D1SignalRepository {
+    this.signalRepository ??= new D1SignalRepository(this.db, this);
+    return this.signalRepository;
+  }
+
   async getDashboard() {
     const [counts, latestCheck, categoriesResult, recentEvidence, insights] =
       await Promise.all([
@@ -455,7 +463,7 @@ export class D1CompetitiveIntelligenceRepository {
         this.db.prepare(`
           SELECT t.label, COUNT(*) AS count
           FROM ci_evidence_classifications ec
-          JOIN ci_taxonomy_terms t ON t.id = ec.term_id
+          JOIN ci_taxonomy_terms t ON t.id = ec.term_id AND t.dimension = 'topic'
           JOIN ci_evidence e ON e.id = ec.evidence_id
           JOIN ci_companies c ON c.id = e.company_id
           WHERE c.status = 'active' AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
@@ -1136,7 +1144,7 @@ export class D1CompetitiveIntelligenceRepository {
         SELECT e.company_id AS companyId, t.slug, COUNT(DISTINCT e.id) AS count
         FROM ci_evidence e
         JOIN ci_evidence_classifications ec ON ec.evidence_id = e.id
-        JOIN ci_taxonomy_terms t ON t.id = ec.term_id
+        JOIN ci_taxonomy_terms t ON t.id = ec.term_id AND t.dimension = 'topic'
         WHERE e.company_id IN (${placeholders}) AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
         GROUP BY e.company_id, t.slug
       `).bind(...ids).all<Row>(),
@@ -2043,8 +2051,9 @@ export class D1CompetitiveIntelligenceRepository {
     now: string,
   ) {
     const statements: D1PreparedStatement[] = [
+      // Topic corrections never touch the buying-stage classification (stage has its own control).
       this.db.prepare(
-        "DELETE FROM ci_evidence_classifications WHERE evidence_id = ?",
+        "DELETE FROM ci_evidence_classifications WHERE evidence_id = ? AND term_id IN (SELECT id FROM ci_taxonomy_terms WHERE dimension = 'topic')",
       ).bind(evidenceId),
     ];
     for (const slug of [...new Set(slugs)]) {
@@ -2145,7 +2154,7 @@ export class D1CompetitiveIntelligenceRepository {
         ORDER BY pr.started_at DESC LIMIT 1) AS processingStatus,
       (SELECT GROUP_CONCAT(t.label, '||')
         FROM ci_evidence_classifications ec
-        JOIN ci_taxonomy_terms t ON t.id = ec.term_id
+        JOIN ci_taxonomy_terms t ON t.id = ec.term_id AND t.dimension = 'topic'
         WHERE ec.evidence_id = e.id) AS categories,
       e.author, e.language, e.original_content AS originalContent,
       e.normalized_content AS normalizedContent, e.original_hash AS originalHash,
@@ -3670,7 +3679,7 @@ export class D1CompetitiveIntelligenceRepository {
         i.jurisdiction, i.applicability, i.compliance_type AS complianceType,
         (SELECT GROUP_CONCAT(t.label, '||')
           FROM ci_evidence_classifications ec
-          JOIN ci_taxonomy_terms t ON t.id = ec.term_id
+          JOIN ci_taxonomy_terms t ON t.id = ec.term_id AND t.dimension = 'topic'
           WHERE ec.evidence_id = e.id) AS categories
       FROM ci_evidence e
       JOIN ci_companies c ON c.id = e.company_id

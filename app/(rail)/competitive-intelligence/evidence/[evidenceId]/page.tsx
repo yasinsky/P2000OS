@@ -11,6 +11,9 @@ import { EvidenceProfileProposalForm } from "../../../../../components/competiti
 import { Section } from "../../../../../components/ui";
 import { ButtonLink, Card, DetailHeader, Pill } from "../../../../../components/rail/primitives";
 import { getCiRepository } from "../../../../../lib/competitive-intelligence/repository";
+import { StageBadge } from "../../../../../components/rail/stage-badge";
+import { StageCorrectionForm } from "../../../../../components/rail/stage-correction";
+import { CI_STAGE_PRIOR_RULES } from "../../../../../lib/competitive-intelligence/stage-prior";
 
 export const metadata: Metadata = { title: "Evidence detail · Market dossier" };
 export const revalidate = 30;
@@ -21,6 +24,18 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
   const evidence = await repository.getEvidence(evidenceId);
   if (!evidence) notFound();
   const annotations = await repository.listAnnotations("evidence", evidenceId);
+  const isGovernance = evidence.companyCategory === "industry_governance";
+  const [stage, products] = await Promise.all([
+    isGovernance ? null : repository.signals.getEvidenceStageView(evidenceId).catch(() => null),
+    repository.listEvidenceProducts(evidenceId).catch(() => []),
+  ]);
+  const priorRule = CI_STAGE_PRIOR_RULES.find((rule) => rule.id === stage?.priorRule);
+  const productHref = (product: { type: string; id: string }) => {
+    if (product.type === "signal") return `/exploration?tab=signals#signal-${product.id}`;
+    if (product.type === "event") return "/context?tab=timeline";
+    if (product.type === "dossier") return `/competitive-intelligence/companies/${evidence.companyId}?tab=dossier`;
+    return `/competitive-intelligence/companies/${evidence.companyId}`;
+  };
   const searchGrounded =
     evidence.metadata.acquisition === "search_grounded_discovery";
   const searchCitations = Array.isArray(evidence.metadata.citations)
@@ -133,6 +148,45 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
       <Section title="Controlled classification" description="Corrections add a new classification state without changing the evidence.">
         <ClassificationForm evidenceId={evidence.id} selectedLabels={evidence.categories} />
       </Section>
+      {isGovernance ? null : (
+        <Section
+          title="Buying stage"
+          description="Which stage of the buyer's journey this content addresses. A deterministic rule on the page address and title sets a prior; the AI result is stored next to it. Corrections change the stage only, never the evidence."
+        >
+          <dl className="detail-list ci-detail-single">
+            <div>
+              <dt>Deterministic prior</dt>
+              <dd>
+                {stage?.priorSlug ? <><StageBadge slug={stage.priorSlug} muted /> rule {stage.priorRule}{priorRule ? ` · ${priorRule.description}` : ""} · {Math.round((stage.priorConfidence ?? 0) * 100)}%</> : "No stage rule matched this page, so no prior was recorded."}
+              </dd>
+            </div>
+            <div>
+              <dt>AI result</dt>
+              <dd>
+                {stage?.aiSlug ? <><StageBadge slug={stage.aiSlug} muted /> {Math.round((stage.aiConfidence ?? 0) * 100)}%{stage.aiExcerpt ? <> · “{stage.aiExcerpt}”</> : null}</> : evidence.processingStatus === "unresolved" ? "Not available: AI analysis is unresolved. Retry it to add an AI stage." : "No AI stage yet, or the model found no single stage."}
+              </dd>
+            </div>
+            <div>
+              <dt>Stage used</dt>
+              <dd>
+                {stage?.currentSlug ? <><StageBadge slug={stage.currentSlug} /> {Math.round((stage.currentConfidence ?? 0) * 100)}% {stage.corrected ? "· corrected by a person" : stage.agreement === "disagree" ? "· prior and AI disagree, confidence lowered" : stage.agreement === "agree" ? "· prior and AI agree" : stage.agreement === "prior_only" ? "· from the prior alone" : ""}</> : "No stage recorded."}
+              </dd>
+            </div>
+          </dl>
+          {evidence.companyStatus === "archived" ? null : <StageCorrectionForm evidenceId={evidence.id} currentSlug={stage?.currentSlug ?? null} />}
+        </Section>
+      )}
+      {products.length ? (
+        <Section title="Processed" description="What this evidence has already produced. The evidence itself is unchanged.">
+          <ul className="ci-history-list">
+            {products.map((product) => (
+              <li key={`${product.type}-${product.id}`}>
+                <Link className="text-link" href={productHref(product)}>{product.type.replaceAll("_", " ")} {product.id}</Link> · {formatCiDate(product.createdAt)}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
       <div className="ci-two-column ci-two-column--wide">
         <Section title="Processing history" description="Each run is independently retryable.">
           <div className="ci-history-list">

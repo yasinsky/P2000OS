@@ -127,18 +127,16 @@ async function addInsight(f: Fixture, input: { id: string; evidenceId: string; e
   await f.run("INSERT INTO ci_insight_evidence (insight_id, evidence_id, excerpt, claim) VALUES (?, ?, ?, 'claim')", input.id, input.evidenceId, input.excerpt);
 }
 
-/** Stand-ins for the tables migrations 0030 (events) and 0031 (signals) add on their own branches. */
+/** Stand-ins for the events tables (migration 0030 lives on the timeline branch). Signal tables come from migration 0031. */
 async function installSignalsAndEvents(f: Fixture) {
-  await f.run(`CREATE TABLE ci_signals (id text PRIMARY KEY, company_id text NOT NULL, statement text NOT NULL, claim_type integer NOT NULL, confidence integer, state text NOT NULL, created_at text NOT NULL)`);
-  await f.run(`CREATE TABLE ci_signal_evidence (signal_id text NOT NULL, evidence_id text NOT NULL, excerpt text NOT NULL, is_occurrence integer DEFAULT 0)`);
   await f.run(`CREATE TABLE ci_events (id text PRIMARY KEY, company_id text NOT NULL, event_date text NOT NULL, date_precision text NOT NULL, event_type text NOT NULL, description text NOT NULL, state text NOT NULL, supersedes_id text, created_at text NOT NULL)`);
   await f.run(`CREATE TABLE ci_event_evidence (event_id text NOT NULL, evidence_id text NOT NULL, excerpt text NOT NULL)`);
 }
 
 async function addSignal(f: Fixture, input: { id: string; claimType: number; state?: string; evidenceId: string; excerpt: string }) {
-  await f.run("INSERT INTO ci_signals (id, company_id, statement, claim_type, confidence, state, created_at) VALUES (?, 'acme', ?, ?, 80, ?, ?)",
-    input.id, `Signal ${input.id}`, input.claimType, input.state ?? "accepted", day(3));
-  await f.run("INSERT INTO ci_signal_evidence (signal_id, evidence_id, excerpt) VALUES (?, ?, ?)", input.id, input.evidenceId, input.excerpt);
+  await f.run("INSERT INTO ci_signals (id, company_id, statement, normalized_statement, claim_type, confidence, state, created_at) VALUES (?, 'acme', ?, ?, ?, 80, ?, ?)",
+    input.id, `Signal ${input.id}`, `signal ${input.id}`, input.claimType, input.state ?? "accepted", day(3));
+  await f.run("INSERT INTO ci_signal_evidence (signal_id, evidence_id, span_id, excerpt, created_at) VALUES (?, ?, ?, ?, ?)", input.id, input.evidenceId, `${input.evidenceId}:span-001`, input.excerpt, day(3));
 }
 
 async function addEvent(f: Fixture, input: { id: string; type: string; date: string; evidenceId: string; excerpt: string; state?: string }) {
@@ -169,7 +167,7 @@ test("a homepage-only company renders the snapshot and every other section as an
       assert.ok(item.gaps.length > 0, `${key} lists what is missing`);
       same(item.items, [], `${key} renders no material while insufficient`);
     }
-    assert.match(section(composed, "promise").gaps.join(" "), /ci_signals/);
+    assert.match(section(composed, "promise").gaps.join(" "), /accepted claim-type 2 \(self-description\) signals are required; 0 are available/);
     assert.match(section(composed, "market_presence").note ?? "", /Events are not available yet/);
     const gaps = section(composed, "open_gaps").gaps;
     assert.ok(gaps.some((gap) => /What they promise \(unanswered: What do they promise, how, and to whom\?\)/.test(gap)));

@@ -906,6 +906,76 @@ export const ciDossierEvidence = sqliteTable("ci_dossier_evidence", {
   primaryKey({ columns: [table.dossierId, table.evidenceId, table.sectionKey] }),
   index("ci_dossier_evidence_evidence_idx").on(table.evidenceId),
 ]);
+// Signals and buying stage (migration 0031).
+export const ciSignals = sqliteTable("ci_signals", {
+  id: text("id").primaryKey(),
+  companyId: text("company_id").notNull().references(() => ciCompanies.id),
+  statement: text("statement").notNull(),
+  normalizedStatement: text("normalized_statement").notNull(),
+  claimType: integer("claim_type").notNull(),
+  confidence: integer("confidence").notNull().default(0),
+  rationale: text("rationale").notNull().default(""),
+  state: text("state").notNull().default("proposed"),
+  stagePrior: text("stage_prior"),
+  stageAi: text("stage_ai"),
+  operationId: text("operation_id").references(() => ciOperations.id),
+  scanId: text("scan_id"),
+  matchesSignalId: text("matches_signal_id"),
+  mergedIntoId: text("merged_into_id"),
+  originalStatement: text("original_statement"),
+  rejectionReason: text("rejection_reason"),
+  providerId: text("provider_id"),
+  modelId: text("model_id"),
+  extractionVersion: text("extraction_version"),
+  createdAt: text("created_at").notNull(),
+  reviewedAt: text("reviewed_at"),
+}, (table) => [
+  index("ci_signals_company_state_idx").on(table.companyId, table.state, table.createdAt),
+  index("ci_signals_operation_idx").on(table.operationId),
+]);
+
+export const ciSignalEvidence = sqliteTable("ci_signal_evidence", {
+  signalId: text("signal_id").notNull().references(() => ciSignals.id),
+  evidenceId: text("evidence_id").notNull().references(() => ciEvidence.id),
+  spanId: text("span_id").notNull(),
+  excerpt: text("excerpt").notNull(),
+  claim: text("claim"),
+  isOccurrence: integer("is_occurrence", { mode: "boolean" }).notNull().default(false),
+  createdAt: text("created_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.signalId, table.evidenceId, table.spanId] }),
+  index("ci_signal_evidence_evidence_idx").on(table.evidenceId),
+]);
+
+export const ciSignalRelations = sqliteTable("ci_signal_relations", {
+  signalId: text("signal_id").notNull().references(() => ciSignals.id),
+  relationType: text("relation_type").notNull(),
+  value: text("value").notNull(),
+  refId: text("ref_id"),
+}, (table) => [
+  primaryKey({ columns: [table.signalId, table.relationType, table.value] }),
+  index("ci_signal_relations_lookup_idx").on(table.relationType, table.value),
+]);
+
+export const ciEvidenceStage = sqliteTable("ci_evidence_stage", {
+  evidenceId: text("evidence_id").primaryKey().references(() => ciEvidence.id),
+  priorSlug: text("prior_slug"),
+  priorRule: text("prior_rule"),
+  priorConfidence: real("prior_confidence"),
+  priorVersion: text("prior_version"),
+  aiSlug: text("ai_slug"),
+  aiConfidence: real("ai_confidence"),
+  aiExcerpt: text("ai_excerpt"),
+  effectiveSlug: text("effective_slug"),
+  effectiveConfidence: real("effective_confidence"),
+  agreement: text("agreement"),
+  operationId: text("operation_id"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => [
+  index("ci_evidence_stage_effective_idx").on(table.effectiveSlug),
+]);
+
 // Onboarding (migration 0033): competitor candidates from discovery, deduplicated by domain.
 export const ciCompetitorCandidates = sqliteTable("ci_competitor_candidates", {
   id: text("id").primaryKey(),

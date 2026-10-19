@@ -3,6 +3,7 @@ import { getServerAiRouter } from "../ai-routing/service";
 import { classifyEvidenceText, normalizeEvidenceText } from "./content";
 import { getCiRepository, type D1CompetitiveIntelligenceRepository } from "./repository";
 import { rankInsight } from "./ranking";
+import { recordEvidenceStage } from "./stage-classification";
 import {
   buildEvidenceAnalysisTaskOptions,
   validateStructuredAnalysisOutput,
@@ -251,6 +252,17 @@ export async function processEvidence(
     classifications,
     id,
   );
+  // The deterministic stage prior classifies even when no model is available.
+  const classifyStage = !isGovernance && repository.signals;
+  if (classifyStage) {
+    await recordEvidenceStage(repository.signals, {
+      evidenceId: evidence.id,
+      url: evidence.canonicalUrl ?? evidence.originalUrl,
+      title: evidence.title,
+      id,
+      now,
+    }).catch(() => null);
+  }
   const taskId = id();
   const workflowId = `ci-evidence-${evidence.id}`;
   const result = await router.execute<
@@ -302,6 +314,7 @@ export async function processEvidence(
           "Create only meaningful, unique insights. It is valid to return an empty insights array.",
           "Every fact and insight must reference the supplied evidence ID and copy a short exact excerpt from the supplied text.",
           "Use only allowed taxonomy slugs. Scores must be integers from 0 to 100.",
+          "Also set buyingStage to the one stage of the buyer's journey this page addresses: problem_identification, solution_exploration, requirements_building, supplier_selection, validation_consensus, purchase_onboarding, adoption_use, or renewal_expansion, with a 0-to-100 confidence and an exact excerpt from the supplied text that shows it. Set buyingStage to null when the page does not clearly address one stage.",
           "Set effectiveDate, jurisdiction, applicability, and complianceType to null — they only apply to industry-governance evidence. Set detectedLanguage to null unless the evidence is written in a language other than English, in which case name that language but still write your entire analysis in English.",
           "Provide concise user-facing rationale, never hidden reasoning or chain-of-thought.",
         ].join(" "),
@@ -400,6 +413,16 @@ export async function processEvidence(
     supersedesId,
     generatedAt,
   });
+  if (classifyStage) {
+    await recordEvidenceStage(repository.signals, {
+      evidenceId: evidence.id,
+      url: evidence.canonicalUrl ?? evidence.originalUrl,
+      title: evidence.title,
+      ai: parsed.buyingStage ?? null,
+      id,
+      now,
+    }).catch(() => null);
+  }
   await repository.supersedeInsightsForEvidence(evidence.id);
   const insightIds: string[] = [];
   for (const insight of parsed.insights) {

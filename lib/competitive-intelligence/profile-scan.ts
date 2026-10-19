@@ -997,7 +997,7 @@ const evidenceReferenceProperties = {
   sourceUrl: { type: "string", minLength: 1, maxLength: 2_000 },
 } as const;
 
-const evidenceReferenceSchema = {
+export const evidenceReferenceSchema = {
   type: "object",
   required: ["evidenceId", "evidenceSpanId", "claim", "sourceUrl"],
   additionalProperties: false,

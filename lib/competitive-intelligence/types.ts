@@ -1,8 +1,8 @@
 export const CI_MODULE_ID = "competitor-intelligence";
 export const CI_PIPELINE_VERSION = "2.0.0";
 export const CI_ANALYSIS_VERSION = "2.0.0";
-export const CI_ANALYSIS_SCHEMA_VERSION = "1.0.0";
-export const CI_ANALYSIS_INSTRUCTION_VERSION = "1.0.0";
+export const CI_ANALYSIS_SCHEMA_VERSION = "1.1.0";
+export const CI_ANALYSIS_INSTRUCTION_VERSION = "1.1.0";
 export const CI_GOVERNANCE_ANALYSIS_SCHEMA_VERSION = "1.1.0";
 export const CI_GOVERNANCE_ANALYSIS_INSTRUCTION_VERSION = "1.1.0";
 
@@ -637,6 +637,8 @@ export interface CiEvidenceClaim {
 }
 
 export interface CiAnalysisOutput {
+  /** Buying stage the content addresses, or null (signals PRD). Absent on analyses stored before schema 1.1.0. */
+  buyingStage?: { slug: string; confidence: number; excerpt: string } | null;
   companyOverview: {
     summary: string;
     topFacts: CiEvidenceClaim[];

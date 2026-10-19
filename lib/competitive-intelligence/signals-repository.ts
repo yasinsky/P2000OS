@@ -1,0 +1,531 @@
+import type { CiEvidenceProduct } from "./evidence-products";
+import type { CiFeedbackRecord } from "./feedback";
+import type { ProfileScanEvidenceDocument } from "./profile-scan";
+import type {
+  AcceptedSignalSummary,
+  SignalEvidenceRef,
+  SignalEvidenceSource,
+  SignalInsert,
+  SignalRelationRow,
+  SignalStore,
+  StoredSignalCandidate,
+} from "./signal-extraction";
+import type { StageRecord } from "./stage-classification";
+import { CI_BUYING_STAGES } from "./stage-prior";
+import type { CiSignalRelationType } from "./signals-vocabulary";
+import type { CiCompany, CiOperation, CiSignalCandidateSet } from "./types";
+
+/**
+ * Persistence for signals, signal evidence, relations and the buying-stage record
+ * (migration 0031). Operations, feedback and processed-evidence writes delegate to the
+ * main repository so there is one ledger. ci_evidence is never written here.
+ */
+
+type Row = Record<string, unknown>;
+const text = (value: unknown) => (typeof value === "string" && value ? value : null);
+const num = (value: unknown) => (typeof value === "number" ? value : Number(value ?? 0) || 0);
+
+export interface SignalCiRepository {
+  createOperation(input: Omit<CiOperation, "companyName">): Promise<unknown>;
+  updateOperation(operationId: string, update: Parameters<SignalStore["updateOperation"]>[1]): Promise<unknown>;
+  addFeedback(record: CiFeedbackRecord): Promise<unknown>;
+  markEvidenceProcessed(evidenceIds: string[], product: CiEvidenceProduct, now: string): Promise<unknown>;
+  getCompany(id: string): Promise<CiCompany | null>;
+}
+
+export type EvidenceStageRecord = StageRecord;
+
+export interface EvidenceStageView extends EvidenceStageRecord {
+  /** The stage the classification row holds now (may be a user correction). */
+  currentSlug: string | null;
+  currentConfidence: number | null;
+  currentSource: string | null;
+  corrected: boolean;
+}
+
+export interface StoredSignal {
+  id: string;
+  companyId: string;
+  companyName: string;
+  statement: string;
+  claimType: 1 | 2 | 3 | 4;
+  confidence: number;
+  state: "accepted" | "edited";
+  stagePrior: string | null;
+  stageAi: string | null;
+  occurrenceCount: number;
+  createdAt: string;
+  reviewedAt: string | null;
+  originalStatement: string | null;
+  relations: SignalRelationRow[];
+  evidence: Array<{ evidenceId: string; evidenceTitle: string; spanId: string; excerpt: string; isOccurrence: boolean; url: string | null }>;
+}
+
+export interface SignalFilters {
+  companyId?: string;
+  claimType?: number;
+  stage?: string;
+  relationType?: string;
+  relationValue?: string;
+  limit?: number;
+}
+
+export interface FunnelCoverage {
+  total: number;
+  classified: number;
+  unclassified: number;
+  stages: Array<{ slug: string; label: string; count: number }>;
+}
+
+function mapSignalCandidate(row: Row, evidence: SignalEvidenceRef[], relations: SignalRelationRow[]): StoredSignalCandidate {
+  return {
+    id: String(row.id),
+    companyId: String(row.companyId),
+    operationId: String(row.operationId),
+    statement: String(row.statement),
+    claimType: num(row.claimType) as 1 | 2 | 3 | 4,
+    confidence: num(row.confidence),
+    rationale: String(row.rationale ?? ""),
+    matchesSignalId: text(row.matchesSignalId),
+    stagePrior: text(row.stagePrior),
+    stageAi: text(row.stageAi),
+    providerId: text(row.providerId),
+    modelId: text(row.modelId),
+    createdAt: String(row.createdAt),
+    evidence,
+    relations,
+  };
+}
+
+export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
+  constructor(readonly db: D1Database, private readonly ci: SignalCiRepository) {}
+
+  // --- Delegated ledger writes ---------------------------------------------------
+  createOperation(input: Omit<CiOperation, "companyName">) { return this.ci.createOperation(input); }
+  updateOperation(operationId: string, update: Parameters<SignalStore["updateOperation"]>[1]) { return this.ci.updateOperation(operationId, update); }
+  addFeedback(record: CiFeedbackRecord) { return this.ci.addFeedback(record); }
+  markEvidenceProcessed(evidenceIds: string[], product: CiEvidenceProduct, now: string) { return this.ci.markEvidenceProcessed(evidenceIds, product, now); }
+  getCompany(id: string) { return this.ci.getCompany(id); }
+
+  private async tableExists(name: string) {
+    const row = await this.db.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?").bind(name).first();
+    return Boolean(row);
+  }
+
+  // --- Extraction context --------------------------------------------------------
+  async listAcceptedSignalsForMatching(companyId: string): Promise<AcceptedSignalSummary[]> {
+    const result = await this.db.prepare(`
+      SELECT id, statement, normalized_statement AS normalizedStatement FROM ci_signals
+      WHERE company_id = ? AND state IN ('accepted','edited') ORDER BY created_at DESC LIMIT 200
+    `).bind(companyId).all<Row>();
+    return result.results.map((row) => ({ id: String(row.id), statement: String(row.statement), normalizedStatement: String(row.normalizedStatement) }));
+  }
+
+  async listPersonaTitles() {
+    if (!await this.tableExists("persona_profiles")) return [];
+    const result = await this.db.prepare("SELECT id, profile_json AS profileJson FROM persona_profiles ORDER BY created_at, id").all<Row>();
+    return result.results.flatMap((row) => {
+      try {
+        const title = (JSON.parse(String(row.profileJson)) as { title?: unknown }).title;
+        return typeof title === "string" && title.trim() ? [{ id: String(row.id), title: title.trim() }] : [];
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  async listEventIds(companyId: string): Promise<Set<string> | null> {
+    if (!await this.tableExists("ci_events")) return null;
+    const result = await this.db.prepare("SELECT id FROM ci_events WHERE company_id = ? AND state IN ('proposed','accepted') LIMIT 400").bind(companyId).all<Row>();
+    return new Set(result.results.map((row) => String(row.id)));
+  }
+
+  async listSignalEvidence(companyId: string, limit: number): Promise<ProfileScanEvidenceDocument[]> {
+    const result = await this.db.prepare(`
+      SELECT e.id, e.title, COALESCE(e.canonical_url, e.original_url) AS url, e.normalized_content AS content
+      FROM ci_evidence e
+      WHERE e.company_id = ? AND e.duplicate_of_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
+        AND e.normalized_content <> ''
+      ORDER BY e.retrieved_at DESC LIMIT ?
+    `).bind(companyId, Math.min(20, Math.max(1, limit))).all<Row>();
+    return result.results.flatMap((row) => row.url ? [{
+      id: String(row.id),
+      canonicalUrl: String(row.url),
+      title: String(row.title ?? ""),
+      normalizedContent: String(row.content ?? ""),
+    }] : []);
+  }
+
+  // --- Signals ---------------------------------------------------------------------
+  async insertSignalCandidates(rows: SignalInsert[]) {
+    const statements: D1PreparedStatement[] = [];
+    for (const row of rows) {
+      statements.push(this.db.prepare(`
+        INSERT INTO ci_signals (
+          id, company_id, statement, normalized_statement, claim_type, confidence, rationale, state,
+          stage_prior, stage_ai, operation_id, scan_id, matches_signal_id, provider_id, model_id,
+          extraction_version, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        row.id, row.companyId, row.statement, row.normalizedStatement, row.claimType, row.confidence, row.rationale,
+        row.stagePrior, row.stageAi, row.operationId, row.scanId, row.matchesSignalId, row.providerId, row.modelId,
+        "1.0.0", row.createdAt,
+      ));
+      for (const ref of row.evidence) {
+        statements.push(this.db.prepare(`
+          INSERT OR IGNORE INTO ci_signal_evidence (signal_id, evidence_id, span_id, excerpt, claim, is_occurrence, created_at)
+          VALUES (?, ?, ?, ?, ?, 0, ?)
+        `).bind(row.id, ref.evidenceId, ref.spanId, ref.excerpt, ref.claim, row.createdAt));
+      }
+      for (const relation of row.relations) {
+        statements.push(this.db.prepare(`
+          INSERT OR IGNORE INTO ci_signal_relations (signal_id, relation_type, value, ref_id) VALUES (?, ?, ?, ?)
+        `).bind(row.id, relation.relationType, relation.value, relation.refId));
+      }
+    }
+    if (statements.length) await this.db.batch(statements);
+  }
+
+  /** Adds evidence as occurrences of an existing signal. Returns how many new evidence documents it corroborates with. */
+  async addSignalOccurrences(signalId: string, refs: SignalEvidenceRef[], now: string) {
+    const known = await this.db.prepare("SELECT DISTINCT evidence_id AS evidenceId FROM ci_signal_evidence WHERE signal_id = ?").bind(signalId).all<Row>();
+    const knownEvidence = new Set(known.results.map((row) => String(row.evidenceId)));
+    const newDocuments = new Set(refs.map((ref) => ref.evidenceId).filter((id) => !knownEvidence.has(id)));
+    if (!refs.length) return 0;
+    await this.db.batch(refs.map((ref) => this.db.prepare(`
+      INSERT OR IGNORE INTO ci_signal_evidence (signal_id, evidence_id, span_id, excerpt, claim, is_occurrence, created_at)
+      VALUES (?, ?, ?, ?, ?, 1, ?)
+    `).bind(signalId, ref.evidenceId, ref.spanId, ref.excerpt, ref.claim, now)));
+    return newDocuments.size;
+  }
+
+  private async loadCandidateParts(ids: string[]) {
+    if (!ids.length) return { evidence: new Map<string, SignalEvidenceRef[]>(), relations: new Map<string, SignalRelationRow[]>() };
+    const marks = ids.map(() => "?").join(",");
+    const [evidence, relations] = await Promise.all([
+      this.db.prepare(`
+        SELECT se.signal_id AS signalId, se.evidence_id AS evidenceId, se.span_id AS spanId, se.excerpt, se.claim,
+          COALESCE(e.canonical_url, e.original_url) AS url
+        FROM ci_signal_evidence se JOIN ci_evidence e ON e.id = se.evidence_id
+        WHERE se.signal_id IN (${marks}) ORDER BY se.is_occurrence, se.created_at, se.span_id
+      `).bind(...ids).all<Row>(),
+      this.db.prepare(`
+        SELECT signal_id AS signalId, relation_type AS relationType, value, ref_id AS refId
+        FROM ci_signal_relations WHERE signal_id IN (${marks}) ORDER BY relation_type, value
+      `).bind(...ids).all<Row>(),
+    ]);
+    const evidenceBy = new Map<string, SignalEvidenceRef[]>();
+    for (const row of evidence.results) {
+      const list = evidenceBy.get(String(row.signalId)) ?? [];
+      list.push({ evidenceId: String(row.evidenceId), spanId: String(row.spanId), excerpt: String(row.excerpt), claim: text(row.claim), sourceUrl: String(row.url ?? "") });
+      evidenceBy.set(String(row.signalId), list);
+    }
+    const relationsBy = new Map<string, SignalRelationRow[]>();
+    for (const row of relations.results) {
+      const list = relationsBy.get(String(row.signalId)) ?? [];
+      list.push({ relationType: String(row.relationType) as CiSignalRelationType, value: String(row.value), refId: text(row.refId) });
+      relationsBy.set(String(row.signalId), list);
+    }
+    return { evidence: evidenceBy, relations: relationsBy };
+  }
+
+  async listProposedSignalsForSet(companyId: string, setId: string): Promise<StoredSignalCandidate[]> {
+    const result = await this.db.prepare(`
+      SELECT id, company_id AS companyId, operation_id AS operationId, statement, claim_type AS claimType, confidence,
+        rationale, matches_signal_id AS matchesSignalId, stage_prior AS stagePrior, stage_ai AS stageAi,
+        provider_id AS providerId, model_id AS modelId, created_at AS createdAt
+      FROM ci_signals WHERE company_id = ? AND operation_id = ? AND state = 'proposed'
+      ORDER BY confidence DESC, created_at, id
+    `).bind(companyId, setId).all<Row>();
+    const parts = await this.loadCandidateParts(result.results.map((row) => String(row.id)));
+    return result.results.map((row) => mapSignalCandidate(row, parts.evidence.get(String(row.id)) ?? [], parts.relations.get(String(row.id)) ?? []));
+  }
+
+  /** Candidate sets with proposed items for the shared review queue (one set per signal_extraction operation). */
+  async listSignalCandidateSets(companyId: string): Promise<CiSignalCandidateSet[]> {
+    const sets = await this.db.prepare(`
+      SELECT DISTINCT operation_id AS operationId FROM ci_signals
+      WHERE company_id = ? AND state = 'proposed' AND operation_id IS NOT NULL
+      ORDER BY created_at DESC LIMIT 10
+    `).bind(companyId).all<Row>();
+    const result: CiSignalCandidateSet[] = [];
+    for (const set of sets.results) {
+      const setId = String(set.operationId);
+      const items = await this.listProposedSignalsForSet(companyId, setId);
+      if (!items.length) continue;
+      result.push({
+        id: setId,
+        companyId,
+        operationId: setId,
+        status: "pending_review",
+        createdAt: items[0]!.createdAt,
+        items: items.map((item) => ({
+          id: item.id,
+          companyId,
+          status: "proposed" as const,
+          confidence: item.confidence,
+          rationale: item.rationale,
+          createdAt: item.createdAt,
+          statement: item.statement,
+          claimType: item.claimType,
+          matchesSignalId: item.matchesSignalId,
+          relations: item.relations.map((relation) => ({ relationType: relation.relationType, value: relation.value, refId: relation.refId })),
+          evidenceReferences: item.evidence.map((ref) => ({ evidenceId: ref.evidenceId, excerpt: ref.excerpt, claim: ref.claim ?? "", sourceUrl: ref.sourceUrl })),
+        })),
+      });
+    }
+    return result;
+  }
+
+  async decideSignal(input: Parameters<SignalStore["decideSignal"]>[0]) {
+    const statements = [this.db.prepare(`
+      UPDATE ci_signals SET state = ?,
+        statement = COALESCE(?, statement),
+        normalized_statement = COALESCE(?, normalized_statement),
+        original_statement = COALESCE(?, original_statement),
+        rejection_reason = ?, merged_into_id = ?, reviewed_at = ?
+      WHERE id = ? AND state = 'proposed'
+    `).bind(
+      input.state, input.statement ?? null, input.normalizedStatement ?? null, input.originalStatement ?? null,
+      input.rejectionReason ?? null, input.mergedIntoId ?? null, input.reviewedAt, input.id,
+    )];
+    await this.db.batch(statements);
+  }
+
+  async countProposedSignals(setId: string) {
+    const row = await this.db.prepare("SELECT COUNT(*) AS n FROM ci_signals WHERE operation_id = ? AND state = 'proposed'").bind(setId).first<Row>();
+    return num(row?.n);
+  }
+
+  /** Accepted and edited signals with relations, evidence spans and occurrence counts (Exploration → Signals). */
+  async listSignals(filters: SignalFilters = {}): Promise<StoredSignal[]> {
+    const where = ["s.state IN ('accepted','edited')", "c.status = 'active'"];
+    const values: unknown[] = [];
+    if (filters.companyId) { where.push("s.company_id = ?"); values.push(filters.companyId); }
+    if (filters.claimType) { where.push("s.claim_type = ?"); values.push(filters.claimType); }
+    if (filters.stage) {
+      where.push(`(s.stage_prior = ? OR s.stage_ai = ? OR EXISTS (
+        SELECT 1 FROM ci_signal_relations r WHERE r.signal_id = s.id AND r.relation_type = 'buying_stage' AND r.value = ?))`);
+      values.push(filters.stage, filters.stage, filters.stage);
+    }
+    if (filters.relationType) {
+      where.push(`EXISTS (SELECT 1 FROM ci_signal_relations r WHERE r.signal_id = s.id AND r.relation_type = ?${filters.relationValue ? " AND r.value = ?" : ""})`);
+      values.push(filters.relationType);
+      if (filters.relationValue) values.push(filters.relationValue);
+    }
+    values.push(Math.min(200, Math.max(1, filters.limit ?? 100)));
+    const rows = await this.db.prepare(`
+      SELECT s.id, s.company_id AS companyId, c.name AS companyName, s.statement, s.claim_type AS claimType,
+        s.confidence, s.state, s.stage_prior AS stagePrior, s.stage_ai AS stageAi, s.created_at AS createdAt,
+        s.reviewed_at AS reviewedAt, s.original_statement AS originalStatement,
+        (SELECT COUNT(DISTINCT se.evidence_id) FROM ci_signal_evidence se WHERE se.signal_id = s.id) AS occurrenceCount
+      FROM ci_signals s JOIN ci_companies c ON c.id = s.company_id
+      WHERE ${where.join(" AND ")}
+      ORDER BY occurrenceCount DESC, s.confidence DESC, s.created_at DESC, s.id LIMIT ?
+    `).bind(...values).all<Row>();
+    const ids = rows.results.map((row) => String(row.id));
+    if (!ids.length) return [];
+    const marks = ids.map(() => "?").join(",");
+    const [evidence, relations] = await Promise.all([
+      this.db.prepare(`
+        SELECT se.signal_id AS signalId, se.evidence_id AS evidenceId, e.title AS evidenceTitle, se.span_id AS spanId,
+          se.excerpt, se.is_occurrence AS isOccurrence, COALESCE(e.canonical_url, e.original_url) AS url
+        FROM ci_signal_evidence se JOIN ci_evidence e ON e.id = se.evidence_id
+        WHERE se.signal_id IN (${marks}) ORDER BY se.is_occurrence, se.created_at, se.span_id
+      `).bind(...ids).all<Row>(),
+      this.db.prepare(`
+        SELECT signal_id AS signalId, relation_type AS relationType, value, ref_id AS refId
+        FROM ci_signal_relations WHERE signal_id IN (${marks}) ORDER BY relation_type, value
+      `).bind(...ids).all<Row>(),
+    ]);
+    return rows.results.map((row) => ({
+      id: String(row.id),
+      companyId: String(row.companyId),
+      companyName: String(row.companyName),
+      statement: String(row.statement),
+      claimType: num(row.claimType) as 1 | 2 | 3 | 4,
+      confidence: num(row.confidence),
+      state: String(row.state) as "accepted" | "edited",
+      stagePrior: text(row.stagePrior),
+      stageAi: text(row.stageAi),
+      occurrenceCount: num(row.occurrenceCount),
+      createdAt: String(row.createdAt),
+      reviewedAt: text(row.reviewedAt),
+      originalStatement: text(row.originalStatement),
+      relations: relations.results.filter((r) => r.signalId === row.id).map((r) => ({
+        relationType: String(r.relationType) as CiSignalRelationType, value: String(r.value), refId: text(r.refId),
+      })),
+      evidence: evidence.results.filter((r) => r.signalId === row.id).map((r) => ({
+        evidenceId: String(r.evidenceId), evidenceTitle: String(r.evidenceTitle ?? ""), spanId: String(r.spanId),
+        excerpt: String(r.excerpt), isOccurrence: Boolean(num(r.isOccurrence)), url: text(r.url),
+      })),
+    }));
+  }
+
+  /** Counts of accepted signals by company and the claim types they cover (readiness inputs). */
+  async listAcceptedSignalsForReadiness(companyId?: string) {
+    const result = await this.db.prepare(`
+      SELECT s.id, s.company_id AS companyId, s.claim_type AS claimType FROM ci_signals s
+      JOIN ci_companies c ON c.id = s.company_id AND c.status = 'active'
+      WHERE s.state IN ('accepted','edited') ${companyId ? "AND s.company_id = ?" : ""}
+    `).bind(...(companyId ? [companyId] : [])).all<Row>();
+    return result.results.map((row) => ({ id: String(row.id), companyId: String(row.companyId), claimType: num(row.claimType) as 1 | 2 | 3 | 4 }));
+  }
+
+  // --- Buying stage ----------------------------------------------------------------
+  async saveEvidenceStage(record: EvidenceStageRecord) {
+    await this.db.prepare(`
+      INSERT INTO ci_evidence_stage (
+        evidence_id, prior_slug, prior_rule, prior_confidence, prior_version, ai_slug, ai_confidence, ai_excerpt,
+        effective_slug, effective_confidence, agreement, operation_id, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(evidence_id) DO UPDATE SET
+        prior_slug = excluded.prior_slug, prior_rule = excluded.prior_rule,
+        prior_confidence = excluded.prior_confidence, prior_version = excluded.prior_version,
+        ai_slug = COALESCE(excluded.ai_slug, ci_evidence_stage.ai_slug),
+        ai_confidence = CASE WHEN excluded.ai_slug IS NULL THEN ci_evidence_stage.ai_confidence ELSE excluded.ai_confidence END,
+        ai_excerpt = CASE WHEN excluded.ai_slug IS NULL THEN ci_evidence_stage.ai_excerpt ELSE excluded.ai_excerpt END,
+        effective_slug = excluded.effective_slug, effective_confidence = excluded.effective_confidence,
+        agreement = excluded.agreement, operation_id = excluded.operation_id, updated_at = excluded.updated_at
+    `).bind(
+      record.evidenceId, record.priorSlug, record.priorRule, record.priorConfidence, record.priorVersion,
+      record.aiSlug, record.aiConfidence, record.aiExcerpt, record.effectiveSlug, record.effectiveConfidence,
+      record.agreement, record.operationId, record.createdAt, record.updatedAt,
+    ).run();
+  }
+
+  async getEvidenceStageRecord(evidenceId: string): Promise<EvidenceStageRecord | null> {
+    const row = await this.db.prepare(`
+      SELECT evidence_id AS evidenceId, prior_slug AS priorSlug, prior_rule AS priorRule, prior_confidence AS priorConfidence,
+        prior_version AS priorVersion, ai_slug AS aiSlug, ai_confidence AS aiConfidence, ai_excerpt AS aiExcerpt,
+        effective_slug AS effectiveSlug, effective_confidence AS effectiveConfidence, agreement,
+        operation_id AS operationId, created_at AS createdAt, updated_at AS updatedAt
+      FROM ci_evidence_stage WHERE evidence_id = ?
+    `).bind(evidenceId).first<Row>();
+    if (!row) return null;
+    return {
+      evidenceId: String(row.evidenceId), priorSlug: text(row.priorSlug), priorRule: text(row.priorRule),
+      priorConfidence: row.priorConfidence == null ? null : num(row.priorConfidence), priorVersion: text(row.priorVersion),
+      aiSlug: text(row.aiSlug), aiConfidence: row.aiConfidence == null ? null : num(row.aiConfidence), aiExcerpt: text(row.aiExcerpt),
+      effectiveSlug: text(row.effectiveSlug), effectiveConfidence: row.effectiveConfidence == null ? null : num(row.effectiveConfidence),
+      agreement: text(row.agreement) as EvidenceStageRecord["agreement"], operationId: text(row.operationId),
+      createdAt: String(row.createdAt), updatedAt: String(row.updatedAt),
+    };
+  }
+
+  /** The buying-stage classification row an evidence item holds right now. */
+  async currentStageClassification(evidenceId: string) {
+    const row = await this.db.prepare(`
+      SELECT t.slug, ec.confidence, ec.classification_source AS source, ec.corrected
+      FROM ci_evidence_classifications ec JOIN ci_taxonomy_terms t ON t.id = ec.term_id
+      WHERE ec.evidence_id = ? AND t.dimension = 'buying_stage'
+      ORDER BY ec.corrected DESC, ec.confidence DESC LIMIT 1
+    `).bind(evidenceId).first<Row>();
+    return row ? { slug: String(row.slug), confidence: num(row.confidence), source: String(row.source), corrected: Boolean(num(row.corrected)) } : null;
+  }
+
+  async getEvidenceStageView(evidenceId: string): Promise<EvidenceStageView | null> {
+    const [record, current] = await Promise.all([this.getEvidenceStageRecord(evidenceId), this.currentStageClassification(evidenceId)]);
+    if (!record && !current) return null;
+    const base: EvidenceStageRecord = record ?? {
+      evidenceId, priorSlug: null, priorRule: null, priorConfidence: null, priorVersion: null, aiSlug: null, aiConfidence: null,
+      aiExcerpt: null, effectiveSlug: null, effectiveConfidence: null, agreement: null, operationId: null, createdAt: "", updatedAt: "",
+    };
+    return {
+      ...base,
+      currentSlug: current?.slug ?? null,
+      currentConfidence: current?.confidence ?? null,
+      currentSource: current?.source ?? null,
+      corrected: current?.corrected ?? false,
+    };
+  }
+
+  /**
+   * Writes the pipeline's stage classification (prior and/or AI). A user correction is
+   * never overwritten by a re-run; the stage record still updates so both results stay visible.
+   */
+  async writeStageClassification(
+    evidenceId: string,
+    resolved: { slug: string; confidence: number; source: "stage_prior" | "stage_ai" } | null,
+    id: () => string,
+    now: string,
+  ) {
+    const existing = await this.currentStageClassification(evidenceId);
+    if (existing?.corrected) return { written: false as const };
+    const statements: D1PreparedStatement[] = [this.db.prepare(`
+      DELETE FROM ci_evidence_classifications WHERE evidence_id = ? AND corrected = 0 AND term_id IN (
+        SELECT id FROM ci_taxonomy_terms WHERE dimension = 'buying_stage')
+    `).bind(evidenceId)];
+    if (resolved) {
+      statements.push(this.db.prepare(`
+        INSERT OR IGNORE INTO ci_evidence_classifications (id, evidence_id, term_id, classification_source, confidence, corrected, created_at)
+        SELECT ?, ?, id, ?, ?, 0, ? FROM ci_taxonomy_terms WHERE slug = ? AND dimension = 'buying_stage' AND active = 1
+      `).bind(id(), evidenceId, resolved.source, resolved.confidence, now, resolved.slug));
+    }
+    await this.db.batch(statements);
+    return { written: true as const };
+  }
+
+  /**
+   * User stage correction: replaces the buying-stage classification only. Evidence, the
+   * stored prior and the stored AI result stay as they were; the caller writes feedback.
+   */
+  async correctBuyingStage(evidenceId: string, slug: string | null, id: () => string, now: string) {
+    const statements: D1PreparedStatement[] = [this.db.prepare(`
+      DELETE FROM ci_evidence_classifications WHERE evidence_id = ? AND term_id IN (
+        SELECT id FROM ci_taxonomy_terms WHERE dimension = 'buying_stage')
+    `).bind(evidenceId)];
+    if (slug) {
+      statements.push(this.db.prepare(`
+        INSERT INTO ci_evidence_classifications (id, evidence_id, term_id, classification_source, confidence, corrected, created_at)
+        SELECT ?, ?, id, ?, 1, 1, ? FROM ci_taxonomy_terms WHERE slug = ? AND dimension = 'buying_stage' AND active = 1
+      `).bind(id(), evidenceId, `user:${now}`, now, slug));
+    }
+    await this.db.batch(statements);
+  }
+
+  async funnelCoverage(companyId: string): Promise<FunnelCoverage> {
+    const [totals, stages] = await Promise.all([
+      this.db.prepare(`
+        SELECT COUNT(*) AS total FROM ci_evidence e
+        WHERE e.company_id = ? AND e.duplicate_of_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
+      `).bind(companyId).first<Row>(),
+      this.db.prepare(`
+        SELECT t.slug, COUNT(DISTINCT e.id) AS count
+        FROM ci_evidence e
+        JOIN ci_evidence_classifications ec ON ec.evidence_id = e.id
+        JOIN ci_taxonomy_terms t ON t.id = ec.term_id AND t.dimension = 'buying_stage'
+        WHERE e.company_id = ? AND e.duplicate_of_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
+        GROUP BY t.slug
+      `).bind(companyId).all<Row>(),
+    ]);
+    const counts = new Map(stages.results.map((row) => [String(row.slug), num(row.count)]));
+    const stageRows = CI_BUYING_STAGES.map(([slug, label]) => ({ slug, label, count: counts.get(slug) ?? 0 }));
+    const classified = stageRows.reduce((sum, stage) => sum + stage.count, 0);
+    const total = num(totals?.total);
+    return { total, classified, unclassified: Math.max(0, total - classified), stages: stageRows };
+  }
+
+  /** Feedback events for the aggregation report, newest first. Read-only. */
+  async listFeedbackEvents(options: { limit?: number } = {}): Promise<CiFeedbackRecord[]> {
+    const result = await this.db.prepare(`
+      SELECT id, entity_type AS entityType, entity_id AS entityId, task_id AS taskId, outcome, helpful, comment,
+        decision, reason, policy_versions_json AS policyVersionsJson, pattern_json AS patternJson, created_at AS createdAt
+      FROM ci_feedback WHERE decision IS NOT NULL ORDER BY created_at DESC, id LIMIT ?
+    `).bind(Math.min(20_000, Math.max(1, options.limit ?? 5_000))).all<Row>();
+    const parse = <T,>(value: unknown, fallback: T): T => {
+      try { return typeof value === "string" ? JSON.parse(value) as T : fallback; } catch { return fallback; }
+    };
+    return result.results.map((row) => ({
+      id: String(row.id), entityType: String(row.entityType), entityId: String(row.entityId), taskId: text(row.taskId),
+      outcome: String(row.outcome), helpful: row.helpful == null ? null : Boolean(num(row.helpful)), comment: text(row.comment),
+      decision: String(row.decision) as CiFeedbackRecord["decision"], reason: text(row.reason),
+      policyVersions: parse(row.policyVersionsJson, {} as CiFeedbackRecord["policyVersions"]),
+      pattern: parse(row.patternJson, {} as CiFeedbackRecord["pattern"]),
+      createdAt: String(row.createdAt),
+    }));
+  }
+}
