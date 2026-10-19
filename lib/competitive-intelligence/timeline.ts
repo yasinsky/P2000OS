@@ -209,7 +209,10 @@ export function buildTimelineLayout(input: {
     const year = cursor.getUTCMonth() === 0;
     ticks.push({
       day: Math.floor(cursor.getTime() / DAY_MS) - startAbs,
-      label: year ? String(cursor.getUTCFullYear()) : cursor.toLocaleString("en-GB", { month: "short", timeZone: "UTC" }),
+      // Short windows rarely show a January tick, so month labels carry the year there.
+      label: year
+        ? String(cursor.getUTCFullYear())
+        : `${cursor.toLocaleString("en-GB", { month: "short", timeZone: "UTC" })}${windowDays <= 120 ? ` ’${String(cursor.getUTCFullYear()).slice(2)}` : ""}`,
       year,
     });
   }

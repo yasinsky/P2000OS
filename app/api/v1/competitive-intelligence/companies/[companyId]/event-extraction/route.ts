@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { ciErrorResponse, readRequestObject } from "@/lib/competitive-intelligence/http";
+import { ciErrorResponse } from "@/lib/competitive-intelligence/http";
 import { getEventService } from "@/lib/competitive-intelligence/event-service-server";
 
 export const dynamic = "force-dynamic";

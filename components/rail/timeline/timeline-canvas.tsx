@@ -8,7 +8,8 @@ import { companyColor } from "../../../lib/scope";
 import { EventModal } from "./event-modal";
 import { TrendsPanel, type TrendCompany } from "./trends-panel";
 
-const LABEL_WIDTH = 168;
+const WIDE_LABEL = 168;
+const NARROW_LABEL = 112;
 const LANE_HEIGHT = 64;
 const MARKET_COLOR = "#64748b";
 
@@ -27,6 +28,7 @@ export function TimelineCanvas({ layout, events, trends, trendCompanies, readOnl
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+  const [labelWidth, setLabelWidth] = useState(WIDE_LABEL);
   const [scrollLeft, setScrollLeft] = useState(0);
   const [open, setOpen] = useState<string[] | null>(null);
   const [trendId, setTrendId] = useState<string | null>(null);
@@ -39,7 +41,11 @@ export function TimelineCanvas({ layout, events, trends, trendCompanies, readOnl
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
-    const measure = () => setWidth(Math.max(240, element.clientWidth - LABEL_WIDTH));
+    const measure = () => {
+      const label = element.clientWidth < 640 ? NARROW_LABEL : WIDE_LABEL;
+      setLabelWidth(label);
+      setWidth(Math.max(160, element.clientWidth - label));
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
@@ -65,19 +71,19 @@ export function TimelineCanvas({ layout, events, trends, trendCompanies, readOnl
   const threshold = layout.windowDays * 0.02;
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
-      <section className="relative rounded-xl bg-surface shadow-sm ring-1 ring-line" aria-label="Evolution timeline">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
+      <section className="relative min-w-0 rounded-xl bg-surface shadow-sm ring-1 ring-line" aria-label="Evolution timeline">
         <div
           ref={scroller}
           onScroll={(event) => setScrollLeft(event.currentTarget.scrollLeft)}
           className="relative overflow-x-auto overscroll-x-contain"
         >
           {width ? (
-            <div className="relative" style={{ width: canvasWidth + LABEL_WIDTH }}>
-              <Axis layout={layout} pxPerDay={pxPerDay} nowX={nowX} />
+            <div className="relative" style={{ width: canvasWidth + labelWidth }}>
+              <Axis layout={layout} pxPerDay={pxPerDay} nowX={nowX} labelWidth={labelWidth} />
               {layout.lanes.map((lane) => (
                 <div key={lane.id} className={`relative flex border-t border-line ${lane.kind === "market" ? "bg-subtle" : lane.isSelf ? "bg-brand-tint/40" : ""}`} style={{ height: LANE_HEIGHT }}>
-                  <div className={`sticky left-0 z-20 flex shrink-0 items-center gap-2 border-r border-line px-3 ${lane.kind === "market" ? "bg-subtle" : lane.isSelf ? "bg-brand-tint" : "bg-surface"}`} style={{ width: LABEL_WIDTH }}>
+                  <div className={`sticky left-0 z-20 flex shrink-0 items-center gap-2 border-r border-line px-3 ${lane.kind === "market" ? "bg-subtle" : lane.isSelf ? "bg-brand-tint" : "bg-surface"}`} style={{ width: labelWidth }}>
                     <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ background: lane.kind === "market" ? MARKET_COLOR : companyColor(lane.id) }} />
                     <span className="min-w-0 truncate text-sm text-ink" title={lane.label}>{lane.label}</span>
                     {lane.isSelf ? <span className="rounded bg-brand px-1 text-[10px] font-medium text-on-brand">You</span> : null}
@@ -96,7 +102,7 @@ export function TimelineCanvas({ layout, events, trends, trendCompanies, readOnl
                   </div>
                 </div>
               ))}
-              <div aria-hidden="true" className="pointer-events-none absolute bottom-0 top-0 z-10 w-0.5 bg-danger" style={{ left: LABEL_WIDTH + nowX }} />
+              <div aria-hidden="true" className="pointer-events-none absolute bottom-0 top-0 z-10 w-0.5 bg-danger" style={{ left: labelWidth + nowX }} />
             </div>
           ) : <div style={{ height: LANE_HEIGHT * (layout.lanes.length + 1) }} />}
         </div>
@@ -105,7 +111,7 @@ export function TimelineCanvas({ layout, events, trends, trendCompanies, readOnl
             type="button"
             onClick={() => scrollToNow()}
             className={`absolute top-1.5 z-30 rounded-full bg-danger px-2.5 py-0.5 text-xs font-medium text-white shadow ${nowSide === "left" ? "" : "right-2"}`}
-            style={nowSide === "left" ? { left: LABEL_WIDTH + 8 } : undefined}
+            style={nowSide === "left" ? { left: labelWidth + 8 } : undefined}
           >
             {nowSide === "left" ? "← Now" : "Now →"}
           </button>
@@ -124,7 +130,7 @@ export function TimelineCanvas({ layout, events, trends, trendCompanies, readOnl
   );
 }
 
-function Axis({ layout, pxPerDay, nowX }: { layout: TimelineLayout; pxPerDay: number; nowX: number }) {
+function Axis({ layout, pxPerDay, nowX, labelWidth }: { layout: TimelineLayout; pxPerDay: number; nowX: number; labelWidth: number }) {
   // Drop month ticks that would crowd their neighbour; year ticks always show.
   const minGap = 44;
   const shown = layout.ticks.reduce<{ ticks: typeof layout.ticks; last: number }>((state, tick) => {
@@ -133,7 +139,7 @@ function Axis({ layout, pxPerDay, nowX }: { layout: TimelineLayout; pxPerDay: nu
   }, { ticks: [], last: -Infinity }).ticks;
   return (
     <div className="relative flex h-8 bg-surface">
-      <div className="sticky left-0 z-20 shrink-0 border-r border-line bg-surface px-3 py-2 text-xs text-ink-muted" style={{ width: LABEL_WIDTH }}>
+      <div className="sticky left-0 z-20 shrink-0 border-r border-line bg-surface px-3 py-2 text-xs text-ink-muted" style={{ width: labelWidth }}>
         {layout.eventCount} event{layout.eventCount === 1 ? "" : "s"}{layout.futureCount ? ` · ${layout.futureCount} upcoming` : ""}
       </div>
       <div className="relative flex-1">
