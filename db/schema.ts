@@ -856,6 +856,69 @@ export const ciEvidenceProducts = sqliteTable("ci_evidence_products", {
   index("ci_evidence_products_product_idx").on(table.productType, table.productId),
 ]);
 
+// Context evolution timeline (migration 0030). CHECK constraints live in the SQL file.
+export const ciEvents = sqliteTable("ci_events", {
+  id: text("id").primaryKey(),
+  companyId: text("company_id").notNull().references(() => ciCompanies.id),
+  eventDate: text("event_date").notNull(),
+  datePrecision: text("date_precision").notNull().default("day"),
+  eventType: text("event_type").notNull(),
+  appearanceRole: text("appearance_role"),
+  description: text("description").notNull(),
+  context: text("context"),
+  state: text("state").notNull().default("proposed"),
+  origin: text("origin").notNull(),
+  manualNote: text("manual_note"),
+  sourceUrl: text("source_url"),
+  confidence: integer("confidence"),
+  rationale: text("rationale"),
+  supersedesId: text("supersedes_id"),
+  operationId: text("operation_id").references(() => ciOperations.id),
+  taskId: text("task_id"),
+  schemaVersion: text("schema_version"),
+  rejectionReason: text("rejection_reason"),
+  createdAt: text("created_at").notNull(),
+  reviewedAt: text("reviewed_at"),
+}, (table) => [
+  index("ci_events_company_date_idx").on(table.companyId, table.eventDate),
+  index("ci_events_state_idx").on(table.state, table.eventDate),
+  index("ci_events_operation_idx").on(table.operationId),
+  index("ci_events_supersedes_idx").on(table.supersedesId),
+]);
+
+export const ciEventEvidence = sqliteTable("ci_event_evidence", {
+  eventId: text("event_id").notNull().references(() => ciEvents.id),
+  evidenceId: text("evidence_id").notNull().references(() => ciEvidence.id),
+  excerpt: text("excerpt").notNull(),
+  evidenceSpanId: text("evidence_span_id"),
+  createdAt: text("created_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.eventId, table.evidenceId] }),
+  index("ci_event_evidence_evidence_idx").on(table.evidenceId),
+]);
+
+export const ciTrends = sqliteTable("ci_trends", {
+  id: text("id").primaryKey(),
+  companyId: text("company_id").references(() => ciCompanies.id),
+  statement: text("statement").notNull(),
+  confidence: integer("confidence").notNull(),
+  state: text("state").notNull().default("proposed"),
+  policyVersion: text("policy_version").notNull(),
+  operationId: text("operation_id").references(() => ciOperations.id),
+  taskId: text("task_id"),
+  rejectionReason: text("rejection_reason"),
+  createdAt: text("created_at").notNull(),
+  reviewedAt: text("reviewed_at"),
+}, (table) => [
+  index("ci_trends_company_idx").on(table.companyId, table.state),
+]);
+
+export const ciTrendCitations = sqliteTable("ci_trend_citations", {
+  trendId: text("trend_id").notNull().references(() => ciTrends.id),
+  eventId: text("event_id").references(() => ciEvents.id),
+  signalId: text("signal_id"),
+});
+
 export const ciProfileProposalRuns = sqliteTable("ci_profile_proposal_runs", {
   id: text("id").primaryKey(),
   operationId: text("operation_id").notNull(),
