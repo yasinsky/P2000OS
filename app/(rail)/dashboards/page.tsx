@@ -4,6 +4,7 @@ import { Card, PageHeader, Pill, StatTile, TabLinks, Unavailable, ButtonLink, ty
 import { getServerAiQuotaAdvisor } from "../../../lib/ai-routing/service";
 import { getRoutingSummary } from "../../../lib/ai-routing/usage-summary";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
+import { aggregateFeedback, renderFeedbackReportMarkdown } from "../../../lib/competitive-intelligence/feedback-aggregation";
 import { getCostLabCostOverview } from "../../../lib/cost-lab-data";
 import { resolveCostPeriodSelection } from "../../../lib/cost-periods";
 import { DASHBOARD_VIEWS, formatMicros, formatMs, formatPercent, formatUsd, resolveView, type DashboardView } from "../../../lib/dashboard-format";
@@ -14,7 +15,7 @@ export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const viewLabels: Record<DashboardView, string> = { spend: "Spend & usage", routing: "Routing", operations: "Operations" };
+const viewLabels: Record<DashboardView, string> = { spend: "Spend & usage", routing: "Routing", operations: "Operations", policy: "Policy review" };
 const ranges = [{ id: "14d", label: "14 days" }, { id: "30d", label: "30 days" }, { id: "3m", label: "3 months" }] as const;
 
 async function safe<T>(name: string, load: () => Promise<T>): Promise<T | null> {
@@ -43,7 +44,7 @@ export default async function DashboardsPage({ searchParams }: { searchParams: S
       <PageHeader
         title="Dashboards"
         description={`How PMM OS uses AI and what it costs, ${selection.current.label}. Prompts and responses are not stored, so none appear here.`}
-        actions={view !== "operations" ? ranges.map((item) => (
+        actions={view !== "operations" && view !== "policy" ? ranges.map((item) => (
           <ButtonLink key={item.id} href={href(view, item.id, scope)} variant={item.id === range ? "filled" : "outlined"}>{item.label}</ButtonLink>
         )) : undefined}
       />
@@ -52,6 +53,7 @@ export default async function DashboardsPage({ searchParams }: { searchParams: S
         {view === "spend" ? <SpendView period={selection.current} /> : null}
         {view === "routing" ? <RoutingView period={selection.current} /> : null}
         {view === "operations" ? <OperationsView /> : null}
+        {view === "policy" ? <PolicyReviewView /> : null}
       </div>
     </>
   );
@@ -168,6 +170,50 @@ async function OperationsView() {
             rows={issues.map((issue) => [issue.issueType.replaceAll("_", " "), issue.companyName ?? "–", issue.stage.replaceAll("_", " "), issue.occurrenceCount])}
           />
         )}
+      </Card>
+    </>
+  );
+}
+
+/** Policy review: the feedback aggregation, read-only. Proposals are text; nothing here applies them. */
+async function PolicyReviewView() {
+  const records = await safe("policy_feedback", () => getCiRepository().signals.listFeedbackEvents({ limit: 5_000 }));
+  if (!records) return <Unavailable what="Feedback decisions" />;
+  const report = aggregateFeedback(records);
+  const markdown = renderFeedbackReportMarkdown(report);
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <StatTile label="Recorded decisions" value={String(report.totalDecisions)} hint={report.firstDecisionAt ? `Since ${report.firstDecisionAt.slice(0, 10)}` : "None yet"} />
+        <StatTile label="Proposed changes" value={String(report.proposals.length)} hint="Read-only; nothing is applied from here" />
+        <StatTile label="Policy versions seen" value={String(Object.values(report.policyVersions).reduce((count, list) => count + list.length, 0))} hint="Across every recorded decision" />
+      </div>
+      <Card title="Proposed policy changes">
+        {report.proposals.length ? (
+          <ol className="space-y-4">
+            {report.proposals.map((proposal) => (
+              <li key={proposal.id} className="text-sm">
+                <p className="font-medium text-ink">{proposal.title}</p>
+                <p className="text-ink-muted">Target: {proposal.target}</p>
+                <p className="mt-1 text-ink-muted">{proposal.rationale} Evidence: {proposal.evidence.matching} of {proposal.evidence.total}.</p>
+                <p className="mt-1 text-ink-muted">Proposed change: {proposal.proposedChange}</p>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="text-sm text-ink-muted">
+            {report.totalDecisions
+              ? "No pattern has enough decisions to propose a change yet."
+              : "No decisions recorded yet. Accepting, rejecting or correcting signals and stages feeds this view."}
+          </p>
+        )}
+        <p className="mt-4 text-xs text-ink-muted">Applying a proposal is a code change with a new policy version. Run <code>npm run db:ci:feedback-report</code> for the same list as a Markdown file.</p>
+      </Card>
+      <Card title="Report as Markdown">
+        <details>
+          <summary className="cursor-pointer text-sm text-brand-ink">Show the full report</summary>
+          <pre className="mt-3 max-h-[32rem] overflow-auto whitespace-pre-wrap text-xs text-ink-muted">{markdown}</pre>
+        </details>
       </Card>
     </>
   );

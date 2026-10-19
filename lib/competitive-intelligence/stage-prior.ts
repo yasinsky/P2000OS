@@ -50,8 +50,8 @@ export interface StagePriorRule {
 }
 
 /**
- * Ordered: the first matching rule wins, so the more specific stages come before the
- * broad ones. Editing this list is a policy change and bumps CI_STAGE_POLICY_VERSION.
+ * Ordered within the host/path rules and within the title rules: the first match wins, so
+ * the more specific stages come before the broad ones. Editing this list is a policy change and bumps CI_STAGE_POLICY_VERSION.
  */
 export const CI_STAGE_PRIOR_RULES: readonly StagePriorRule[] = [
   { id: "SP-01", stage: "supplier_selection", on: "path", pattern: /(^|\/)(vs|versus|alternatives?|alternative-to|compare|comparison|competitors?)(\/|-|$)|-vs-/i, description: "Path names a comparison or alternatives page", confidence: 0.85 },
@@ -95,17 +95,21 @@ function pathOf(url: string | null | undefined) {
 export function stagePrior(input: { url?: string | null; title?: string | null }): StagePrior | null {
   const { host, path } = pathOf(input.url);
   const title = (input.title ?? "").trim();
-  // The site root and bare pages carry no stage signal.
-  for (const rule of CI_STAGE_PRIOR_RULES) {
-    const subject = rule.on === "host" ? host : rule.on === "path" ? path : title;
-    if (subject && rule.pattern.test(subject)) {
-      return {
-        slug: rule.stage,
-        ruleId: rule.id,
-        rule: rule.description,
-        confidence: rule.confidence,
-        policyVersion: CI_STAGE_POLICY_VERSION,
-      };
+  // Address rules (host and path) are stronger evidence than title wording, so they all run
+  // first; within each tier the first matching rule wins. The site root matches nothing.
+  for (const tier of [["host", "path"], ["title"]] as const) {
+    for (const rule of CI_STAGE_PRIOR_RULES) {
+      if (!(tier as readonly string[]).includes(rule.on)) continue;
+      const subject = rule.on === "host" ? host : rule.on === "path" ? path : title;
+      if (subject && rule.pattern.test(subject)) {
+        return {
+          slug: rule.stage,
+          ruleId: rule.id,
+          rule: rule.description,
+          confidence: rule.confidence,
+          policyVersion: CI_STAGE_POLICY_VERSION,
+        };
+      }
     }
   }
   return null;
