@@ -26,6 +26,7 @@ import { CompanyDossier } from "../../../../../components/rail/company-dossier";
 import { SourceRegisterTable } from "../../../../../components/rail/source-register-table";
 import { getCiRepository } from "../../../../../lib/competitive-intelligence/repository";
 import { getDossierRepository } from "../../../../../lib/competitive-intelligence/dossier-server";
+import type { DossierSummary, StoredDossier } from "../../../../../lib/competitive-intelligence/dossier-repository";
 import { logFailure } from "../../../../../lib/monitoring";
 
 const COMPANY_TABS = [["profile", "Profile"], ["sources", "Sources"], ["dossier", "Dossier"]] as const;
@@ -369,15 +370,17 @@ async function SourcesTab({ companyId, active, category }: { companyId: string; 
 }
 
 async function DossierTab({ companyId, companyStatus, version }: { companyId: string; companyStatus: "active" | "archived"; version: string | undefined }) {
+  let loaded: { versions: DossierSummary[]; dossier: StoredDossier | null } | null = null;
   try {
     const repository = getDossierRepository();
-    const [versions, register] = await Promise.all([repository.listDossiers(companyId), loadRegister(companyId)]);
+    const versions = await repository.listDossiers(companyId);
     const requested = Number(version);
     const target = Number.isInteger(requested) && versions.some((item) => item.version === requested) ? requested : versions[0]?.version;
-    const dossier = target ? await repository.getDossier(companyId, target) : null;
-    return <CompanyDossier companyId={companyId} companyStatus={companyStatus} dossier={dossier} versions={versions} register={register ?? []} />;
+    loaded = { versions, dossier: target ? await repository.getDossier(companyId, target) : null };
   } catch (error) {
     logFailure("page", "company.dossier", error);
-    return <Unavailable what="The company dossier" />;
   }
+  if (!loaded) return <Unavailable what="The company dossier" />;
+  const register = await loadRegister(companyId);
+  return <CompanyDossier companyId={companyId} companyStatus={companyStatus} dossier={loaded.dossier} versions={loaded.versions} register={register ?? []} />;
 }
