@@ -32,7 +32,10 @@ export function SourceChecklistStep({
   company,
   coverage,
   scanStatus,
+  stepHref,
 }: {
+  /** Where to stay after an action, so a refresh does not resume at a later step mid-task. */
+  stepHref?: string;
   company: { id: string; name: string; scanState: string };
   coverage: CiCompanyCoverage | null;
   scanStatus: string | null;
@@ -53,6 +56,7 @@ export function SourceChecklistStep({
       if (!response.ok) throw new Error(result.error ?? "The action could not be completed.");
       if (result.status === "failed" || result.status === "unresolved") throw new Error(result.unresolvedReason ?? `The scan finished as ${result.status}. Open the company page for details.`);
       setNotice(success);
+      if (stepHref) router.replace(stepHref, { scroll: false });
       router.refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "The action could not be completed.");
@@ -106,6 +110,7 @@ export function SourceChecklistStep({
                           type="button"
                           role="radio"
                           aria-checked={active}
+                          aria-label={DECISION_LABELS[decision]}
                           disabled={Boolean(pending) || (decision === "monitor" && cell.state !== "found")}
                           title={decision === "monitor" && cell.state !== "found" ? "Only classes that were found can be monitored." : undefined}
                           onClick={() => void post(`${key}:${decision}`, `/api/v1/competitive-intelligence/companies/${encodeURIComponent(company.id)}/coverage`, { sourceClass: key, decision }, `${CI_SOURCE_CLASS_LABELS[key as CiSourceClass]}: ${DECISION_LABELS[decision]}.`)}

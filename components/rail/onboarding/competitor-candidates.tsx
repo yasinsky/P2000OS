@@ -36,7 +36,9 @@ export function CompetitorCandidates({
   competitorLimit,
   searchConfigured,
   hasSelf,
+  stepHref,
 }: {
+  stepHref?: string;
   candidates: CiCompetitorCandidate[];
   ignored: CiCompetitorCandidate[];
   activeCompetitors: number;
@@ -60,6 +62,7 @@ export function CompetitorCandidates({
       const response = await fetch("/api/v1/competitive-intelligence/onboarding/discover", { method: "POST" });
       if (!response.ok) throw new Error(await readError(response, "Discovery could not run."));
       setResult((await response.json()) as DiscoverResult);
+      if (stepHref) router.replace(stepHref, { scroll: false });
       router.refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Discovery could not run.");
@@ -80,6 +83,7 @@ export function CompetitorCandidates({
         body: JSON.stringify(body),
       });
       if (!response.ok) throw new Error(await readError(response, "The candidate could not be updated."));
+      if (stepHref) router.replace(stepHref, { scroll: false });
       router.refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "The candidate could not be updated.");

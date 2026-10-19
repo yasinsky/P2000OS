@@ -368,6 +368,7 @@ test("coverage projects manifest states and a Monitor decision creates the sourc
 
     await service.decideSourceClass("acme", { sourceClass: "newsroom", decision: "ignore" });
     const source = (await workspace.repository.listSources("acme"))[0];
+    assert.equal(source.sourceType, "newsroom", "the created source keeps the class it was chosen for");
     assert.equal(source.monitoringState, "ignore", "a later decision goes through the source register");
     await assert.rejects(() => service.decideSourceClass("acme", { sourceClass: "release_notes", decision: "monitor" }), (error: { code?: string }) => error.code === "SOURCE_CLASS_NOT_FOUND");
     await assert.rejects(() => service.decideSourceClass("acme", { sourceClass: "newsroom", decision: "maybe" }), (error: { code?: string }) => error.code === "INVALID_SOURCE_DECISION");

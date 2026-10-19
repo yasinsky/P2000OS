@@ -41,6 +41,18 @@ export const ONBOARDING_STEPS = [
 ] as const;
 export type OnboardingStepId = (typeof ONBOARDING_STEPS)[number]["id"];
 
+/** Source type for a source created from a class decision, so the register keeps its class (grades.ts). */
+const SOURCE_TYPE_FOR_CLASS: Partial<Record<CiSourceClass, string>> = {
+  blog: "blog",
+  newsroom: "newsroom",
+  release_notes: "release_notes",
+  product_documentation: "documentation",
+  support_site: "support",
+  review_site: "reviews",
+  public_newsletter: "newsletter",
+  event_website: "event",
+};
+
 export interface OnboardingCheck {
   id: OnboardingStepId;
   label: string;
@@ -167,7 +179,7 @@ export class OnboardingService {
       await this.options.service.createSource(companyId, {
         url: cell.primaryUrl,
         label: `${CI_SOURCE_CLASS_LABELS[sourceClass]} · ${company.name}`,
-        sourceType: "website",
+        sourceType: SOURCE_TYPE_FOR_CLASS[sourceClass] ?? "website",
       });
       createdSource = true;
     }

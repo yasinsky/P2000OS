@@ -86,6 +86,7 @@ async function SourcesStepPanel({ status }: { status: OnboardingStatus }) {
         company={{ id: company.id, name: company.name, scanState: company.scanState }}
         coverage={coverage?.find((item) => item.companyId === company.id) ?? null}
         scanStatus={latest?.status ?? null}
+        stepHref="/onboarding?step=2"
       />
       {latest?.status === "pending_review" ? (
         <p className="mt-4 text-sm"><Link href={`/competitive-intelligence/companies/${company.id}?scan=${latest.id}`} className="text-brand-ink hover:underline">Review what the scan proposes for {company.name} →</Link></p>
@@ -111,6 +112,7 @@ async function CompetitorsStepPanel({ status }: { status: OnboardingStatus }) {
         competitorLimit={CI_ACTIVE_ORGANISATION_LIMITS.competitor}
         searchConfigured={searchConfigured}
         hasSelf={Boolean(status.selfCompanyId)}
+        stepHref="/onboarding?step=3"
       />
     </>
   );
