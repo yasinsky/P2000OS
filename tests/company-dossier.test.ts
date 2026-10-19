@@ -13,6 +13,7 @@ import {
 import { D1DossierRepository, leadExcerpt } from "../lib/competitive-intelligence/dossier-repository";
 import { DossierService } from "../lib/competitive-intelligence/dossier-service";
 import { buildSourceRegister } from "../lib/competitive-intelligence/source-register";
+import { buildDossierMarkdown, nestDossierMarkdown, parseDossierSections } from "../lib/competitive-intelligence/dossier";
 import type { AiReasoningRouter } from "../lib/ai-routing/router";
 import type { CiSource } from "../lib/competitive-intelligence/types";
 
@@ -469,6 +470,33 @@ test("a register grade override is recorded as a feedback decision", async () =>
   }
 });
 
+// --- Export market dossier ---------------------------------------------------------
+
+test("the market dossier export includes the stored company dossiers, nested under their own heading", async () => {
+  assert.ok(parseDossierSections(null).includes("company_dossiers"));
+  const f = await open();
+  try {
+    await seedSnapshot(f);
+    await f.service.compose("acme");
+    const latest = await f.dossiers.listLatestDossiers();
+    const stored = await f.dossiers.getDossier("acme", latest[0].version);
+    const markdown = buildDossierMarkdown({
+      generatedAt: now.toISOString(), scopeLabel: "All companies", sections: ["company_dossiers"], insights: [],
+      matrix: { columns: [], rows: [] }, timeline: [], briefs: [],
+      companyDossiers: [{ companyName: stored!.companyName, version: stored!.version, composedAt: stored!.composedAt, markdown: stored!.markdown }],
+    });
+    assert.match(markdown, /^## Company dossiers$/m);
+    assert.match(markdown, /^### Acme company dossier$/m);
+    assert.match(markdown, /^#### 1\. Company snapshot$/m);
+    assert.match(markdown, /^#### 7\. Source register$/m);
+    assert.equal(nestDossierMarkdown("# A\n## B\ntext"), "### A\n#### B\ntext");
+    const none = buildDossierMarkdown({ generatedAt: now.toISOString(), scopeLabel: "x", sections: ["company_dossiers"], insights: [], matrix: { columns: [], rows: [] }, timeline: [], briefs: [] });
+    assert.match(none, /No company dossiers composed for this scope\./);
+  } finally {
+    await f.mf.dispose();
+  }
+});
+
 // --- Migration -----------------------------------------------------------------
 
 test("migration 0032 adds the dossier tables without touching evidence and is wired into the local setup", async () => {
@@ -480,4 +508,16 @@ test("migration 0032 adds the dossier tables without touching evidence and is wi
   const setup = await readFile(new URL("../scripts/setup-local-d1.mjs", import.meta.url), "utf8");
   assert.match(setup, /0032_dossiers\.sql/);
   assert.match(setup, /"0032_dossiers\.sql": \["ci_dossiers", "inputs_json"\]/);
+  const config = await readFile(new URL("../next.config.ts", import.meta.url), "utf8");
+  assert.match(config, /source: "\/competitive-intelligence\/companies\/:companyId\/dossier", destination: "\/competitive-intelligence\/companies\/:companyId\?tab=dossier"/);
+});
+
+test("Context tabs keep the overview as the default and map the legacy briefs tab to dossiers", async () => {
+  const { contextHref, resolveContextTab } = await import("../lib/context-view");
+  assert.equal(contextHref({ tab: "overview", scope: "a" }), "/context?scope=a");
+  assert.equal(contextHref({ tab: "dossiers" }), "/context?tab=dossiers");
+  assert.equal(resolveContextTab(undefined), "overview");
+  assert.equal(resolveContextTab("insights"), "overview");
+  assert.equal(resolveContextTab("briefs"), "dossiers");
+  assert.equal(resolveContextTab(["dossiers"]), "dossiers");
 });

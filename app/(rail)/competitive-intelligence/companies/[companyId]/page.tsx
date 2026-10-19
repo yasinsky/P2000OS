@@ -16,14 +16,24 @@ import { companyProfileReviewQueue } from "../../../../../lib/competitive-intell
 import {
   EvidenceCard,
   InsightCard,
-  SourceStatus,
   formatCiDate,
 } from "../../../../../components/competitive-intelligence-ui";
 import { Badge, Section } from "../../../../../components/ui";
 import { DataSourcesEditor } from "../../../../../components/rail/data-sources-editor";
 import { RegulatorHighlights } from "../../../../../components/rail/regulator-highlights";
-import { DetailHeader, Pill } from "../../../../../components/rail/primitives";
+import { DetailHeader, Pill, TabLinks, Unavailable } from "../../../../../components/rail/primitives";
+import { CompanyDossier } from "../../../../../components/rail/company-dossier";
+import { SourceRegisterTable } from "../../../../../components/rail/source-register-table";
 import { getCiRepository } from "../../../../../lib/competitive-intelligence/repository";
+import { getDossierRepository } from "../../../../../lib/competitive-intelligence/dossier-server";
+import { logFailure } from "../../../../../lib/monitoring";
+
+const COMPANY_TABS = [["profile", "Profile"], ["sources", "Sources"], ["dossier", "Dossier"]] as const;
+type CompanyTab = (typeof COMPANY_TABS)[number][0];
+
+function resolveCompanyTab(value: string | undefined): CompanyTab {
+  return COMPANY_TABS.some(([id]) => id === value) ? value as CompanyTab : "profile";
+}
 
 export const metadata: Metadata = { title: "Company · Market dossier" };
 export const revalidate = 30;
@@ -33,7 +43,7 @@ export default async function CompanyPage({
   searchParams,
 }: {
   params: Promise<{ companyId: string }>;
-  searchParams: Promise<{ proposal?: string; scan?: string }>;
+  searchParams: Promise<{ proposal?: string; scan?: string; tab?: string; version?: string }>;
 }) {
   const { companyId } = await params;
   const query = await searchParams;
@@ -43,8 +53,8 @@ export default async function CompanyPage({
   const company = await repository.getCompany(companyId);
   if (!company) notFound();
   const isRegulator = company.category === "industry_governance";
-  const [sources, evidence, insights, scans, revisions, proposals, knowledgeItems] = await Promise.all([
-    repository.listSources(companyId),
+  const tab = resolveCompanyTab(query.tab);
+  const [evidence, insights, scans, revisions, proposals, knowledgeItems] = await Promise.all([
     repository.listEvidence({ companyId, limit: 12 }),
     repository.listInsights({ companyId, limit: 8 }),
     repository.listCompanyProfileScans(companyId),
@@ -98,6 +108,14 @@ export default async function CompanyPage({
           </>
         }
       />
+      <TabLinks
+        label="Company sections"
+        tabs={COMPANY_TABS.map(([id, label]) => ({ href: `/competitive-intelligence/companies/${company.id}${id === "profile" ? "" : `?tab=${id}`}`, label, active: id === tab }))}
+      />
+      {tab === "sources" ? <SourcesTab companyId={company.id} active={company.status === "active"} category={company.category} /> : null}
+      {tab === "dossier" ? <DossierTab companyId={company.id} companyStatus={company.status} version={query.version} /> : null}
+      {tab === "profile" ? (
+        <>
       <div className="ci-company-identity">
         <CompanyLogo name={company.name} logoUrl={company.logoUrl} size="large" />
         <div><span>{company.category === "competitor" ? "Competitor" : "Industry governance"}</span><strong>{company.organisationType ?? "Organisation"}</strong><small>Logo: {company.logoSource ?? "initials fallback"}</small></div>
@@ -165,7 +183,7 @@ export default async function CompanyPage({
                   {company.status === "active" ? (
                     <div className="flex flex-wrap items-center gap-3">
                       <CompanyProfileScanAction companyId={company.id} hasScans label="Retry scan" primary />
-                      <a href="#data-sources" className="text-brand-ink hover:underline">{isRegulator ? "Add or fix data sources" : "Check the website and sources"}</a>
+                      <a href={isRegulator ? "#data-sources" : `/competitive-intelligence/companies/${company.id}?tab=sources`} className="text-brand-ink hover:underline">{isRegulator ? "Add or fix data sources" : "Check the website and sources"}</a>
                     </div>
                   ) : null}
                 </div>
@@ -254,34 +272,6 @@ export default async function CompanyPage({
         </div>
       </Section>
       )}
-      <div className="ci-two-column ci-two-column--wide">
-        <Section title="Monitored sources" description="Public HTML/text only in v1">
-          <div className="ci-source-list">
-            {sources.length ? sources.map((source) => (
-              <div key={source.id}>
-                <div>
-                  <strong>{source.label}</strong>
-                  <a href={source.canonicalUrl} target="_blank" rel="noreferrer">{source.canonicalUrl}</a>
-                  <span>Last checked: {formatCiDate(source.lastCheckedAt)}</span>
-                </div>
-                <SourceStatus source={source} />
-                {company.status === "active" ? <ApiActionButton
-                  endpoint={`/api/v1/competitive-intelligence/sources/${source.id}/scan`}
-                  pendingLabel="Capturing…"
-                  success="Source check completed."
-                >
-                  Capture now
-                </ApiActionButton> : <Badge tone="neutral">Suspended</Badge>}
-              </div>
-            )) : <div className="empty-state"><strong>No sources configured</strong><p>Add a public website, newsroom, blog, or release-notes page.</p></div>}
-          </div>
-        </Section>
-        <Section title="Add monitoring source">
-          {company.status === "active"
-            ? <AddSourceForm companyId={company.id} category={company.category} />
-            : <div className="empty-state"><strong>Archived · read-only</strong><p>Restore the company before adding a source.</p></div>}
-        </Section>
-      </div>
       <Section title="Recent intelligence" action={<Link className="text-link" href={`/competitive-intelligence/insights?company=${company.id}`}>All insights →</Link>}>
         <div className="ci-insight-list">
           {insights.length ? insights.map((insight) => <InsightCard insight={insight} key={insight.id} />) : <div className="empty-state"><strong>No completed insights</strong><p>Analyze captured evidence. If AI is unavailable, PMM OS records an unresolved analysis instead of fabricating an answer.</p></div>}
@@ -334,6 +324,60 @@ export default async function CompanyPage({
           </div>
         </Section>
       ) : null}
+        </>
+      ) : null}
     </div>
   );
+}
+
+async function loadRegister(companyId: string) {
+  try {
+    return await getDossierRepository().loadRegister({ companyId, includeArchived: true });
+  } catch (error) {
+    logFailure("page", "company.register", error);
+    return null;
+  }
+}
+
+async function SourcesTab({ companyId, active, category }: { companyId: string; active: boolean; category: "competitor" | "industry_governance" }) {
+  const register = await loadRegister(companyId);
+  return (
+    <>
+      <Section
+        title="Source register"
+        description="Every configured source and every source a scan discovered but does not monitor, with its grade, monitoring state, last check, the evidence it produced and why it matters."
+      >
+        {register ? (
+          <SourceRegisterTable
+            rows={register}
+            editable={active}
+            action={(row) => row.kind !== "source"
+              ? null
+              : active
+                ? <ApiActionButton endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/scan`} pendingLabel="Capturing…" success="Source check completed.">Capture now</ApiActionButton>
+                : <Badge tone="neutral">Suspended</Badge>}
+          />
+        ) : <Unavailable what="The source register" />}
+      </Section>
+      <Section title="Add monitoring source">
+        {active
+          ? <AddSourceForm companyId={companyId} category={category} />
+          : <div className="empty-state"><strong>Archived · read-only</strong><p>Restore the company before adding a source.</p></div>}
+      </Section>
+    </>
+  );
+}
+
+async function DossierTab({ companyId, companyStatus, version }: { companyId: string; companyStatus: "active" | "archived"; version: string | undefined }) {
+  try {
+    const repository = getDossierRepository();
+    const [versions, register] = await Promise.all([repository.listDossiers(companyId), loadRegister(companyId)]);
+    const requested = Number(version);
+    const target = Number.isInteger(requested) && versions.some((item) => item.version === requested) ? requested : versions[0]?.version;
+    const dossier = target ? await repository.getDossier(companyId, target) : null;
+    return <CompanyDossier companyId={companyId} companyStatus={companyStatus} dossier={dossier} versions={versions} register={register ?? []} />;
+  } catch (error) {
+    logFailure("page", "company.dossier", error);
+    return <Unavailable what="The company dossier" />;
+  }
 }

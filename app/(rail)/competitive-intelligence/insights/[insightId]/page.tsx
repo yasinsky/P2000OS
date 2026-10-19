@@ -28,7 +28,7 @@ export default async function InsightDetailPage({ params }: { params: Promise<{ 
   return (
     <div className="page-stack ci-page">
       <DetailHeader
-        back={{ href: "/context?tab=insights", label: "Insights" }}
+        back={{ href: "/context", label: "Context" }}
         badges={<><Pill tone="info">{insight.companyName}</Pill><Pill tone="success">{insight.status}</Pill></>}
         title={insight.title}
         description={insight.summary}

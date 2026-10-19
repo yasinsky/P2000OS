@@ -2,8 +2,9 @@ import type { Matrix, TimelineItem } from "../context-view";
 import { groupTimelineByMonth, monthLabel } from "../context-view";
 import type { CiInsight } from "./types";
 
-// A dossier is a deterministic export of what PMM OS already holds. No AI call,
-// no new claims: every line comes from stored insights, evidence or briefs.
+// The market dossier export is a deterministic Markdown file of what PMM OS already
+// holds for a scope. No AI call, no new claims: every line comes from stored
+// insights, evidence, briefs or the latest stored company dossier versions.
 
 export const DOSSIER_SECTIONS = [
   ["insights", "Insights"],
@@ -11,6 +12,7 @@ export const DOSSIER_SECTIONS = [
   ["matrix", "Theme matrix"],
   ["timeline", "Timeline"],
   ["briefs", "Briefs"],
+  ["company_dossiers", "Company dossiers"],
 ] as const;
 export type DossierSection = (typeof DOSSIER_SECTIONS)[number][0];
 
@@ -28,7 +30,14 @@ export type DossierData = {
   matrix: Matrix;
   timeline: TimelineItem[];
   briefs: { companyName: string; title: string; version: number; generatedAt: string }[];
+  /** Latest active company dossier per company in scope, as stored (never recomposed here). */
+  companyDossiers?: { companyName: string; version: number; composedAt: string; markdown: string }[];
 };
+
+/** Nests a stored company dossier under the export's "Company dossiers" heading: its headings move down two levels. */
+export function nestDossierMarkdown(markdown: string) {
+  return markdown.split("\n").map((line) => (/^#{1,4} /.test(line) ? `##${line}` : line)).join("\n").trim();
+}
 
 const escapeCell = (value: string) => value.replaceAll("|", "\\|").replaceAll("\n", " ");
 
@@ -86,6 +95,13 @@ export function buildDossierMarkdown(data: DossierData): string {
     lines.push("", "## Briefs", "");
     if (!data.briefs.length) lines.push("No ready briefs in this scope.");
     for (const brief of data.briefs) lines.push(`- ${brief.companyName}: ${brief.title} (v${brief.version}, ${brief.generatedAt.slice(0, 10)})`);
+  }
+
+  if (has("company_dossiers")) {
+    lines.push("", "## Company dossiers", "");
+    const dossiers = data.companyDossiers ?? [];
+    if (!dossiers.length) lines.push("No company dossiers composed for this scope.");
+    for (const dossier of dossiers) lines.push(nestDossierMarkdown(dossier.markdown), "");
   }
 
   return `${lines.join("\n").replace(/\n{3,}/g, "\n\n").trim()}\n`;

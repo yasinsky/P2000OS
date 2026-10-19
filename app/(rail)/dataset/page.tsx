@@ -2,15 +2,15 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ApiActionButton, CompanyProfileScanAction } from "../../../components/competitive-intelligence-actions";
 import { CompanyLogo } from "../../../components/company-logo";
-import { SourceStatus, formatCiDate } from "../../../components/competitive-intelligence-ui";
+import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { ArchiveSection, DismissButton } from "../../../components/rail/archive-controls";
 import { DatasetActions } from "../../../components/rail/dataset-actions";
 import { FilesWorkbench } from "../../../components/rail/files-workbench";
-import { GradeBadge } from "../../../components/rail/grade-badge";
+import { SourceRegisterTable } from "../../../components/rail/source-register-table";
 import { SelfToggle } from "../../../components/rail/self-toggle";
 import { ButtonLink, Card, PageHeader, Pill, StatTile, TabLinks, Unavailable, buttonClass, type PillTone } from "../../../components/rail/primitives";
 import { markDuplicates } from "../../../lib/dataset-files";
-import { effectiveGrade, explainGrade } from "../../../lib/competitive-intelligence/grades";
+import { getDossierRepository } from "../../../lib/competitive-intelligence/dossier-server";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import type { CiCompanyPortfolioSummary, CiOrganisationCategory, CiTaxonomySlug } from "../../../lib/competitive-intelligence/types";
 import { DATASET_TABS, datasetHref, filterByScope, type DatasetTab } from "../../../lib/dataset-view";
@@ -189,44 +189,29 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
   );
 }
 
-function SourceGrade({ source }: { source: Parameters<typeof effectiveGrade>[0] }) {
-  const grade = effectiveGrade(source);
-  return <GradeBadge code={grade.code} explanation={explainGrade(grade.grade)} origin={grade.origin} />;
-}
-
 async function SourcesTab({ showArchived, scope, scopeCompanies }: { showArchived: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[] }) {
-  const all = await safe("sources", () => getCiRepository().listSources(undefined, { includeArchived: showArchived }));
+  const all = await safe("sources", () => getDossierRepository().loadRegister({ includeArchived: showArchived }));
   if (!all) return <Unavailable what="Sources" />;
-  const sources = filterByScope(all, (source) => source.companyId, scope, scopeCompanies);
+  const rows = filterByScope(all, (row) => row.companyId, scope, scopeCompanies);
+  const configured = rows.filter((row) => row.kind === "source").length;
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-ink-muted">Archived-company sources are suspended and hidden by default.</p>
         <Link href={datasetHref({ tab: "sources", showArchived: !showArchived, scope })} className={buttonClass("outlined")}>{showArchived ? "Hide archived" : "Show archived"}</Link>
       </div>
-      <Card title="Configured sources">
-        <p className="mb-3 text-sm text-ink-muted">{sources.length} public source{sources.length === 1 ? "" : "s"}. Public HTML and plain text are supported; authenticated, binary, social API and oversized sources are recorded as explicit review states.</p>
-        {sources.length ? (
-          <ul className="divide-y divide-line">
-            {sources.map((source) => (
-              <li key={source.id} className="grid items-center gap-3 py-3 md:grid-cols-[minmax(0,2fr)_1fr_1fr_auto]">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-ink">{source.label}</p>
-                  <Link href={`/competitive-intelligence/companies/${source.companyId}`} className="text-xs text-brand-ink hover:underline">{source.companyName}</Link>
-                  <a href={source.canonicalUrl} target="_blank" rel="noreferrer" className="block truncate text-xs text-ink-muted hover:underline">{source.canonicalUrl}</a>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  {source.companyStatus === "archived" ? <Pill>Archived · suspended</Pill> : <SourceStatus source={source} />}
-                  <SourceGrade source={source} />
-                </div>
-                <div className="text-xs text-ink-muted">Checked {formatCiDate(source.lastCheckedAt)}<br />Next due {formatCiDate(source.nextDueAt)}</div>
-                {source.companyStatus === "archived"
-                  ? <Pill>Read-only</Pill>
-                  : <ApiActionButton className={buttonClass("outlined")} endpoint={`/api/v1/competitive-intelligence/sources/${source.id}/scan`} pendingLabel="Capturing…" success="Source check completed.">Capture</ApiActionButton>}
-              </li>
-            ))}
-          </ul>
-        ) : <p className="py-6 text-center text-sm text-ink-muted">No sources configured. Add sources from a company profile.</p>}
+      <Card title="Source register">
+        <p className="mb-3 text-sm text-ink-muted">{configured} configured source{configured === 1 ? "" : "s"} and {rows.length - configured} discovered candidate{rows.length - configured === 1 ? "" : "s"}. Each has a two-axis grade (source reliability A–E, claim type 1–4; hover for what it means), a monitoring state and a note on why it matters. Public HTML and plain text are supported; authenticated, binary, social API and oversized sources are recorded as explicit review states.</p>
+        <SourceRegisterTable
+          rows={rows}
+          showCompany
+          empty="No sources configured. Add sources from a company profile."
+          action={(row) => row.kind !== "source"
+            ? null
+            : row.companyStatus === "archived"
+              ? <Pill>Read-only</Pill>
+              : <ApiActionButton className={buttonClass("outlined")} endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/scan`} pendingLabel="Capturing…" success="Source check completed.">Capture</ApiActionButton>}
+        />
       </Card>
       <p className="text-xs text-ink-muted">Capture runs when you trigger it. The one exception is regulators with a Background scan set in Regulators: a daily job (05:00 UTC) checks those that are due. Nothing else is checked on its own.</p>
     </>
