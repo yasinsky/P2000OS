@@ -254,6 +254,11 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
       const setId = String(set.operationId);
       const items = await this.listProposedSignalsForSet(companyId, setId);
       if (!items.length) continue;
+      const matchIds = [...new Set(items.flatMap((item) => item.matchesSignalId ? [item.matchesSignalId] : []))];
+      const matched = matchIds.length
+        ? await this.db.prepare(`SELECT id, statement FROM ci_signals WHERE id IN (${matchIds.map(() => "?").join(",")})`).bind(...matchIds).all<Row>()
+        : { results: [] as Row[] };
+      const matchStatements = new Map(matched.results.map((row) => [String(row.id), String(row.statement)]));
       result.push({
         id: setId,
         companyId,
@@ -270,6 +275,7 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
           statement: item.statement,
           claimType: item.claimType,
           matchesSignalId: item.matchesSignalId,
+          matchesStatement: item.matchesSignalId ? matchStatements.get(item.matchesSignalId) ?? null : null,
           relations: item.relations.map((relation) => ({ relationType: relation.relationType, value: relation.value, refId: relation.refId })),
           evidenceReferences: item.evidence.map((ref) => ({ evidenceId: ref.evidenceId, excerpt: ref.excerpt, claim: ref.claim ?? "", sourceUrl: ref.sourceUrl })),
         })),
@@ -361,6 +367,19 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
         excerpt: String(r.excerpt), isOccurrence: Boolean(num(r.isOccurrence)), url: text(r.url),
       })),
     }));
+  }
+
+  /** The most distinct pages carrying any accepted signal this evidence supports (1 when none). */
+  async maxSignalOccurrencesForEvidence(evidenceId: string) {
+    const row = await this.db.prepare(`
+      SELECT MAX(pages) AS pages FROM (
+        SELECT COUNT(DISTINCT other.evidence_id) AS pages
+        FROM ci_signal_evidence mine
+        JOIN ci_signals s ON s.id = mine.signal_id AND s.state IN ('accepted','edited')
+        JOIN ci_signal_evidence other ON other.signal_id = s.id
+        WHERE mine.evidence_id = ? GROUP BY s.id)
+    `).bind(evidenceId).first<Row>();
+    return Math.max(1, num(row?.pages));
   }
 
   /** Counts of accepted signals by company and the claim types they cover (readiness inputs). */

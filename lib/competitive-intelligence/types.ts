@@ -256,6 +256,8 @@ export interface CiReviewDecisionEntry {
   editedValue?: string;
   reasonCode?: string;
   mergeMode?: CiSuggestionMergeMode;
+  /** Signals only: "same" confirms a proposed match (adds an occurrence), anything else keeps a new signal. */
+  matchDecision?: "same" | "new";
 }
 export type CiReviewDecisionList = CiReviewDecisionEntry[];
 
@@ -287,6 +289,8 @@ export interface CiSignalCandidate extends CiReviewCandidateBase {
   claimType: 1 | 2 | 3 | 4;
   relations: Array<{ relationType: string; value: string; refId?: string | null }>;
   matchesSignalId?: string | null;
+  /** The accepted signal's statement, so the reviewer can compare. */
+  matchesStatement?: string | null;
 }
 
 /** One extraction run's candidates, reviewed as a set like a profile scan. */

@@ -1,4 +1,22 @@
-export const CI_RANKING_POLICY_VERSION = "1.0.0";
+/**
+ * 1.0.0: the original weights.
+ * 1.1.0: occurrence count (the same claim corroborated on several pages) adds a bounded
+ * amount to the evidence-quality component. Weights are unchanged. Stored insights keep the
+ * policy version they were ranked under; nothing here re-ranks history.
+ */
+export const CI_RANKING_POLICY_VERSION = "1.1.0";
+export const CI_RANKING_POLICY_VERSIONS = ["1.0.0", "1.1.0"] as const;
+export type CiRankingPolicyVersion = (typeof CI_RANKING_POLICY_VERSIONS)[number];
+
+/** Each corroborating page beyond the first adds this much evidence quality, up to the cap. */
+export const CI_OCCURRENCE_QUALITY_STEP = 4;
+export const CI_OCCURRENCE_QUALITY_CAP = 12;
+
+/** Bounded evidence-quality bonus for an occurrence count; 0 for one page or fewer. */
+export function occurrenceQualityBonus(occurrenceCount: number | null | undefined) {
+  if (!Number.isFinite(occurrenceCount) || (occurrenceCount as number) <= 1) return 0;
+  return Math.min(CI_OCCURRENCE_QUALITY_CAP, Math.floor(((occurrenceCount as number) - 1) * CI_OCCURRENCE_QUALITY_STEP));
+}
 
 export const CI_RANKING_WEIGHTS = {
   strategicImportance: 0.25,
@@ -19,6 +37,8 @@ export interface RankingInput {
   publishedAt?: string | null;
   retrievedAt: string;
   feedback?: number;
+  /** Distinct pages that carry the same claim (a signal's occurrence count). Used from policy 1.1.0. */
+  occurrenceCount?: number;
 }
 
 export interface RankingResult {
@@ -50,12 +70,19 @@ export function recencyScore(date: string, now = new Date()) {
   return 5;
 }
 
-export function rankInsight(input: RankingInput, now = new Date()): RankingResult {
+export function rankInsight(
+  input: RankingInput,
+  now = new Date(),
+  options: { policyVersion?: CiRankingPolicyVersion } = {},
+): RankingResult {
+  const policyVersion = options.policyVersion ?? CI_RANKING_POLICY_VERSION;
+  // Under 1.0.0 occurrences do not exist, so re-scoring a stored insight reproduces its score.
+  const qualityBonus = policyVersion === "1.0.0" ? 0 : occurrenceQualityBonus(input.occurrenceCount);
   const components = {
     strategicImportance: clampScore(input.strategicImportance),
     relevance: clampScore(input.relevance),
     confidence: clampScore(input.confidence),
-    evidenceQuality: clampScore(input.evidenceQuality),
+    evidenceQuality: clampScore(input.evidenceQuality + qualityBonus),
     novelty: clampScore(input.novelty),
     recency: recencyScore(input.publishedAt ?? input.retrievedAt, now),
     feedback: clampScore(input.feedback ?? 50),
@@ -72,7 +99,7 @@ export function rankInsight(input: RankingInput, now = new Date()): RankingResul
   return {
     ...components,
     finalScore,
-    policyVersion: CI_RANKING_POLICY_VERSION,
+    policyVersion,
   };
 }
 

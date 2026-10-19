@@ -425,6 +425,10 @@ export async function processEvidence(
   }
   await repository.supersedeInsightsForEvidence(evidence.id);
   const insightIds: string[] = [];
+  // Corroboration: the most pages that carry any accepted signal this evidence supports.
+  const occurrenceCount = classifyStage
+    ? await repository.signals.maxSignalOccurrencesForEvidence(evidence.id).catch(() => 1)
+    : 1;
   for (const insight of parsed.insights) {
     const ranking = rankInsight({
       strategicImportance: insight.strategicImportance,
@@ -435,6 +439,7 @@ export async function processEvidence(
       publishedAt: evidence.publishedAt,
       retrievedAt: evidence.retrievedAt,
       feedback: 50,
+      occurrenceCount,
     }, now());
     if (ranking.finalScore < 35) continue;
     const insightId = id();
