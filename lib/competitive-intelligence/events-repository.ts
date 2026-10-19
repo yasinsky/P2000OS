@@ -218,7 +218,7 @@ export class D1EventRepository {
       UPDATE ci_events SET state = ?, rejection_reason = ?, reviewed_at = ?
       WHERE id = ? AND state = 'proposed'
     `).bind(update.state, update.rejectionReason ?? null, update.reviewedAt, id).run();
-    return (result.meta?.changes ?? 0) > 0;
+    return Number(result.meta?.changes ?? 0) > 0;
   }
 
   /** Extraction runs that still have proposed events, as candidate sets for the review queue. */
@@ -303,7 +303,7 @@ export class D1EventRepository {
     const result = await this.db.prepare(`
       UPDATE ci_trends SET state = ?, rejection_reason = ?, reviewed_at = ? WHERE id = ? AND state = 'proposed'
     `).bind(update.state, update.rejectionReason ?? null, update.reviewedAt, id).run();
-    return (result.meta?.changes ?? 0) > 0;
+    return Number(result.meta?.changes ?? 0) > 0;
   }
 }
 
@@ -312,4 +312,35 @@ let repository: D1EventRepository | undefined;
 export function getEventRepository() {
   repository ??= new D1EventRepository(getCiRepository().db);
   return repository;
+}
+
+export interface EventEvidenceDocument {
+  id: string;
+  canonicalUrl: string;
+  title: string;
+  normalizedContent: string;
+  publishedAt: string | null;
+}
+
+/** Evidence for one extraction run: live, non-duplicate, not dismissed; evidence not yet turned into an event first. */
+export async function listEvidenceForEvents(db: D1Database, companyId: string, limit = 12): Promise<EventEvidenceDocument[]> {
+  const result = await db.prepare(`
+    SELECT e.id, e.title, COALESCE(e.canonical_url, e.original_url, '') AS canonicalUrl,
+      e.normalized_content AS normalizedContent, e.published_at AS publishedAt
+    FROM ci_evidence e
+    WHERE e.company_id = ? AND e.duplicate_of_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
+    ORDER BY CASE WHEN EXISTS (
+        SELECT 1 FROM ci_evidence_products p WHERE p.evidence_id = e.id AND p.product_type = 'event'
+      ) THEN 1 ELSE 0 END,
+      COALESCE(e.published_at, e.retrieved_at) DESC, e.id
+    LIMIT ?
+  `).bind(companyId, limit).all<Record<string, unknown>>();
+  return result.results.map((row) => ({
+    id: String(row.id),
+    canonicalUrl: String(row.canonicalUrl),
+    title: String(row.title),
+    normalizedContent: String(row.normalizedContent ?? ""),
+    publishedAt: row.publishedAt == null ? null : String(row.publishedAt),
+  }));
 }
