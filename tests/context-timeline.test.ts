@@ -365,7 +365,7 @@ test("extraction proposes cited candidates into the review queue; review accepts
     assert.equal(chain[0].citations[0].excerpt, "New pricing takes effect in September 2026.");
 
     const feedback = await db.prepare("SELECT entity_id AS id, decision, reason FROM ci_feedback WHERE entity_type = 'event' ORDER BY decision").all<Record<string, string>>();
-    same(feedback.results.map((row) => row.decision), ["accept", "edit", "reject"]);
+    same(feedback.results.map((row: Record<string, string>) => row.decision), ["accept", "edit", "reject"]);
     assert.equal((await repository.listFeedback("event", release.id))[0].policyVersions.eventExtractionSchema, "ci_event_candidates_v1");
     same((await repository.listEvidenceProducts("ev-1")).map((link) => link.id).sort(), [outcome.edited[0], release.id].sort(), "accepted events mark their evidence processed; the rejected one does not");
     assert.equal((await repository.getOperation(run.operationId))?.state, "succeeded");
@@ -433,8 +433,15 @@ test("trend synthesis is gated by readiness, cites accepted events, and is revie
     assert.equal((await events.listTrends({ states: ["accepted"] })).length, 1);
     await assert.rejects(service.reviewTrend(trend.id, { decision: "accept" }), /already reviewed/);
     const feedback = await db.prepare("SELECT decision FROM ci_feedback WHERE entity_type = 'trend'").all<Record<string, string>>();
-    same(feedback.results.map((row) => row.decision), ["accept"]);
+    same(feedback.results.map((row: Record<string, string>) => row.decision), ["accept"]);
   } finally {
     await mf.dispose();
   }
+});
+
+test("the PRD route redirects into the rail view", async () => {
+  const { default: config } = await import("../next.config");
+  const redirects = await config.redirects!();
+  const rule = redirects.find((item) => item.source === "/competitive-intelligence/context/timeline");
+  assert.equal(rule?.destination, "/context?tab=timeline");
 });

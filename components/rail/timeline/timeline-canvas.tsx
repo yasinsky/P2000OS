@@ -125,18 +125,20 @@ export function TimelineCanvas({ layout, events, trends, trendCompanies, readOnl
 }
 
 function Axis({ layout, pxPerDay, nowX }: { layout: TimelineLayout; pxPerDay: number; nowX: number }) {
+  // Drop month ticks that would crowd their neighbour; year ticks always show.
   const minGap = 44;
-  let last = -Infinity;
+  const shown = layout.ticks.reduce<{ ticks: typeof layout.ticks; last: number }>((state, tick) => {
+    const x = tick.day * pxPerDay;
+    return !tick.year && x - state.last < minGap ? state : { ticks: [...state.ticks, tick], last: x };
+  }, { ticks: [], last: -Infinity }).ticks;
   return (
     <div className="relative flex h-8 bg-surface">
       <div className="sticky left-0 z-20 shrink-0 border-r border-line bg-surface px-3 py-2 text-xs text-ink-muted" style={{ width: LABEL_WIDTH }}>
         {layout.eventCount} event{layout.eventCount === 1 ? "" : "s"}{layout.futureCount ? ` · ${layout.futureCount} upcoming` : ""}
       </div>
       <div className="relative flex-1">
-        {layout.ticks.map((tick) => {
+        {shown.map((tick) => {
           const x = tick.day * pxPerDay;
-          if (!tick.year && x - last < minGap) return null;
-          last = x;
           return (
             <span key={tick.day} className={`absolute top-0 h-full border-l pl-1 pt-2 text-[11px] ${tick.year ? "border-line-strong font-medium text-ink" : "border-line text-ink-muted"}`} style={{ left: x }}>
               {tick.label}
