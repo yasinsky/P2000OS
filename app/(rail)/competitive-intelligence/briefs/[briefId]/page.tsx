@@ -16,7 +16,7 @@ export default async function BriefDetailPage({ params }: { params: Promise<{ br
   return (
     <div className="page-stack ci-page">
       <DetailHeader
-        back={{ href: "/context?tab=briefs", label: "Briefs" }}
+        back={{ href: "/context?tab=dossiers", label: "Dossiers and briefs" }}
         badges={<><Pill tone="info">{brief.companyName}</Pill><Pill tone={brief.status === "active" ? "success" : "neutral"}>{brief.status}</Pill></>}
         title={brief.title}
         description={`Version ${brief.version} · generated ${formatCiDate(brief.generatedAt)} · ${brief.evidenceCount} evidence sources`}

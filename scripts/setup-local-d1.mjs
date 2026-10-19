@@ -36,6 +36,7 @@ const files = [
   resolve(root, "drizzle/0028_company_data_sources.sql"),
   resolve(root, "drizzle/0029_dossier_foundation.sql"),
   resolve(root, "drizzle/0030_events.sql"),
+  resolve(root, "drizzle/0032_dossiers.sql"),
   resolve(root, "drizzle/0033_onboarding.sql"),
 ];
 
@@ -46,6 +47,7 @@ const columnProbes = {
   "0028_company_data_sources.sql": ["ci_companies", "data_sources_json"],
   "0029_dossier_foundation.sql": ["ci_taxonomy_terms", "dimension"],
   "0030_events.sql": ["ci_events", "date_precision"],
+  "0032_dossiers.sql": ["ci_dossiers", "inputs_json"],
 };
 
 for (const file of files) {

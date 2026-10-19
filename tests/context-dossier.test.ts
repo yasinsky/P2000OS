@@ -37,9 +37,9 @@ test("timeline is newest first and grouped by month", () => {
 });
 
 test("dossier sections default to all and ignore unknown ids", () => {
-  assert.equal(parseDossierSections(null).length, 5);
+  assert.equal(parseDossierSections(null).length, 6);
   assert.deepEqual(parseDossierSections("matrix,bogus,insights"), ["insights", "matrix"]);
-  assert.equal(parseDossierSections("bogus").length, 5);
+  assert.equal(parseDossierSections("bogus").length, 6);
 });
 
 test("dossier markdown carries only stored data and escapes table cells", () => {
