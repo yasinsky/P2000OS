@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { AddThinkingPoint, ManualPoint, PositioningMap } from "../../../components/rail/context-panels";
+import { OnboardingChecklistCard } from "../../../components/rail/onboarding/checklist-card";
 import { PersonaSelect } from "../../../components/rail/persona-select";
 import { ButtonLink, Card, CompanyChip, PageHeader, Pill, TabLinks, Unavailable } from "../../../components/rail/primitives";
 import { loadContextData, type ContextData } from "../../../lib/competitive-intelligence/context-data";
@@ -13,6 +14,8 @@ import { getDossierRepository } from "../../../lib/competitive-intelligence/doss
 import type { DossierSummary } from "../../../lib/competitive-intelligence/dossier-repository";
 import { contextHref, resolveContextTab, type ContextTab } from "../../../lib/context-view";
 import { filterByScope } from "../../../lib/dataset-view";
+import { getOnboardingService } from "../../../lib/competitive-intelligence/onboarding-server";
+import type { OnboardingStatus } from "../../../lib/competitive-intelligence/onboarding";
 import type { ArchivedItem } from "../../../lib/competitive-intelligence/archive";
 import { logFailure } from "../../../lib/monitoring";
 import { lensBoost, lensMatches, personaTerms } from "../../../lib/personas/lens";
@@ -66,8 +69,15 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
       logFailure("page", "context.dossiers", error);
     }
   }
+  let onboarding: OnboardingStatus | null = null;
+  try {
+    onboarding = await getOnboardingService().status();
+  } catch (error) {
+    logFailure("page", "context.onboarding", error);
+  }
   return (
     <>
+      {params.embedded === "1" ? null : <OnboardingChecklistCard status={onboarding} />}
       <PageHeader
         title="Context"
         description="Thinking points, positioning, themes and campaign hooks, with the evidence behind each. Ranking and counts are rule-based."

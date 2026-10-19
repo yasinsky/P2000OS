@@ -36,6 +36,7 @@ const files = [
   resolve(root, "drizzle/0028_company_data_sources.sql"),
   resolve(root, "drizzle/0029_dossier_foundation.sql"),
   resolve(root, "drizzle/0032_dossiers.sql"),
+  resolve(root, "drizzle/0033_onboarding.sql"),
 ];
 
 // Column-adding migrations cannot be re-run; skip each once its column exists.

@@ -9,7 +9,7 @@ const entityMap: Record<string, string> = {
   nbsp: " ",
 };
 
-function decodeEntities(value: string) {
+export function decodeEntities(value: string) {
   return value.replace(
     /&(#x?[0-9a-f]+|[a-z]+);/gi,
     (match, entity: string) => {

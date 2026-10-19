@@ -7,11 +7,14 @@ import { ArchiveSection, DismissButton } from "../../../components/rail/archive-
 import { DatasetActions } from "../../../components/rail/dataset-actions";
 import { FilesWorkbench } from "../../../components/rail/files-workbench";
 import { SourceRegisterTable } from "../../../components/rail/source-register-table";
+import { CoverageGrid } from "../../../components/rail/coverage-grid";
+import { OnboardingChecklistCard } from "../../../components/rail/onboarding/checklist-card";
 import { SelfToggle } from "../../../components/rail/self-toggle";
 import { ButtonLink, Card, PageHeader, Pill, StatTile, TabLinks, Unavailable, buttonClass, type PillTone } from "../../../components/rail/primitives";
 import { markDuplicates } from "../../../lib/dataset-files";
 import { getDossierRepository } from "../../../lib/competitive-intelligence/dossier-server";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
+import { getOnboardingService } from "../../../lib/competitive-intelligence/onboarding-server";
 import type { CiCompanyPortfolioSummary, CiOrganisationCategory, CiTaxonomySlug } from "../../../lib/competitive-intelligence/types";
 import { DATASET_TABS, datasetHref, filterByScope, type DatasetTab } from "../../../lib/dataset-view";
 import { resolveView } from "../../../lib/dashboard-format";
@@ -71,8 +74,11 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
   const fileAttention = files?.filter((file) => file.needsAttention).length ?? 0;
   const openIssues = issueCounts ? issueCounts.source + issueCounts.scan + issueCounts.analysis + issueCounts.review : 0;
   const base = { category, showArchived, attention: false, scope };
+  const onboarding = await safe("onboarding", () => getOnboardingService().status());
+  const sourcesView = single(params.view) === "coverage" ? "coverage" : "list";
   return (
     <>
+      <OnboardingChecklistCard status={onboarding} />
       <PageHeader
         title="Dataset"
         description="Files, companies, sources and buyer personas in one place."
@@ -90,7 +96,7 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
       <div className="mt-6 space-y-6">
         {tab === "files" ? <FilesTab attention={params.attention === "1"} scope={scope} scopeCompanies={scopeCompanies} /> : null}
         {tab === "companies" ? <CompaniesTab category={category} showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} /> : null}
-        {tab === "sources" ? <SourcesTab showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} /> : null}
+        {tab === "sources" ? <SourcesTab showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} view={sourcesView} /> : null}
         {tab === "personas" ? <PersonasTab /> : null}
       </div>
     </>
@@ -113,11 +119,13 @@ async function FilesTab({ attention, scope, scopeCompanies }: { attention: boole
 
 async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: { category: CiOrganisationCategory; showArchived: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[] }) {
   const repository = getCiRepository();
-  const [portfolio, counts, archivedCompanies] = await Promise.all([
+  const [portfolio, counts, archivedCompanies, candidates] = await Promise.all([
     safe("companies", () => repository.listCompanyPortfolio({ category, includeArchived: showArchived })),
     safe("counts", () => repository.countActiveCompaniesByCategory()),
     safe("company_archive", () => repository.listArchived("company", { category })),
+    category === "competitor" ? safe("candidates", () => getOnboardingService().listCandidates()) : Promise.resolve(null),
   ]);
+  const suggested = (candidates ?? []).filter((candidate) => candidate.state === "suggested");
   if (!portfolio) return <Unavailable what="Companies" />;
   const companies = filterByScope(portfolio, (company) => company.id, scope, scopeCompanies);
   const activeCount = companies.filter((company) => company.status === "active").length;
@@ -143,6 +151,14 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
           <Link href={datasetHref({ ...base, category, showArchived: !showArchived })} className={buttonClass("text")}>{showArchived ? "Hide archived" : "Show archived"}</Link>
         </div>
       </div>
+      {suggested.length ? (
+        <div role="region" aria-label="Suggested competitors" className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-brand-tint/60 px-4 py-3 ring-1 ring-line">
+          <p className="text-sm text-ink">
+            <span className="font-medium">Suggested competitors:</span> {suggested.slice(0, 5).map((candidate) => candidate.name).join(", ")}{suggested.length > 5 ? ` and ${suggested.length - 5} more` : ""}
+          </p>
+          <Link href="/onboarding?step=3" className={buttonClass("text")}>Review suggestions</Link>
+        </div>
+      ) : null}
       <Card title={`Tracked companies · ${activeCount}${category === "competitor" ? "/10" : ""} active`}>
         <p className="mb-3 text-sm text-ink-muted">
           {category === "competitor"
@@ -189,7 +205,41 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
   );
 }
 
-async function SourcesTab({ showArchived, scope, scopeCompanies }: { showArchived: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[] }) {
+function SourcesViewToggle({ view, showArchived, scope }: { view: "list" | "coverage"; showArchived: boolean; scope: string | undefined }) {
+  return (
+    <div className="inline-flex rounded-full bg-subtle p-1" role="group" aria-label="Sources view">
+      {([["list", "Configured sources"], ["coverage", "Coverage"]] as const).map(([id, label]) => (
+        <Link
+          key={id}
+          href={datasetHref({ tab: "sources", showArchived, scope, view: id })}
+          aria-current={id === view ? "true" : undefined}
+          className={`rounded-full px-3 py-1 text-sm ${id === view ? "bg-surface font-medium text-ink shadow-sm" : "text-ink-muted hover:text-ink"}`}
+        >
+          {label}
+        </Link>
+      ))}
+    </div>
+  );
+}
+
+async function CoverageView({ showArchived, scope, scopeCompanies }: { showArchived: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[] }) {
+  const coverage = await safe("coverage", () => getOnboardingService().coverage());
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SourcesViewToggle view="coverage" showArchived={showArchived} scope={scope} />
+        <Link href="/onboarding?step=4" className={buttonClass("text")}>Open setup</Link>
+      </div>
+      <Card title="Coverage by source class">
+        <p className="mb-3 text-sm text-ink-muted">What each company&apos;s scan found per source class, and the decision in force. Open a company to change its decisions; gaps here become the dossier&apos;s open gaps.</p>
+        {coverage ? <CoverageGrid coverage={filterByScope(coverage, (row) => row.companyId, scope, scopeCompanies)} /> : <Unavailable what="Coverage" />}
+      </Card>
+    </>
+  );
+}
+
+async function SourcesTab({ showArchived, scope, scopeCompanies, view }: { showArchived: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[]; view: "list" | "coverage" }) {
+  if (view === "coverage") return <CoverageView showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} />;
   const all = await safe("sources", () => getDossierRepository().loadRegister({ includeArchived: showArchived }));
   if (!all) return <Unavailable what="Sources" />;
   const rows = filterByScope(all, (row) => row.companyId, scope, scopeCompanies);
@@ -197,11 +247,12 @@ async function SourcesTab({ showArchived, scope, scopeCompanies }: { showArchive
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
+        <SourcesViewToggle view="list" showArchived={showArchived} scope={scope} />
         <p className="text-sm text-ink-muted">Archived-company sources are suspended and hidden by default.</p>
         <Link href={datasetHref({ tab: "sources", showArchived: !showArchived, scope })} className={buttonClass("outlined")}>{showArchived ? "Hide archived" : "Show archived"}</Link>
       </div>
       <Card title="Source register">
-        <p className="mb-3 text-sm text-ink-muted">{configured} configured source{configured === 1 ? "" : "s"} and {rows.length - configured} discovered candidate{rows.length - configured === 1 ? "" : "s"}. Each has a two-axis grade (source reliability A–E, claim type 1–4; hover for what it means), a monitoring state and a note on why it matters. Public HTML and plain text are supported; authenticated, binary, social API and oversized sources are recorded as explicit review states.</p>
+        <p className="mb-3 text-sm text-ink-muted">{configured} configured source{configured === 1 ? "" : "s"} and {rows.length - configured} discovered candidate{rows.length - configured === 1 ? "" : "s"}. Each has a grade, monitoring state, last check, evidence count and a note on why it matters. Public HTML and plain text are supported; authenticated, binary, social API and oversized sources are recorded as explicit review states.</p>
         <SourceRegisterTable
           rows={rows}
           showCompany

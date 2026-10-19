@@ -1,0 +1,65 @@
+import { env } from "cloudflare:workers";
+import { D1UsageEventTelemetry } from "../ai-telemetry/d1-usage-telemetry";
+import { createBoundedPageFetcher, createOpenAiDiscoverySearch, createTavilyDiscoverySearch } from "./competitor-discovery-providers";
+import type { CiBusinessDatabaseProvider } from "./competitor-discovery";
+import { OnboardingService } from "./onboarding";
+import { D1OnboardingRepository } from "./onboarding-repository";
+import { recognizeOrganisation } from "./recognition";
+import { getCiRepository } from "./repository";
+import { createCompanyProfileWebSearchDiscoverer } from "./search-discovery";
+import { getCompetitiveIntelligenceService } from "./service";
+
+let store: D1OnboardingRepository | undefined;
+let service: OnboardingService | undefined;
+
+export function getOnboardingRepository() {
+  store ??= new D1OnboardingRepository(env.DB);
+  return store;
+}
+
+/** No business-database provider ships today; the interface exists and the method is skipped. */
+function configuredBusinessDatabase(): CiBusinessDatabaseProvider | null {
+  return null;
+}
+
+export function getOnboardingService() {
+  if (service) return service;
+  const telemetry = new D1UsageEventTelemetry(env.DB);
+  const fetchPage = createBoundedPageFetcher();
+  const ciRepository = getCiRepository();
+  const recognize = (name: string) => recognizeOrganisation({ name, category: "competitor" }, { telemetry });
+  service = new OnboardingService({
+    repository: ciRepository,
+    service: getCompetitiveIntelligenceService(),
+    store: getOnboardingRepository(),
+    ownCompany: { fetchHomepage: fetchPage, recognize },
+    discovery: (operationId) => {
+      const tavilyKey = process.env.TAVILY_API_KEY?.trim();
+      const openAiKey = process.env.OPENAI_API_KEY?.trim();
+      return {
+        search: tavilyKey
+          ? createTavilyDiscoverySearch({ apiKey: tavilyKey, operationId, telemetry })
+          : openAiKey
+            ? {
+              id: "openai",
+              // Resolved lazily: the own company's website is only known inside the run.
+              run: async (queries, budget) => {
+                const self = (await ciRepository.listCompanies()).find((company) => company.isSelf);
+                if (!self?.websiteUrl) return { batches: [], queriesRun: 0 };
+                return createOpenAiDiscoverySearch({
+                  discoverer: createCompanyProfileWebSearchDiscoverer({ telemetry }),
+                  companyName: self.name,
+                  websiteUrl: self.websiteUrl,
+                  operationId,
+                }).run(queries, budget);
+              },
+            }
+            : null,
+        recognize: tavilyKey ? recognize : null,
+        fetchPage,
+        businessDatabase: configuredBusinessDatabase(),
+      };
+    },
+  });
+  return service;
+}

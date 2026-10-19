@@ -9,6 +9,8 @@ export type DatasetQuery = {
   showArchived: boolean;
   attention: boolean;
   scope?: string;
+  /** Sources tab only: the configured-source list (default) or the coverage grid. */
+  view?: "list" | "coverage";
 };
 
 export function datasetHref(query: Partial<DatasetQuery> & { tab: DatasetTab }): string {
@@ -16,6 +18,7 @@ export function datasetHref(query: Partial<DatasetQuery> & { tab: DatasetTab }):
   if (query.category === "industry_governance") params.set("category", "industry_governance");
   if (query.showArchived) params.set("showArchived", "1");
   if (query.attention) params.set("attention", "1");
+  if (query.view === "coverage" && query.tab === "sources") params.set("view", "coverage");
   if (query.scope) params.set(SCOPE_PARAM, query.scope);
   return `/dataset?${params.toString()}`;
 }
