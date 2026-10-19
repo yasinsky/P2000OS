@@ -856,6 +856,57 @@ export const ciEvidenceProducts = sqliteTable("ci_evidence_products", {
   index("ci_evidence_products_product_idx").on(table.productType, table.productId),
 ]);
 
+// Company dossier (migration 0032): versioned, append-only like briefs.
+export const ciDossiers = sqliteTable("ci_dossiers", {
+  id: text("id").primaryKey(),
+  companyId: text("company_id").notNull().references(() => ciCompanies.id),
+  version: integer("version").notNull(),
+  status: text("status").notNull().default("active"),
+  title: text("title").notNull(),
+  markdown: text("markdown").notNull(),
+  compositionMode: text("composition_mode").notNull().default("deterministic"),
+  composedAt: text("composed_at").notNull(),
+  operationId: text("operation_id").references(() => ciOperations.id),
+  inputsJson: text("inputs_json").notNull().default("{}"),
+  noMaterialChange: integer("no_material_change", { mode: "boolean" }).notNull().default(false),
+  supersedesId: text("supersedes_id"),
+  companyStatus: text("company_status").notNull().default("active"),
+  proseReportJson: text("prose_report_json").notNull().default("{}"),
+  providerId: text("provider_id"),
+  modelId: text("model_id"),
+  policyVersion: text("policy_version"),
+}, (table) => [
+  uniqueIndex("ci_dossiers_company_version_idx").on(table.companyId, table.version),
+  index("ci_dossiers_status_idx").on(table.status, table.composedAt),
+]);
+
+export const ciDossierSections = sqliteTable("ci_dossier_sections", {
+  dossierId: text("dossier_id").notNull().references(() => ciDossiers.id),
+  sectionKey: text("section_key").notNull(),
+  position: integer("position").notNull(),
+  title: text("title").notNull(),
+  audienceTagsJson: text("audience_tags_json").notNull().default("[]"),
+  readiness: text("readiness").notNull(),
+  gapsJson: text("gaps_json").notNull().default("[]"),
+  newestEvidenceAt: text("newest_evidence_at"),
+  windowDays: integer("window_days").notNull(),
+  stale: integer("stale", { mode: "boolean" }).notNull().default(false),
+  proseMode: text("prose_mode").notNull().default("deterministic"),
+  bodyJson: text("body_json").notNull().default("{}"),
+}, (table) => [
+  primaryKey({ columns: [table.dossierId, table.sectionKey] }),
+]);
+
+export const ciDossierEvidence = sqliteTable("ci_dossier_evidence", {
+  dossierId: text("dossier_id").notNull().references(() => ciDossiers.id),
+  evidenceId: text("evidence_id").notNull().references(() => ciEvidence.id),
+  sectionKey: text("section_key").notNull(),
+  excerpt: text("excerpt").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.dossierId, table.evidenceId, table.sectionKey] }),
+  index("ci_dossier_evidence_evidence_idx").on(table.evidenceId),
+]);
+
 export const ciProfileProposalRuns = sqliteTable("ci_profile_proposal_runs", {
   id: text("id").primaryKey(),
   operationId: text("operation_id").notNull(),
