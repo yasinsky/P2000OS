@@ -304,7 +304,14 @@ export class CompetitiveIntelligenceService {
       createdAt: now,
       updatedAt: now,
     };
-    return this.repository.createCompany(company);
+    const created = await this.repository.createCompany(company);
+    // Onboarding Confirm: the person explicitly said "this is my company". Self is a
+    // competitor-category mark and only one company can carry it.
+    if (isTruthyFlag(input.isSelf) && created.category === "competitor") {
+      await this.repository.setSelfCompany(created.id);
+      return { ...created, isSelf: true };
+    }
+    return created;
   }
 
   async archiveCompany(companyId: string, archive = true) {

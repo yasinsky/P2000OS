@@ -10,7 +10,6 @@ import {
 import { icons } from "./icons";
 import { ActivityIndicator } from "./activity-indicator";
 import { DossierDialog } from "./dossier-dialog";
-import { SelfPrompt } from "./self-prompt";
 import { ThemeToggle } from "./theme-toggle";
 
 // Sub-pages that live under a rail view keep that view's rail item highlighted.
@@ -144,7 +143,6 @@ export function RailShell({ companies, children }: { companies: ScopeCompany[]; 
           <Suspense fallback={null}><DossierDialog /></Suspense>
         </div>
       </header>
-      <SelfPrompt companies={companies} />
       <main className="p-4 md:p-6">{children}</main>
     </div>
   );

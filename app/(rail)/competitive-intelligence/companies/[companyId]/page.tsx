@@ -295,7 +295,7 @@ export default async function CompanyPage({
         </div>
       </Section>
       )}
-      <div className="ci-two-column ci-two-column--wide">
+      <div id="sources" className="ci-two-column ci-two-column--wide scroll-mt-20">
         <Section title="Monitored sources" description="Public HTML/text only in v1">
           <div className="ci-source-list">
             {sources.length ? sources.map((source) => (
@@ -317,7 +317,7 @@ export default async function CompanyPage({
             )) : <div className="empty-state"><strong>No sources configured</strong><p>Add a public website, newsroom, blog, or release-notes page.</p></div>}
           </div>
         </Section>
-        <Section title="Add monitoring source">
+        <Section title="Add monitoring source" description="Needs manual access? LinkedIn, gated and app-only pages are not crawled. Add a public URL that carries the same content, or paste the text as evidence from Exploration → Evidence.">
           {company.status === "active"
             ? <AddSourceForm companyId={company.id} category={company.category} />
             : <div className="empty-state"><strong>Archived · read-only</strong><p>Restore the company before adding a source.</p></div>}
