@@ -1,0 +1,440 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFile, readdir } from "node:fs/promises";
+import { Miniflare } from "miniflare";
+import { loadServerModule } from "./helpers/server-module";
+import { dateInMetadata, dateMentionedIn, validateEventCandidates } from "../lib/competitive-intelligence/event-extraction";
+import { CI_EVENT_TYPES, normalizeEventDate, parseManualEventInput, type CiEvent } from "../lib/competitive-intelligence/events";
+import { buildCompanyProfileEvidenceSpans } from "../lib/competitive-intelligence/profile-scan";
+import { companyProfileReviewQueue } from "../lib/competitive-intelligence/profile-review-queue";
+import {
+  buildTimelineLayout,
+  clusterPoints,
+  parseTimelineFilters,
+  timelineHref,
+  visibleEvents,
+  type TimelineCompany,
+  type TimelineFilters,
+} from "../lib/competitive-intelligence/timeline";
+import { assessTrendReadiness, validateTrends } from "../lib/competitive-intelligence/trend-synthesis";
+
+const now = new Date("2026-10-19T12:00:00.000Z");
+// Modules loaded through loadServerModule run in another realm; compare their values as JSON.
+const same = (actual: unknown, expected: unknown, message?: string) =>
+  assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected, message);
+const filters = (patch: Partial<TimelineFilters> = {}): TimelineFilters => ({ window: "1y", types: [], state: "accepted", showArchived: false, showEvidence: false, ...patch });
+
+function event(patch: Partial<CiEvent> & Pick<CiEvent, "id">): CiEvent {
+  return {
+    companyId: "acme", companyName: "Acme", companyCategory: "competitor", companyIsSelf: false, companyArchived: false,
+    eventDate: "2026-03-12", datePrecision: "day", eventType: "release", appearanceRole: null, description: "Shipped Atlas 4",
+    context: null, state: "accepted", origin: "manual", manualNote: "Seen at launch", sourceUrl: null, confidence: null,
+    rationale: null, supersedesId: null, supersededById: null, operationId: null, taskId: null, schemaVersion: null,
+    rejectionReason: null, createdAt: "2026-03-12T00:00:00.000Z", reviewedAt: null, citations: [], ...patch,
+  };
+}
+
+const companies: TimelineCompany[] = [
+  { id: "acme", name: "Acme", isSelf: false, category: "competitor", archived: false },
+  { id: "us", name: "Us", isSelf: true, category: "competitor", archived: false },
+  { id: "old", name: "Old Co", isSelf: false, category: "competitor", archived: true },
+  { id: "reg", name: "Regulator", isSelf: false, category: "industry_governance", archived: false },
+];
+
+// --- Pure layout ------------------------------------------------------------
+
+test("lanes put Self first, order points by date, and draw month precision as a span", () => {
+  const layout = buildTimelineLayout({
+    now, companies, filters: filters(),
+    events: [
+      event({ id: "late", eventDate: "2026-09-01", datePrecision: "month", description: "Pricing overhaul" }),
+      event({ id: "early", eventDate: "2026-02-03" }),
+      event({ id: "mine", companyId: "us", companyName: "Us", companyIsSelf: true, eventDate: "2026-05-05" }),
+    ],
+  });
+  same(layout.lanes.map((lane) => lane.id), ["market", "us", "acme"], "market band, then Self, then the rest; archived lanes hidden");
+  assert.equal(layout.lanes[1].isSelf, true);
+  const acme = layout.lanes[2].points;
+  same(acme.map((point) => point.id), ["early", "late"]);
+  assert.equal(acme[0].span, false);
+  assert.equal(acme[0].end - acme[0].start, 1);
+  assert.equal(acme[1].span, true, "month precision renders as a span");
+  assert.equal(acme[1].end - acme[1].start, 30, "September spans its 30 days");
+  assert.ok(acme[0].start < acme[1].start && acme[1].start < layout.nowDay);
+});
+
+test("a future regulation-effective event renders in the market band, right of Now", () => {
+  const layout = buildTimelineLayout({
+    now, companies, filters: filters({ window: "90d" }),
+    events: [
+      event({ id: "reg-1", companyId: "reg", companyName: "Regulator", companyCategory: "industry_governance", eventType: "regulation_effective", eventDate: "2027-06-30" }),
+      event({ id: "mkt", eventType: "market_event", eventDate: "2026-07-01" }),
+    ],
+  });
+  const market = layout.lanes[0];
+  same(market.points.map((point) => point.id), ["mkt", "reg-1"], "regulator and market-type events sit in the band");
+  const future = market.points[1];
+  assert.equal(future.future, true);
+  assert.ok(future.start > layout.nowDay, "future events are right of Now");
+  assert.ok(layout.totalDays > future.end, "the canvas extends past the future event");
+  assert.equal(layout.futureCount, 1);
+  assert.equal(layout.lanes.find((lane) => lane.id === "reg"), undefined, "regulators get no company lane");
+});
+
+test("review state and archive visibility: accepted by default, proposed with state=all, rejected and superseded never", () => {
+  const events = [
+    event({ id: "a", state: "accepted" }),
+    event({ id: "p", state: "proposed" }),
+    event({ id: "r", state: "rejected" }),
+    event({ id: "s", state: "accepted", supersededById: "a" }),
+    event({ id: "x", companyId: "old", companyArchived: true }),
+  ];
+  same(visibleEvents(events, filters()).map((item) => item.id), ["a"]);
+  same(visibleEvents(events, filters({ state: "all" })).map((item) => item.id), ["a", "p"]);
+  same(visibleEvents(events, filters({ showArchived: true })).map((item) => item.id), ["a", "x"]);
+  const layout = buildTimelineLayout({ now, companies, events, filters: filters({ state: "all", showArchived: true }) });
+  const old = layout.lanes.find((lane) => lane.id === "old");
+  assert.equal(old?.archived, true, "Show archived includes archived lanes, marked read-only");
+  assert.equal(layout.lanes.find((lane) => lane.id === "acme")?.points.find((point) => point.id === "p")?.dashed, true);
+  same(visibleEvents(events, filters({ types: ["funding"] })), []);
+});
+
+test("filters round-trip through the URL and points cluster within the threshold", () => {
+  const parsed = parseTimelineFilters({ window: "2y", types: "release,nonsense,funding", state: "all", showArchived: "1", evidence: "1" });
+  same(parsed, { window: "2y", types: ["release", "funding"], state: "all", showArchived: true, showEvidence: true });
+  same(parseTimelineFilters({ window: "forever" }), filters());
+  assert.equal(timelineHref({ scope: "others" }, filters()), "/context?tab=timeline&scope=others");
+  assert.equal(timelineHref({}, parsed, { window: "1y" }), "/context?tab=timeline&types=release%2Cfunding&state=all&showArchived=1&evidence=1");
+  const point = (id: string, start: number) => ({ id, kind: "event" as const, companyId: "acme", start, end: start + 1, span: false, dashed: false, future: false, label: id, date: "", eventType: null });
+  const clusters = clusterPoints([point("a", 10), point("b", 12), point("c", 13), point("d", 40)], 3);
+  same(clusters.map((cluster) => cluster.points.map((p) => p.id)), [["a", "b", "c"], ["d"]]);
+});
+
+test("the evidence layer is optional and off by default", () => {
+  const evidence = [{ id: "ev", companyId: "acme", title: "Release notes", date: "2026-04-01T00:00:00.000Z" }];
+  assert.equal(buildTimelineLayout({ now, companies, events: [], evidence, filters: filters() }).lanes[2].points.length, 0);
+  const layered = buildTimelineLayout({ now, companies, events: [], evidence, filters: filters({ showEvidence: true }) });
+  assert.equal(layered.lanes.find((lane) => lane.id === "acme")?.points[0].kind, "evidence");
+});
+
+// --- Dates and validation ---------------------------------------------------
+
+test("event dates normalise by precision and manual entry needs a note", () => {
+  assert.equal(normalizeEventDate("2026-09", "month"), "2026-09-01");
+  assert.equal(normalizeEventDate("2026-09-17", "month"), "2026-09-01");
+  assert.equal(normalizeEventDate("2026-02-30", "day"), null);
+  assert.equal(normalizeEventDate("2026-09", "day"), null);
+  assert.throws(() => parseManualEventInput({ eventDate: "2026-09-01", eventType: "release", description: "Shipped" }), /Note on where this comes from is required/);
+  assert.throws(() => parseManualEventInput({ eventDate: "2026-09-01", eventType: "launch", description: "x", manualNote: "y" }), /event type/);
+  assert.throws(() => parseManualEventInput({ eventDate: "2026-09-01", eventType: "release", description: "x".repeat(141), manualNote: "y" }), /at most 140/);
+  const parsed = parseManualEventInput({ eventDate: "2026-09", datePrecision: "month", eventType: "event_appearance", appearanceRole: "keynote", description: "Keynote at SaaStr", manualNote: "Agenda page" });
+  assert.equal(parsed.eventDate, "2026-09-01");
+  assert.equal(parsed.appearanceRole, "keynote");
+});
+
+test("a date counts only when the excerpt states it or the evidence was published that day", () => {
+  assert.equal(dateMentionedIn("Atlas 4 ships on 12 March 2026.", "2026-03-12", "day"), true);
+  assert.equal(dateMentionedIn("Available from March 12th, 2026", "2026-03-12", "day"), true);
+  assert.equal(dateMentionedIn("Posted 2026-03-12", "2026-03-12", "day"), true);
+  assert.equal(dateMentionedIn("Atlas 4 ships in March 2026.", "2026-03-12", "day"), false);
+  assert.equal(dateMentionedIn("Atlas 4 ships in March 2026.", "2026-03-01", "month"), true);
+  assert.equal(dateMentionedIn("Effective Sept 2027", "2027-09-01", "month"), true);
+  assert.equal(dateMentionedIn("Coming in Q3", "2026-07-01", "month"), false);
+  assert.equal(dateInMetadata("2026-03-12T09:00:00.000Z", "2026-03-12", "day"), true);
+  assert.equal(dateInMetadata("2026-03-12T09:00:00.000Z", "2026-03-01", "month"), true);
+  assert.equal(dateInMetadata(null, "2026-03-12", "day"), false);
+});
+
+const docs = [
+  { id: "ev-1", canonicalUrl: "https://acme.com/news", title: "News", publishedAt: "2026-04-02T00:00:00.000Z", normalizedContent: "Acme ships Atlas 4 on 12 March 2026.\nNew pricing takes effect in September 2026.\nWe partnered with Globex this spring." },
+  { id: "ev-2", canonicalUrl: "https://acme.com/blog", title: "Blog", publishedAt: null, normalizedContent: "Our CEO joined in 2019." },
+];
+const spans = buildCompanyProfileEvidenceSpans(docs);
+const ref = (evidenceId: string, n: number) => ({ evidenceId, evidenceSpanId: `${evidenceId}:span-${String(n).padStart(3, "0")}` });
+const candidate = (patch: Record<string, unknown>) => ({
+  eventDate: "2026-03-12", datePrecision: "day", eventType: "release", appearanceRole: null, description: "Shipped Atlas 4",
+  context: null, confidence: 90, rationale: "Stated in the news post", evidence: [ref("ev-1", 1)], ...patch,
+});
+
+test("extraction rejects unknown types, uncited dates and spans that do not belong to the evidence", () => {
+  const output = {
+    events: [
+      candidate({}),
+      candidate({ eventType: "launch_party" }),
+      candidate({ eventType: "partnership", eventDate: "2026-04-15", description: "Partnered with Globex", evidence: [ref("ev-1", 3)] }),
+      candidate({ eventType: "pricing_change", eventDate: "2026-09", datePrecision: "month", description: "New pricing", evidence: [ref("ev-1", 2)] }),
+      candidate({ evidence: [{ evidenceId: "ev-2", evidenceSpanId: "ev-1:span-001" }] }),
+      candidate({ evidence: [ref("ev-1", 99)] }),
+      candidate({ eventType: "partnership", eventDate: "2026-04-02", description: "Globex partnership", evidence: [ref("ev-1", 3)] }),
+      candidate({ eventDate: "2026-03-12", description: "Same release again" }),
+      candidate({ eventDate: "2026-02-30" }),
+    ],
+  };
+  const { candidates, rejections } = validateEventCandidates(output, { evidence: docs, spans, existing: [] });
+  same(candidates.map((item) => [item.eventType, item.eventDate, item.datePrecision, item.dateSource]), [
+    ["release", "2026-03-12", "day", "excerpt"],
+    ["pricing_change", "2026-09-01", "month", "excerpt"],
+    ["partnership", "2026-04-02", "day", "metadata"],
+  ]);
+  assert.equal(candidates[0].citations[0].excerpt, "Acme ships Atlas 4 on 12 March 2026.", "excerpt resolved server-side, verbatim");
+  assert.ok(candidates[2].confidence <= 70, "a metadata-only date caps confidence");
+  same(rejections.map((item) => [item.index, item.code]), [
+    [1, "UNKNOWN_EVENT_TYPE"],
+    [2, "DATE_NOT_IN_EVIDENCE"],
+    [4, "SPAN_NOT_IN_EVIDENCE"],
+    [5, "UNKNOWN_EVIDENCE_SPAN"],
+    [7, "DUPLICATE_EVENT"],
+    [8, "INVALID_DATE"],
+  ]);
+  assert.equal(validateEventCandidates({ nope: 1 }, { evidence: docs, spans }).rejections[0].code, "MALFORMED_CANDIDATE");
+  assert.equal(validateEventCandidates({ events: [candidate({})] }, { evidence: docs, spans, existing: [event({ id: "e", eventType: "release", eventDate: "2026-03-12" })] }).rejections[0].code, "DUPLICATE_EVENT");
+});
+
+test("trends need three accepted events and every statement cites two supplied events", () => {
+  assert.equal(assessTrendReadiness([{ id: "1" }, { id: "2" }], now).status, "insufficient");
+  assert.match(assessTrendReadiness([{ id: "1" }], now).missing[0], /At least 3 accepted events.*1 is accepted/);
+  assert.equal(assessTrendReadiness([{ id: "1" }, { id: "2" }, { id: "3" }], now).status, "ready");
+  const { trends, rejections } = validateTrends({ trends: [
+    { statement: "Moved upmarket across 2026 releases.", confidence: 70, eventIds: ["1", "2"] },
+    { statement: "One-off", confidence: 50, eventIds: ["1", "1"] },
+    { statement: "Invented", confidence: 50, eventIds: ["1", "zzz"] },
+  ] }, ["1", "2", "3"]);
+  same(trends.map((trend) => trend.eventIds), [["1", "2"]]);
+  same(rejections.map((item) => item.code), ["TOO_FEW_CITATIONS", "UNKNOWN_EVENT_ID"]);
+});
+
+test("the migration's controlled event types match the TypeScript list", async () => {
+  const sql = await readFile(new URL("../drizzle/0030_events.sql", import.meta.url), "utf8");
+  const list = /`event_type` text NOT NULL CHECK \(`event_type` IN \(([\s\S]*?)\)\)/.exec(sql)?.[1] ?? "";
+  same(list.match(/'([a-z_]+)'/g)?.map((item) => item.slice(1, -1)), [...CI_EVENT_TYPES]);
+  assert.doesNotMatch(sql, /ALTER TABLE `ci_evidence` |UPDATE `ci_evidence` |DELETE FROM /, "evidence stays immutable, migration is additive");
+  const setup = await readFile(new URL("../scripts/setup-local-d1.mjs", import.meta.url), "utf8");
+  assert.match(setup, /drizzle\/0030_events\.sql/);
+  assert.match(setup, /"0030_events\.sql": \["ci_events", "date_precision"\]/);
+});
+
+// --- Real D1 ------------------------------------------------------------------
+
+async function openWorkspace() {
+  const mf = new Miniflare({ modules: true, script: "export default { fetch() { return new Response('ok'); } }", d1Databases: ["DB"] });
+  try {
+    return await seedWorkspace(mf);
+  } catch (error) {
+    await mf.dispose();
+    throw error;
+  }
+}
+
+async function seedWorkspace(mf: Miniflare) {
+  const db = await mf.getD1Database("DB");
+  for (const file of (await readdir("drizzle")).filter((name) => name.endsWith(".sql")).sort()) {
+    if (file.startsWith("0019")) continue;
+    for (const sql of (await readFile(`drizzle/${file}`, "utf8")).split("--> statement-breakpoint")) {
+      if (sql.trim()) await db.prepare(sql).run();
+    }
+  }
+  const { D1CompetitiveIntelligenceRepository } = loadServerModule<typeof import("../lib/competitive-intelligence/repository")>(
+    "lib/competitive-intelligence/repository.ts", { "cloudflare:workers": { env: {} } },
+  );
+  const eventsModule = loadServerModule<typeof import("../lib/competitive-intelligence/events-repository")>(
+    "lib/competitive-intelligence/events-repository.ts", { "./repository": { getCiRepository: () => ({}) } },
+  );
+  const { CiEventService } = loadServerModule<typeof import("../lib/competitive-intelligence/event-service")>(
+    "lib/competitive-intelligence/event-service.ts", { "./events-repository": eventsModule },
+  );
+  const repository = new D1CompetitiveIntelligenceRepository(db as unknown as D1Database);
+  const events = new eventsModule.D1EventRepository(db as unknown as D1Database);
+  for (const [id, name, category, self] of [["acme", "Acme", "competitor", 0], ["us", "Us", "competitor", 1], ["reg", "Regulator", "industry_governance", 0]] as const) {
+    await db.prepare("INSERT INTO ci_companies (id, name, slug, category, website_url, product_urls_json, social_urls_json, is_self) VALUES (?, ?, ?, ?, ?, '[]', '[]', ?)").bind(id, name, id, category, `https://${id}.example.com/`, self).run();
+  }
+  for (const doc of docs) {
+    await db.prepare(`INSERT INTO ci_evidence (id, company_id, title, canonical_url, published_at, retrieved_at, original_content, normalized_content, original_hash, normalized_hash)
+      VALUES (?, 'acme', ?, ?, ?, '2026-04-03T00:00:00.000Z', ?, ?, ?, ?)`).bind(doc.id, doc.title, doc.canonicalUrl, doc.publishedAt, doc.normalizedContent, doc.normalizedContent, `${doc.id}-o`, `${doc.id}-n`).run();
+  }
+  let counter = 0;
+  const make = (router?: unknown, collector?: unknown) => new CiEventService({
+    repository, events, router: router as never, collector: collector as never, now: () => now, id: () => `id-${++counter}`,
+  });
+  return { mf, db, repository, events, make };
+}
+
+const completed = (output: unknown) => ({
+  execute: async (request: { taskId: string }) => ({
+    taskId: request.taskId, moduleId: "competitor-intelligence", status: "completed", output, attempts: [{}],
+    validation: { passed: true, checks: [] }, routing: { policyVersion: "test", reasonCode: "", explanation: "" }, usage: { latencyMs: 1 },
+    selectedProviderId: "fake", selectedModelId: "fake-1",
+  }),
+});
+
+test("manual events render without a model; the database refuses unknown types and notes-less manual rows", async () => {
+  const { mf, db, events, make } = await openWorkspace();
+  try {
+    const noModel = { execute: async (request: { taskId: string }) => ({ taskId: request.taskId, status: "unresolved", unresolvedReason: "No eligible model is configured.", failureCode: "NO_ELIGIBLE_MODEL", attempts: [], validation: { passed: false, checks: [] }, routing: { policyVersion: "t", reasonCode: "", explanation: "" }, usage: { latencyMs: 0 } }) };
+    const service = make(noModel);
+    const { event: manual, warning } = await service.createManualEvent("acme", { eventDate: "2026-06-01", eventType: "funding", description: "Raised Series C", manualNote: "Press coverage" });
+    assert.equal(warning, null);
+    assert.equal(manual?.state, "accepted");
+    assert.equal(manual?.origin, "manual");
+    await service.createManualEvent("reg", { eventDate: "2027-01-01", eventType: "regulation_effective", description: "AI Act obligations apply", manualNote: "Official journal" });
+
+    const run = await service.extractEvents("acme");
+    assert.equal(run.status, "unresolved");
+    const operation = await db.prepare("SELECT operation_type AS type, state, safe_error_code AS code, message FROM ci_operations WHERE id = ?").bind(run.operationId).first<Record<string, string>>();
+    same([operation?.type, operation?.state, operation?.code], ["event_extraction", "unresolved", "NO_ELIGIBLE_MODEL"]);
+    assert.match(operation?.message ?? "", /No eligible model is configured\. Manual and earlier accepted events still show/);
+
+    const stored = await events.listEvents({ states: ["accepted"] });
+    const layout = buildTimelineLayout({ now, companies, events: stored, filters: filters() });
+    same(layout.lanes.find((lane) => lane.id === "acme")?.points.map((point) => point.label), ["Raised Series C"]);
+    assert.equal(layout.lanes[0].points[0].future, true);
+
+    await assert.rejects(db.prepare("INSERT INTO ci_events (id, company_id, event_date, event_type, description, origin, manual_note, created_at) VALUES ('bad', 'acme', '2026-01-01', 'launch', 'x', 'manual', 'n', 't')").run(), /CHECK/);
+    await assert.rejects(db.prepare("INSERT INTO ci_events (id, company_id, event_date, event_type, description, origin, created_at) VALUES ('bad', 'acme', '2026-01-01', 'release', 'x', 'manual', 't')").run(), /CHECK/);
+    await assert.rejects(service.createManualEvent("acme", { eventDate: "2026-06-01", eventType: "funding", description: "No note" }), /Note on where this comes from is required/);
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test("a manual event's source URL is collected and becomes the citation; a failed collection keeps the note", async () => {
+  const { mf, events, repository, make } = await openWorkspace();
+  try {
+    const collector = { collect: async (_companyId: string, url: string) => (url.includes("news") ? { evidenceId: "ev-1" } : { evidenceId: null, errorCode: "ROBOTS_BLOCKED" }) };
+    const service = make(undefined, collector);
+    const quoted = await service.createManualEvent("acme", { eventDate: "2026-03-12", eventType: "release", description: "Atlas 4", manualNote: "Their newsroom", sourceUrl: "https://acme.com/news", quote: "ships atlas 4 on 12 march 2026" });
+    same(quoted.event?.citations.map((citation) => [citation.evidenceId, citation.excerpt]), [["ev-1", "ships Atlas 4 on 12 March 2026"]], "the quote is stored as it appears in the evidence");
+    same((await repository.listEvidenceProducts("ev-1")).map((link) => link.type), ["event"]);
+    const blocked = await service.createManualEvent("acme", { eventDate: "2026-05-01", eventType: "partnership", description: "Globex deal", manualNote: "Heard on a call", sourceUrl: "https://acme.com/private" });
+    assert.match(blocked.warning ?? "", /could not be collected \(ROBOTS_BLOCKED\)/);
+    assert.equal(blocked.event?.citations.length, 0);
+    assert.equal(blocked.event?.sourceUrl, "https://acme.com/private");
+    // Every accepted event resolves to stored evidence or a manual note.
+    for (const item of await events.listEvents({ states: ["accepted"] })) {
+      assert.ok(item.citations.length > 0 || Boolean(item.manualNote), item.id);
+    }
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test("extraction proposes cited candidates into the review queue; review accepts, edits and rejects with feedback", async () => {
+  const { mf, db, repository, events, make } = await openWorkspace();
+  try {
+    const router = completed({ events: [
+      candidate({}),
+      candidate({ eventType: "pricing_change", eventDate: "2026-09", datePrecision: "month", description: "New pricing", evidence: [ref("ev-1", 2)] }),
+      candidate({ eventType: "partnership", eventDate: "2026-04-02", description: "Globex partnership", confidence: 60, evidence: [ref("ev-1", 3)] }),
+      candidate({ eventType: "leadership_change", eventDate: "2019-01-01", description: "CEO joined", evidence: [ref("ev-2", 1)] }),
+    ] });
+    const service = make(router);
+    const run = await service.extractEvents("acme");
+    assert.equal(run.status, "proposed");
+    assert.equal(run.proposed, 3);
+    same(run.rejections.map((item) => item.code), ["DATE_NOT_IN_EVIDENCE"]);
+    const operation = await repository.getOperation(run.operationId);
+    assert.equal(operation?.state, "awaiting_review");
+    assert.match(operation?.message ?? "", /3 event candidates await review\. 1 rejected by validation \(date not in evidence 1\)/);
+
+    const sets = await service.listEventCandidateSets("acme");
+    assert.equal(sets.length, 1);
+    assert.equal(sets[0].id, run.operationId);
+    const queue = companyProfileReviewQueue([], [], { event: run.operationId }, { events: sets });
+    same(queue.map((group) => [group.kind, group.pendingCount]), [["event", 3]]);
+    assert.equal(visibleEvents(await events.listEvents({}), filters()).length, 0, "proposed events are not on the default timeline");
+
+    const [release, pricing, partnership] = ["release", "pricing_change", "partnership"].map((type) => sets[0].items.find((item) => item.eventType === type)!);
+    await assert.rejects(service.reviewEventCandidates("acme", run.operationId, { decisions: [{ itemId: release.id, decision: "accept" }] }), /Review every event/);
+    const outcome = await service.reviewEventCandidates("acme", run.operationId, { decisions: [
+      { itemId: release.id, decision: "accept" },
+      { itemId: pricing.id, decision: "edit", editedValue: "Per-seat pricing replaced with usage tiers" },
+      { itemId: partnership.id, decision: "reject", reasonCode: "insignificant" },
+    ] });
+    same([outcome.accepted, outcome.rejected], [[release.id], [partnership.id]]);
+    assert.equal(outcome.edited.length, 1);
+
+    const visible = visibleEvents(await events.listEvents({}), filters());
+    same(visible.map((item) => item.description).sort(), ["Per-seat pricing replaced with usage tiers", "Shipped Atlas 4"]);
+    const history = await events.listEventHistory("acme");
+    const rejected = history.find((item) => item.id === partnership.id);
+    assert.equal(rejected?.state, "rejected", "rejected events are retained in history");
+    assert.equal(rejected?.rejectionReason, "insignificant");
+    const original = history.find((item) => item.id === pricing.id);
+    assert.equal(original?.supersededById, outcome.edited[0], "the edit is a supersession; the original stays");
+    const chain = await events.getSupersessionChain(outcome.edited[0]);
+    same(chain.map((item) => item.description), ["Per-seat pricing replaced with usage tiers", "New pricing"]);
+    assert.equal(chain[0].citations[0].excerpt, "New pricing takes effect in September 2026.");
+
+    const feedback = await db.prepare("SELECT entity_id AS id, decision, reason FROM ci_feedback WHERE entity_type = 'event' ORDER BY decision").all<Record<string, string>>();
+    same(feedback.results.map((row) => row.decision), ["accept", "edit", "reject"]);
+    assert.equal((await repository.listFeedback("event", release.id))[0].policyVersions.eventExtractionSchema, "ci_event_candidates_v1");
+    same((await repository.listEvidenceProducts("ev-1")).map((link) => link.id).sort(), [outcome.edited[0], release.id].sort(), "accepted events mark their evidence processed; the rejected one does not");
+    assert.equal((await repository.getOperation(run.operationId))?.state, "succeeded");
+    assert.equal((await service.listEventCandidateSets("acme")).length, 0);
+
+    const again = await make(completed({ events: [candidate({})] })).extractEvents("acme");
+    same([again.status, again.rejections.map((item) => item.code)], ["none", ["DUPLICATE_EVENT"]], "an accepted event is not proposed twice");
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test("corrections supersede; archived companies are excluded by default and read-only", async () => {
+  const { mf, db, events, make } = await openWorkspace();
+  try {
+    const service = make();
+    const { event: first } = await service.createManualEvent("acme", { eventDate: "2026-02-01", eventType: "release", description: "Atlas 3", manualNote: "Changelog" });
+    const { event: corrected } = await service.correctEvent(first!.id, { eventDate: "2026-02-03", manualNote: "Changelog says the 3rd" });
+    assert.equal(corrected?.supersedesId, first!.id);
+    await assert.rejects(service.correctEvent(first!.id, { manualNote: "again" }), /already corrected/);
+    same((await events.listEvents({ companyIds: ["acme"] })).map((item) => item.eventDate), ["2026-02-03"]);
+
+    await db.prepare("UPDATE ci_companies SET status = 'archived' WHERE id = 'acme'").run();
+    assert.equal((await events.listEvents({})).length, 0, "archived companies are excluded by default");
+    const all = await events.listEvents({ includeArchived: true });
+    assert.equal(all[0].companyArchived, true);
+    await assert.rejects(service.createManualEvent("acme", { eventDate: "2026-06-01", eventType: "funding", description: "x", manualNote: "y" }), /read-only/);
+    await assert.rejects(service.extractEvents("acme"), /read-only/);
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test("trend synthesis is gated by readiness, cites accepted events, and is reviewed", async () => {
+  const { mf, db, events, make } = await openWorkspace();
+  try {
+    let calls = 0;
+    const router = {
+      execute: async (request: { taskId: string; taskKind: string; input: { events: Array<{ eventId: string }> } }) => {
+        calls += 1;
+        assert.equal(request.taskKind, "research_synthesis");
+        const ids = request.input.events.map((item) => item.eventId);
+        return completed({ trends: [
+          { statement: "Shipped faster and moved to usage pricing across 2026.", confidence: 72, eventIds: ids.slice(0, 2) },
+          { statement: "Uncited claim", confidence: 40, eventIds: [ids[0], "not-supplied"] },
+        ] }).execute(request);
+      },
+    };
+    const service = make(router);
+    for (const [date, description] of [["2026-01-10", "Atlas 3"], ["2026-03-12", "Atlas 4"]]) {
+      await service.createManualEvent("acme", { eventDate: date, eventType: "release", description, manualNote: "Changelog" });
+    }
+    const blocked = await service.synthesizeTrends("acme");
+    assert.equal(blocked.status, "insufficient");
+    assert.equal(calls, 0, "no model call below the readiness gate");
+    assert.match(blocked.missing?.[0] ?? "", /At least 3 accepted events/);
+    await service.createManualEvent("acme", { eventDate: "2026-09", datePrecision: "month", eventType: "pricing_change", description: "Usage pricing", manualNote: "Pricing page" });
+    const run = await service.synthesizeTrends("acme");
+    same([run.status, run.proposed], ["proposed", 1]);
+    const [trend] = await events.listTrends({ companyIds: ["acme"] });
+    assert.equal(trend.citations.length, 2);
+    assert.equal(trend.state, "proposed");
+    await assert.rejects(service.reviewTrend(trend.id, { decision: "reject" }), /rejection reason/);
+    await service.reviewTrend(trend.id, { decision: "accept" });
+    assert.equal((await events.listTrends({ states: ["accepted"] })).length, 1);
+    await assert.rejects(service.reviewTrend(trend.id, { decision: "accept" }), /already reviewed/);
+    const feedback = await db.prepare("SELECT decision FROM ci_feedback WHERE entity_type = 'trend'").all<Record<string, string>>();
+    same(feedback.results.map((row) => row.decision), ["accept"]);
+  } finally {
+    await mf.dispose();
+  }
+});

@@ -257,7 +257,7 @@ export class CiEventService {
           state: "unresolved", stage: "event_extraction", message: `${result.reason} Manual and earlier accepted events still show on the timeline.`,
           safeErrorCode: result.safeErrorCode, retryable: true, attemptCount: result.attemptCount,
         });
-        return { operationId: operation.id, status: "unresolved" as const, reason: result.reason, proposed: 0, rejected: 0, rejections: [] };
+        return { operationId: operation.id, status: "unresolved" as const, reason: result.reason, unresolvedReason: `${result.reason} Manual and earlier accepted events still show on the timeline.`, proposed: 0, rejected: 0, rejections: [] };
       }
       await this.deps.events.insertEvents(result.events);
       const rejectedNote = result.rejections.length ? ` ${result.rejections.length} rejected by validation (${summarizeRejections(result.rejections)}).` : "";
@@ -414,7 +414,7 @@ export class CiEventService {
     }
     if (result.status === "unresolved") {
       await this.finish(operation.id, { state: "unresolved", stage: "trend_synthesis", message: result.reason, safeErrorCode: result.safeErrorCode, retryable: true });
-      return { operationId: operation.id, status: result.status, reason: result.reason, proposed: 0 };
+      return { operationId: operation.id, status: result.status, reason: result.reason, unresolvedReason: result.reason, proposed: 0 };
     }
     await this.deps.events.insertTrends(result.trends);
     const dropped = result.rejections.length ? ` ${result.rejections.length} dropped for missing or unknown citations.` : "";
