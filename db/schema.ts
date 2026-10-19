@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 const timestamps = {
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
@@ -333,6 +333,11 @@ export const ciSources = sqliteTable("ci_sources", {
   latestStatus: text("latest_status").notNull().default("not_checked"),
   enabledBeforeArchive: integer("enabled_before_archive", { mode: "boolean" }),
   statusBeforeArchive: text("status_before_archive"),
+  // Source register (framework D1): two-axis grade code such as "C2".
+  reliabilityGrade: text("reliability_grade"),
+  gradeOverride: text("grade_override"),
+  registerNote: text("register_note"),
+  monitoringState: text("monitoring_state").notNull().default("monitor"),
   ...timestamps,
 }, (table) => [
   uniqueIndex("ci_sources_company_url_idx").on(table.companyId, table.canonicalUrl),
@@ -393,6 +398,8 @@ export const ciTaxonomyTerms = sqliteTable("ci_taxonomy_terms", {
   slug: text("slug").notNull().unique(),
   label: text("label").notNull(),
   active: integer("active", { mode: "boolean" }).notNull().default(true),
+  // "topic" (the taxonomy) or "buying_stage" (the eight-stage lifecycle).
+  dimension: text("dimension").notNull().default("topic"),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 });
 
@@ -524,6 +531,11 @@ export const ciFeedback = sqliteTable("ci_feedback", {
   outcome: text("outcome").notNull(),
   helpful: integer("helpful", { mode: "boolean" }),
   comment: text("comment"),
+  // Structured decision event: what was decided, why, under which policy versions.
+  decision: text("decision"),
+  reason: text("reason"),
+  policyVersionsJson: text("policy_versions_json").notNull().default("{}"),
+  patternJson: text("pattern_json").notNull().default("{}"),
   createdAt: text("created_at").notNull(),
 }, (table) => [
   index("ci_feedback_entity_idx").on(table.entityType, table.entityId, table.createdAt),
@@ -829,8 +841,20 @@ export const ciEvidenceWorkflowState = sqliteTable("ci_evidence_workflow_state",
   // A person's own triage of a regulatory update; independent of profile review.
   reviewStatus: text("review_status").notNull().default("new"),
   impact: text("impact"),
+  // Set once the evidence contributed to a product (signal, event, knowledge item, dossier).
+  processedAt: text("processed_at"),
   updatedAt: text("updated_at").notNull(),
 });
+
+export const ciEvidenceProducts = sqliteTable("ci_evidence_products", {
+  evidenceId: text("evidence_id").notNull().references(() => ciEvidence.id),
+  productType: text("product_type").notNull(),
+  productId: text("product_id").notNull(),
+  createdAt: text("created_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.evidenceId, table.productType, table.productId] }),
+  index("ci_evidence_products_product_idx").on(table.productType, table.productId),
+]);
 
 export const ciProfileProposalRuns = sqliteTable("ci_profile_proposal_runs", {
   id: text("id").primaryKey(),

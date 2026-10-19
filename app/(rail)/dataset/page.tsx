@@ -6,9 +6,11 @@ import { SourceStatus, formatCiDate } from "../../../components/competitive-inte
 import { ArchiveSection, DismissButton } from "../../../components/rail/archive-controls";
 import { DatasetActions } from "../../../components/rail/dataset-actions";
 import { FilesWorkbench } from "../../../components/rail/files-workbench";
+import { GradeBadge } from "../../../components/rail/grade-badge";
 import { SelfToggle } from "../../../components/rail/self-toggle";
 import { ButtonLink, Card, PageHeader, Pill, StatTile, TabLinks, Unavailable, buttonClass, type PillTone } from "../../../components/rail/primitives";
 import { markDuplicates } from "../../../lib/dataset-files";
+import { effectiveGrade, explainGrade } from "../../../lib/competitive-intelligence/grades";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import type { CiCompanyPortfolioSummary, CiOrganisationCategory, CiTaxonomySlug } from "../../../lib/competitive-intelligence/types";
 import { DATASET_TABS, datasetHref, filterByScope, type DatasetTab } from "../../../lib/dataset-view";
@@ -187,6 +189,11 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
   );
 }
 
+function SourceGrade({ source }: { source: Parameters<typeof effectiveGrade>[0] }) {
+  const grade = effectiveGrade(source);
+  return <GradeBadge code={grade.code} explanation={explainGrade(grade.grade)} origin={grade.origin} />;
+}
+
 async function SourcesTab({ showArchived, scope, scopeCompanies }: { showArchived: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[] }) {
   const all = await safe("sources", () => getCiRepository().listSources(undefined, { includeArchived: showArchived }));
   if (!all) return <Unavailable what="Sources" />;
@@ -208,7 +215,10 @@ async function SourcesTab({ showArchived, scope, scopeCompanies }: { showArchive
                   <Link href={`/competitive-intelligence/companies/${source.companyId}`} className="text-xs text-brand-ink hover:underline">{source.companyName}</Link>
                   <a href={source.canonicalUrl} target="_blank" rel="noreferrer" className="block truncate text-xs text-ink-muted hover:underline">{source.canonicalUrl}</a>
                 </div>
-                <div className="text-sm">{source.companyStatus === "archived" ? <Pill>Archived · suspended</Pill> : <SourceStatus source={source} />}</div>
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  {source.companyStatus === "archived" ? <Pill>Archived · suspended</Pill> : <SourceStatus source={source} />}
+                  <SourceGrade source={source} />
+                </div>
                 <div className="text-xs text-ink-muted">Checked {formatCiDate(source.lastCheckedAt)}<br />Next due {formatCiDate(source.nextDueAt)}</div>
                 {source.companyStatus === "archived"
                   ? <Pill>Read-only</Pill>

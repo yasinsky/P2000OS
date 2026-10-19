@@ -30,6 +30,7 @@ import { AXES_UPSERT_SQL, PLACEMENT_UPSERT_SQL, THINKING_POINT_UPSERT_SQL } from
 import { STATEMENT_SENTIMENT_UPSERT_SQL, isSentiment, type SentimentRecord } from "../statement-sentiment";
 import { buildCascadeDelete, type ArchiveEntity, type ArchivedItem, type ForeignKey } from "./archive";
 import { enforceActiveOrganisationLimit, latestSuccessfulUpdate } from "./portfolio";
+import { markProcessedStatements, type CiEvidenceProduct, type CiEvidenceProductLink } from "./evidence-products";
 import { isScanCadence, type ScanCadence } from "../regulator-schedule";
 
 type Row = Record<string, unknown>;
@@ -189,6 +190,10 @@ function mapSource(row: Row): CiSource {
     enabledBeforeArchive:
       row.enabledBeforeArchive == null ? null : Boolean(row.enabledBeforeArchive),
     statusBeforeArchive: text(row.statusBeforeArchive),
+    reliabilityGrade: text(row.reliabilityGrade),
+    gradeOverride: text(row.gradeOverride),
+    registerNote: text(row.registerNote),
+    monitoringState: (text(row.monitoringState) ?? "monitor") as CiSource["monitoringState"],
     createdAt: String(row.createdAt),
     updatedAt: String(row.updatedAt),
   };
@@ -1729,6 +1734,8 @@ export class D1CompetitiveIntelligenceRepository {
         s.next_due_at AS nextDueAt, s.latest_status AS latestStatus,
         s.enabled_before_archive AS enabledBeforeArchive,
         s.status_before_archive AS statusBeforeArchive,
+        s.reliability_grade AS reliabilityGrade, s.grade_override AS gradeOverride,
+        s.register_note AS registerNote, s.monitoring_state AS monitoringState,
         c.status AS companyStatus,
         s.created_at AS createdAt, s.updated_at AS updatedAt
       FROM ci_sources s JOIN ci_companies c ON c.id = s.company_id
@@ -1755,6 +1762,8 @@ export class D1CompetitiveIntelligenceRepository {
         s.next_due_at AS nextDueAt, s.latest_status AS latestStatus,
         s.enabled_before_archive AS enabledBeforeArchive,
         s.status_before_archive AS statusBeforeArchive,
+        s.reliability_grade AS reliabilityGrade, s.grade_override AS gradeOverride,
+        s.register_note AS registerNote, s.monitoring_state AS monitoringState,
         c.status AS companyStatus,
         s.created_at AS createdAt, s.updated_at AS updatedAt
       FROM ci_sources s JOIN ci_companies c ON c.id = s.company_id
@@ -1769,8 +1778,10 @@ export class D1CompetitiveIntelligenceRepository {
         INSERT INTO ci_sources (
           id, company_id, source_type, label, url, canonical_url, enabled,
           is_official_source, cadence_hours, etag, last_modified,
-          last_checked_at, next_due_at, latest_status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          last_checked_at, next_due_at, latest_status,
+          reliability_grade, grade_override, register_note, monitoring_state,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).bind(
         source.id,
         source.companyId,
@@ -1786,6 +1797,10 @@ export class D1CompetitiveIntelligenceRepository {
         source.lastCheckedAt,
         source.nextDueAt,
         source.latestStatus,
+        source.reliabilityGrade ?? null,
+        source.gradeOverride ?? null,
+        source.registerNote ?? null,
+        source.monitoringState ?? "monitor",
         source.createdAt,
         source.updatedAt,
       ).run();
@@ -1818,6 +1833,8 @@ export class D1CompetitiveIntelligenceRepository {
         s.next_due_at AS nextDueAt, s.latest_status AS latestStatus,
         s.enabled_before_archive AS enabledBeforeArchive,
         s.status_before_archive AS statusBeforeArchive,
+        s.reliability_grade AS reliabilityGrade, s.grade_override AS gradeOverride,
+        s.register_note AS registerNote, s.monitoring_state AS monitoringState,
         c.status AS companyStatus,
         s.created_at AS createdAt, s.updated_at AS updatedAt
       FROM ci_sources s JOIN ci_companies c ON c.id = s.company_id
@@ -2470,11 +2487,17 @@ export class D1CompetitiveIntelligenceRepository {
     helpful: boolean | null;
     comment: string | null;
     createdAt: string;
+    /** Structured decision event (feedback.ts); legacy callers leave these unset. */
+    decision?: string | null;
+    reason?: string | null;
+    policyVersions?: Record<string, string>;
+    pattern?: Record<string, unknown>;
   }) {
     await this.db.prepare(`
       INSERT INTO ci_feedback (
-        id, entity_type, entity_id, task_id, outcome, helpful, comment, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        id, entity_type, entity_id, task_id, outcome, helpful, comment,
+        decision, reason, policy_versions_json, pattern_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       input.id,
       input.entityType,
@@ -2483,8 +2506,88 @@ export class D1CompetitiveIntelligenceRepository {
       input.outcome,
       input.helpful == null ? null : input.helpful ? 1 : 0,
       input.comment,
+      input.decision ?? null,
+      input.reason ?? null,
+      JSON.stringify(input.policyVersions ?? {}),
+      JSON.stringify(input.pattern ?? {}),
       input.createdAt,
     ).run();
+  }
+
+  async listFeedback(entityType: string, entityId: string) {
+    const result = await this.db.prepare(`
+      SELECT id, entity_type AS entityType, entity_id AS entityId, task_id AS taskId,
+        outcome, helpful, comment, decision, reason,
+        policy_versions_json AS policyVersionsJson, pattern_json AS patternJson,
+        created_at AS createdAt
+      FROM ci_feedback WHERE entity_type = ? AND entity_id = ?
+      ORDER BY created_at DESC, id
+    `).bind(entityType, entityId).all<Row>();
+    return result.results.map((row) => ({
+      id: String(row.id),
+      entityType: String(row.entityType),
+      entityId: String(row.entityId),
+      taskId: text(row.taskId),
+      outcome: String(row.outcome),
+      helpful: row.helpful == null ? null : Boolean(row.helpful),
+      comment: text(row.comment),
+      decision: text(row.decision),
+      reason: text(row.reason),
+      policyVersions: json<Record<string, string>>(row.policyVersionsJson, {}),
+      pattern: json<Record<string, unknown>>(row.patternJson, {}),
+      createdAt: String(row.createdAt),
+    }));
+  }
+
+  /** Source register columns (framework D1): grade override, note, monitoring state. */
+  async updateSourceRegister(
+    id: string,
+    input: {
+      gradeOverride?: string | null;
+      registerNote?: string | null;
+      monitoringState?: CiSource["monitoringState"];
+      reliabilityGrade?: string | null;
+    },
+    updatedAt: string,
+  ) {
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    if ("gradeOverride" in input) { sets.push("grade_override = ?"); params.push(input.gradeOverride ?? null); }
+    if ("registerNote" in input) { sets.push("register_note = ?"); params.push(input.registerNote ?? null); }
+    if ("monitoringState" in input && input.monitoringState) { sets.push("monitoring_state = ?"); params.push(input.monitoringState); }
+    if ("reliabilityGrade" in input) { sets.push("reliability_grade = ?"); params.push(input.reliabilityGrade ?? null); }
+    if (!sets.length) return this.getSource(id);
+    sets.push("updated_at = ?");
+    params.push(updatedAt, id);
+    await this.db.prepare(`UPDATE ci_sources SET ${sets.join(", ")} WHERE id = ?`).bind(...params).run();
+    return this.getSource(id);
+  }
+
+  /** D7: mark evidence processed and link it to what it produced. Idempotent. */
+  async markEvidenceProcessed(evidenceIds: string[], product: CiEvidenceProduct, now: string) {
+    const statements = markProcessedStatements(evidenceIds, product, now);
+    if (!statements.length) return;
+    await this.db.batch(statements.map((statement) => this.db.prepare(statement.sql).bind(...statement.params)));
+  }
+
+  async listEvidenceProducts(evidenceId: string): Promise<CiEvidenceProductLink[]> {
+    const result = await this.db.prepare(`
+      SELECT evidence_id AS evidenceId, product_type AS type, product_id AS id, created_at AS createdAt
+      FROM ci_evidence_products WHERE evidence_id = ? ORDER BY created_at, product_type, product_id
+    `).bind(evidenceId).all<Row>();
+    return result.results.map((row) => ({
+      evidenceId: String(row.evidenceId),
+      type: String(row.type) as CiEvidenceProductLink["type"],
+      id: String(row.id),
+      createdAt: String(row.createdAt),
+    }));
+  }
+
+  async getEvidenceProcessedAt(evidenceId: string) {
+    const row = await this.db.prepare(
+      "SELECT processed_at AS processedAt FROM ci_evidence_workflow_state WHERE evidence_id = ?",
+    ).bind(evidenceId).first<Row>();
+    return row ? text(row.processedAt) : null;
   }
 
   async nextBriefVersion(companyId: string) {

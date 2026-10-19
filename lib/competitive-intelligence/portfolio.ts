@@ -5,13 +5,22 @@ import type {
 } from "./types";
 import { CiValidationError } from "./types";
 
+/** Active caps per category: 10 competitors; regulators have their own cap of 5 (framework D5). */
+export const CI_ACTIVE_ORGANISATION_LIMITS: Record<CiOrganisationCategory, number> = {
+  competitor: 10,
+  industry_governance: 5,
+};
+
 export function enforceActiveOrganisationLimit(
   category: CiOrganisationCategory,
   activeInCategory: number,
 ) {
-  if (category === "competitor" && activeInCategory >= 10) {
+  const limit = CI_ACTIVE_ORGANISATION_LIMITS[category];
+  if (limit !== undefined && activeInCategory >= limit) {
     throw new CiValidationError(
-      "The portfolio supports up to 10 active competitors. Archive one before adding another.",
+      category === "competitor"
+        ? `The portfolio supports up to ${limit} active competitors. Archive one before adding another.`
+        : `The portfolio supports up to ${limit} active regulators and industry bodies. Archive one before adding another.`,
       "ACTIVE_COMPANY_LIMIT",
       409,
     );

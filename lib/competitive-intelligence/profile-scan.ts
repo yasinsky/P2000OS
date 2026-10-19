@@ -402,6 +402,9 @@ function candidateScore(url: URL) {
   }, 0);
 }
 
+/** Structured third-party review sites (framework grade B3). */
+const REVIEW_SITE_HOSTS = ["g2.com", "trustpilot.com", "capterra.com", "sourceforge.net"];
+
 export function classifyDiscoverySource(url: string): {
   sourceClass: CiSourceClass;
   accessMode: CiScanManifestEntry["accessMode"];
@@ -414,6 +417,15 @@ export function classifyDiscoverySource(url: string): {
   }
   if (host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be") {
     return { sourceClass: "youtube", accessMode: "adapter_required" };
+  }
+  if (REVIEW_SITE_HOSTS.some((site) => host === site || host.endsWith(`.${site}`))) {
+    return { sourceClass: "review_site", accessMode: "collectable" };
+  }
+  if (/^(support|help)\./.test(host) || /^\/(support|help)(\/|$)/.test(parsed.pathname.toLowerCase())) {
+    return { sourceClass: "support_site", accessMode: "collectable" };
+  }
+  if (/^docs\./.test(host)) {
+    return { sourceClass: "product_documentation", accessMode: "collectable" };
   }
   if (/archive|wayback/.test(host)) {
     return { sourceClass: "web_archive", accessMode: "collectable" };

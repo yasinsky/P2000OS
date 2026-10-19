@@ -1,6 +1,8 @@
 import type { ArchiveAction, ArchiveEntity } from "./archive";
 import { isScanCadence, isScanDue } from "../regulator-schedule";
 import { classifyEvidenceText, normalizeEvidenceText, sha256 } from "./content";
+import { effectiveGrade, formatGrade, parseGrade } from "./grades";
+import { recordDecision } from "./feedback";
 import {
   acquirePublicDocument,
   type FetchLike,
@@ -26,6 +28,7 @@ import {
   CI_PROFILE_SCAN_INSTRUCTION_VERSION,
   CI_PROFILE_SCAN_SCHEMA_VERSION,
   CI_PROFILE_SCAN_VERSION,
+  CI_SOURCE_MONITORING_STATES,
   CI_TAXONOMY,
   type CiCompany,
   type CiDataSource,
@@ -95,6 +98,14 @@ function parseFileMeta(value: unknown) {
     sourceHtml: typeof raw.sourceHtml === "string" && raw.sourceHtml ? raw.sourceHtml.slice(0, 150_000) : null,
     asset: parseAsset(raw.asset),
   };
+}
+
+function safeHost(url: string) {
+  try {
+    return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return null;
+  }
 }
 
 export class CompetitiveIntelligenceService {
@@ -1384,10 +1395,85 @@ export class CompetitiveIntelligenceService {
       latestStatus: "not_checked",
       enabledBeforeArchive: null,
       statusBeforeArchive: null,
+      reliabilityGrade: null,
+      gradeOverride: null,
+      registerNote: null,
+      monitoringState: "monitor",
       createdAt: now,
       updatedAt: now,
     };
+    source.reliabilityGrade = effectiveGrade(source).code;
     return this.repository.createSource(source);
+  }
+
+  /**
+   * Source register edits (framework D1). A grade override is a human decision and is
+   * recorded as a structured feedback event with the policy versions in force.
+   */
+  async updateSourceRegister(
+    sourceId: string,
+    input: { gradeOverride?: unknown; registerNote?: unknown; monitoringState?: unknown; reason?: unknown },
+  ) {
+    const source = await this.repository.getSource(sourceId);
+    if (!source) {
+      throw new CiValidationError("Source not found.", "SOURCE_NOT_FOUND", 404);
+    }
+    if (source.companyStatus === "archived") {
+      throw new CiValidationError(
+        "Archived-company sources are read-only. Restore the company first.",
+        "SOURCE_ARCHIVED_READ_ONLY",
+        409,
+      );
+    }
+    const changes: {
+      gradeOverride?: string | null;
+      registerNote?: string | null;
+      monitoringState?: CiSource["monitoringState"];
+    } = {};
+    if ("gradeOverride" in input) {
+      const raw = input.gradeOverride == null || input.gradeOverride === "" ? null : String(input.gradeOverride);
+      const parsed = raw ? parseGrade(raw) : null;
+      if (raw && !parsed) {
+        throw new CiValidationError(
+          "A grade is one letter A–E (source reliability) followed by one digit 1–4 (claim type), for example C2.",
+          "INVALID_SOURCE_GRADE",
+        );
+      }
+      changes.gradeOverride = parsed ? formatGrade(parsed) : null;
+    }
+    if ("registerNote" in input) {
+      changes.registerNote = boundedText(input.registerNote, "Register note", { max: 500 }) || null;
+    }
+    if ("monitoringState" in input) {
+      const state = String(input.monitoringState ?? "");
+      if (!(CI_SOURCE_MONITORING_STATES as readonly string[]).includes(state)) {
+        throw new CiValidationError(
+          `Monitoring state must be one of ${CI_SOURCE_MONITORING_STATES.join(", ")}.`,
+          "INVALID_MONITORING_STATE",
+        );
+      }
+      changes.monitoringState = state as CiSource["monitoringState"];
+    }
+    const now = this.now().toISOString();
+    const updated = await this.repository.updateSourceRegister(sourceId, changes, now);
+    if ("gradeOverride" in changes && changes.gradeOverride !== source.gradeOverride) {
+      const before = effectiveGrade(source);
+      await recordDecision(this.repository, {
+        entityType: "source",
+        entityId: sourceId,
+        decision: "grade_override",
+        reason: boundedText(input.reason, "Override reason", { max: 500 }) || null,
+        comment: `Grade ${before.code} → ${changes.gradeOverride ?? `${before.defaultGrade.reliability}${before.defaultGrade.claimType} (default)`}`,
+        pattern: {
+          sourceClass: before.sourceClass,
+          host: safeHost(source.canonicalUrl),
+          claimType: (changes.gradeOverride ? parseGrade(changes.gradeOverride) : before.defaultGrade)?.claimType ?? null,
+          fromGrade: before.code,
+          toGrade: changes.gradeOverride,
+        },
+      }, { id: this.id, now: this.now });
+    }
+    return updated;
   }
 
   private async persistAndProcessEvidence(input: EvidenceInsert, skipExisting = false) {

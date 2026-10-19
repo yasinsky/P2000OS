@@ -34,6 +34,8 @@ export const CI_SOURCE_CLASSES = [
   "web_archive",
   "public_newsletter",
   "event_website",
+  "review_site",
+  "support_site",
 ] as const;
 
 export type CiSourceClass = (typeof CI_SOURCE_CLASSES)[number];
@@ -246,6 +248,59 @@ export type CiRejectionReason = (typeof CI_REJECTION_REASONS)[number][0];
 
 export type CiSuggestionMergeMode = "add" | "overwrite";
 
+/** One reviewer decision on a queued item; the list shape every review kind submits. */
+export type CiReviewDecision = "accept" | "edit" | "reject";
+export interface CiReviewDecisionEntry {
+  itemId: string;
+  decision: CiReviewDecision;
+  editedValue?: string;
+  reasonCode?: string;
+  mergeMode?: CiSuggestionMergeMode;
+}
+export type CiReviewDecisionList = CiReviewDecisionEntry[];
+
+/** Review states for events, signals and trends (plan section 2.4). */
+export type CiCandidateReviewState = "proposed" | "accepted" | "edited" | "rejected";
+
+interface CiReviewCandidateBase {
+  id: string;
+  companyId: string;
+  status: CiCandidateReviewState;
+  confidence: number;
+  rationale: string;
+  evidenceReferences: CiCompanySuggestionEvidence[];
+  createdAt: string;
+}
+
+/** An extracted event awaiting review (timeline PRD, migration 0030). */
+export interface CiEventCandidate extends CiReviewCandidateBase {
+  eventDate: string;
+  datePrecision: "day" | "month";
+  eventType: string;
+  description: string;
+  context: string | null;
+}
+
+/** An extracted signal awaiting review (signals PRD, migration 0031). */
+export interface CiSignalCandidate extends CiReviewCandidateBase {
+  statement: string;
+  claimType: 1 | 2 | 3 | 4;
+  relations: Array<{ relationType: string; value: string; refId?: string | null }>;
+  matchesSignalId?: string | null;
+}
+
+/** One extraction run's candidates, reviewed as a set like a profile scan. */
+export interface CiReviewCandidateSet<TItem extends CiReviewCandidateBase> {
+  id: string;
+  companyId: string;
+  operationId: string | null;
+  status: "pending_review" | "completed" | "failed" | "unresolved";
+  createdAt: string;
+  items: TItem[];
+}
+export type CiEventCandidateSet = CiReviewCandidateSet<CiEventCandidate>;
+export type CiSignalCandidateSet = CiReviewCandidateSet<CiSignalCandidate>;
+
 export type CiCompanyProfile = Pick<
   CiCompany,
   "name" | "websiteUrl" | "legalEntities" | "productUrls" | "socialUrls" | "notes"
@@ -387,9 +442,24 @@ export interface CiSource {
   latestStatus: string;
   enabledBeforeArchive: boolean | null;
   statusBeforeArchive: string | null;
+  /** Source register (framework D1): recorded default grade code such as "C2"; null for older rows. */
+  reliabilityGrade: string | null;
+  /** A person's manual grade; wins over the default when set. */
+  gradeOverride: string | null;
+  registerNote: string | null;
+  monitoringState: CiSourceMonitoringState;
   createdAt: string;
   updatedAt: string;
 }
+
+export const CI_SOURCE_MONITORING_STATES = [
+  "monitor",
+  "collect_once",
+  "ignore",
+  "needs_manual_access",
+  "blocked",
+] as const;
+export type CiSourceMonitoringState = (typeof CI_SOURCE_MONITORING_STATES)[number];
 
 export interface CiEvidenceSummary {
   id: string;

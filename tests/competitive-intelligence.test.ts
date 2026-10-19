@@ -115,8 +115,12 @@ test("organisation migration assigns every existing company to competitors witho
   assert.doesNotMatch(sql, /INSERT\s+(?:OR IGNORE\s+)?INTO\s+`ci_companies`/i);
 });
 
-test("the active limit applies only to competitors", () => {
-  assert.doesNotThrow(() => enforceActiveOrganisationLimit("industry_governance", 42));
+test("the active limits: 10 competitors, 5 regulators and industry bodies (D5)", () => {
+  assert.doesNotThrow(() => enforceActiveOrganisationLimit("industry_governance", 4));
+  assert.throws(
+    () => enforceActiveOrganisationLimit("industry_governance", 5),
+    (error: unknown) => Boolean(error && typeof error === "object" && "code" in error && error.code === "ACTIVE_COMPANY_LIMIT"),
+  );
   assert.doesNotThrow(() => enforceActiveOrganisationLimit("competitor", 9));
   assert.throws(
     () => enforceActiveOrganisationLimit("competitor", 10),
