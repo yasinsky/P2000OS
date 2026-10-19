@@ -127,12 +127,10 @@ async function addInsight(f: Fixture, input: { id: string; evidenceId: string; e
   await f.run("INSERT INTO ci_insight_evidence (insight_id, evidence_id, excerpt, claim) VALUES (?, ?, ?, 'claim')", input.id, input.evidenceId, input.excerpt);
 }
 
-/** Stand-ins for the tables migrations 0030 (events) and 0031 (signals) add on their own branches. */
-async function installSignalsAndEvents(f: Fixture) {
+/** Signals are not part of the migrations installed by this fixture yet. */
+async function installSignals(f: Fixture) {
   await f.run(`CREATE TABLE ci_signals (id text PRIMARY KEY, company_id text NOT NULL, statement text NOT NULL, claim_type integer NOT NULL, confidence integer, state text NOT NULL, created_at text NOT NULL)`);
   await f.run(`CREATE TABLE ci_signal_evidence (signal_id text NOT NULL, evidence_id text NOT NULL, excerpt text NOT NULL, is_occurrence integer DEFAULT 0)`);
-  await f.run(`CREATE TABLE ci_events (id text PRIMARY KEY, company_id text NOT NULL, event_date text NOT NULL, date_precision text NOT NULL, event_type text NOT NULL, description text NOT NULL, state text NOT NULL, supersedes_id text, created_at text NOT NULL)`);
-  await f.run(`CREATE TABLE ci_event_evidence (event_id text NOT NULL, evidence_id text NOT NULL, excerpt text NOT NULL)`);
 }
 
 async function addSignal(f: Fixture, input: { id: string; claimType: number; state?: string; evidenceId: string; excerpt: string }) {
@@ -142,9 +140,9 @@ async function addSignal(f: Fixture, input: { id: string; claimType: number; sta
 }
 
 async function addEvent(f: Fixture, input: { id: string; type: string; date: string; evidenceId: string; excerpt: string; state?: string }) {
-  await f.run("INSERT INTO ci_events (id, company_id, event_date, date_precision, event_type, description, state, created_at) VALUES (?, 'acme', ?, 'day', ?, ?, ?, ?)",
+  await f.run("INSERT INTO ci_events (id, company_id, event_date, date_precision, event_type, description, state, origin, created_at) VALUES (?, 'acme', ?, 'day', ?, ?, ?, 'extracted', ?)",
     input.id, input.date, input.type, `Event ${input.id}`, input.state ?? "accepted", day(1));
-  await f.run("INSERT INTO ci_event_evidence (event_id, evidence_id, excerpt) VALUES (?, ?, ?)", input.id, input.evidenceId, input.excerpt);
+  await f.run("INSERT INTO ci_event_evidence (event_id, evidence_id, excerpt, created_at) VALUES (?, ?, ?, ?)", input.id, input.evidenceId, input.excerpt, day(1));
 }
 
 async function compose(f: Fixture) {
@@ -170,7 +168,7 @@ test("a homepage-only company renders the snapshot and every other section as an
       same(item.items, [], `${key} renders no material while insufficient`);
     }
     assert.match(section(composed, "promise").gaps.join(" "), /ci_signals/);
-    assert.match(section(composed, "market_presence").note ?? "", /Events are not available yet/);
+    assert.equal(section(composed, "market_presence").note, null, "the real events migration is installed");
     const gaps = section(composed, "open_gaps").gaps;
     assert.ok(gaps.some((gap) => /What they promise \(unanswered: What do they promise, how, and to whom\?\)/.test(gap)));
     assert.ok(gaps.some((gap) => /How the product works/.test(gap)));
@@ -206,7 +204,7 @@ test("how it works needs two distinct documentation or support evidence records 
 test("promise needs three accepted claim-type 2 signals; product counts product knowledge and claim-type 1 signals", async () => {
   const f = await open();
   try {
-    await installSignalsAndEvents(f);
+    await installSignals(f);
     await addEvidence(f, { id: "home", content: "We are the leading invoice platform. Pricing starts at 99 per month." });
     await addSignal(f, { id: "s1", claimType: 2, evidenceId: "home", excerpt: "We are the leading invoice platform." });
     await addSignal(f, { id: "s2", claimType: 2, evidenceId: "home", excerpt: "We are the leading invoice platform." });
@@ -234,7 +232,7 @@ test("promise needs three accepted claim-type 2 signals; product counts product 
 test("market presence and what is changing read accepted events and recent insights inside the 90-day window", async () => {
   const f = await open();
   try {
-    await installSignalsAndEvents(f);
+    await installSignals(f);
     await addEvidence(f, { id: "news", content: "Acme keynoted FinanceCon. Acme shipped version 4.", publishedAt: day(20) });
     await addEvidence(f, { id: "old", content: "Acme shipped version 2 long ago.", publishedAt: day(500), retrievedAt: day(500) });
     await addEvent(f, { id: "ev-old", type: "release", date: day(200).slice(0, 10), evidenceId: "old", excerpt: "Acme shipped version 2" });

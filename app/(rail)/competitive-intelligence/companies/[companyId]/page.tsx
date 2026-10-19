@@ -25,6 +25,11 @@ import { DetailHeader, Pill, TabLinks, Unavailable } from "../../../../../compon
 import { CompanyDossier } from "../../../../../components/rail/company-dossier";
 import { SourceRegisterTable } from "../../../../../components/rail/source-register-table";
 import { getCiRepository } from "../../../../../lib/competitive-intelligence/repository";
+import { getEventService } from "../../../../../lib/competitive-intelligence/event-service-server";
+import { getEventRepository } from "../../../../../lib/competitive-intelligence/events-repository";
+import { CI_EVENT_TYPE_LABELS, formatEventDate, type CiEvent } from "../../../../../lib/competitive-intelligence/events";
+import type { CiEventCandidateSet } from "../../../../../lib/competitive-intelligence/types";
+import { ManualEventForm } from "../../../../../components/rail/timeline/manual-event-form";
 import { getDossierRepository } from "../../../../../lib/competitive-intelligence/dossier-server";
 import type { DossierSummary, StoredDossier } from "../../../../../lib/competitive-intelligence/dossier-repository";
 import { logFailure } from "../../../../../lib/monitoring";
@@ -44,7 +49,7 @@ export default async function CompanyPage({
   searchParams,
 }: {
   params: Promise<{ companyId: string }>;
-  searchParams: Promise<{ proposal?: string; scan?: string; tab?: string; version?: string }>;
+  searchParams: Promise<{ proposal?: string; scan?: string; event?: string; tab?: string; version?: string }>;
 }) {
   const { companyId } = await params;
   const query = await searchParams;
@@ -63,8 +68,13 @@ export default async function CompanyPage({
     repository.listProfileProposals({ companyId }),
     repository.listCompanyKnowledgeItems(companyId),
   ]);
+  // Events need migration 0030; before it is applied the page renders without them.
+  const [eventSets, eventHistory] = await Promise.all([
+    getEventService().listEventCandidateSets(companyId).catch((): CiEventCandidateSet[] => []),
+    getEventRepository().listEventHistory(companyId).catch((): CiEvent[] | null => null),
+  ]);
   const latestScan = scans[0] ?? null;
-  const reviews = companyProfileReviewQueue(scans, proposals, query);
+  const reviews = companyProfileReviewQueue(scans, proposals, query, { events: eventSets });
   const pendingSuggestions = reviews.reduce((count, review) => count + review.pendingCount, 0);
   const collectedCount = latestScan?.evidence.filter((item) => item.evidenceId).length ?? 0;
   const failedCount = latestScan?.evidence.filter((item) => item.collectionStatus === "failed").length ?? 0;
@@ -234,12 +244,43 @@ export default async function CompanyPage({
           <div id="profile-scan-review" />
           <Section
             title={`Review queue · ${pendingSuggestions} pending`}
-            description="Accept, edit, or reject profile suggestions and knowledge facts. Review every item in a set, then apply that review together."
+            description="Accept, edit, or reject profile suggestions, knowledge facts and event candidates. Review every item in a set, then apply that review together."
           >
             <CompanyProfileReviewQueue company={company} reviews={reviews} />
           </Section>
         </div>
       ) : null}
+      <Section
+        title={`Events · ${eventHistory?.filter((event) => event.state === "accepted" && !event.supersededById).length ?? 0} on the timeline`}
+        description="Dated moments for the Context timeline. Extracted events wait for review; your own entries need a note on where they come from."
+        action={<Link className="text-link" href={`/context?tab=timeline&scope=${company.id}`}>Open timeline →</Link>}
+      >
+        {eventHistory === null ? (
+          <div className="empty-state"><strong>Events are not available yet</strong><p>The events table (migration 0030) has not been applied to this database.</p></div>
+        ) : (
+          <div className="space-y-6">
+            {company.status === "active" ? (
+              <div className="flex flex-wrap items-center gap-3">
+                <ApiActionButton
+                  endpoint={`/api/v1/competitive-intelligence/companies/${company.id}/event-extraction`}
+                  pendingLabel="Reading evidence…"
+                  success="Event extraction finished. Candidates, if any, are in the review queue above."
+                >
+                  Find events in evidence
+                </ApiActionButton>
+                <span className="text-xs text-ink-muted">Reads up to 12 collected evidence items. Every date must be stated in the cited text or the page&apos;s published date.</span>
+              </div>
+            ) : null}
+            {company.status === "active" ? (
+              <details className="rounded-lg border border-line p-3">
+                <summary className="cursor-pointer text-sm font-medium text-ink">Add an event by hand</summary>
+                <div className="mt-3"><ManualEventForm companyId={company.id} regulator={isRegulator} /></div>
+              </details>
+            ) : <div className="empty-state"><strong>Archived · read-only</strong><p>Events are kept and show on the timeline with Show archived.</p></div>}
+            <EventHistory events={eventHistory} />
+          </div>
+        )}
+      </Section>
       {isRegulator ? (
         <RegulatorHighlights companyId={company.id} regulatorName={company.name} disabled={company.status !== "active"} />
       ) : (
@@ -327,6 +368,25 @@ export default async function CompanyPage({
       ) : null}
         </>
       ) : null}
+    </div>
+  );
+}
+
+function EventHistory({ events }: { events: CiEvent[] }) {
+  if (!events.length) return <p className="text-sm text-ink-muted">No events yet.</p>;
+  const sorted = [...events].sort((left, right) => right.eventDate.localeCompare(left.eventDate) || right.createdAt.localeCompare(left.createdAt));
+  return (
+    <div>
+      <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-muted">Event history · all states</h3>
+      <ul className="divide-y divide-line">
+        {sorted.map((event) => (
+          <li key={event.id} className={`flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 text-sm ${event.state === "rejected" || event.supersededById ? "text-ink-muted" : "text-ink"}`}>
+            <span className="w-24 shrink-0 font-mono text-xs">{formatEventDate(event)}</span>
+            <span className="min-w-0 flex-1">{event.description}</span>
+            <span className="text-xs text-ink-muted">{CI_EVENT_TYPE_LABELS[event.eventType]} · {event.origin === "manual" ? "manual" : "extracted"} · {event.supersededById ? "corrected" : event.state}{event.rejectionReason ? ` (${event.rejectionReason})` : ""}{event.citations.length ? ` · ${event.citations.length} citation${event.citations.length === 1 ? "" : "s"}` : ""}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
