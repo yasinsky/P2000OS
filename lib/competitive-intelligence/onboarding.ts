@@ -10,7 +10,6 @@ import {
   isManifestDecision,
   projectCoverage,
   type CiCompanyCoverage,
-  type CiManifestDecision,
 } from "./coverage";
 import { recordDecision, type FeedbackSink } from "./feedback";
 import type { CiCompetitorCandidate, D1OnboardingRepository } from "./onboarding-repository";
@@ -295,9 +294,9 @@ export class OnboardingService {
       });
       companyId = company.id;
     } catch (error) {
-      const existing = error instanceof CiValidationError && error.code === "COMPANY_ALREADY_EXISTS"
-        ? (error.details as { existing?: { id: string } } | undefined)?.existing
-        : undefined;
+      // Matched by code, not instanceof: the create path may run in another module instance.
+      const failure = error as { code?: unknown; details?: { existing?: { id: string } } } | null;
+      const existing = failure?.code === "COMPANY_ALREADY_EXISTS" ? failure.details?.existing : undefined;
       if (!existing) throw error;
       companyId = existing.id;
     }
