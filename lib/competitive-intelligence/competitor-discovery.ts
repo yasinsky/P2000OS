@@ -1,6 +1,7 @@
 import type { CiRecognitionResult } from "./recognition";
 import { normalizedOrganisationDomain } from "./recognition";
 import { normalizePublicUrl } from "./validation";
+import { CI_DISCOVERY_METHODS, type CiDiscoveryMethod } from "./onboarding-vocabulary";
 
 /**
  * Competitor discovery (onboarding step 3, PRD C). Bounded, provider-backed and
@@ -15,20 +16,7 @@ export const CI_COMPETITOR_SUGGESTION_CAP = 15;
 export const CI_OWN_SITE_MAX_PAGES = 3;
 export const CI_COMPETITOR_DISCOVERY_VERSION = "1.0.0";
 
-export const CI_DISCOVERY_METHODS = [
-  "comparison_search",
-  "review_site",
-  "own_site",
-  "business_database",
-] as const;
-export type CiDiscoveryMethod = (typeof CI_DISCOVERY_METHODS)[number];
-
-export const CI_DISCOVERY_METHOD_LABELS: Record<CiDiscoveryMethod, string> = {
-  comparison_search: "Comparison search",
-  review_site: "Review sites",
-  own_site: "Your website",
-  business_database: "Business database",
-};
+export { CI_DISCOVERY_METHODS, CI_DISCOVERY_METHOD_LABELS, type CiDiscoveryMethod } from "./onboarding-vocabulary";
 
 export interface CiDiscoveryQuery {
   method: CiDiscoveryMethod;

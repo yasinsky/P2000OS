@@ -4,11 +4,14 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { AddThinkingPoint, ManualPoint, PositioningMap } from "../../../components/rail/context-panels";
+import { OnboardingChecklistCard } from "../../../components/rail/onboarding/checklist-card";
 import { PersonaSelect } from "../../../components/rail/persona-select";
 import { ButtonLink, Card, CompanyChip, PageHeader, Pill, Unavailable } from "../../../components/rail/primitives";
 import { loadContextData, type ContextData } from "../../../lib/competitive-intelligence/context-data";
 import { CLAIM_STRENGTH_RULE, CLAIM_STRENGTH_WORDS, claimStrength, confidenceWord } from "../../../lib/context-manual";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
+import { getOnboardingService } from "../../../lib/competitive-intelligence/onboarding-server";
+import type { OnboardingStatus } from "../../../lib/competitive-intelligence/onboarding";
 import type { ArchivedItem } from "../../../lib/competitive-intelligence/archive";
 import { logFailure } from "../../../lib/monitoring";
 import { lensBoost, lensMatches, personaTerms } from "../../../lib/personas/lens";
@@ -52,8 +55,15 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
     logFailure("page", "context.personas", error);
   }
   const lens = personas.find((persona) => persona.id === single(params.persona)) ?? null;
+  let onboarding: OnboardingStatus | null = null;
+  try {
+    onboarding = await getOnboardingService().status();
+  } catch (error) {
+    logFailure("page", "context.onboarding", error);
+  }
   return (
     <>
+      {params.embedded === "1" ? null : <OnboardingChecklistCard status={onboarding} />}
       <PageHeader
         title="Context"
         description="Thinking points, positioning, themes and campaign hooks, with the evidence behind each. Ranking and counts are rule-based."

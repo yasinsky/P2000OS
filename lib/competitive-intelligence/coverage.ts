@@ -1,4 +1,10 @@
 import { sourceClassOf } from "./grades";
+import {
+  CI_CHECKLIST_SOURCE_CLASSES,
+  CI_MANIFEST_DECISIONS,
+  type CiCoverageState,
+  type CiManifestDecision,
+} from "./onboarding-vocabulary";
 import type {
   CiScanManifestEntry,
   CiSource,
@@ -6,76 +12,13 @@ import type {
   CiSourceMonitoringState,
 } from "./types";
 
+export * from "./onboarding-vocabulary";
+
 /**
  * Source-class coverage (onboarding step 2 and the setup dashboard, PRD C).
  * A read-only projection of what the scan manifest found and which sources are
  * configured, per company and source class. Nothing here fetches or writes.
  */
-
-export type CiManifestDecision = CiScanManifestEntry["decision"];
-export const CI_MANIFEST_DECISIONS: readonly CiManifestDecision[] = [
-  "monitor",
-  "collect_once",
-  "ignore",
-  "needs_manual_access",
-];
-
-export type CiCoverageState = "found" | "not_found" | "needs_adapter" | "blocked";
-
-/** The checklist rows, in the order the PRD lists them. */
-export const CI_CHECKLIST_SOURCE_CLASSES: readonly CiSourceClass[] = [
-  "corporate_website",
-  "product_documentation",
-  "support_site",
-  "release_notes",
-  "newsroom",
-  "blog",
-  "linkedin",
-  "review_site",
-  "youtube",
-  "public_newsletter",
-  "event_website",
-];
-
-export const CI_SOURCE_CLASS_LABELS: Record<CiSourceClass, string> = {
-  corporate_website: "Website pages",
-  product_documentation: "Product documentation",
-  blog: "Blog",
-  release_notes: "Release notes",
-  newsroom: "Newsroom & press",
-  press_release_service: "Press release service",
-  linkedin: "LinkedIn page",
-  youtube: "Video channel",
-  podcast_transcript: "Podcast transcripts",
-  business_database: "Business database",
-  web_archive: "Web archive",
-  public_newsletter: "Public newsletter",
-  event_website: "Events & webinars",
-  review_site: "Review sites",
-  support_site: "Support site",
-};
-
-/** What each class tells you, for the checklist row hint. */
-export const CI_SOURCE_CLASS_HINTS: Partial<Record<CiSourceClass, string>> = {
-  corporate_website: "Product, mission and vertical pages: what they promise and who they sell to.",
-  product_documentation: "How the product works.",
-  support_site: "How the product works in practice.",
-  release_notes: "Delivery history, one to two years back.",
-  newsroom: "Announcements and press releases.",
-  blog: "Positioning and thought leadership.",
-  linkedin: "Detected only. LinkedIn is not crawled; read it yourself.",
-  review_site: "G2, Capterra, Trustpilot, SourceForge.",
-  youtube: "Detected only. A transcript adapter is future work.",
-  public_newsletter: "Public newsletter archive.",
-  event_website: "Events, webinars and conference appearances.",
-};
-
-export const CI_COVERAGE_STATE_LABELS: Record<CiCoverageState, string> = {
-  found: "Found",
-  not_found: "Not found",
-  needs_adapter: "Needs adapter",
-  blocked: "Blocked",
-};
 
 export interface CiCoverageCell {
   sourceClass: CiSourceClass;
@@ -173,6 +116,3 @@ export function projectCoverage(input: {
     });
 }
 
-export function isManifestDecision(value: unknown): value is CiManifestDecision {
-  return typeof value === "string" && (CI_MANIFEST_DECISIONS as readonly string[]).includes(value);
-}
