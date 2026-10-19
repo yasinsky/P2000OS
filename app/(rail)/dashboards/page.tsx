@@ -186,7 +186,7 @@ async function PolicyReviewView() {
       <div className="grid gap-4 sm:grid-cols-3">
         <StatTile label="Recorded decisions" value={String(report.totalDecisions)} hint={report.firstDecisionAt ? `Since ${report.firstDecisionAt.slice(0, 10)}` : "None yet"} />
         <StatTile label="Proposed changes" value={String(report.proposals.length)} hint="Read-only; nothing is applied from here" />
-        <StatTile label="Policy versions seen" value={String(Object.values(report.policyVersions).reduce((count, list) => count + list.length, 0))} hint="Across every recorded decision" />
+        <StatTile label="Latest decision" value={report.lastDecisionAt ? report.lastDecisionAt.slice(0, 10) : "–"} hint={`Under ranking policy ${(report.policyVersions.ranking ?? ["unknown"]).join(", ")}`} />
       </div>
       <Card title="Proposed policy changes">
         {report.proposals.length ? (
