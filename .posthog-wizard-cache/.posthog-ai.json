@@ -1,0 +1,5 @@
+{
+  "provider": "manual-capture",
+  "package": "posthog-node",
+  "otel_init_file": "lib/ai-telemetry/posthog-ai-observability.ts"
+}
