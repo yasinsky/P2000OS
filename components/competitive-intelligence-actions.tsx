@@ -5,18 +5,15 @@ import {
   type FormEvent,
   type ReactNode,
   useEffect,
-  useRef,
   useState,
   useTransition,
 } from "react";
 import type {
   CiCompany,
-  CiCompanyKnowledgeCandidate,
   CiOrganisationCategory,
 } from "../lib/competitive-intelligence/types";
 import type { CiRecognitionCandidate, CiRecognitionResult } from "../lib/competitive-intelligence/recognition";
 import { CI_REJECTION_REASONS, CI_TAXONOMY } from "../lib/competitive-intelligence/types";
-import type { CiProfileReviewGroup } from "../lib/competitive-intelligence/profile-review-queue";
 import { CompanyLogo } from "./company-logo";
 
 type ActionResult = {
@@ -44,7 +41,7 @@ function actionFailureMessage(
   return reason;
 }
 
-function useApiAction() {
+export function useApiAction() {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [message, setMessage] = useState<string | null>(null);
@@ -114,7 +111,7 @@ function useApiAction() {
   return { act, pending, message, tone, setMessage };
 }
 
-function StatusMessage({ message, tone }: { message: string | null; tone: "success" | "error" }) {
+export function StatusMessage({ message, tone }: { message: string | null; tone: "success" | "error" }) {
   return message ? (
     <p className={`ci-form-message ci-form-message--${tone}`} role="status">
       {message}
@@ -625,18 +622,18 @@ export function ScanUnscannedCompanies({
   );
 }
 
-function displayProfileValue(value: unknown) {
+export function displayProfileValue(value: unknown) {
   return Array.isArray(value) ? value.join("\n") : String(value ?? "");
 }
 
-const mergeModeEligibleFields = new Set([
+export const mergeModeEligibleFields = new Set([
   "legalEntities",
   "productUrls",
   "socialUrls",
   "notes",
 ]);
 
-function RejectionReasonSelect({
+export function RejectionReasonSelect({
   value,
   onChange,
 }: {
@@ -653,319 +650,6 @@ function RejectionReasonSelect({
         ))}
       </select>
     </label>
-  );
-}
-
-export function CompanyProfileReviewQueue({
-  company,
-  reviews,
-}: {
-  company: CiCompany;
-  reviews: CiProfileReviewGroup[];
-}) {
-  return (
-    <div className="ci-review-list">
-      {reviews.map((review) => (
-        <CompanyProfileReview
-          key={`${review.kind}:${review.source.id}`}
-          company={company}
-          review={review}
-        />
-      ))}
-    </div>
-  );
-}
-
-function CompanyProfileReview({
-  company,
-  review,
-}: {
-  company: CiCompany;
-  review: CiProfileReviewGroup;
-}) {
-  const scan = review.kind === "scan" ? review.source : null;
-  const proposal = review.kind === "proposal" ? review.source : null;
-  const router = useRouter();
-  const { act, pending, message, tone } = useApiAction();
-  const suggestions = review.source.suggestions.filter((item) => item.status === "pending");
-  const knowledgeCandidates = (scan?.knowledgeCandidates ?? []).filter(
-    (item) => item.status === "pending",
-  );
-  const [decisions, setDecisions] = useState<Record<string, "accept" | "edit" | "reject">>({});
-  const [edits, setEdits] = useState<Record<string, string>>({});
-  const [mergeModes, setMergeModes] = useState<Record<string, "add" | "overwrite">>({});
-  const [reasons, setReasons] = useState<Record<string, string>>({});
-  const [knowledgeDecisions, setKnowledgeDecisions] = useState<
-    Record<string, "accept" | "edit" | "reject">
-  >({});
-  const [knowledgeEdits, setKnowledgeEdits] = useState<Record<string, string>>({});
-  const [knowledgeReasons, setKnowledgeReasons] = useState<Record<string, string>>({});
-  const [conflicted, setConflicted] = useState(false);
-  const reviewedCompanyVersion = useRef(company.updatedAt);
-  useEffect(() => {
-    if (reviewedCompanyVersion.current === company.updatedAt) return;
-    reviewedCompanyVersion.current = company.updatedAt;
-    setDecisions({});
-    setEdits({});
-    setMergeModes({});
-    setReasons({});
-    setKnowledgeDecisions({});
-    setKnowledgeEdits({});
-    setKnowledgeReasons({});
-    setConflicted(false);
-  }, [company.updatedAt]);
-  if (!suggestions.length && !knowledgeCandidates.length) return null;
-  const current = company as unknown as Record<string, unknown>;
-  const complete =
-    suggestions.every((item) => (
-      decisions[item.id] === "reject" ? Boolean(reasons[item.id]) : Boolean(decisions[item.id])
-    )) &&
-    knowledgeCandidates.every((item) => (
-      knowledgeDecisions[item.id] === "reject"
-        ? Boolean(knowledgeReasons[item.id])
-        : Boolean(knowledgeDecisions[item.id])
-    ));
-  function submit() {
-    void act(
-      `/api/v1/competitive-intelligence/companies/${company.id}/${scan ? "profile-scans" : "profile-proposals"}/${review.source.id}/review`,
-      {
-        ...(scan ? { companyUpdatedAt: company.updatedAt } : {}),
-        decisions: suggestions.map((item) => ({
-          suggestionId: item.id,
-          decision: decisions[item.id],
-          editedValue:
-            decisions[item.id] === "edit"
-              ? edits[item.id] ?? displayProfileValue(item.suggestedValue)
-              : undefined,
-          mergeMode:
-            scan && decisions[item.id] !== "reject" && mergeModeEligibleFields.has(item.fieldName)
-              ? mergeModes[item.id] ?? "add"
-              : undefined,
-          reasonCode: decisions[item.id] === "reject" ? reasons[item.id] : undefined,
-        })),
-        ...(scan ? { knowledgeDecisions: knowledgeCandidates.map((item) => ({
-          candidateId: item.id,
-          decision: knowledgeDecisions[item.id],
-          editedValue:
-            knowledgeDecisions[item.id] === "edit"
-              ? knowledgeEdits[item.id] ?? item.statement
-              : undefined,
-          reasonCode: knowledgeDecisions[item.id] === "reject" ? knowledgeReasons[item.id] : undefined,
-        })) } : {}),
-      },
-      {
-        success: "Review applied and evidence history preserved.",
-        onFailure: (result) => {
-          if (result.code !== "COMPANY_SCAN_REVIEW_CONFLICT" && result.code !== "COMPANY_PROPOSAL_REVIEW_CONFLICT") return false;
-          setConflicted(true);
-          return true;
-        },
-      },
-    );
-  }
-  return (
-    <div className="ci-review-list" role="group" aria-label={scan ? `Profile scan ${scan.id}` : `Evidence proposal ${proposal?.id}`}>
-      <div className="ci-record-topline">
-        <strong>{scan ? "Profile scan" : `Evidence proposal v${proposal?.version}`}</strong>
-        <span>{review.pendingCount} pending</span>
-        {proposal ? <a href={`/competitive-intelligence/evidence/${proposal.evidenceId}`}>View evidence →</a> : null}
-      </div>
-      {proposal && proposal.companyUpdatedAt !== company.updatedAt ? (
-        <div className="ci-review-version-notice ci-review-version-notice--conflict" role="alert">
-          <div><strong>This proposal needs an update</strong><p>The company changed after this proposal. Open its evidence and propose an update against the latest profile.</p></div>
-          <a className="button secondary" href={`/competitive-intelligence/evidence/${proposal.evidenceId}#profile-proposal`}>Open evidence</a>
-        </div>
-      ) : null}
-      {scan && scan.companyUpdatedAt !== company.updatedAt ? (
-        <div className="ci-review-version-notice">
-          <div><strong>Reviewing against the latest profile</strong><p>The company changed after this scan. Current values below are the latest version, and accepted suggestions will be merged into that version.</p></div>
-        </div>
-      ) : null}
-      {conflicted ? (
-        <div className="ci-review-version-notice ci-review-version-notice--conflict" role="alert">
-          <div><strong>The profile changed again while this review was open</strong><p>{scan ? "Refresh the current values, then review every suggestion again before applying." : "Refresh the current values, then open the evidence to propose an updated review."}</p></div>
-          <button type="button" className="button secondary" onClick={() => router.refresh()}>Refresh latest profile</button>
-        </div>
-      ) : null}
-      {knowledgeCandidates.length ? (
-        <div className="ci-review-toolbar">
-          <div>
-            <strong>Top facts</strong>
-            <span>{knowledgeCandidates.length} ranked by confidence</span>
-          </div>
-          <button
-            type="button"
-            className="button secondary"
-            disabled={pending}
-            onClick={() => setKnowledgeDecisions((state) => ({
-              ...state,
-              ...Object.fromEntries(
-                knowledgeCandidates
-                  .filter((item) => item.confidence >= 80)
-                  .map((item) => [item.id, "accept"]),
-              ),
-            }))}
-          >
-            Accept recommended (80%+)
-          </button>
-        </div>
-      ) : null}
-      {knowledgeCandidates.map((candidate: CiCompanyKnowledgeCandidate) => (
-        <article key={candidate.id} className="ci-review-card ci-fact-card">
-          <div className="ci-review-heading">
-            <div>
-              <span>{candidate.topic.replaceAll("-", " ")} · knowledge fact</span>
-              <strong>{candidate.confidence}% confidence</strong>
-            </div>
-            <p>{candidate.rationale}</p>
-          </div>
-          <div className="ci-fact-statement">
-            {knowledgeDecisions[candidate.id] === "edit" ? (
-              <textarea
-                aria-label="Edit knowledge fact"
-                value={knowledgeEdits[candidate.id] ?? candidate.statement}
-                onChange={(event) => setKnowledgeEdits((state) => ({
-                  ...state,
-                  [candidate.id]: event.target.value,
-                }))}
-              />
-            ) : <strong>{candidate.statement}</strong>}
-          </div>
-          <div className="ci-review-evidence">
-            {candidate.evidenceReferences.map((reference, index) => (
-              <div key={`${reference.evidenceId}-${index}`}>
-                <blockquote>“{reference.excerpt}”</blockquote>
-                <p>{reference.claim}</p>
-                <span>
-                  <a href={`/competitive-intelligence/evidence/${reference.evidenceId}`}>Stored evidence</a>
-                  {" · "}
-                  <a href={reference.sourceUrl} target="_blank" rel="noreferrer">Original source ↗</a>
-                </span>
-              </div>
-            ))}
-          </div>
-          <div className="ci-feedback-choice">
-            {(["accept", "edit", "reject"] as const).map((decision) => (
-              <button
-                type="button"
-                key={decision}
-                className={knowledgeDecisions[candidate.id] === decision ? "active" : ""}
-                aria-pressed={knowledgeDecisions[candidate.id] === decision}
-                disabled={pending}
-                onClick={() => setKnowledgeDecisions((state) => ({
-                  ...state,
-                  [candidate.id]: decision,
-                }))}
-              >
-                {decision[0].toUpperCase() + decision.slice(1)}
-              </button>
-            ))}
-          </div>
-          {knowledgeDecisions[candidate.id] === "reject" ? (
-            <RejectionReasonSelect
-              value={knowledgeReasons[candidate.id] ?? ""}
-              onChange={(value) => setKnowledgeReasons((state) => ({ ...state, [candidate.id]: value }))}
-            />
-          ) : null}
-        </article>
-      ))}
-      {suggestions.map((suggestion) => (
-        <article key={suggestion.id} className="ci-review-card">
-          <div className="ci-review-heading">
-            <div>
-              <span>{suggestion.operation} · {suggestion.fieldName === "notes" ? "Context" : suggestion.fieldName}</span>
-              <strong>{suggestion.confidence}% confidence</strong>
-            </div>
-            <p>{suggestion.rationale}</p>
-          </div>
-          <div className="ci-review-comparison">
-            <div>
-              <span>Current</span>
-              <pre>{displayProfileValue(current[suggestion.fieldName]) || "Not set"}</pre>
-            </div>
-            <div>
-              <span>Proposed</span>
-              {decisions[suggestion.id] === "edit" ? (
-                <textarea
-                  aria-label={`Edit ${suggestion.fieldName === "notes" ? "Context" : suggestion.fieldName}`}
-                  value={edits[suggestion.id] ?? displayProfileValue(suggestion.suggestedValue)}
-                  onChange={(event) => setEdits((state) => ({
-                    ...state,
-                    [suggestion.id]: event.target.value,
-                  }))}
-                />
-              ) : (
-                <pre>{displayProfileValue(suggestion.suggestedValue)}</pre>
-              )}
-            </div>
-          </div>
-          <div className="ci-review-evidence">
-            {suggestion.evidenceReferences.map((reference, index) => (
-              <div key={`${reference.evidenceId}-${index}`}>
-                <blockquote>“{reference.excerpt}”</blockquote>
-                <p>{reference.claim}</p>
-                <span>
-                  <a href={`/competitive-intelligence/evidence/${reference.evidenceId}`}>Evidence</a>
-                  {" · "}
-                  <a href={reference.sourceUrl} target="_blank" rel="noreferrer">Source ↗</a>
-                </span>
-              </div>
-            ))}
-          </div>
-          <div className="ci-feedback-choice">
-            {(["accept", "edit", "reject"] as const).map((decision) => (
-              <button
-                type="button"
-                key={decision}
-                className={decisions[suggestion.id] === decision ? "active" : ""}
-                aria-pressed={decisions[suggestion.id] === decision}
-                disabled={pending}
-                onClick={() => setDecisions((state) => ({
-                  ...state,
-                  [suggestion.id]: decision,
-                }))}
-              >
-                {decision[0].toUpperCase() + decision.slice(1)}
-              </button>
-            ))}
-          </div>
-          {decisions[suggestion.id] === "reject" ? (
-            <RejectionReasonSelect
-              value={reasons[suggestion.id] ?? ""}
-              onChange={(value) => setReasons((state) => ({ ...state, [suggestion.id]: value }))}
-            />
-          ) : null}
-          {scan && (decisions[suggestion.id] === "accept" || decisions[suggestion.id] === "edit") &&
-            mergeModeEligibleFields.has(suggestion.fieldName) ? (
-            <div className="ci-merge-mode-choice">
-              <span>{suggestion.fieldName === "notes" ? "Add to Context, or replace it?" : "Add to the list, or replace it?"}</span>
-              {(["add", "overwrite"] as const).map((mode) => (
-                <button
-                  type="button"
-                  key={mode}
-                  className={(mergeModes[suggestion.id] ?? "add") === mode ? "active" : ""}
-                  onClick={() => setMergeModes((state) => ({ ...state, [suggestion.id]: mode }))}
-                >
-                  {mode === "add" ? "Add" : "Overwrite"}
-                </button>
-              ))}
-            </div>
-          ) : null}
-        </article>
-      ))}
-      <div className="ci-form-footer">
-        <button
-          type="button"
-          className="button primary"
-          disabled={pending || !complete || conflicted || Boolean(proposal && proposal.companyUpdatedAt !== company.updatedAt)}
-          onClick={submit}
-        >
-          {pending ? "Applying…" : "Apply review"}
-        </button>
-        {!complete ? <span className="ci-form-help">Review every item in this set first.</span> : null}
-        <StatusMessage message={message} tone={tone} />
-      </div>
-    </div>
   );
 }
 

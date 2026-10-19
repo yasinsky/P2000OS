@@ -34,9 +34,47 @@ const files = [
   resolve(root, "drizzle/0026_context_manual.sql"),
   resolve(root, "drizzle/0027_regulator_settings.sql"),
   resolve(root, "drizzle/0028_company_data_sources.sql"),
+  resolve(root, "drizzle/0029_dossier_foundation.sql"),
 ];
 
+// Column-adding migrations cannot be re-run; skip each once its column exists.
+const columnProbes = {
+  "0028_company_data_sources.sql": ["ci_companies", "data_sources_json"],
+  "0029_dossier_foundation.sql": ["ci_taxonomy_terms", "dimension"],
+};
+
 for (const file of files) {
+  const columnProbe = Object.entries(columnProbes).find(([name]) => file.endsWith(name));
+  if (columnProbe) {
+    const [, [table, column]] = columnProbe;
+    const probe = spawnSync(
+      process.execPath,
+      [
+        wrangler,
+        "d1",
+        "execute",
+        database,
+        "--local",
+        "--config",
+        config,
+        "--persist-to",
+        resolve(root, ".wrangler/state"),
+        "--command",
+        `SELECT COUNT(*) AS ready FROM pragma_table_info('${table}') WHERE name = '${column}'`,
+        "--json",
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          WRANGLER_LOG_PATH: resolve(root, ".wrangler/logs"),
+          WRANGLER_WRITE_LOGS: "false",
+        },
+      },
+    );
+    if (probe.status === 0 && /"ready"\s*:\s*1/.test(probe.stdout)) continue;
+  }
   if (file.endsWith("0006_competitive_intelligence_reliability.sql")) {
     const probe = spawnSync(
       process.execPath,

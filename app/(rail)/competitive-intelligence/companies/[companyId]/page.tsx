@@ -8,9 +8,9 @@ import {
   CompanyProfileForm,
   CompanyLogoForm,
   CompanyFactDiscoveryForm,
-  CompanyProfileReviewQueue,
   CompanyProfileScanAction,
 } from "../../../../../components/competitive-intelligence-actions";
+import { CompanyProfileReviewQueue } from "../../../../../components/rail/review-queue";
 import { CompanyLogo } from "../../../../../components/company-logo";
 import { companyProfileReviewQueue } from "../../../../../lib/competitive-intelligence/profile-review-queue";
 import {

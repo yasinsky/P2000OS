@@ -1,53 +1,45 @@
-import type { CiEvidenceSummary, CiInsight, CiOrganisationCategory } from "./types";
+import {
+  declareReadiness,
+  minDistinctEvidence,
+  minInsights,
+  minRecentEvidence,
+  officialSourceRequired,
+  type ReadinessEvidence,
+} from "./readiness";
+import type { CiInsight, CiOrganisationCategory } from "./types";
 
 export const CI_BRIEF_MIN_DISTINCT_EVIDENCE = 2;
 export const CI_BRIEF_MAX_EVIDENCE_AGE_DAYS = 90;
 
+/** The Phase 0 brief gate as one readiness declaration (plan section 4.1). */
+export const BRIEF_READINESS = declareReadiness({
+  name: "brief",
+  requirements: [
+    minDistinctEvidence(CI_BRIEF_MIN_DISTINCT_EVIDENCE),
+    minRecentEvidence(CI_BRIEF_MAX_EVIDENCE_AGE_DAYS),
+    minInsights(1),
+    officialSourceRequired({
+      when: (input) => input.category === "industry_governance",
+      message: () =>
+        "At least one evidence record flagged as an official source (regulator, standards body, or similar) is required for an industry-governance brief.",
+    }),
+  ],
+});
+
 export function assessBriefReadiness(
-  evidence: Array<
-    Pick<CiEvidenceSummary, "normalizedHash" | "publishedAt" | "retrievedAt"> & {
-      isOfficialSource?: boolean;
-    }
-  >,
+  evidence: Array<Pick<ReadinessEvidence, "normalizedHash" | "publishedAt" | "retrievedAt"> & { isOfficialSource?: boolean }>,
   insights: Array<Pick<CiInsight, "id">>,
   now: Date,
   category: CiOrganisationCategory = "competitor",
 ) {
-  const distinctEvidenceCount = new Set(
-    evidence.map((item) => item.normalizedHash).filter(Boolean),
-  ).size;
-  const cutoff = now.getTime() - CI_BRIEF_MAX_EVIDENCE_AGE_DAYS * 86_400_000;
-  const recentEvidenceCount = evidence.filter((item) => {
-    const timestamp = new Date(item.publishedAt ?? item.retrievedAt).getTime();
-    return Number.isFinite(timestamp) && timestamp >= cutoff;
-  }).length;
-  const officialEvidenceCount = evidence.filter((item) => item.isOfficialSource).length;
-  const missing: string[] = [];
-  if (distinctEvidenceCount < CI_BRIEF_MIN_DISTINCT_EVIDENCE) {
-    missing.push(
-      `At least ${CI_BRIEF_MIN_DISTINCT_EVIDENCE} distinct evidence records are required; ${distinctEvidenceCount} are available.`,
-    );
-  }
-  if (!recentEvidenceCount) {
-    missing.push(
-      `At least one evidence record retrieved or published in the last ${CI_BRIEF_MAX_EVIDENCE_AGE_DAYS} days is required.`,
-    );
-  }
-  if (!insights.length) {
-    missing.push("At least one completed evidence-backed insight is required.");
-  }
-  if (category === "industry_governance" && !officialEvidenceCount) {
-    missing.push(
-      "At least one evidence record flagged as an official source (regulator, standards body, or similar) is required for an industry-governance brief.",
-    );
-  }
+  const verdict = BRIEF_READINESS.assess({ evidence, insights, now, category });
   return {
-    status: missing.length ? "insufficient" as const : "ready" as const,
-    distinctEvidenceCount,
-    recentEvidenceCount,
-    officialEvidenceCount,
-    insightCount: insights.length,
-    missing,
+    status: verdict.status,
+    distinctEvidenceCount: verdict.counts.distinctEvidence,
+    recentEvidenceCount: verdict.counts.recentEvidence,
+    officialEvidenceCount: verdict.counts.officialEvidence,
+    insightCount: verdict.counts.insights,
+    missing: verdict.missing,
   };
 }
 
