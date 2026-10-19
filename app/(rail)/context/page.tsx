@@ -6,10 +6,14 @@ import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { AddThinkingPoint, ManualPoint, PositioningMap } from "../../../components/rail/context-panels";
 import { OnboardingChecklistCard } from "../../../components/rail/onboarding/checklist-card";
 import { PersonaSelect } from "../../../components/rail/persona-select";
-import { ButtonLink, Card, CompanyChip, PageHeader, Pill, Unavailable } from "../../../components/rail/primitives";
+import { ButtonLink, Card, CompanyChip, PageHeader, Pill, TabLinks, Unavailable } from "../../../components/rail/primitives";
 import { loadContextData, type ContextData } from "../../../lib/competitive-intelligence/context-data";
 import { CLAIM_STRENGTH_RULE, CLAIM_STRENGTH_WORDS, claimStrength, confidenceWord } from "../../../lib/context-manual";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
+import { getDossierRepository } from "../../../lib/competitive-intelligence/dossier-server";
+import type { DossierSummary } from "../../../lib/competitive-intelligence/dossier-repository";
+import { contextHref, resolveContextTab, type ContextTab } from "../../../lib/context-view";
+import { filterByScope } from "../../../lib/dataset-view";
 import { getOnboardingService } from "../../../lib/competitive-intelligence/onboarding-server";
 import type { OnboardingStatus } from "../../../lib/competitive-intelligence/onboarding";
 import type { ArchivedItem } from "../../../lib/competitive-intelligence/archive";
@@ -23,6 +27,7 @@ export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
+const tabLabels: Record<ContextTab, string> = { overview: "Overview", dossiers: "Dossiers" };
 const heatClasses = ["bg-subtle text-ink-muted", "bg-brand-tint text-brand-ink", "bg-brand/40 text-ink", "bg-brand text-on-brand"];
 const TIMELINE_LIMIT = 8;
 
@@ -33,6 +38,7 @@ function single(value: string | string[] | undefined) {
 export default async function ContextPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
   const scope = single(params.scope);
+  const tab = resolveContextTab(params.tab);
   const showArchived = single(params.showArchived) === "1";
   let data: ContextData | null = null;
   try {
@@ -55,6 +61,14 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
     logFailure("page", "context.personas", error);
   }
   const lens = personas.find((persona) => persona.id === single(params.persona)) ?? null;
+  let dossiers: DossierSummary[] | null = null;
+  if (tab === "dossiers") {
+    try {
+      dossiers = await getDossierRepository().listLatestDossiers({ includeArchived: showArchived });
+    } catch (error) {
+      logFailure("page", "context.dossiers", error);
+    }
+  }
   let onboarding: OnboardingStatus | null = null;
   try {
     onboarding = await getOnboardingService().status();
@@ -67,9 +81,16 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
       <PageHeader
         title="Context"
         description="Thinking points, positioning, themes and campaign hooks, with the evidence behind each. Ranking and counts are rule-based."
-        actions={<><Suspense fallback={null}><PersonaSelect personas={personas} /></Suspense><ButtonLink href="#briefs" variant="outlined">Briefs</ButtonLink><ButtonLink href="/dataset?tab=personas" variant="text">Persona library</ButtonLink></>}
+        actions={<><Suspense fallback={null}><PersonaSelect personas={personas} /></Suspense><ButtonLink href="/dataset?tab=personas" variant="text">Persona library</ButtonLink></>}
       />
-      {!data ? <Unavailable what="Context" /> : (
+      <TabLinks label="Context sections" tabs={(Object.keys(tabLabels) as ContextTab[]).map((id) => ({ href: contextHref({ tab: id, scope, persona: lens?.id, showArchived }), label: tabLabels[id], active: id === tab }))} />
+      <div className="mt-6">
+      {!data ? <Unavailable what="Context" /> : tab === "dossiers" ? (
+        <div className="space-y-4">
+          <DossiersCard data={data} dossiers={dossiers} scope={scope} />
+          <BriefsSection data={data} archivedBriefs={archived.brief} />
+        </div>
+      ) : (
         <div className="space-y-4">
           <div className="grid gap-4 lg:grid-cols-3">
             <ThinkingPoints data={data} lens={lens} />
@@ -78,10 +99,10 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
           </div>
           <TimelineCard data={data} />
           <HooksCard data={data} />
-          <BriefsSection data={data} archivedBriefs={archived.brief} />
           <ArchiveSection entity="insight" items={archived.insight} title="Archived insights" />
         </div>
       )}
+      </div>
     </>
   );
 }
@@ -205,6 +226,44 @@ function HooksCard({ data }: { data: ContextData }) {
         </div>
       ) : <p className="text-sm text-ink-muted">No campaign hooks for the companies in scope.</p>}
     </section>
+  );
+}
+
+function DossiersCard({ data, dossiers, scope }: { data: ContextData; dossiers: DossierSummary[] | null; scope: string | undefined }) {
+  if (!dossiers) return <Unavailable what="Company dossiers" />;
+  const scoped = filterByScope(dossiers, (item) => item.companyId, scope, data.scopeCompanies);
+  const composed = new Set(scoped.map((item) => item.companyId));
+  const missing = filterByScope(data.scopeCompanies, (company) => company.id, scope, data.scopeCompanies).filter((company) => !composed.has(company.id));
+  return (
+    <Card title="Company dossiers">
+      <p className="mb-3 text-sm text-ink-muted">The base-knowledge view per company: who they are, what they promise, how the product works, and a graded source register. The latest version per company; sections only render when their evidence gates pass.</p>
+      {scoped.length ? (
+        <ul className="divide-y divide-line">
+          {scoped.map((dossier) => (
+            <li key={dossier.id}>
+              <Link href={`/competitive-intelligence/companies/${dossier.companyId}?tab=dossier`} className="flex flex-wrap items-center justify-between gap-3 py-3 hover:bg-subtle">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-ink">{dossier.companyName}</p>
+                  <p className="text-xs text-ink-muted">v{dossier.version} · composed {formatCiDate(dossier.composedAt)} · {dossier.readyCount} of {dossier.sectionCount} sections ready · {dossier.staleCount} stale · {dossier.gapCount} open gap{dossier.gapCount === 1 ? "" : "s"}</p>
+                </div>
+                <span className="flex flex-wrap items-center gap-1.5">
+                  {dossier.companyStatus === "archived" ? <Pill tone="warning">Archived · read-only</Pill> : null}
+                  {dossier.staleCount ? <Pill tone="warning">Stale sections</Pill> : null}
+                  <Pill tone={dossier.compositionMode === "ai_prose" ? "info" : "neutral"}>{dossier.compositionMode === "ai_prose" ? "Cited AI prose" : "Deterministic"}</Pill>
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="py-6 text-center text-sm text-ink-muted">No dossiers composed for this scope yet. Open a company and use Compose dossier on its Dossier tab.</p>}
+      {missing.length ? (
+        <p className="mt-3 text-xs text-ink-muted">
+          Not composed yet: {missing.map((company, index) => (
+            <span key={company.id}>{index ? ", " : ""}<Link href={`/competitive-intelligence/companies/${company.id}?tab=dossier`} className="text-brand-ink hover:underline">{company.name}</Link></span>
+          ))}
+        </p>
+      ) : null}
+    </Card>
   );
 }
 

@@ -1,8 +1,20 @@
 import { claimStrength } from "./context-manual";
 import { SCOPE_PARAM } from "./scope";
 
-export function contextHref(query: { scope?: string; persona?: string; showArchived?: boolean }): string {
+/** Context tabs. The overview is the default and is left out of the URL; other views add theirs here. */
+export const CONTEXT_TABS = ["overview", "dossiers"] as const;
+export type ContextTab = (typeof CONTEXT_TABS)[number];
+
+/** Legacy ?tab= values from before the tab strip: insights now live on the overview, briefs next to dossiers. */
+export function resolveContextTab(value: string | string[] | undefined): ContextTab {
+  const tab = Array.isArray(value) ? value[0] : value;
+  if (tab === "briefs") return "dossiers";
+  return (CONTEXT_TABS as readonly string[]).includes(tab ?? "") ? tab as ContextTab : "overview";
+}
+
+export function contextHref(query: { tab?: string; scope?: string; persona?: string; showArchived?: boolean }): string {
   const params = new URLSearchParams();
+  if (query.tab && query.tab !== "overview") params.set("tab", query.tab);
   if (query.showArchived) params.set("showArchived", "1");
   if (query.scope) params.set(SCOPE_PARAM, query.scope);
   if (query.persona) params.set("persona", query.persona);
