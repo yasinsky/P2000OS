@@ -238,7 +238,10 @@ export class DossierService {
       section.proseMode = section.prose.length ? "ai" : "deterministic";
       report.sections[section.key] = { status: "reused", kept: section.prose.length, dropped: [] };
     }
-    report.reason = "No material change: prose carried over from the previous version without a new AI call.";
+    const reused = Object.keys(report.sections).length;
+    report.reason = reused
+      ? `No material change, so cited prose was carried over from version ${previous.version} without a new AI call`
+      : `No material change since version ${previous.version}, so no AI call was made`;
     return report;
   }
 

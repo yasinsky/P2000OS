@@ -66,7 +66,7 @@ export function CompanyDossier({ companyId, companyStatus, dossier, versions, re
               {dossier.compositionMode === "ai_prose"
                 ? `AI wrote ${kept} sentence group${kept === 1 ? "" : "s"} over accepted material only; each cites stored records.${dropped ? ` ${dropped} group${dropped === 1 ? " was" : "s were"} dropped because a citation was missing, unknown or did not support a number.` : ""}`
                 : `Structured lists from accepted material, no AI prose${report.reason ? `: ${report.reason}` : ""}.`}
-              {report.reusedFromVersion ? ` Prose carried over from version ${report.reusedFromVersion}.` : ""}
+              {dossier.compositionMode === "ai_prose" && report.reusedFromVersion ? ` Carried over from version ${report.reusedFromVersion}: nothing material changed.` : ""}
               {report.rejectedCitations ? ` ${report.rejectedCitations} citation excerpt${report.rejectedCitations === 1 ? "" : "s"} did not match stored evidence and ${report.rejectedCitations === 1 ? "was" : "were"} left out of the citation set.` : ""}
             </p>
             {archived ? <p className="text-xs text-ink-muted">Archived companies keep every dossier version readable and are never recomposed. Restore the company to compose again.</p> : null}

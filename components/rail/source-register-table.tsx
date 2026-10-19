@@ -31,7 +31,7 @@ export function SourceRegisterTable({ rows, showCompany = false, editable = true
     return <p className="py-6 text-center text-sm text-ink-muted">{empty ?? "No sources configured or discovered yet. Run the initial scan or add a source."}</p>;
   }
   return (
-    <div className="-mx-4 overflow-x-auto px-4">
+    <div className="w-0 min-w-full overflow-x-auto">
       <table className="w-full min-w-[56rem] text-left text-sm">
         <thead className="text-xs text-ink-muted">
           <tr className="border-b border-line">
@@ -65,7 +65,7 @@ export function SourceRegisterTable({ rows, showCompany = false, editable = true
               </td>
               <td className="py-3 pr-3 text-xs text-ink-muted">
                 {row.lastSuccessAt ? <>Succeeded {formatCiDate(row.lastSuccessAt)}</> : row.lastCheckedAt ? <>Checked {formatCiDate(row.lastCheckedAt)}</> : "Not checked"}
-                {row.latestStatus && row.latestStatus !== "captured" && row.latestStatus !== "unchanged" ? <><br />{row.latestStatus.replaceAll("_", " ")}</> : null}
+                {row.latestStatus && !["captured", "unchanged", "not_checked"].includes(row.latestStatus) ? <><br />{row.latestStatus.replaceAll("_", " ")}</> : null}
               </td>
               <td className="py-3 pr-3 text-right tabular-nums text-ink">{row.evidenceCount}</td>
               <td className="max-w-64 py-3 pr-3 text-xs text-ink-muted">
