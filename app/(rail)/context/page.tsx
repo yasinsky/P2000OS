@@ -55,6 +55,8 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
   const tab = parseTab(single(params.tab));
   const tabs = <TabLinks label="Context sections" tabs={CONTEXT_TABS.map((id) => ({ href: tabHref(id, params), label: TAB_LABELS[id], active: id === tab }))} />;
   if (tab === "timeline") {
+    // Onboarding's last step embeds the timeline on its own page, without this page's header.
+    if (single(params.embedded) === "1") return <TimelineTab params={params} />;
     return (
       <>
         <PageHeader title="Context" description="How each organisation evolved, in what market context, and what is coming. Only reviewed events show unless you ask for proposed ones." />
