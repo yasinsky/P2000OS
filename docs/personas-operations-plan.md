@@ -127,7 +127,7 @@ Route `/personas/new` and `/personas/:id/grow` (same component, the second start
 ## 9. Open questions
 
 - **Interview capture.** The method form covers notes pasted by hand. Transcripts from call tools, and consent capture for recorded interviews, are a later extension.
-- **Retention for CVs.** The plan flags and pseudonymises; whether CVs should be deleted after extraction (keeping only population claims and excerpts) is a policy decision for the PMM and needs an answer before PR 5 runs on production.
+- **Retention for CVs: decided 2026-10-19.** CVs stay in the source library after extraction. Listings, cards, candidates and claims show the pseudonym; the real name appears only on the source detail page. The source library carries a retention note stating what the documents are, why they are kept (they are the primary population evidence behind the personas) and that they are not shared outside the private workspace. PR 1 adds the note and the flag; PR 5 applies both to the 49 stored CVs.
 - **Persona roles vs the Personas module (D8).** Audience tags on persona sections follow the dossier convention and commit to nothing about role views.
 - **AI extraction cost.** Interview notes and CI evidence go through the router under existing quotas; CV parsing is deterministic and free. Whether to allow AI over CVs at all is a privacy decision; the plan says no by default.
 
