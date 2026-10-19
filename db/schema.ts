@@ -856,6 +856,33 @@ export const ciEvidenceProducts = sqliteTable("ci_evidence_products", {
   index("ci_evidence_products_product_idx").on(table.productType, table.productId),
 ]);
 
+// Onboarding (migration 0033): competitor candidates from discovery, deduplicated by domain.
+export const ciCompetitorCandidates = sqliteTable("ci_competitor_candidates", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  normalizedDomain: text("normalized_domain").notNull(),
+  websiteUrl: text("website_url").notNull(),
+  methodsJson: text("methods_json").notNull().default("[]"),
+  occurrenceCount: integer("occurrence_count").notNull().default(1),
+  citationsJson: text("citations_json").notNull().default("[]"),
+  state: text("state").notNull().default("suggested"),
+  companyId: text("company_id").references(() => ciCompanies.id),
+  operationId: text("operation_id").references(() => ciOperations.id),
+  createdAt: text("created_at").notNull(),
+  decidedAt: text("decided_at"),
+}, (table) => [
+  uniqueIndex("ci_competitor_candidates_domain_idx").on(table.normalizedDomain),
+  index("ci_competitor_candidates_state_idx").on(table.state, table.createdAt),
+]);
+
+// Single row (id = 1); the five onboarding checks are recomputed from stored records.
+export const ciOnboardingState = sqliteTable("ci_onboarding_state", {
+  id: integer("id").primaryKey(),
+  stepsJson: text("steps_json").notNull().default("{}"),
+  completedAt: text("completed_at"),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const ciProfileProposalRuns = sqliteTable("ci_profile_proposal_runs", {
   id: text("id").primaryKey(),
   operationId: text("operation_id").notNull(),

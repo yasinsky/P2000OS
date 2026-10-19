@@ -1,0 +1,496 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFile, readdir } from "node:fs/promises";
+import { Miniflare } from "miniflare";
+import { loadCiService, loadServerModule } from "./helpers/server-module";
+import {
+  CI_COMPETITOR_DISCOVERY_MAX_QUERIES,
+  CI_COMPETITOR_SUGGESTION_CAP,
+  discoverCompetitors,
+  domainMatchesName,
+  extractCompetitorNames,
+  mergeCandidateSightings,
+  ownSiteComparisonLinks,
+  resolveSightingDomains,
+  sightingsFromSearchItems,
+  type CiCompetitorCandidateDraft,
+  type CiCompetitorDiscoveryDependencies,
+} from "../lib/competitive-intelligence/competitor-discovery";
+import { createTavilyDiscoverySearch } from "../lib/competitive-intelligence/competitor-discovery-providers";
+import { projectCoverageCell, type CoverageManifestRow } from "../lib/competitive-intelligence/coverage";
+import { OnboardingService } from "../lib/competitive-intelligence/onboarding";
+import { D1OnboardingRepository } from "../lib/competitive-intelligence/onboarding-repository";
+import { extractSiteIdentity, nameFromTitle, resolveOwnCompany, type OwnCompanyDependencies } from "../lib/competitive-intelligence/own-company";
+import type { CiRecognitionResult } from "../lib/competitive-intelligence/recognition";
+import type { UsageEventPayload } from "../lib/usage-schema";
+
+const now = new Date("2026-10-19T09:00:00.000Z");
+const same = (actual: unknown, expected: unknown, message?: string) =>
+  assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected, message ?? "values must match");
+
+const ACME_HTML = `<!doctype html><html><head>
+  <title>Acme | The analytics platform for finance teams</title>
+  <meta property="og:site_name" content="Acme Analytics">
+  <meta name="description" content="Close the books faster.">
+  <link rel="icon" href="/favicon.png">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","name":"Acme Analytics Ltd"}</script>
+</head><body><a href="/compare/acme-vs-ledgerly">Compare</a><a href="/pricing">Pricing</a></body></html>`;
+
+const noRecognition = async (): Promise<CiRecognitionResult> => ({ state: "no_match", candidates: [], message: "not configured" });
+
+// --- Real D1 ---------------------------------------------------------------
+
+async function openWorkspace() {
+  const mf = new Miniflare({ modules: true, script: "export default { fetch() { return new Response('ok'); } }", d1Databases: ["DB"] });
+  const db = await mf.getD1Database("DB");
+  for (const file of (await readdir("drizzle")).filter((name) => name.endsWith(".sql")).sort()) {
+    // 0019 seeds personas in one oversized statement; the CI schema does not depend on it.
+    if (file.startsWith("0019")) continue;
+    for (const sql of (await readFile(`drizzle/${file}`, "utf8")).split("--> statement-breakpoint")) {
+      if (sql.trim()) await db.prepare(sql).run();
+    }
+  }
+  const { D1CompetitiveIntelligenceRepository } = loadServerModule<typeof import("../lib/competitive-intelligence/repository")>(
+    "lib/competitive-intelligence/repository.ts", { "cloudflare:workers": { env: {} } },
+  );
+  const repository = new D1CompetitiveIntelligenceRepository(db as unknown as D1Database);
+  const store = new D1OnboardingRepository(db as unknown as D1Database);
+  let counter = 0;
+  const id = () => `id-${++counter}`;
+  const Service = loadCiService();
+  const ciService = new Service({ repository, now: () => now, id });
+  return { mf, db, repository, store, ciService, id };
+}
+
+function onboarding(
+  workspace: Awaited<ReturnType<typeof openWorkspace>>,
+  overrides: { ownCompany?: Partial<OwnCompanyDependencies>; discovery?: CiCompetitorDiscoveryDependencies } = {},
+) {
+  return new OnboardingService({
+    repository: workspace.repository as never,
+    service: workspace.ciService as never,
+    store: workspace.store,
+    ownCompany: {
+      fetchHomepage: async (url) => ({ finalUrl: url, html: ACME_HTML }),
+      recognize: noRecognition,
+      ...overrides.ownCompany,
+    },
+    discovery: () => overrides.discovery ?? { search: null, recognize: null, fetchPage: null },
+    now: () => now,
+    id: workspace.id,
+  });
+}
+
+async function countCompanies(db: D1Database) {
+  return Number((await db.prepare("SELECT COUNT(*) AS n FROM ci_companies").first<{ n: number }>())?.n ?? 0);
+}
+
+async function seedCompany(db: D1Database, input: { id: string; name: string; website: string; self?: boolean; status?: string; scanState?: string }) {
+  await db.prepare(`INSERT INTO ci_companies (id, name, slug, category, website_url, product_urls_json, social_urls_json, status, is_self, recognition_state, scan_state, created_at, updated_at)
+    VALUES (?, ?, ?, 'competitor', ?, '[]', '[]', ?, ?, 'confirmed', ?, '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z')`)
+    .bind(input.id, input.name, input.id, input.website, input.status ?? "active", input.self ? 1 : 0, input.scanState ?? "unscanned").run();
+}
+
+async function seedScan(db: D1Database, input: { id: string; companyId: string; status: string; reviewOutcome?: string | null; manifest?: Array<Partial<CoverageManifestRow> & { requestedUrl: string }> }) {
+  await db.prepare(`INSERT INTO ci_company_profile_scan_runs (id, company_id, trigger, status, company_updated_at, instruction_version, schema_version, scan_version, review_outcome, started_at)
+    VALUES (?, ?, 'initial', ?, '2026-10-01T00:00:00.000Z', '1', '1', '1', ?, '2026-10-02T00:00:00.000Z')`)
+    .bind(input.id, input.companyId, input.status, input.reviewOutcome ?? null).run();
+  for (const [index, row] of (input.manifest ?? []).entries()) {
+    await db.prepare(`INSERT INTO ci_scan_manifest (id, scan_id, requested_url, final_url, aliases_json, source_class, access_mode, decision, score_json, collection_status, safe_error_code, created_at)
+      VALUES (?, ?, ?, ?, '[]', ?, ?, ?, '{}', ?, ?, ?)`)
+      .bind(`${input.id}-m${index}`, input.id, row.requestedUrl, row.finalUrl ?? row.requestedUrl, row.sourceClass ?? "corporate_website", row.accessMode ?? "collectable",
+        row.decision ?? "collect_once", row.collectionStatus ?? "captured", row.safeErrorCode ?? null, `2026-10-02T00:00:0${index}.000Z`).run();
+  }
+}
+
+// --- Identity: never auto-saved --------------------------------------------
+
+test("site identity prefers og:site_name, then schema.org, then the brand segment of the title", () => {
+  const identity = extractSiteIdentity(ACME_HTML);
+  assert.equal(identity.siteName, "Acme Analytics");
+  assert.equal(identity.schemaName, "Acme Analytics Ltd");
+  assert.equal(identity.description, "Close the books faster.");
+  assert.equal(nameFromTitle("Home - Ledgerly"), "Ledgerly");
+  assert.equal(nameFromTitle("Ledgerly | Spend management for modern finance teams"), "Ledgerly");
+  assert.equal(nameFromTitle("Welcome to Northwind"), "Northwind");
+  assert.equal(nameFromTitle(null), null);
+});
+
+test("resolving the own company proposes an identity and never saves it", async () => {
+  const workspace = await openWorkspace();
+  try {
+    const service = onboarding(workspace);
+    const byUrl = await service.resolveOwnCompany({ websiteUrl: "acme.example" });
+    assert.equal(byUrl.state, "proposed");
+    assert.equal(byUrl.saved, false);
+    assert.equal(byUrl.proposals[0].name, "Acme Analytics");
+    assert.equal(byUrl.proposals[0].nameSource, "og:site_name");
+    assert.equal(byUrl.proposals[0].websiteUrl, "https://acme.example/");
+    assert.equal(byUrl.proposals[0].logoUrl, "https://acme.example/favicon.png");
+    assert.ok(byUrl.proposals[0].alternativeNames.includes("Acme Analytics Ltd"));
+
+    const byName = await onboarding(workspace, {
+      ownCompany: {
+        recognize: async () => ({
+          state: "ambiguous",
+          message: "More than one",
+          candidates: ["acme.example", "acme.example.net"].map((domain, index) => ({
+            id: domain, name: "Acme", officialWebsite: `https://${domain}/`, domain, logoUrl: null, description: null,
+            location: null, organisationType: "Company", relationships: [], updateSources: [], confidence: 80 - index, sourceUrls: [],
+          })),
+        }),
+      },
+    }).resolveOwnCompany({ name: "Acme" });
+    assert.equal(byName.state, "ambiguous");
+    assert.equal(byName.proposals.length, 2);
+
+    const unreachable = await onboarding(workspace, { ownCompany: { fetchHomepage: async () => { throw new Error("robots"); } } })
+      .resolveOwnCompany({ websiteUrl: "https://acme.example" });
+    assert.equal(unreachable.state, "unreachable");
+    const noProvider = await onboarding(workspace).resolveOwnCompany({ name: "Acme" });
+    assert.equal(noProvider.state, "no_match");
+    await assert.rejects(() => resolveOwnCompany({}, { fetchHomepage: async () => ({ finalUrl: "", html: "" }), recognize: noRecognition }), /name or its website/);
+
+    assert.equal(await countCompanies(workspace.db as unknown as D1Database), 0, "resolution must not write a company");
+    assert.equal((await service.status()).checks[0].met, false);
+
+    // Confirm goes through the normal create path with isSelf.
+    const confirmed = await workspace.ciService.createCompany({
+      name: byUrl.proposals[0].name, websiteUrl: byUrl.proposals[0].websiteUrl, recognitionState: "confirmed", isSelf: true,
+    });
+    assert.equal(confirmed.isSelf, true);
+    const status = await service.status();
+    assert.equal(status.checks[0].met, true);
+    assert.equal(status.selfCompanyName, "Acme Analytics");
+
+    // Re-resolving on a populated workspace reports the existing company instead of duplicating it.
+    const again = await service.resolveOwnCompany({ websiteUrl: "https://acme.example" });
+    assert.equal(again.existingSelf?.name, "Acme Analytics");
+    assert.equal(again.existingMatches[0]?.companyId, confirmed.id);
+    assert.equal(await countCompanies(workspace.db as unknown as D1Database), 1);
+  } finally {
+    await workspace.mf.dispose();
+  }
+});
+
+// --- Discovery: extraction, dedup by domain, corroboration -------------------
+
+test("names come from deterministic comparison patterns and exclude the own company", () => {
+  same(extractCompetitorNames("ClickUp vs Asana vs Trello | Compare project tools", "Asana"), ["ClickUp", "Trello"]);
+  same(extractCompetitorNames("The best alternatives to Asana include ClickUp, Wrike, Smartsheet and Notion.", "Asana"), ["ClickUp", "Wrike", "Smartsheet", "Notion"]);
+  same(extractCompetitorNames("Asana alternatives: Wrike, monday.com, Teamwork", "Asana"), ["Wrike", "monday.com", "Teamwork"]);
+  same(extractCompetitorNames("Compare Asana and Basecamp side by side", "Asana"), ["Basecamp"]);
+  same(extractCompetitorNames("Top 10 Asana Alternatives & Competitors in 2026 - G2", "Asana"), []);
+  assert.ok(domainMatchesName("clickup.com", "ClickUp"));
+  assert.ok(domainMatchesName("monday.com", "monday.com"));
+  assert.ok(!domainMatchesName("g2.com", "ClickUp"));
+});
+
+test("candidates are deduplicated by normalized domain and corroboration counts distinct methods", () => {
+  const sightings = [
+    ...sightingsFromSearchItems({
+      method: "comparison_search", query: "\"Acme\" vs", ownName: "Acme", ownDomain: "acme.example",
+      items: [
+        { title: "Ledgerly vs Acme: honest comparison", url: "https://www.ledgerly.io/compare/acme", content: "" },
+        { title: "Ledgerly vs Acme (2026)", url: "https://ledgerly.io/blog/ledgerly-vs-acme", content: "" },
+        { title: "Acme vs Northwind", url: "https://acme.example/vs/northwind", content: "Compare Acme and Northwind" },
+      ],
+    }),
+    ...sightingsFromSearchItems({
+      method: "comparison_search", query: "\"Acme\" alternatives", ownName: "Acme", ownDomain: "acme.example",
+      items: [{ title: "Acme alternatives", url: "https://www.g2.com/products/acme/competitors/alternatives", content: "Alternatives to Acme include Ledgerly, Northwind and Contoso." }],
+    }),
+  ];
+  // The G2 page is a review site whatever query found it.
+  assert.ok(sightings.some((sighting) => sighting.method === "review_site"));
+  const resolved = resolveSightingDomains(sightings, ["https://northwind.app/pricing", "https://www.g2.com/x", "https://acme.example/"], "acme.example");
+  const { candidates, unresolved } = mergeCandidateSightings(resolved, "acme.example");
+  same(candidates.map((candidate) => [candidate.normalizedDomain, candidate.methods, candidate.occurrenceCount]), [
+    ["ledgerly.io", ["comparison_search", "review_site"], 3],
+    ["northwind.app", ["comparison_search", "review_site"], 2],
+  ]);
+  const ledgerly = candidates[0];
+  assert.equal(ledgerly.name, "Ledgerly");
+  assert.equal(new URL(ledgerly.websiteUrl).hostname.replace(/^www\./, ""), "ledgerly.io");
+  assert.ok(ledgerly.citations.every((citation) => citation.url && citation.method));
+  same(unresolved.map((item) => item.name), ["Contoso"], "names without a confirmed website are reported, never stored with a guessed domain");
+  assert.ok(!candidates.some((candidate) => candidate.normalizedDomain === "acme.example" || candidate.normalizedDomain === "g2.com"));
+  same(ownSiteComparisonLinks(ACME_HTML, "https://acme.example/"), ["https://acme.example/compare/acme-vs-ledgerly"]);
+});
+
+test("storing candidates twice merges by domain, keeps decisions and respects the cap", async () => {
+  const workspace = await openWorkspace();
+  try {
+    const draft = (domain: string, methods: CiCompetitorCandidateDraft["methods"], occurrenceCount = 1): CiCompetitorCandidateDraft => ({
+      name: domain.split(".")[0], normalizedDomain: domain, websiteUrl: `https://${domain}/`, methods, occurrenceCount,
+      citations: [{ url: `https://${domain}/vs`, title: domain, method: methods[0] }],
+    });
+    const context = { operationId: null, now: now.toISOString(), id: workspace.id, cap: 2, companyByDomain: new Map([["tracked.io", "tracked-company"]]) };
+    await seedCompany(workspace.db as unknown as D1Database, { id: "tracked-company", name: "Tracked", website: "https://tracked.io/" });
+    const first = await workspace.store.upsertCompetitorCandidates([draft("a.io", ["comparison_search"]), draft("b.io", ["review_site"]), draft("c.io", ["review_site"]), draft("tracked.io", ["review_site"])], context);
+    same(first, { inserted: 3, merged: 0, linkedToCompany: 1, skippedOverCap: 1 });
+    await workspace.store.decideCompetitorCandidate((await workspace.store.listCompetitorCandidates()).find((c) => c.normalizedDomain === "b.io")!.id, { state: "ignored", now: now.toISOString() });
+    const second = await workspace.store.upsertCompetitorCandidates([draft("a.io", ["review_site"], 4), draft("b.io", ["comparison_search"])], context);
+    same(second, { inserted: 0, merged: 2, linkedToCompany: 0, skippedOverCap: 0 });
+    const all = await workspace.store.listCompetitorCandidates();
+    same(all.map((candidate) => [candidate.normalizedDomain, candidate.state, candidate.methods, candidate.occurrenceCount]), [
+      ["a.io", "suggested", ["comparison_search", "review_site"], 4],
+      ["b.io", "ignored", ["comparison_search", "review_site"], 1],
+      ["tracked.io", "added", ["review_site"], 1],
+    ]);
+    assert.equal(all.find((candidate) => candidate.normalizedDomain === "tracked.io")?.companyId, "tracked-company");
+    assert.equal(CI_COMPETITOR_SUGGESTION_CAP, 15);
+  } finally {
+    await workspace.mf.dispose();
+  }
+});
+
+// --- Provider-absent degradation -------------------------------------------
+
+test("without a search provider discovery suggests nothing and records an unresolved operation", async () => {
+  const workspace = await openWorkspace();
+  try {
+    const db = workspace.db as unknown as D1Database;
+    await assert.rejects(() => onboarding(workspace).discover(), (error: { code?: string }) => error.code === "OWN_COMPANY_REQUIRED");
+    await seedCompany(db, { id: "acme", name: "Acme", website: "https://acme.example/", self: true });
+    const plainHome = "<html><title>Acme</title><a href='/pricing'>Pricing</a></html>";
+    const result = await onboarding(workspace, {
+      discovery: { search: null, recognize: null, fetchPage: async (url) => ({ finalUrl: url, html: plainHome }) },
+    }).discover();
+    assert.equal(result.state, "unresolved");
+    assert.equal(result.providerConfigured, false);
+    assert.equal(result.queryCount, 0);
+    same(result.suggestions, []);
+    assert.match(result.message, /Add competitors manually/);
+    const operation = await db.prepare("SELECT operation_type AS type, state, safe_error_code AS code FROM ci_operations WHERE id = ?").bind(result.operationId).first();
+    same(operation, { type: "competitor_discovery", state: "unresolved", code: "SEARCH_PROVIDER_NOT_CONFIGURED" });
+    assert.equal(Number((await db.prepare("SELECT COUNT(*) AS n FROM ci_competitor_candidates").first<{ n: number }>())?.n), 0);
+
+    // The own site's comparison page is real evidence, so it still names competitors.
+    const withCompare = await onboarding(workspace, {
+      discovery: {
+        search: null,
+        recognize: null,
+        fetchPage: async (url) => url.endsWith("/compare/acme-vs-ledgerly")
+          ? { finalUrl: url, html: "<title>Acme vs Ledgerly</title><h1>Acme vs Ledgerly</h1><a href='https://ledgerly.io/'>Ledgerly</a>" }
+          : { finalUrl: url, html: ACME_HTML },
+      },
+    }).discover();
+    same(withCompare.suggestions.map((candidate) => [candidate.normalizedDomain, candidate.methods]), [["ledgerly.io", ["own_site"]]]);
+    assert.match(withCompare.message, /No search provider is configured/);
+  } finally {
+    await workspace.mf.dispose();
+  }
+});
+
+// --- Portfolio cap ---------------------------------------------------------
+
+test("Add respects the active competitor cap and leaves the candidate suggested", async () => {
+  const workspace = await openWorkspace();
+  try {
+    const db = workspace.db as unknown as D1Database;
+    for (let index = 0; index < 10; index += 1) await seedCompany(db, { id: `c${index}`, name: `Company ${index}`, website: `https://c${index}.example/` });
+    await workspace.store.upsertCompetitorCandidates([{
+      name: "Ledgerly", normalizedDomain: "ledgerly.io", websiteUrl: "https://ledgerly.io/", methods: ["review_site"], occurrenceCount: 2,
+      citations: [{ url: "https://www.g2.com/x", title: "x", method: "review_site" }],
+    }], { operationId: null, now: now.toISOString(), id: workspace.id, cap: 15, companyByDomain: new Map() });
+    const candidate = (await workspace.store.listCompetitorCandidates())[0];
+    const service = onboarding(workspace);
+    await assert.rejects(() => service.addCandidate(candidate.id, { scan: false }), (error: { code?: string; message: string }) =>
+      error.code === "ACTIVE_COMPANY_LIMIT" && /up to 10 active competitors/.test(error.message));
+    assert.equal((await workspace.store.getCompetitorCandidate(candidate.id))?.state, "suggested");
+
+    await db.prepare("UPDATE ci_companies SET status = 'archived' WHERE id = 'c9'").run();
+    const added = await service.addCandidate(candidate.id, { scan: false });
+    assert.equal(added.candidate?.state, "added");
+    assert.ok(added.companyId);
+    const again = await service.addCandidate(candidate.id, { scan: false });
+    assert.equal(again.alreadyAdded, true, "adding twice is a no-op");
+    assert.equal(Number((await db.prepare("SELECT COUNT(*) AS n FROM ci_companies WHERE name = 'Ledgerly'").first<{ n: number }>())?.n), 1);
+    const feedback = await workspace.repository.listFeedback("competitor_candidate", candidate.id);
+    assert.equal(feedback[0].decision, "accept");
+
+    await workspace.store.upsertCompetitorCandidates([{
+      name: "Northwind", normalizedDomain: "northwind.app", websiteUrl: "https://northwind.app/", methods: ["comparison_search"], occurrenceCount: 1,
+      citations: [{ url: "https://northwind.app/vs", title: "x", method: "comparison_search" }],
+    }], { operationId: null, now: now.toISOString(), id: workspace.id, cap: 15, companyByDomain: new Map() });
+    const northwind = (await workspace.store.listCompetitorCandidates({ states: ["suggested"] }))[0];
+    const ignored = await service.ignoreCandidate(northwind.id, { reason: "Different market" });
+    assert.equal(ignored.candidate?.state, "ignored");
+    const ignoreFeedback = await workspace.repository.listFeedback("competitor_candidate", northwind.id);
+    assert.equal(ignoreFeedback[0].decision, "ignore");
+    assert.equal(ignoreFeedback[0].reason, "Different market");
+  } finally {
+    await workspace.mf.dispose();
+  }
+});
+
+// --- Coverage and decisions -------------------------------------------------
+
+test("coverage projects manifest states and a Monitor decision creates the source", async () => {
+  const cell = (rows: Array<Partial<CoverageManifestRow>>) => projectCoverageCell("newsroom", rows.map((row) => ({
+    companyId: "x", requestedUrl: "https://x.example/news", finalUrl: null, sourceClass: "newsroom", accessMode: "collectable",
+    decision: "collect_once", collectionStatus: "captured", safeErrorCode: null, ...row,
+  })), []);
+  assert.equal(cell([{}]).state, "found");
+  assert.equal(cell([{ accessMode: "adapter_required", collectionStatus: "skipped" }]).state, "needs_adapter");
+  assert.equal(cell([{ collectionStatus: "failed", safeErrorCode: "ROBOTS_BLOCKED" }]).state, "blocked");
+  assert.equal(projectCoverageCell("newsroom", [], []).state, "not_found");
+
+  const workspace = await openWorkspace();
+  try {
+    const db = workspace.db as unknown as D1Database;
+    await seedCompany(db, { id: "acme", name: "Acme", website: "https://acme.example/", self: true, scanState: "active" });
+    await seedScan(db, {
+      id: "scan-1", companyId: "acme", status: "pending_review", manifest: [
+        { requestedUrl: "https://acme.example/", sourceClass: "corporate_website" },
+        { requestedUrl: "https://acme.example/newsroom", sourceClass: "newsroom" },
+        { requestedUrl: "https://www.linkedin.com/company/acme", sourceClass: "linkedin", accessMode: "manual_required", decision: "needs_manual_access", collectionStatus: "skipped" },
+      ],
+    });
+    const service = onboarding(workspace);
+    const coverage = (await service.coverage()).find((item) => item.companyId === "acme")!;
+    same(coverage.cells.filter((item) => item.state !== "not_found").map((item) => [item.sourceClass, item.state, item.decision, item.decided]), [
+      ["corporate_website", "found", "collect_once", false],
+      ["newsroom", "found", "collect_once", false],
+      ["linkedin", "needs_adapter", "needs_manual_access", false],
+    ]);
+    assert.equal((await service.status()).checks[1].met, false);
+    const decided = await service.decideSourceClass("acme", { sourceClass: "newsroom", decision: "monitor" });
+    assert.equal(decided.createdSource, true);
+    assert.equal(decided.manifestRows, 1);
+    const after = (await service.coverage()).find((item) => item.companyId === "acme")!.cells.find((item) => item.sourceClass === "newsroom")!;
+    same([after.decision, after.decided, after.sourceIds.length], ["monitor", true, 1]);
+    assert.equal((await service.status()).checks[1].met, true, "one monitored class meets the sources check");
+    const manifest = await db.prepare("SELECT decision FROM ci_scan_manifest WHERE source_class = 'newsroom'").first<{ decision: string }>();
+    assert.equal(manifest?.decision, "monitor");
+    assert.equal((await workspace.repository.listFeedback("source_class", "acme:newsroom"))[0].decision, "accept");
+
+    await service.decideSourceClass("acme", { sourceClass: "newsroom", decision: "ignore" });
+    const source = (await workspace.repository.listSources("acme"))[0];
+    assert.equal(source.sourceType, "newsroom", "the created source keeps the class it was chosen for");
+    assert.equal(source.monitoringState, "ignore", "a later decision goes through the source register");
+    await assert.rejects(() => service.decideSourceClass("acme", { sourceClass: "release_notes", decision: "monitor" }), (error: { code?: string }) => error.code === "SOURCE_CLASS_NOT_FOUND");
+    await assert.rejects(() => service.decideSourceClass("acme", { sourceClass: "newsroom", decision: "maybe" }), (error: { code?: string }) => error.code === "INVALID_SOURCE_DECISION");
+  } finally {
+    await workspace.mf.dispose();
+  }
+});
+
+// --- Idempotent resume ------------------------------------------------------
+
+test("a populated workspace resumes at the first unmet check and re-running duplicates nothing", async () => {
+  const workspace = await openWorkspace();
+  try {
+    const db = workspace.db as unknown as D1Database;
+    await seedCompany(db, { id: "acme", name: "Acme", website: "https://acme.example/", self: true, scanState: "active" });
+    await seedCompany(db, { id: "ledgerly", name: "Ledgerly", website: "https://ledgerly.io/", scanState: "active" });
+    await seedCompany(db, { id: "northwind", name: "Northwind", website: "https://northwind.app/", scanState: "active" });
+    await db.prepare(`INSERT INTO ci_sources (id, company_id, source_type, label, url, canonical_url, monitoring_state, created_at, updated_at)
+      VALUES ('s1', 'acme', 'website', 'Newsroom', 'https://acme.example/news', 'https://acme.example/news', 'monitor', 't', 't')`).run();
+    await seedScan(db, { id: "scan-a", companyId: "ledgerly", status: "completed", reviewOutcome: "accepted" });
+    const service = onboarding(workspace);
+    const status = await service.status();
+    same(status.checks.map((check) => check.met), [true, true, true, true, false]);
+    assert.equal(status.resumeStep, 5);
+    assert.equal(status.checks[4].pending, true, "without the events table the timeline check is pending and explained");
+    assert.match(status.checks[4].detail, /not available/);
+    assert.equal(status.timelineAvailable, false);
+    await service.status();
+    assert.equal(Number((await db.prepare("SELECT COUNT(*) AS n FROM ci_onboarding_state").first<{ n: number }>())?.n), 1);
+    assert.equal((await workspace.store.getOnboardingState())?.completedAt, null);
+
+    // Discovery on a workspace that already tracks the companies it finds: linked, not suggested twice.
+    const search: CiCompetitorDiscoveryDependencies["search"] = {
+      id: "fixture",
+      run: async (queries) => ({
+        batches: [{ query: queries[0], items: [{ title: "Ledgerly vs Acme", url: "https://ledgerly.io/vs/acme", content: "" }, { title: "Contoso vs Acme", url: "https://contoso.com/acme", content: "" }] }],
+        queriesRun: 1,
+      }),
+    };
+    const discovery = { search, recognize: null, fetchPage: null };
+    const first = await onboarding(workspace, { discovery }).discover();
+    const second = await onboarding(workspace, { discovery }).discover();
+    same(first.suggestions.map((candidate) => candidate.normalizedDomain), ["contoso.com"]);
+    same(second.suggestions.map((candidate) => candidate.normalizedDomain), ["contoso.com"]);
+    same(second.stored, { inserted: 0, merged: 2, linkedToCompany: 0, skippedOverCap: 0 });
+    const rows = await db.prepare("SELECT normalized_domain AS domain, state, company_id AS companyId FROM ci_competitor_candidates ORDER BY normalized_domain").all();
+    same(rows.results, [{ domain: "contoso.com", state: "suggested", companyId: null }, { domain: "ledgerly.io", state: "added", companyId: "ledgerly" }]);
+
+    // Once the timeline ships and an event is accepted, onboarding completes and stays complete.
+    await db.prepare("CREATE TABLE ci_events (id text PRIMARY KEY, company_id text, state text NOT NULL)").run();
+    assert.equal((await service.status()).checks[4].pending, undefined);
+    await db.prepare("INSERT INTO ci_events (id, company_id, state) VALUES ('e1', 'ledgerly', 'accepted')").run();
+    const complete = await service.status();
+    assert.equal(complete.allMet, true);
+    assert.equal(complete.completedAt, now.toISOString());
+    await db.prepare("UPDATE ci_companies SET status = 'archived' WHERE id = 'northwind'").run();
+    const later = await service.status();
+    assert.equal(later.allMet, false);
+    assert.equal(later.completedAt, now.toISOString(), "completion is remembered; the checklist card stays hidden");
+  } finally {
+    await workspace.mf.dispose();
+  }
+});
+
+// --- Bounded and logged ----------------------------------------------------
+
+test("discovery spends at most 8 queries and logs them to Cost Lab telemetry", async () => {
+  const previous = process.env.TAVILY_API_KEY;
+  try {
+    const tavilyQueries: Array<{ query: string; include_domains?: string[] }> = [];
+    const usage: UsageEventPayload[] = [];
+    const fetcher = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { query: string; include_domains?: string[] };
+      tavilyQueries.push(body);
+      return Response.json({
+        request_id: `r${tavilyQueries.length}`,
+        usage: { credits: 1 },
+        results: [
+          { title: "Ledgerly vs Acme", url: "https://ledgerly.io/compare/acme", content: "Alternatives to Acme include Ledgerly, Contoso and Fabrikam." },
+          { title: "Acme alternatives", url: "https://www.capterra.com/p/1/acme/alternatives", content: "Acme alternatives: Contoso, Fabrikam" },
+        ],
+      });
+    }) as typeof fetch;
+    const search = createTavilyDiscoverySearch({
+      apiKey: "fixture", operationId: "op-1", fetcher, now: () => now,
+      telemetry: { async reportUsageEvent(payload) { usage.push(payload); return { ok: true }; } },
+    });
+    let recognitions = 0;
+    const run = await discoverCompetitors({ name: "Acme", websiteUrl: "https://acme.example/" }, {
+      search,
+      recognize: async (name) => {
+        recognitions += 1;
+        const domain = `${name.toLowerCase()}.com`;
+        return { state: "matched", message: "", candidates: [{
+          id: domain, name, officialWebsite: `https://${domain}/`, domain, logoUrl: null, description: null, location: null,
+          organisationType: "Company", relationships: [], updateSources: [], confidence: 90, sourceUrls: [],
+        }] };
+      },
+      fetchPage: null,
+      maxQueries: 50,
+    });
+    assert.ok(tavilyQueries.length + recognitions <= CI_COMPETITOR_DISCOVERY_MAX_QUERIES, "searches plus website lookups stay within the bound");
+    assert.equal(run.queryCount, tavilyQueries.length + recognitions);
+    assert.equal(tavilyQueries.length, 6);
+    assert.equal(recognitions, 2, "the remaining budget resolves the two most-seen names");
+    same(tavilyQueries.filter((query) => query.include_domains).map((query) => query.include_domains), [["g2.com"], ["capterra.com", "sourceforge.net"], ["trustpilot.com"]]);
+    same(run.candidates.map((candidate) => candidate.normalizedDomain).sort(), ["contoso.com", "fabrikam.com", "ledgerly.io"]);
+    const ledgerly = run.candidates.find((candidate) => candidate.normalizedDomain === "ledgerly.io")!;
+    same(ledgerly.methods, ["comparison_search", "review_site"]);
+    assert.equal(usage.length, 1);
+    assert.equal(usage[0].workflow, "competitor-discovery");
+    assert.equal(usage[0].usage.search_count, 6);
+    assert.equal(usage[0].metadata?.query_count, 6);
+    assert.equal(usage[0].metadata?.operation_id, "op-1");
+
+    // A tight budget is honoured too.
+    tavilyQueries.length = 0;
+    const tight = await discoverCompetitors({ name: "Acme", websiteUrl: "https://acme.example/" }, { search, recognize: null, fetchPage: null, maxQueries: 2 });
+    assert.equal(tavilyQueries.length, 2);
+    assert.equal(tight.queryCount, 2);
+  } finally {
+    if (previous == null) delete process.env.TAVILY_API_KEY;
+    else process.env.TAVILY_API_KEY = previous;
+  }
+});
