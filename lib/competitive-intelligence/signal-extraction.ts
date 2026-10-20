@@ -160,7 +160,12 @@ function signalCandidateSchema() {
           },
         },
       },
-      matchesSignalId: { type: ["string", "null"], maxLength: 100 },
+      matchesSignalId: {
+        anyOf: [
+          { type: "string", maxLength: 100 },
+          { type: "null" },
+        ],
+      },
       evidenceReferences: { type: "array", minItems: 1, maxItems: CI_SIGNAL_LIMITS.maxReferences, items: evidenceReferenceSchema },
     },
   } as const;

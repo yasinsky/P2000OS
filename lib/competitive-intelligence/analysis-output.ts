@@ -26,14 +26,19 @@ export const ciStructuredAnalysisSchema = {
     // Buying stage of the content (signals PRD). Constrained to the seeded slugs and cited
     // with an exact excerpt; null when the page does not address one stage.
     buyingStage: {
-      type: ["object", "null"],
-      required: ["slug", "confidence", "excerpt"],
-      additionalProperties: false,
-      properties: {
-        slug: { type: "string", enum: [...CI_BUYING_STAGE_SLUGS] },
-        confidence: { type: "number", minimum: 0, maximum: 100 },
-        excerpt: { type: "string", minLength: 1, maxLength: 1_000 },
-      },
+      anyOf: [
+        {
+          type: "object",
+          required: ["slug", "confidence", "excerpt"],
+          additionalProperties: false,
+          properties: {
+            slug: { type: "string", enum: [...CI_BUYING_STAGE_SLUGS] },
+            confidence: { type: "number", minimum: 0, maximum: 100 },
+            excerpt: { type: "string", minLength: 1, maxLength: 1_000 },
+          },
+        },
+        { type: "null" },
+      ],
     },
     companyOverview: {
       type: "object",

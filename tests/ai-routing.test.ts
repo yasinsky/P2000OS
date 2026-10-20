@@ -35,6 +35,9 @@ import { normalizeTaskRequest } from "../lib/ai-routing/task-normalizer";
 import { DeterministicMockProvider } from "../lib/ai-providers/mock-provider";
 import { ProviderAdapterRegistry } from "../lib/ai-providers/registry";
 import type { ModelInvocationRequest } from "../lib/ai-providers/adapter";
+import { ciStructuredAnalysisSchema } from "../lib/competitive-intelligence/analysis-output";
+import { CI_BUYING_STAGE_SLUGS } from "../lib/competitive-intelligence/stage-prior";
+import { ciSignalOutputSchema } from "../lib/competitive-intelligence/signal-extraction";
 import type {
   AiRoutingTelemetry,
   AttemptTelemetryInput,
@@ -868,6 +871,67 @@ test("deterministic validation accepts structured output and rejects malformed o
   assert.equal(validateOutput(invocation({ ok: true }), normalizedTask).passed, true);
   assert.equal(validateOutput(invocation('{"ok":'), normalizedTask).failureType, "invalid_json");
   assert.equal(validateOutput(invocation({ wrong: true }), normalizedTask).failureType, "schema_validation");
+});
+
+test("competitive intelligence nullable schema branches pass through the real router validator", async () => {
+  const analysisOutput = (buyingStage: unknown) => ({
+    companyOverview: { summary: "Acme", topFacts: [] },
+    insights: [],
+    buyingStage,
+  });
+  const signalOutput = (matchesSignalId: string | null) => ({
+    signalCandidates: [{
+      statement: "Acme pricing starts at $49 per seat.",
+      claimType: 1,
+      confidence: 90,
+      rationale: "The page states a published price.",
+      relations: [{ relationType: "persona", value: "Finance teams" }],
+      matchesSignalId,
+      evidenceReferences: [{
+        evidenceId: "evidence-1",
+        evidenceSpanId: "evidence-1:span-001",
+        claim: "Pricing starts at $49.",
+        sourceUrl: "https://example.com/pricing",
+      }],
+    }],
+  });
+  const cases = [
+    {
+      taskId: "analysis-buying-stage-object",
+      outputSchema: ciStructuredAnalysisSchema,
+      output: analysisOutput({
+        slug: CI_BUYING_STAGE_SLUGS[0],
+        confidence: 90,
+        excerpt: "Pricing starts at $49.",
+      }),
+    },
+    {
+      taskId: "analysis-buying-stage-null",
+      outputSchema: ciStructuredAnalysisSchema,
+      output: analysisOutput(null),
+    },
+    {
+      taskId: "signal-match-id-string",
+      outputSchema: ciSignalOutputSchema,
+      output: signalOutput("signal-1"),
+    },
+    {
+      taskId: "signal-match-id-null",
+      outputSchema: ciSignalOutputSchema,
+      output: signalOutput(null),
+    },
+  ];
+
+  for (const { taskId, outputSchema, output } of cases) {
+    const { router } = makeRouter({ responses: [{ rawOutput: output }] });
+    const result = await router.execute(task({
+      taskId,
+      outputSchema,
+      retryPolicyOverride: { maxTotalAttempts: 1, allowRepairAttempt: false },
+    }));
+    assert.equal(result.status, "completed", JSON.stringify(result.validation.checks));
+    assert.equal(result.validation.passed, true);
+  }
 });
 
 test("local schema validation retains constraints removed for provider compatibility", () => {
