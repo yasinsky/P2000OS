@@ -19,7 +19,7 @@ import { logFailure } from "../../../lib/monitoring";
 import { personaTerms } from "../../../lib/personas/lens";
 import { getPersonaRepository } from "../../../lib/personas/server";
 import { deriveStatements, withoutDismissed } from "../../../lib/statements";
-import { SCOPE_PARAM, type ScopeCompany } from "../../../lib/scope";
+import { parseScope, scopeIds, SCOPE_PARAM, type ScopeCompany } from "../../../lib/scope";
 
 export const metadata: Metadata = { title: "Exploration" };
 export const dynamic = "force-dynamic";
@@ -175,12 +175,13 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
     company: single(params.company), claimType: single(params.claimType), stage: single(params.stage), relation: single(params.relation),
   });
   const repository = getCiRepository();
-  const [signals, companies] = await Promise.all([
-    safe("signals", () => repository.signals.listSignals({ ...filters, limit: 100 })),
-    safe("signal_companies", () => repository.listCompanies()),
-  ]);
-  if (!signals || !companies) return <Unavailable what="Signals (apply migration 0031 first)" />;
+  const companies = await safe("signal_companies", () => repository.listCompanies());
+  if (!companies) return <Unavailable what="Signals (apply migration 0031 first)" />;
   const scopeCompanies: ScopeCompany[] = companies.map((company) => ({ id: company.id, name: company.name, self: company.isSelf }));
+  const signals = await safe("signals", () => repository.signals.listSignals({
+    ...filters, companyIds: scopeIds(parseScope(scope), scopeCompanies), limit: 100,
+  }));
+  if (!signals) return <Unavailable what="Signals (apply migration 0031 first)" />;
   const visible = filterByScope(signals, (signal) => signal.companyId, scope, scopeCompanies);
   const relation = single(params.relation);
   return (

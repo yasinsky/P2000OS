@@ -319,6 +319,35 @@ test("a rejected signal needs a reason, an incomplete decision list is refused, 
   }
 });
 
+test("signal listing scopes companies before applying its limit", async () => {
+  const f = await open();
+  try {
+    await f.run(`INSERT INTO ci_companies (id, name, slug) VALUES ('bolt', 'Bolt', 'bolt')`);
+    await f.run(`INSERT INTO ci_companies (id, name, slug) VALUES ('cirrus', 'Cirrus', 'cirrus')`);
+    const statements = Array.from({ length: 100 }, (_, index) => f.db.prepare(`
+      INSERT INTO ci_signals (id, company_id, statement, normalized_statement, claim_type, confidence, state, created_at)
+      VALUES (?, 'acme', 'Outside signal', 'outside signal', 1, 1, 'accepted', ?)
+    `).bind(`outside-${index}`, now.toISOString()));
+    statements.push(
+      f.db.prepare(`
+        INSERT INTO ci_signals (id, company_id, statement, normalized_statement, claim_type, confidence, state, created_at)
+        VALUES ('bolt-signal', 'bolt', 'Bolt signal', 'bolt signal', 1, 1, 'accepted', ?)
+      `).bind(now.toISOString()),
+      f.db.prepare(`
+        INSERT INTO ci_signals (id, company_id, statement, normalized_statement, claim_type, confidence, state, created_at)
+        VALUES ('cirrus-signal', 'cirrus', 'Cirrus signal', 'cirrus signal', 1, 1, 'accepted', ?)
+      `).bind(now.toISOString()),
+    );
+    await f.db.batch(statements);
+
+    const scoped = await f.ci.signals.listSignals({ companyIds: ["bolt", "cirrus"], limit: 2 });
+    same(scoped.map((signal) => signal.companyId).sort(), ["bolt", "cirrus"]);
+    same(await f.ci.signals.listSignals({ companyIds: [], limit: 100 }), []);
+  } finally {
+    await f.mf.dispose();
+  }
+});
+
 // --- Stage correction history ------------------------------------------------------------
 
 test("a stage correction changes the stage and writes feedback; evidence, prior and AI result are untouched", async () => {

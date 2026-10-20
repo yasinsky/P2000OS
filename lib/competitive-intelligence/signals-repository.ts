@@ -63,6 +63,7 @@ export interface StoredSignal {
 
 export interface SignalFilters {
   companyId?: string;
+  companyIds?: string[];
   claimType?: number;
   stage?: string;
   relationType?: string;
@@ -309,6 +310,10 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
     const where = ["s.state IN ('accepted','edited')", "c.status = 'active'"];
     const values: unknown[] = [];
     if (filters.companyId) { where.push("s.company_id = ?"); values.push(filters.companyId); }
+    if (filters.companyIds) {
+      where.push("s.company_id IN (SELECT value FROM json_each(?))");
+      values.push(JSON.stringify(filters.companyIds));
+    }
     if (filters.claimType) { where.push("s.claim_type = ?"); values.push(filters.claimType); }
     if (filters.stage) {
       where.push(`(s.stage_prior = ? OR s.stage_ai = ? OR EXISTS (
