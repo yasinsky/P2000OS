@@ -233,8 +233,11 @@ export const AXIS_CANDIDATE_READINESS = declareReadiness({
     minSignalCompanies(3, {
       message: (count) => `Axis candidates need accepted signals from at least 3 companies; ${count} ${count === 1 ? "has" : "have"} any.`,
     }),
-    minClaimType(2, 3, {
-      message: (count) => `Axis candidates need at least 3 accepted self-description (claim-type 2) signals; ${count} ${count === 1 ? "is" : "are"} available.`,
-    }),
+    {
+      ...minClaimType(2, 3, {
+        message: (count) => `Axis candidates need at least 3 accepted self-description (claim-type 2) signals; ${count} ${count === 1 ? "is" : "are"} available.`,
+      }),
+      count: ({ acceptedSignals }) => (acceptedSignals ?? []).filter((signal) => signal.claimType === 2).length,
+    },
   ],
 });
