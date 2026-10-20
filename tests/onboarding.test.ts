@@ -393,9 +393,10 @@ test("a populated workspace resumes at the first unmet check and re-running dupl
     const status = await service.status();
     same(status.checks.map((check) => check.met), [true, true, true, true, false]);
     assert.equal(status.resumeStep, 5);
-    assert.equal(status.checks[4].pending, true, "without the events table the timeline check is pending and explained");
-    assert.match(status.checks[4].detail, /not available/);
-    assert.equal(status.timelineAvailable, false);
+    // Migration 0030 ships the events table: the timeline check is a real, unmet check until an event is accepted.
+    assert.equal(status.checks[4].pending, undefined, "with the events table the timeline check is no longer pending");
+    assert.match(status.checks[4].detail, /No accepted events yet/);
+    assert.equal(status.timelineAvailable, true);
     await service.status();
     assert.equal(Number((await db.prepare("SELECT COUNT(*) AS n FROM ci_onboarding_state").first<{ n: number }>())?.n), 1);
     assert.equal((await workspace.store.getOnboardingState())?.completedAt, null);
@@ -417,10 +418,9 @@ test("a populated workspace resumes at the first unmet check and re-running dupl
     const rows = await db.prepare("SELECT normalized_domain AS domain, state, company_id AS companyId FROM ci_competitor_candidates ORDER BY normalized_domain").all();
     same(rows.results, [{ domain: "contoso.com", state: "suggested", companyId: null }, { domain: "ledgerly.io", state: "added", companyId: "ledgerly" }]);
 
-    // Once the timeline ships and an event is accepted, onboarding completes and stays complete.
-    await db.prepare("CREATE TABLE ci_events (id text PRIMARY KEY, company_id text, state text NOT NULL)").run();
-    assert.equal((await service.status()).checks[4].pending, undefined);
-    await db.prepare("INSERT INTO ci_events (id, company_id, state) VALUES ('e1', 'ledgerly', 'accepted')").run();
+    // Once an event is accepted on the timeline (migration 0030), onboarding completes and stays complete.
+    await db.prepare(`INSERT INTO ci_events (id, company_id, event_date, event_type, description, state, origin, manual_note, created_at)
+      VALUES ('e1', 'ledgerly', '2026-09-01', 'release', 'Shipped v2', 'accepted', 'manual', 'Changelog', 't')`).run();
     const complete = await service.status();
     assert.equal(complete.allMet, true);
     assert.equal(complete.completedAt, now.toISOString());

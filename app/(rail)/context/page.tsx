@@ -7,12 +7,12 @@ import { AddThinkingPoint, ManualPoint, PositioningMap } from "../../../componen
 import { OnboardingChecklistCard } from "../../../components/rail/onboarding/checklist-card";
 import { PersonaSelect } from "../../../components/rail/persona-select";
 import { ButtonLink, Card, CompanyChip, PageHeader, Pill, TabLinks, Unavailable } from "../../../components/rail/primitives";
+import { TimelineTab } from "./timeline-tab";
 import { loadContextData, type ContextData } from "../../../lib/competitive-intelligence/context-data";
 import { CLAIM_STRENGTH_RULE, CLAIM_STRENGTH_WORDS, claimStrength, confidenceWord } from "../../../lib/context-manual";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import { getDossierRepository } from "../../../lib/competitive-intelligence/dossier-server";
 import type { DossierSummary } from "../../../lib/competitive-intelligence/dossier-repository";
-import { contextHref, resolveContextTab, type ContextTab } from "../../../lib/context-view";
 import { filterByScope } from "../../../lib/dataset-view";
 import { getOnboardingService } from "../../../lib/competitive-intelligence/onboarding-server";
 import type { OnboardingStatus } from "../../../lib/competitive-intelligence/onboarding";
@@ -27,9 +27,27 @@ export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const tabLabels: Record<ContextTab, string> = { overview: "Overview", dossiers: "Dossiers" };
 const heatClasses = ["bg-subtle text-ink-muted", "bg-brand-tint text-brand-ink", "bg-brand/40 text-ink", "bg-brand text-on-brand"];
-const TIMELINE_LIMIT = 8;
+const CONTEXT_TABS = ["overview", "timeline", "dossiers"] as const;
+type ContextTab = (typeof CONTEXT_TABS)[number];
+const TAB_LABELS: Record<ContextTab, string> = { overview: "Overview", timeline: "Timeline", dossiers: "Dossiers" };
+
+/** Old links: ?tab=insights lands on the overview, ?tab=briefs on Dossiers (plan 2.2). */
+function parseTab(value: string | undefined): ContextTab {
+  if (value === "briefs") return "dossiers";
+  return (CONTEXT_TABS as readonly string[]).includes(value ?? "") ? value as ContextTab : "overview";
+}
+
+function tabHref(tab: ContextTab, params: Record<string, string | string[] | undefined>) {
+  const query = new URLSearchParams();
+  if (tab !== "overview") query.set("tab", tab);
+  for (const key of ["scope", "persona", "showArchived"]) {
+    const value = single(params[key]);
+    if (value) query.set(key, value);
+  }
+  const text = query.toString();
+  return text ? `/context?${text}` : "/context";
+}
 
 function single(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
@@ -37,8 +55,19 @@ function single(value: string | string[] | undefined) {
 
 export default async function ContextPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
+  const tab = parseTab(single(params.tab));
+  const tabs = <TabLinks label="Context sections" tabs={CONTEXT_TABS.map((id) => ({ href: tabHref(id, params), label: TAB_LABELS[id], active: id === tab }))} />;
+  if (tab === "timeline") {
+    // Onboarding's last step embeds the timeline on its own page, without this page's header.
+    if (single(params.embedded) === "1") return <TimelineTab params={params} />;
+    return (
+      <>
+        <PageHeader title="Context" description="How each organisation evolved, in what market context, and what is coming. Only reviewed events show unless you ask for proposed ones." />
+        <div className="space-y-4">{tabs}<TimelineTab params={params} /></div>
+      </>
+    );
+  }
   const scope = single(params.scope);
-  const tab = resolveContextTab(params.tab);
   const showArchived = single(params.showArchived) === "1";
   let data: ContextData | null = null;
   try {
@@ -83,26 +112,24 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
         description="Thinking points, positioning, themes and campaign hooks, with the evidence behind each. Ranking and counts are rule-based."
         actions={<><Suspense fallback={null}><PersonaSelect personas={personas} /></Suspense><ButtonLink href="/dataset?tab=personas" variant="text">Persona library</ButtonLink></>}
       />
-      <TabLinks label="Context sections" tabs={(Object.keys(tabLabels) as ContextTab[]).map((id) => ({ href: contextHref({ tab: id, scope, persona: lens?.id, showArchived }), label: tabLabels[id], active: id === tab }))} />
-      <div className="mt-6">
-      {!data ? <Unavailable what="Context" /> : tab === "dossiers" ? (
+      {tabs}
+      {!data ? <div className="mt-4"><Unavailable what="Context" /></div> : tab === "dossiers" ? (
         <div className="space-y-4">
           <DossiersCard data={data} dossiers={dossiers} scope={scope} />
           <BriefsSection data={data} archivedBriefs={archived.brief} />
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="mt-4 space-y-4">
           <div className="grid gap-4 lg:grid-cols-3">
             <ThinkingPoints data={data} lens={lens} />
             <Card title="Positioning map"><PositioningMap key={`${data.axes.xLabel}|${data.axes.yLabel}|${data.placements.length}`} companies={data.matrix.columns} placements={data.placements} axes={data.axes} /></Card>
             <MatrixCard data={data} />
           </div>
-          <TimelineCard data={data} />
+          <TimelineTeaser params={params} />
           <HooksCard data={data} />
           <ArchiveSection entity="insight" items={archived.insight} title="Archived insights" />
         </div>
       )}
-      </div>
     </>
   );
 }
@@ -183,27 +210,11 @@ function MatrixCard({ data }: { data: ContextData }) {
   );
 }
 
-function TimelineCard({ data }: { data: ContextData }) {
-  // Latest captured evidence, oldest to newest left to right.
-  const items = [...data.timeline].sort((left, right) => right.date.localeCompare(left.date)).slice(0, TIMELINE_LIMIT).reverse();
+/** The evidence strip moved to the Timeline tab; the overview links there. */
+function TimelineTeaser({ params }: { params: Record<string, string | string[] | undefined> }) {
   return (
-    <Card title="Evolution timeline">
-      {items.length ? (
-        <div className="overflow-x-auto">
-          <div className="relative flex min-w-max justify-between gap-2 pt-2">
-            <div className="absolute inset-x-0 top-[15px] border-t-2 border-line" />
-            {items.map((item) => (
-              <Link key={item.id} href={`/competitive-intelligence/evidence/${item.id}`} className="relative w-36 text-center hover:underline">
-                <div className="mx-auto size-4 rounded-full ring-4 ring-surface" style={{ background: companyColor(item.companyId) }} />
-                <p className="mt-2 font-mono text-xs text-ink-muted">{formatCiDate(item.date)}</p>
-                <p className="text-xs text-ink-muted">{item.companyName}</p>
-                <p className="line-clamp-2 text-sm text-ink">{item.title}</p>
-              </Link>
-            ))}
-          </div>
-        </div>
-      ) : <p className="py-6 text-center text-sm text-ink-muted">No evidence in this scope yet.</p>}
-      <p className="mt-3 text-xs text-ink-muted">The latest {TIMELINE_LIMIT} captured evidence items, by publication date (or retrieval date when none is known).</p>
+    <Card title="Evolution timeline" actions={<ButtonLink href={tabHref("timeline", params)} variant="text">Open timeline →</ButtonLink>}>
+      <p className="text-sm text-ink-muted">Reviewed events per organisation on one time axis, with the market and regulatory context on top and upcoming dates right of Now. Evidence dates are an optional layer there.</p>
     </Card>
   );
 }

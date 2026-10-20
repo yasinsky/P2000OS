@@ -1,0 +1,113 @@
+import Link from "next/link";
+import { TimelineCanvas } from "../../../components/rail/timeline/timeline-canvas";
+import type { TrendCompany } from "../../../components/rail/timeline/trends-panel";
+import { Card, EmptyState, Unavailable } from "../../../components/rail/primitives";
+import { CI_EVENT_TYPES, CI_EVENT_TYPE_LABELS, type CiEvent } from "../../../lib/competitive-intelligence/events";
+import { getEventRepository, type CiTrend } from "../../../lib/competitive-intelligence/events-repository";
+import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
+import {
+  TIMELINE_WINDOWS,
+  TIMELINE_WINDOW_LABELS,
+  buildTimelineLayout,
+  parseTimelineFilters,
+  timelineHref,
+  type TimelineCompany,
+  type TimelineEvidenceItem,
+} from "../../../lib/competitive-intelligence/timeline";
+import { logFailure } from "../../../lib/monitoring";
+import { parseScope, scopeIds } from "../../../lib/scope";
+
+type Params = Record<string, string | string[] | undefined>;
+const single = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
+
+const chip = (on: boolean) => `rounded-full px-3 py-1 text-xs ${on ? "bg-brand-tint font-medium text-brand-ink" : "bg-subtle text-ink-muted hover:text-ink"}`;
+
+/**
+ * Context → Timeline (PRD B). Lanes for the companies in scope (Self first), the
+ * market band with regulators' events and market-type events, filters in the URL.
+ * Events are read from stored rows only; no model is called to render this page.
+ */
+export async function TimelineTab({ params }: { params: Params }) {
+  const filters = parseTimelineFilters(params);
+  const scope = single(params.scope) ?? null;
+  const now = new Date();
+  let loaded: { companies: TimelineCompany[]; events: CiEvent[]; trends: CiTrend[]; evidence: TimelineEvidenceItem[] } | null = null;
+  try {
+    const repository = getCiRepository();
+    const all = await repository.listCompanies({ includeArchived: filters.showArchived });
+    const inScope = new Set(scopeIds(parseScope(scope), all.map((company) => ({ id: company.id, name: company.name, self: company.isSelf }))));
+    // Regulators set the market context for everyone, so their events always show in the band.
+    const companies = all.filter((company) => inScope.has(company.id) || company.category === "industry_governance");
+    const ids = companies.map((company) => company.id);
+    const eventRepository = getEventRepository();
+    const [events, trends, evidence] = await Promise.all([
+      eventRepository.listEvents({ companyIds: ids, states: ["accepted", "proposed"], includeArchived: filters.showArchived }),
+      eventRepository.listTrends({ companyIds: ids, states: ["proposed", "accepted"], includeArchived: filters.showArchived }),
+      filters.showEvidence ? repository.listEvidence({ limit: 300, includeArchived: filters.showArchived }) : Promise.resolve([]),
+    ]);
+    loaded = {
+      companies: companies.map((company) => ({ id: company.id, name: company.name, isSelf: company.isSelf, category: company.category, archived: company.status === "archived" })),
+      events,
+      trends,
+      evidence: evidence.filter((item) => ids.includes(item.companyId)).map((item) => ({ id: item.id, companyId: item.companyId, title: item.title, date: item.publishedAt ?? item.retrievedAt })),
+    };
+  } catch (error) {
+    logFailure("page", "context.timeline", error);
+  }
+  if (!loaded) {
+    return <Unavailable what="The timeline (events need migration 0030)" />;
+  }
+  const layout = buildTimelineLayout({ ...loaded, filters, now });
+  const href = (patch: Parameters<typeof timelineHref>[2]) => timelineHref({ scope }, filters, patch);
+  const toggleType = (type: (typeof CI_EVENT_TYPES)[number]) => href({ types: filters.types.includes(type) ? filters.types.filter((item) => item !== type) : [...filters.types, type] });
+  const readOnly = loaded.companies.filter((company) => company.archived).map((company) => company.id);
+  const trendCompanies: TrendCompany[] = loaded.companies
+    .filter((company) => company.category !== "industry_governance" || loaded.events.some((event) => event.companyId === company.id))
+    .map((company) => ({
+      id: company.id,
+      name: company.name,
+      readOnly: company.archived,
+      acceptedEvents: loaded.events.filter((event) => event.companyId === company.id && event.state === "accepted" && !event.supersededById).length,
+    }))
+    .sort((left, right) => right.acceptedEvents - left.acceptedEvents || left.name.localeCompare(right.name));
+  const proposedCount = loaded.events.filter((event) => event.state === "proposed").length;
+  const anyEvents = loaded.events.some((event) => event.state === "accepted") || (filters.state === "all" && proposedCount > 0);
+  return (
+    <div className="space-y-4">
+      <Card>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+          <div className="flex items-center gap-1.5" role="group" aria-label="Window">
+            {TIMELINE_WINDOWS.map((window) => <Link key={window} href={href({ window })} aria-current={filters.window === window ? "true" : undefined} className={chip(filters.window === window)}>{TIMELINE_WINDOW_LABELS[window]}</Link>)}
+          </div>
+          <div className="flex items-center gap-1.5" role="group" aria-label="Review state">
+            <Link href={href({ state: "accepted" })} className={chip(filters.state === "accepted")}>Accepted</Link>
+            <Link href={href({ state: "all" })} className={chip(filters.state === "all")}>Include proposed{proposedCount ? ` (${proposedCount})` : ""}</Link>
+          </div>
+          <Link href={href({ showEvidence: !filters.showEvidence })} aria-pressed={filters.showEvidence} className={chip(filters.showEvidence)}>Show evidence dates</Link>
+          <Link href={href({ showArchived: !filters.showArchived })} aria-pressed={filters.showArchived} className={chip(filters.showArchived)}>Show archived</Link>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Event types">
+          <span className="mr-1 text-xs font-medium text-ink-muted">Types</span>
+          <Link href={href({ types: [] })} className={chip(!filters.types.length)}>All</Link>
+          {CI_EVENT_TYPES.map((type) => <Link key={type} href={toggleType(type)} aria-pressed={filters.types.includes(type)} className={chip(filters.types.includes(type))}>{CI_EVENT_TYPE_LABELS[type]}</Link>)}
+        </div>
+      </Card>
+      {!anyEvents ? (
+        <EmptyState
+          title="No reviewed events yet"
+          description={proposedCount
+            ? `${proposedCount} extracted event${proposedCount === 1 ? " is" : "s are"} waiting for review. Accept them in a company's review queue, or include proposed events to preview them here.`
+            : "Events come from two places: add one by hand on a company page, or run “Find events in evidence” there and review what it proposes. Only accepted events show here by default."}
+        >
+          <Link href="/dataset?tab=companies" className="text-sm font-medium text-brand-ink hover:underline">Open companies</Link>
+          {proposedCount ? <Link href={href({ state: "all" })} className="text-sm font-medium text-brand-ink hover:underline">Include proposed</Link> : null}
+        </EmptyState>
+      ) : null}
+      <TimelineCanvas layout={layout} events={loaded.events} trends={loaded.trends} trendCompanies={trendCompanies} readOnlyCompanyIds={readOnly} />
+      <p className="text-xs text-ink-muted">
+        Positions come from stored event dates; nothing on this view is scored by AI. Rejected and corrected events are kept in each company&apos;s event history.
+        {filters.showArchived ? " Archived organisations are shown read-only." : ""}
+      </p>
+    </div>
+  );
+}
