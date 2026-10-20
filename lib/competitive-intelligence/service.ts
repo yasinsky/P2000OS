@@ -3,6 +3,8 @@ import { isScanCadence, isScanDue } from "../regulator-schedule";
 import { classifyEvidenceText, normalizeEvidenceText, sha256 } from "./content";
 import { effectiveGrade, formatGrade, parseGrade } from "./grades";
 import { recordDecision } from "./feedback";
+import { recordEvidenceStage } from "./stage-classification";
+import { CI_STAGE_POLICY_VERSION, isBuyingStageSlug } from "./stage-prior";
 import {
   acquirePublicDocument,
   type FetchLike,
@@ -16,6 +18,7 @@ import {
 import { processEvidence } from "./analysis";
 import {
   analyzeCompanyProfileEvidence,
+  classifyDiscoverySource,
   resolveCompanyKnowledgeReview,
   resolveCompanyProfileReview,
   runCompanyProfileScan,
@@ -1494,6 +1497,20 @@ export class CompetitiveIntelligenceService {
       classifications,
       this.id,
     );
+    // The deterministic buying-stage prior runs with the rest of the deterministic pipeline.
+    if (this.repository.signals) {
+      const company = await this.repository.getCompany(input.companyId);
+      if (company?.category !== "industry_governance") {
+        // Stage is advisory: a missing 0031 table must never block evidence ingestion.
+        await recordEvidenceStage(this.repository.signals, {
+          evidenceId: input.id,
+          url: input.canonicalUrl ?? input.originalUrl,
+          title: input.title,
+          id: this.id,
+          now: this.now,
+        }).catch(() => null);
+      }
+    }
     await this.repository.insertProcessingRun({
       id: this.id(),
       evidenceId: input.id,
@@ -2410,6 +2427,47 @@ export class CompetitiveIntelligenceService {
       comment: `Active taxonomy: ${selected.join(", ") || "none"}`,
       createdAt: this.now().toISOString(),
     });
+  }
+
+  /**
+   * Buying-stage correction. Replaces the stage classification only; the evidence, the
+   * stored deterministic prior and the stored AI result are untouched, and the decision is
+   * recorded as feedback with the policy versions in force. null clears the stage.
+   */
+  async correctEvidenceStage(evidenceId: string, slug: string | null, reason?: string | null) {
+    const evidence = await this.repository.getEvidence(evidenceId);
+    if (!evidence) {
+      throw new CiValidationError("Evidence not found.", "EVIDENCE_NOT_FOUND", 404);
+    }
+    if (slug !== null && !isBuyingStageSlug(slug)) {
+      throw new CiValidationError("The buying stage must be one of the controlled stages.", "INVALID_BUYING_STAGE");
+    }
+    const before = await this.repository.signals.getEvidenceStageView(evidenceId);
+    await this.repository.signals.correctBuyingStage(evidenceId, slug, this.id, this.now().toISOString());
+    const url = evidence.canonicalUrl ?? evidence.originalUrl;
+    let sourceClass: string | null = null;
+    try {
+      sourceClass = url ? classifyDiscoverySource(url).sourceClass : null;
+    } catch {
+      sourceClass = null;
+    }
+    await recordDecision(this.repository, {
+      entityType: "evidence_stage",
+      entityId: evidenceId,
+      decision: "correct",
+      reason: reason ? boundedText(reason, "Correction reason", { max: 500 }) || null : null,
+      policyVersions: { stagePolicy: CI_STAGE_POLICY_VERSION },
+      pattern: {
+        sourceClass,
+        host: url ? safeHost(url) : null,
+        stage: slug,
+        fromStage: before?.currentSlug ?? null,
+        priorSlug: before?.priorSlug ?? null,
+        priorRule: before?.priorRule ?? null,
+        aiSlug: before?.aiSlug ?? null,
+        agreement: before?.agreement ?? null,
+      },
+    }, { id: this.id, now: this.now });
   }
 
   async addAnnotation(

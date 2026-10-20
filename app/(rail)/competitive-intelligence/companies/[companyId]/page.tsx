@@ -23,6 +23,7 @@ import { DataSourcesEditor } from "../../../../../components/rail/data-sources-e
 import { RegulatorHighlights } from "../../../../../components/rail/regulator-highlights";
 import { DetailHeader, Pill, TabLinks, Unavailable } from "../../../../../components/rail/primitives";
 import { CompanyDossier } from "../../../../../components/rail/company-dossier";
+import { FunnelCoverageBar } from "../../../../../components/rail/funnel-coverage";
 import { SourceRegisterTable } from "../../../../../components/rail/source-register-table";
 import { getCiRepository } from "../../../../../lib/competitive-intelligence/repository";
 import { getEventService } from "../../../../../lib/competitive-intelligence/event-service-server";
@@ -74,7 +75,12 @@ export default async function CompanyPage({
     getEventRepository().listEventHistory(companyId).catch((): CiEvent[] | null => null),
   ]);
   const latestScan = scans[0] ?? null;
-  const reviews = companyProfileReviewQueue(scans, proposals, query, { events: eventSets });
+  // Signals and stage tables arrive with migration 0031; the page degrades if they are missing.
+  const [signalSets, funnel] = await Promise.all([
+    repository.signals.listSignalCandidateSets(companyId).catch(() => []),
+    isRegulator ? Promise.resolve(null) : repository.signals.funnelCoverage(companyId).catch(() => null),
+  ]);
+  const reviews = companyProfileReviewQueue(scans, proposals, query, { events: eventSets, signals: signalSets });
   const pendingSuggestions = reviews.reduce((count, review) => count + review.pendingCount, 0);
   const collectedCount = latestScan?.evidence.filter((item) => item.evidenceId).length ?? 0;
   const failedCount = latestScan?.evidence.filter((item) => item.collectionStatus === "failed").length ?? 0;
@@ -244,11 +250,29 @@ export default async function CompanyPage({
           <div id="profile-scan-review" />
           <Section
             title={`Review queue · ${pendingSuggestions} pending`}
-            description="Accept, edit, or reject profile suggestions, knowledge facts and event candidates. Review every item in a set, then apply that review together."
+            description="Accept, edit, or reject profile suggestions, knowledge facts, event and signal candidates. Review every item in a set, then apply that review together."
           >
             <CompanyProfileReviewQueue company={company} reviews={reviews} />
           </Section>
         </div>
+      ) : null}
+      {funnel ? (
+        <Section
+          title="Buying-stage coverage"
+          description="Where this company's content sits in the buyer's journey. Counts of evidence per stage; nothing is scored."
+          action={company.status === "active" ? (
+            <ApiActionButton
+              endpoint={`/api/v1/competitive-intelligence/companies/${company.id}/signals/extract`}
+              pendingLabel="Extracting…"
+              success="Signal extraction finished. Candidates await review above, or see the operation for why none were found."
+              className="button secondary"
+            >
+              Find signals in evidence
+            </ApiActionButton>
+          ) : undefined}
+        >
+          <FunnelCoverageBar coverage={funnel} />
+        </Section>
       ) : null}
       <Section
         title={`Events · ${eventHistory?.filter((event) => event.state === "accepted" && !event.supersededById).length ?? 0} on the timeline`}

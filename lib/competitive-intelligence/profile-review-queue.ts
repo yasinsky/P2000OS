@@ -96,6 +96,8 @@ export function buildDecisionList(
     edits?: Record<string, string | undefined>;
     reasons?: Record<string, string | undefined>;
     defaults?: Record<string, string>;
+    /** Signals: per-item answer to "Same as existing signal?". */
+    matches?: Record<string, "same" | "new" | undefined>;
   },
 ): CiReviewDecisionList {
   return itemIds.map((itemId) => {
@@ -105,6 +107,7 @@ export function buildDecisionList(
       decision,
       editedValue: decision === "edit" ? state.edits?.[itemId] ?? state.defaults?.[itemId] : undefined,
       reasonCode: decision === "reject" ? state.reasons?.[itemId] : undefined,
+      ...(state.matches?.[itemId] ? { matchDecision: state.matches[itemId] } : {}),
     };
   });
 }

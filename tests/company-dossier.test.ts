@@ -127,16 +127,10 @@ async function addInsight(f: Fixture, input: { id: string; evidenceId: string; e
   await f.run("INSERT INTO ci_insight_evidence (insight_id, evidence_id, excerpt, claim) VALUES (?, ?, ?, 'claim')", input.id, input.evidenceId, input.excerpt);
 }
 
-/** Signals are not part of the migrations installed by this fixture yet. */
-async function installSignals(f: Fixture) {
-  await f.run(`CREATE TABLE ci_signals (id text PRIMARY KEY, company_id text NOT NULL, statement text NOT NULL, claim_type integer NOT NULL, confidence integer, state text NOT NULL, created_at text NOT NULL)`);
-  await f.run(`CREATE TABLE ci_signal_evidence (signal_id text NOT NULL, evidence_id text NOT NULL, excerpt text NOT NULL, is_occurrence integer DEFAULT 0)`);
-}
-
 async function addSignal(f: Fixture, input: { id: string; claimType: number; state?: string; evidenceId: string; excerpt: string }) {
-  await f.run("INSERT INTO ci_signals (id, company_id, statement, claim_type, confidence, state, created_at) VALUES (?, 'acme', ?, ?, 80, ?, ?)",
-    input.id, `Signal ${input.id}`, input.claimType, input.state ?? "accepted", day(3));
-  await f.run("INSERT INTO ci_signal_evidence (signal_id, evidence_id, excerpt) VALUES (?, ?, ?)", input.id, input.evidenceId, input.excerpt);
+  await f.run("INSERT INTO ci_signals (id, company_id, statement, normalized_statement, claim_type, confidence, state, created_at) VALUES (?, 'acme', ?, ?, ?, 80, ?, ?)",
+    input.id, `Signal ${input.id}`, `signal ${input.id}`, input.claimType, input.state ?? "accepted", day(3));
+  await f.run("INSERT INTO ci_signal_evidence (signal_id, evidence_id, span_id, excerpt, created_at) VALUES (?, ?, ?, ?, ?)", input.id, input.evidenceId, `${input.evidenceId}:span-001`, input.excerpt, day(3));
 }
 
 async function addEvent(f: Fixture, input: { id: string; type: string; date: string; evidenceId: string; excerpt: string; state?: string }) {
@@ -167,7 +161,7 @@ test("a homepage-only company renders the snapshot and every other section as an
       assert.ok(item.gaps.length > 0, `${key} lists what is missing`);
       same(item.items, [], `${key} renders no material while insufficient`);
     }
-    assert.match(section(composed, "promise").gaps.join(" "), /ci_signals/);
+    assert.match(section(composed, "promise").gaps.join(" "), /accepted claim-type 2 \(self-description\) signals are required; 0 are available/);
     assert.equal(section(composed, "market_presence").note, null, "the real events migration is installed");
     const gaps = section(composed, "open_gaps").gaps;
     assert.ok(gaps.some((gap) => /What they promise \(unanswered: What do they promise, how, and to whom\?\)/.test(gap)));
@@ -204,7 +198,6 @@ test("how it works needs two distinct documentation or support evidence records 
 test("promise needs three accepted claim-type 2 signals; product counts product knowledge and claim-type 1 signals", async () => {
   const f = await open();
   try {
-    await installSignals(f);
     await addEvidence(f, { id: "home", content: "We are the leading invoice platform. Pricing starts at 99 per month." });
     await addSignal(f, { id: "s1", claimType: 2, evidenceId: "home", excerpt: "We are the leading invoice platform." });
     await addSignal(f, { id: "s2", claimType: 2, evidenceId: "home", excerpt: "We are the leading invoice platform." });
@@ -232,7 +225,6 @@ test("promise needs three accepted claim-type 2 signals; product counts product 
 test("market presence and what is changing read accepted events and recent insights inside the 90-day window", async () => {
   const f = await open();
   try {
-    await installSignals(f);
     await addEvidence(f, { id: "news", content: "Acme keynoted FinanceCon. Acme shipped version 4.", publishedAt: day(20) });
     await addEvidence(f, { id: "old", content: "Acme shipped version 2 long ago.", publishedAt: day(500), retrievedAt: day(500) });
     await addEvent(f, { id: "ev-old", type: "release", date: day(200).slice(0, 10), evidenceId: "old", excerpt: "Acme shipped version 2" });

@@ -169,7 +169,7 @@ test("captured-email text is stored without link URLs and repeat captures are id
   const mf = new Miniflare({ modules: true, script: "export default { fetch() { return new Response('ok'); } }", d1Databases: ["DB"] });
   try {
     const db = await mf.getD1Database("DB");
-    for (const file of ["drizzle/0004_competitive_intelligence.sql", "drizzle/0016_industry_governance_analysis.sql"]) {
+    for (const file of ["0000_glossy_juggernaut", "0002_ai_reasoning_router", "0004_competitive_intelligence", "0005_company_profile_enrichment", "0006_competitive_intelligence_reliability", "0014_organisation_categories_and_recognition", "0016_industry_governance_analysis", "0029_dossier_foundation", "0031_signals"].map((name) => `drizzle/${name}.sql`)) {
       for (const sql of (await readFile(file, "utf8")).split("--> statement-breakpoint")) {
         if (sql.trim()) await db.prepare(sql).run();
       }

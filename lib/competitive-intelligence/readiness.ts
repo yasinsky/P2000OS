@@ -24,7 +24,7 @@ export interface ReadinessInput {
   evidence: ReadinessEvidence[];
   insights?: Array<{ id: string }>;
   acceptedEvents?: Array<{ id: string }>;
-  acceptedSignals?: Array<{ id: string; claimType?: CiClaimType | null }>;
+  acceptedSignals?: Array<{ id: string; claimType?: CiClaimType | null; companyId?: string | null }>;
   now: Date;
   category?: CiOrganisationCategory;
 }
@@ -194,3 +194,50 @@ export function minAcceptedSignals(min: number, options: RequirementOptions = {}
     when: options.when,
   };
 }
+
+/** Distinct companies that have at least one accepted signal (axis candidates need a spread, not one loud company). */
+export function minSignalCompanies(min: number, options: RequirementOptions = {}): ReadinessRequirement {
+  return {
+    key: options.key ?? "signalCompanies",
+    min,
+    count: ({ acceptedSignals }) => new Set((acceptedSignals ?? []).map((item) => item.companyId).filter(Boolean)).size,
+    message: options.message ?? ((count) =>
+      `Accepted signals from ${atLeast(min, "company", "companies")} ${min === 1 ? "is" : "are"} required; ${count} ${count === 1 ? "has" : "have"} any.`),
+    when: options.when,
+  };
+}
+
+/**
+ * Trends (timeline PRD): a trend summarises how a company or the market evolved, so it
+ * needs accepted events to cite. Accepted signals enrich a trend when present; their
+ * count is reported but never blocks.
+ */
+export const TRENDS_READINESS = declareReadiness({
+  name: "trends",
+  requirements: [
+    minAcceptedEvents(3, {
+      message: (count) => `Trends need at least 3 accepted events to cite; ${count} ${count === 1 ? "is" : "are"} available.`,
+    }),
+    minAcceptedSignals(1, { when: () => false }),
+  ],
+});
+
+/**
+ * Positioning-axis candidates (framework D3): suggested only from accepted signals spread
+ * over at least three companies, with enough self-descriptions (claim type 2) to show how
+ * each company positions itself. Axes stay manual until this declaration is met.
+ */
+export const AXIS_CANDIDATE_READINESS = declareReadiness({
+  name: "axis_candidates",
+  requirements: [
+    minSignalCompanies(3, {
+      message: (count) => `Axis candidates need accepted signals from at least 3 companies; ${count} ${count === 1 ? "has" : "have"} any.`,
+    }),
+    {
+      ...minClaimType(2, 3, {
+        message: (count) => `Axis candidates need at least 3 accepted self-description (claim-type 2) signals; ${count} ${count === 1 ? "is" : "are"} available.`,
+      }),
+      count: ({ acceptedSignals }) => (acceptedSignals ?? []).filter((signal) => signal.claimType === 2).length,
+    },
+  ],
+});

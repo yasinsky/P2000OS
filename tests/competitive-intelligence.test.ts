@@ -2071,7 +2071,7 @@ test("ranking is clamped, reproducible for an injected clock, and tie-broken sta
   assert.equal(ranked.strategicImportance, 100);
   assert.equal(ranked.novelty, 0);
   assert.equal(ranked.recency, 100);
-  assert.equal(ranked.policyVersion, "1.0.0");
+  assert.equal(ranked.policyVersion, "1.1.0");
   assert.deepEqual(ranked, rankInsight({
     strategicImportance: 120,
     relevance: 80,

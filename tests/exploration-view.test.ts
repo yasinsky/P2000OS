@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { explorationHref, groupByCompany, parseMinConfidence } from "../lib/exploration-view";
+import { EXPLORATION_TABS, explorationHref, groupByCompany, parseMinConfidence, parseSignalFilters } from "../lib/exploration-view";
 
 test("exploration links carry only the filters that are set", () => {
   assert.equal(explorationHref({ tab: "evidence" }), "/exploration?tab=evidence");
@@ -29,4 +29,16 @@ test("minimum confidence is clamped and unusable values mean no filter", () => {
   assert.equal(parseMinConfidence("0.7"), 0.7);
   assert.equal(parseMinConfidence("5"), 1);
   assert.equal(parseMinConfidence("-1"), 0);
+});
+
+test("the Signals tab is an exploration tab with its own filters in the link", () => {
+  assert.deepEqual([...EXPLORATION_TABS], ["statements", "evidence", "signals"]);
+  assert.equal(
+    explorationHref({ tab: "signals", company: "acme", claimType: "2", stage: "supplier_selection", relation: "role:CFO" }),
+    "/exploration?tab=signals&company=acme&claimType=2&stage=supplier_selection&relation=role%3ACFO",
+  );
+  assert.deepEqual(parseSignalFilters({ claimType: "9", relation: "role:CFO", company: "acme" }), {
+    companyId: "acme", claimType: undefined, stage: undefined, relationType: "role", relationValue: "CFO",
+  });
+  assert.deepEqual(parseSignalFilters({}), { companyId: undefined, claimType: undefined, stage: undefined, relationType: undefined, relationValue: undefined });
 });

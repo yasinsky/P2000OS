@@ -18,6 +18,7 @@
     "db:local:setup": "node scripts/setup-local-d1.mjs",
     "db:ci:remediate": "node scripts/remediate-competitive-intelligence.mjs",
     "db:ci:audit-cross-company-duplicates": "node scripts/report-ci-cross-company-duplicates.mjs",
+    "db:ci:feedback-report": "node scripts/report-ci-feedback.mjs",
     "ai-routing:explain": "tsx scripts/explain-ai-routing.ts",
     "monitor:tail": "wrangler tail --format json",
     "dev:vinext": "vinext dev --port 3001",

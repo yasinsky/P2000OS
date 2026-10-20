@@ -7,23 +7,26 @@ import { ArchiveSection, DismissButton } from "../../../components/rail/archive-
 import { PersonaSelect } from "../../../components/rail/persona-select";
 import { StatementsWorkbench } from "../../../components/rail/statements-workbench";
 import { Button, Card, PageHeader, Pill, TabLinks, Unavailable, type PillTone } from "../../../components/rail/primitives";
+import { StageBadge } from "../../../components/rail/stage-badge";
+import { CI_BUYING_STAGES } from "../../../lib/competitive-intelligence/stage-prior";
+import { CI_SIGNAL_CLAIM_TYPES, CI_SIGNAL_RELATION_LABELS, CI_SIGNAL_RELATION_TYPES, claimTypeLabel } from "../../../lib/competitive-intelligence/signals-vocabulary";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import { CI_EVIDENCE_LIBRARY_TAXONOMY } from "../../../lib/competitive-intelligence/types";
 import { resolveView } from "../../../lib/dashboard-format";
 import { filterByScope } from "../../../lib/dataset-view";
-import { EXPLORATION_TABS, explorationHref, groupByCompany, type ExplorationTab } from "../../../lib/exploration-view";
+import { EXPLORATION_TABS, explorationHref, groupByCompany, parseSignalFilters, type ExplorationTab } from "../../../lib/exploration-view";
 import { logFailure } from "../../../lib/monitoring";
 import { personaTerms } from "../../../lib/personas/lens";
 import { getPersonaRepository } from "../../../lib/personas/server";
 import { deriveStatements, withoutDismissed } from "../../../lib/statements";
-import { SCOPE_PARAM, type ScopeCompany } from "../../../lib/scope";
+import { parseScope, scopeIds, SCOPE_PARAM, type ScopeCompany } from "../../../lib/scope";
 
 export const metadata: Metadata = { title: "Exploration" };
 export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const tabLabels: Record<ExplorationTab, string> = { statements: "Statements", evidence: "Evidence" };
+const tabLabels: Record<ExplorationTab, string> = { statements: "Statements", evidence: "Evidence", signals: "Signals" };
 const inputClass = "h-9 rounded-md border border-line-strong bg-surface px-2 text-sm text-ink placeholder:text-ink-muted";
 
 function single(value: string | string[] | undefined) {
@@ -60,6 +63,7 @@ export default async function ExplorationPage({ searchParams }: { searchParams: 
       <div className="mt-6 space-y-6">
         {tab === "statements" ? <StatementsTab scope={scope} lens={persona ? { title: persona.title, terms: personaTerms(persona) } : null} /> : null}
         {tab === "evidence" ? <EvidenceTab params={params} scope={scope} /> : null}
+        {tab === "signals" ? <SignalsTab params={params} scope={scope} /> : null}
       </div>
     </>
   );
@@ -162,6 +166,109 @@ async function EvidenceTab({ params, scope }: { params: Record<string, string | 
           <AddEvidenceForm companies={companies} />
         </Card>
       </div>
+    </>
+  );
+}
+
+async function SignalsTab({ params, scope }: { params: Record<string, string | string[] | undefined>; scope: string | undefined }) {
+  const filters = parseSignalFilters({
+    company: single(params.company), claimType: single(params.claimType), stage: single(params.stage), relation: single(params.relation),
+  });
+  const repository = getCiRepository();
+  const companies = await safe("signal_companies", () => repository.listCompanies());
+  if (!companies) return <Unavailable what="Signals (apply migration 0031 first)" />;
+  const scopeCompanies: ScopeCompany[] = companies.map((company) => ({ id: company.id, name: company.name, self: company.isSelf }));
+  const signals = await safe("signals", () => repository.signals.listSignals({
+    ...filters, companyIds: scopeIds(parseScope(scope), scopeCompanies), limit: 100,
+  }));
+  if (!signals) return <Unavailable what="Signals (apply migration 0031 first)" />;
+  const visible = filterByScope(signals, (signal) => signal.companyId, scope, scopeCompanies);
+  const relation = single(params.relation);
+  return (
+    <>
+      <Card title="Filter signals">
+        <form method="get" className="flex flex-wrap items-end gap-3">
+          <input type="hidden" name="tab" value="signals" />
+          {scope ? <input type="hidden" name={SCOPE_PARAM} value={scope} /> : null}
+          <label className="flex flex-col gap-1 text-xs text-ink-muted">Company
+            <select name="company" defaultValue={filters.companyId ?? ""} className={inputClass}>
+              <option value="">All companies</option>
+              {companies.filter((company) => company.status === "active").map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-ink-muted">Claim type
+            <select name="claimType" defaultValue={filters.claimType ? String(filters.claimType) : ""} className={inputClass}>
+              <option value="">Any</option>
+              {CI_SIGNAL_CLAIM_TYPES.map(([value, label]) => <option key={value} value={value}>{value} · {label}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-ink-muted">Buying stage
+            <select name="stage" defaultValue={filters.stage ?? ""} className={inputClass}>
+              <option value="">Any</option>
+              {CI_BUYING_STAGES.map(([slug, label]) => <option key={slug} value={slug}>{label}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-ink-muted">Relation
+            <select name="relation" defaultValue={relation ?? ""} className={inputClass}>
+              <option value="">Any</option>
+              {CI_SIGNAL_RELATION_TYPES.map((type) => <option key={type} value={type}>{CI_SIGNAL_RELATION_LABELS[type]}</option>)}
+            </select>
+          </label>
+          <Button type="submit" variant="outlined">Apply</Button>
+          <Link href={explorationHref({ tab: "signals", scope })} className="text-sm text-brand-ink hover:underline">Clear</Link>
+        </form>
+      </Card>
+      {visible.length ? (
+        <ul className="space-y-4" aria-label="Accepted signals">
+          {visible.map((signal) => (
+            <li key={signal.id} id={`signal-${signal.id}`}>
+              <Card>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Pill tone="info">{signal.companyName}</Pill>
+                  <Pill>Claim type {signal.claimType} · {claimTypeLabel(signal.claimType)}</Pill>
+                  {signal.stageAi || signal.stagePrior ? <StageBadge slug={signal.stageAi ?? signal.stagePrior} muted /> : null}
+                  <Pill tone={signal.occurrenceCount > 1 ? "success" : "neutral"}>{signal.occurrenceCount} occurrence{signal.occurrenceCount === 1 ? "" : "s"}</Pill>
+                  {signal.state === "edited" ? <Pill>Edited by a reviewer</Pill> : null}
+                </div>
+                <p className="mt-3 text-base text-ink">{signal.statement}</p>
+                {signal.relations.length ? (
+                  <p className="mt-2 flex flex-wrap gap-1.5">
+                    {signal.relations.map((item) => (
+                      <Link
+                        key={`${item.relationType}-${item.value}`}
+                        href={explorationHref({ tab: "signals", scope, relation: `${item.relationType}:${item.value}` })}
+                        className="rounded-full bg-subtle px-2.5 py-0.5 text-xs text-ink-muted hover:bg-brand-tint"
+                      >
+                        {CI_SIGNAL_RELATION_LABELS[item.relationType]}: {item.value}
+                      </Link>
+                    ))}
+                  </p>
+                ) : null}
+                <details className="mt-3">
+                  <summary className="cursor-pointer text-sm text-brand-ink">Evidence spans ({signal.evidence.length})</summary>
+                  <ul className="mt-2 space-y-2">
+                    {signal.evidence.map((span) => (
+                      <li key={`${span.evidenceId}-${span.spanId}`} className="text-sm text-ink-muted">
+                        <Link className="text-link" href={`/competitive-intelligence/evidence/${span.evidenceId}`}>{span.evidenceTitle || span.evidenceId}</Link>
+                        {span.isOccurrence ? <> · <span>occurrence</span></> : null}
+                        <blockquote className="mt-1 border-l-2 border-line-strong pl-3">“{span.excerpt}”</blockquote>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              </Card>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <Card>
+          <p className="text-sm text-ink-muted">
+            {filters.companyId || filters.claimType || filters.stage || filters.relationType
+              ? "No accepted signals match these filters."
+              : "No accepted signals yet. Signals are proposed during a company scan or with Find signals in evidence on a company page, then appear here once you accept them in the review queue."}
+          </p>
+        </Card>
+      )}
     </>
   );
 }

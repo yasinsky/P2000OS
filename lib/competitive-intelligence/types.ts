@@ -1,8 +1,8 @@
 export const CI_MODULE_ID = "competitor-intelligence";
 export const CI_PIPELINE_VERSION = "2.0.0";
 export const CI_ANALYSIS_VERSION = "2.0.0";
-export const CI_ANALYSIS_SCHEMA_VERSION = "1.0.0";
-export const CI_ANALYSIS_INSTRUCTION_VERSION = "1.0.0";
+export const CI_ANALYSIS_SCHEMA_VERSION = "1.1.0";
+export const CI_ANALYSIS_INSTRUCTION_VERSION = "1.1.0";
 export const CI_GOVERNANCE_ANALYSIS_SCHEMA_VERSION = "1.1.0";
 export const CI_GOVERNANCE_ANALYSIS_INSTRUCTION_VERSION = "1.1.0";
 
@@ -256,6 +256,8 @@ export interface CiReviewDecisionEntry {
   editedValue?: string;
   reasonCode?: string;
   mergeMode?: CiSuggestionMergeMode;
+  /** Signals only: "same" confirms a proposed match (adds an occurrence), anything else keeps a new signal. */
+  matchDecision?: "same" | "new";
 }
 export type CiReviewDecisionList = CiReviewDecisionEntry[];
 
@@ -287,6 +289,8 @@ export interface CiSignalCandidate extends CiReviewCandidateBase {
   claimType: 1 | 2 | 3 | 4;
   relations: Array<{ relationType: string; value: string; refId?: string | null }>;
   matchesSignalId?: string | null;
+  /** The accepted signal's statement, so the reviewer can compare. */
+  matchesStatement?: string | null;
 }
 
 /** One extraction run's candidates, reviewed as a set like a profile scan. */
@@ -637,6 +641,8 @@ export interface CiEvidenceClaim {
 }
 
 export interface CiAnalysisOutput {
+  /** Buying stage the content addresses, or null (signals PRD). Absent on analyses stored before schema 1.1.0. */
+  buyingStage?: { slug: string; confidence: number; excerpt: string } | null;
   companyOverview: {
     summary: string;
     topFacts: CiEvidenceClaim[];

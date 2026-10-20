@@ -66,7 +66,7 @@ test("titles fall back to the subject when AI is unavailable or invalid", async 
 });
 
 async function schema(db: D1Database) {
-  for (const file of ["0000_glossy_juggernaut", "0002_ai_reasoning_router", "0004_competitive_intelligence", "0005_company_profile_enrichment", "0006_competitive_intelligence_reliability", "0014_organisation_categories_and_recognition", "0016_industry_governance_analysis", "0022_evidence_labels", "0023_evidence_archive"]) {
+  for (const file of ["0000_glossy_juggernaut", "0002_ai_reasoning_router", "0004_competitive_intelligence", "0005_company_profile_enrichment", "0006_competitive_intelligence_reliability", "0014_organisation_categories_and_recognition", "0016_industry_governance_analysis", "0022_evidence_labels", "0023_evidence_archive", "0029_dossier_foundation", "0031_signals"]) {
     for (const sql of (await readFile(`drizzle/${file}.sql`, "utf8")).split("--> statement-breakpoint")) {
       if (sql.trim()) await db.prepare(sql).run();
     }

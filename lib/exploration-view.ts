@@ -1,6 +1,6 @@
 import { SCOPE_PARAM } from "./scope";
 
-export const EXPLORATION_TABS = ["statements", "evidence"] as const;
+export const EXPLORATION_TABS = ["statements", "evidence", "signals"] as const;
 export type ExplorationTab = (typeof EXPLORATION_TABS)[number];
 
 export type ExplorationQuery = {
@@ -13,6 +13,12 @@ export type ExplorationQuery = {
   minConfidence?: string;
   note?: boolean;
   scope?: string;
+  /** Signals tab filters. */
+  company?: string;
+  claimType?: string;
+  stage?: string;
+  /** "role" or "role:CFO": a relation type, optionally with a value. */
+  relation?: string;
 };
 
 export function explorationHref(query: ExplorationQuery): string {
@@ -25,6 +31,10 @@ export function explorationHref(query: ExplorationQuery): string {
   if (query.note) params.set("note", "1");
   if (query.scope) params.set(SCOPE_PARAM, query.scope);
   if (query.persona) params.set("persona", query.persona);
+  if (query.company) params.set("company", query.company);
+  if (query.claimType) params.set("claimType", query.claimType);
+  if (query.stage) params.set("stage", query.stage);
+  if (query.relation) params.set("relation", query.relation);
   return `/exploration?${params.toString()}`;
 }
 
@@ -44,4 +54,17 @@ export function parseMinConfidence(value: string | undefined): number | undefine
   if (!value) return undefined;
   const number = Number(value);
   return Number.isFinite(number) ? Math.max(0, Math.min(1, number)) : undefined;
+}
+
+/** Signals-tab filters from the query string; anything unusable means "no filter". */
+export function parseSignalFilters(params: Record<string, string | undefined>) {
+  const claimType = Number(params.claimType);
+  const [relationType, ...rest] = (params.relation ?? "").split(":");
+  return {
+    companyId: params.company || undefined,
+    claimType: [1, 2, 3, 4].includes(claimType) ? claimType : undefined,
+    stage: params.stage || undefined,
+    relationType: relationType || undefined,
+    relationValue: rest.join(":").trim() || undefined,
+  };
 }

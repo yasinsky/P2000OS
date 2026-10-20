@@ -997,7 +997,7 @@ const evidenceReferenceProperties = {
   sourceUrl: { type: "string", minLength: 1, maxLength: 2_000 },
 } as const;
 
-const evidenceReferenceSchema = {
+export const evidenceReferenceSchema = {
   type: "object",
   required: ["evidenceId", "evidenceSpanId", "claim", "sourceUrl"],
   additionalProperties: false,
@@ -1835,6 +1835,28 @@ async function analyzeCompanyProfileEvidenceUnguarded(input: {
   const taskEvidence = buildCompanyProfileScanInput(input.evidenceDocuments);
   const taskEvidenceSpans = buildCompanyProfileEvidenceSpans(taskEvidence);
   const outputSchema = buildCompanyProfileScanOutputSchema(taskEvidence);
+  // Signals ride along with the knowledge extraction below (one task, two output arrays) when
+  // the repository supports them. Loaded lazily: signal-extraction imports this module.
+  const signalStore = (input.repository as { signals?: import("./signal-extraction").SignalStore }).signals;
+  const signalModule = signalStore ? await import("./signal-extraction") : null;
+  const signalContext = signalStore && signalModule
+    ? await signalModule.loadSignalContext(signalStore, input.company.id).catch(() => null)
+    : null;
+  const signalOperationId = signalStore && signalModule && signalContext
+    ? await signalModule.beginSignalOperation(signalStore, {
+        companyId: input.company.id,
+        scanId: input.scanId,
+        id,
+        now,
+        initiator: "scan",
+        message: "Extracting signals together with company knowledge.",
+      }).catch(() => null)
+    : null;
+  const closeSignalsUnresolved = async (code: string, reason: string) => {
+    if (signalStore && signalModule && signalOperationId) {
+      await signalModule.failSignalOperation(signalStore, signalOperationId, { code, reason, now }).catch(() => undefined);
+    }
+  };
   let routerValidationFailure:
     | Extract<CompanyProfileOutputValidationResult, { passed: false }>
     | undefined;
@@ -1951,10 +1973,24 @@ async function analyzeCompanyProfileEvidenceUnguarded(input: {
     });
     if (result.status === "completed" || result.status === "completed_with_warnings") {
       const profileResult = result;
-      const knowledgeSchema = ciCompanyKnowledgeOutputSchema;
+      const withSignals = Boolean(signalModule && signalContext && signalOperationId);
+      const knowledgeSchema = withSignals && signalModule
+        ? {
+            ...ciCompanyKnowledgeOutputSchema,
+            required: ["knowledgeCandidates", "signalCandidates"],
+            properties: {
+              ...ciCompanyKnowledgeOutputSchema.properties,
+              signalCandidates: {
+                type: "array",
+                maxItems: signalModule.CI_SIGNAL_LIMITS.maxCandidates,
+                items: signalModule.ciSignalCandidateItemSchema,
+              },
+            },
+          }
+        : ciCompanyKnowledgeOutputSchema;
       const knowledgeResult = await router.execute<
         Record<string, unknown>,
-        { knowledgeCandidates: unknown[] }
+        { knowledgeCandidates: unknown[]; signalCandidates?: unknown[] }
       >({
         taskId: `${taskId}-knowledge`,
         projectId: "pmm-os",
@@ -1973,6 +2009,7 @@ async function analyzeCompanyProfileEvidenceUnguarded(input: {
           currentProfile,
           researchTopics: input.researchTopics ?? [],
           allowedTopics: CI_TAXONOMY.map(([slug]) => slug),
+          ...(withSignals && signalModule && signalContext ? signalModule.signalPromptInput(signalContext) : {}),
           existingKnowledge: existingKnowledgeItems
             .slice(0, 40)
             .map((item) => ({ topic: item.topic, statement: item.statement })),
@@ -1995,6 +2032,7 @@ async function analyzeCompanyProfileEvidenceUnguarded(input: {
           "Each statement must be independently understandable and include confidence, a concise rationale, and exact supplied evidenceSpanId references.",
           "For primary evidence, use its sourceUrl. For secondary evidence, use a permittedSourceUrl directly supporting the passage and never exceed 70 confidence.",
           "Confidence uses the 0-to-100 scale. Return an empty knowledgeCandidates array when no facts are supported.",
+          ...(withSignals && signalModule ? [signalModule.CI_SIGNAL_INSTRUCTIONS] : []),
           "Provide concise rationale only, never chain-of-thought.",
         ].join(" "),
         outputFormat: "structured",
@@ -2066,6 +2104,7 @@ async function analyzeCompanyProfileEvidenceUnguarded(input: {
           output: {
             suggestions: profileResult.output?.suggestions ?? [],
             knowledgeCandidates: knowledgeResult.output?.knowledgeCandidates ?? [],
+            ...(withSignals ? { signalCandidates: knowledgeResult.output?.signalCandidates ?? [] } : {}),
           },
           attempts: [...profileResult.attempts, ...knowledgeResult.attempts],
           usage: {
@@ -2093,6 +2132,7 @@ async function analyzeCompanyProfileEvidenceUnguarded(input: {
       }
     }
   } catch {
+    await closeSignalsUnresolved("SIGNAL_ROUTING_FAILED", "The AI Reasoning Router could not complete the extraction task, so signals were not extracted.");
     await input.repository.updateCompanyProfileScanRun(input.scanId, {
       status: "unresolved",
       taskId,
@@ -2128,6 +2168,10 @@ async function analyzeCompanyProfileEvidenceUnguarded(input: {
     const validationMessage = validationFailure
       ? `${validationFailure.message} (${validationFailure.code} at ${validationFailure.path})`
       : null;
+    await closeSignalsUnresolved(
+      result.failureCode ?? "SIGNAL_EXTRACTION_UNRESOLVED",
+      validationMessage ?? result.unresolvedReason ?? "No eligible AI model could complete the extraction, so signals were not extracted.",
+    );
     await input.repository.updateCompanyProfileScanRun(input.scanId, {
       status: "unresolved",
       taskId: result.taskId,
@@ -2166,6 +2210,24 @@ async function analyzeCompanyProfileEvidenceUnguarded(input: {
   );
   await input.repository.insertCompanyFieldSuggestions(parsed);
   await input.repository.insertCompanyKnowledgeCandidates?.(knowledgeCandidates);
+  if (signalStore && signalModule && signalContext && signalOperationId) {
+    // Signal problems never fail the scan: the operation records what happened.
+    try {
+      await signalModule.settleSignalExtraction(signalStore, {
+        operationId: signalOperationId,
+        company: input.company,
+        scanId: input.scanId,
+        evidence: taskEvidence,
+        context: signalContext,
+        rawSignals: (result.output as { signalCandidates?: unknown } | undefined)?.signalCandidates ?? [],
+        provider: { providerId: result.selectedProviderId ?? null, modelId: result.selectedModelId ?? null },
+        now,
+        id,
+      });
+    } catch {
+      await closeSignalsUnresolved("SIGNAL_PERSISTENCE_FAILED", "Signals could not be stored. Run signal extraction again from the preserved evidence.");
+    }
+  }
   const reviewCount = parsed.length + knowledgeCandidates.length;
   const status = reviewCount ? "pending_review" : "completed";
   await input.repository.updateCompanyProfileScanRun(input.scanId, {
