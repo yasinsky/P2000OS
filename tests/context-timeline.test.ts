@@ -10,6 +10,7 @@ import { companyProfileReviewQueue } from "../lib/competitive-intelligence/profi
 import {
   buildTimelineLayout,
   clusterPoints,
+  detectStageShifts,
   parseTimelineFilters,
   timelineHref,
   visibleEvents,
@@ -22,7 +23,7 @@ const now = new Date("2026-10-19T12:00:00.000Z");
 // Modules loaded through loadServerModule run in another realm; compare their values as JSON.
 const same = (actual: unknown, expected: unknown, message?: string) =>
   assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected, message);
-const filters = (patch: Partial<TimelineFilters> = {}): TimelineFilters => ({ window: "1y", types: [], state: "accepted", showArchived: false, showEvidence: false, ...patch });
+const filters = (patch: Partial<TimelineFilters> = {}): TimelineFilters => ({ window: "1y", types: [], state: "accepted", showArchived: false, showEvidence: false, showSignals: false, showStages: false, ...patch });
 
 function event(patch: Partial<CiEvent> & Pick<CiEvent, "id">): CiEvent {
   return {
@@ -101,7 +102,7 @@ test("review state and archive visibility: accepted by default, proposed with st
 
 test("filters round-trip through the URL and points cluster within the threshold", () => {
   const parsed = parseTimelineFilters({ window: "2y", types: "release,nonsense,funding", state: "all", showArchived: "1", evidence: "1" });
-  same(parsed, { window: "2y", types: ["release", "funding"], state: "all", showArchived: true, showEvidence: true });
+  same(parsed, { window: "2y", types: ["release", "funding"], state: "all", showArchived: true, showEvidence: true, showSignals: false, showStages: false });
   same(parseTimelineFilters({ window: "forever" }), filters());
   assert.equal(timelineHref({ scope: "others" }, filters()), "/context?tab=timeline&scope=others");
   assert.equal(timelineHref({}, parsed, { window: "1y" }), "/context?tab=timeline&types=release%2Cfunding&state=all&showArchived=1&evidence=1");
@@ -444,4 +445,28 @@ test("the PRD route redirects into the rail view", async () => {
   const redirects = await config.redirects!();
   const rule = redirects.find((item) => item.source === "/competitive-intelligence/context/timeline");
   assert.equal(rule?.destination, "/context?tab=timeline");
+});
+
+test("stage shifts need two classified items per month and follow the dominant stage", () => {
+  const item = (date: string, stage: string, companyId = "acme") => ({ evidenceId: `${companyId}-${date}-${stage}`, companyId, date, stage });
+  const shifts = detectStageShifts([
+    item("2026-01-03", "problem_identification"), item("2026-01-20", "problem_identification"),
+    item("2026-02-04", "supplier_selection"), // lone item: ignored
+    item("2026-03-02", "supplier_selection"), item("2026-03-15", "supplier_selection"), item("2026-03-16", "problem_identification"),
+    item("2026-04-01", "supplier_selection"), item("2026-04-02", "supplier_selection"),
+  ]);
+  same(shifts, [{ companyId: "acme", month: "2026-03-01", from: "problem_identification", to: "supplier_selection", items: 2 }]);
+  same(detectStageShifts([item("2026-01-03", "bogus"), item("2026-01-04", "bogus")]), []);
+});
+
+test("signal and stage layers only render when asked and sit in their company's lane", () => {
+  const signals = [{ id: "s1", companyId: "acme", statement: "Pricing starts at 49", date: "2026-05-02T08:00:00.000Z", occurrenceCount: 5, claimType: 1 as const }];
+  const stageItems = ["2026-01-03", "2026-01-20", "2026-03-02", "2026-03-15"].map((date, index) => ({ evidenceId: `e${index}`, companyId: "acme", date, stage: index < 2 ? "problem_identification" : "supplier_selection" }));
+  const off = buildTimelineLayout({ now, companies, events: [], signals, stageItems, filters: filters() });
+  assert.equal(off.lanes.flatMap((lane) => lane.points).length, 0);
+  const on = buildTimelineLayout({ now, companies, events: [], signals, stageItems, filters: filters({ showSignals: true, showStages: true }) });
+  const acme = on.lanes.find((lane) => lane.id === "acme")!;
+  same(acme.points.map((point) => point.kind), ["stage", "signal"]);
+  assert.match(acme.points[1].detail ?? "", /5 pages/);
+  assert.equal(on.lanes.find((lane) => lane.id === "us")!.points.length, 0);
 });

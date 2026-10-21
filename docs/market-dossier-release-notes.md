@@ -31,3 +31,20 @@ Cross-evidence AI chat, positioning map, file upload, a scheduler, an editable m
 
 ### Not included
 `.pptx` conversion, sentiment, positioning map and per-regulator scan cadence.
+
+## Context overview: buying-stage coverage across companies
+
+**Status:** implemented on `claude/multi-company-timeline-context-825a21`. No migration; reads the stage classifications from migration `0031`.
+
+### What changed
+- **Context → Overview** has a **Buying-stage coverage** card: one row per company in scope (Self first) and one column per buying stage, plus "No stage". Cells are evidence counts; shade is the company's share of its own evidence, so volume alone does not look like strength. Deterministic; no model call.
+- A company whose stage data is unavailable is left out rather than failing the page.
+
+### Timeline layers
+- **Context → Timeline** has two optional layers, off by default and kept in the URL (`signals=1`, `stages=1`): **Show signals** and **Show stage shifts**.
+- A signal is drawn in its company's lane at the date of the earliest evidence it cites (it has no date of its own); the tooltip says how many pages carry it and links to Exploration → Signals. Only accepted or edited signals show.
+- A stage shift is a month where the dominant buying stage of a company's evidence changed from the previous month. Evidence is bucketed by its own date, months with fewer than two classified items are skipped, and ties go to the earlier stage. It states where content moved, not why. Deterministic; no model call.
+- Without migration `0031` the layers are empty and the timeline still renders.
+
+### Not included
+Market-level Trends across entities that cite signals.

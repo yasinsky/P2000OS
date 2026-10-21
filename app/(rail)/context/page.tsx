@@ -8,6 +8,8 @@ import { OnboardingChecklistCard } from "../../../components/rail/onboarding/che
 import { PersonaSelect } from "../../../components/rail/persona-select";
 import { ButtonLink, Card, CompanyChip, PageHeader, Pill, TabLinks, Unavailable } from "../../../components/rail/primitives";
 import { TimelineTab } from "./timeline-tab";
+import { CI_BUYING_STAGES } from "../../../lib/competitive-intelligence/stage-prior";
+import type { FunnelCoverage } from "../../../lib/competitive-intelligence/signals-repository";
 import { loadContextData, type ContextData } from "../../../lib/competitive-intelligence/context-data";
 import { CLAIM_STRENGTH_RULE, CLAIM_STRENGTH_WORDS, claimStrength, confidenceWord } from "../../../lib/context-manual";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
@@ -98,6 +100,16 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
       logFailure("page", "context.dossiers", error);
     }
   }
+  // One funnel per company in the matrix: a company whose stage tables are not migrated yet is simply left out.
+  let funnels: { id: string; name: string; isSelf: boolean; coverage: FunnelCoverage }[] = [];
+  if (data && tab === "overview") {
+    const repository = getCiRepository();
+    const settled = await Promise.all(data.matrix.columns.map(async (column) => {
+      const coverage = await repository.signals.funnelCoverage(column.id).catch(() => null);
+      return coverage ? { id: column.id, name: column.name, isSelf: column.isSelf, coverage } : null;
+    }));
+    funnels = settled.flatMap((item) => item ? [item] : []);
+  }
   let onboarding: OnboardingStatus | null = null;
   try {
     onboarding = await getOnboardingService().status();
@@ -125,6 +137,7 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
             <Card title="Positioning map"><PositioningMap key={`${data.axes.xLabel}|${data.axes.yLabel}|${data.placements.length}`} companies={data.matrix.columns} placements={data.placements} axes={data.axes} /></Card>
             <MatrixCard data={data} />
           </div>
+          <StageCoverageCard funnels={funnels} />
           <TimelineTeaser params={params} />
           <HooksCard data={data} />
           <ArchiveSection entity="insight" items={archived.insight} title="Archived insights" />
@@ -319,5 +332,48 @@ function BriefsSection({ data, archivedBriefs: archived }: { data: ContextData; 
       </Card>
       <ArchiveSection entity="brief" items={archived} title="Archived briefs" />
     </div>
+  );
+}
+
+/**
+ * Companies side by side across the 8 buying stages. Each cell is the share of that company's
+ * evidence at the stage, so a company with more evidence does not look stronger by volume.
+ */
+function StageCoverageCard({ funnels }: { funnels: { id: string; name: string; isSelf: boolean; coverage: FunnelCoverage }[] }) {
+  const shown = funnels.filter((funnel) => funnel.coverage.total > 0);
+  return (
+    <Card title="Buying-stage coverage">
+      {shown.length ? (
+        <div className="overflow-x-auto">
+          <table className="w-full text-center text-xs">
+            <thead>
+              <tr>
+                <th />
+                {CI_BUYING_STAGES.map(([slug, label]) => <th key={slug} scope="col" className="px-1 pb-2 font-medium">{label}</th>)}
+                <th scope="col" className="px-1 pb-2 font-medium">No stage</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map(({ id, name, isSelf, coverage }) => (
+                <tr key={id}>
+                  <th scope="row" className="py-1 pr-2 text-left font-normal text-ink"><CompanyChip id={id} name={isSelf ? `${name} (you)` : name} /></th>
+                  {coverage.stages.map((stage) => {
+                    const share = stage.count / coverage.total;
+                    const level = stage.count === 0 ? 0 : share < 0.1 ? 1 : share < 0.25 ? 2 : 3;
+                    return (
+                      <td key={stage.slug} className="p-0.5">
+                        <div title={`${name} · ${stage.label}: ${stage.count} of ${coverage.total} evidence items`} className={`rounded py-1.5 tabular-nums ${heatClasses[level]}`}>{stage.count}</div>
+                      </td>
+                    );
+                  })}
+                  <td className="p-0.5"><div className="rounded bg-subtle py-1.5 tabular-nums text-ink-muted">{coverage.unclassified}</div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : <p className="py-6 text-center text-sm text-ink-muted">No evidence in this scope yet, so there is no stage distribution to compare.</p>}
+      <p className="mt-3 text-[11px] text-ink-muted">Evidence items per stage. Shade is the share of that company&apos;s evidence (under 10%, under 25%, more); it states where content sits, not how well it works. Stages come from page-address rules and AI analysis.</p>
+    </Card>
   );
 }
