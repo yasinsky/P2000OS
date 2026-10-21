@@ -162,8 +162,12 @@ export class OnboardingService {
       throw new CiValidationError("Decision must be monitor, collect_once, ignore or needs_manual_access.", "INVALID_SOURCE_DECISION");
     }
     const reason = boundedText(input.reason, "Reason", { max: 500 }) || null;
+    const manualUrl = boundedText(input.url, "URL", { max: 2000 }) || null;
+    if (manualUrl && decision !== "monitor") {
+      throw new CiValidationError("A URL can only be added together with Monitor.", "INVALID_SOURCE_DECISION");
+    }
     const cell = (await this.coverage()).find((item) => item.companyId === companyId)?.cells.find((item) => item.sourceClass === sourceClass);
-    if (!cell || (cell.state === "not_found" && !cell.sourceIds.length)) {
+    if (!cell || (!manualUrl && cell.state === "not_found" && !cell.sourceIds.length)) {
       throw new CiValidationError(
         `No ${CI_SOURCE_CLASS_LABELS[sourceClass].toLowerCase()} was found for ${company.name}. Add the source on the company page if you know where it is.`,
         "SOURCE_CLASS_NOT_FOUND",
@@ -175,9 +179,10 @@ export class OnboardingService {
       await this.options.service.updateSourceRegister(sourceId, { monitoringState: decision, reason });
     }
     let createdSource = false;
-    if (decision === "monitor" && !cell.sourceIds.length && cell.primaryUrl && cell.state === "found") {
+    const monitorUrl = manualUrl ?? (cell.state === "found" ? cell.primaryUrl : null);
+    if (decision === "monitor" && !cell.sourceIds.length && monitorUrl) {
       await this.options.service.createSource(companyId, {
-        url: cell.primaryUrl,
+        url: monitorUrl,
         label: `${CI_SOURCE_CLASS_LABELS[sourceClass]} · ${company.name}`,
         sourceType: SOURCE_TYPE_FOR_CLASS[sourceClass] ?? "website",
       });

@@ -86,6 +86,7 @@ async function SourcesStepPanel({ status }: { status: OnboardingStatus }) {
         company={{ id: company.id, name: company.name, scanState: company.scanState }}
         coverage={coverage?.find((item) => item.companyId === company.id) ?? null}
         scanStatus={latest?.status ?? null}
+        homepageError={latest?.evidence.find((item) => item.collectionStatus === "failed" && item.canonicalUrl === company.websiteUrl)?.errorCode ?? null}
         stepHref="/onboarding?step=2"
       />
       {latest?.status === "pending_review" ? (
