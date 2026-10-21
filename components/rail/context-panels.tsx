@@ -19,13 +19,24 @@ async function post(body: Record<string, unknown>): Promise<string | null> {
   }
 }
 
+async function decideSuggestion(companyId: string, body: Record<string, unknown>): Promise<string | null> {
+  try {
+    const response = await fetch(`/api/v1/competitive-intelligence/positioning/companies/${companyId}/decision`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (response.ok) return null;
+    return ((await response.json()) as { error?: string }).error ?? "Could not save.";
+  } catch {
+    return "Could not save.";
+  }
+}
+
 type MapCompany = { id: string; name: string; isSelf: boolean };
 
 /**
  * A person's own positioning map. Click a company, then click the map (or drag a dot)
- * to place it; arrow keys nudge a focused dot. Nothing is scored by AI.
+ * to place it; arrow keys nudge a focused dot. Suggested positions (dashed) come from accepted signals and stay
+ * suggestions until accepted or adjusted.
  */
-export function PositioningMap({ companies, placements, axes }: { companies: MapCompany[]; placements: Placement[]; axes: Axes }) {
+export function PositioningMap({ companies, placements, axes, suggestions = [] }: { companies: MapCompany[]; placements: Placement[]; axes: Axes; suggestions?: Placement[] }) {
   const router = useRouter();
   const mapRef = useRef<HTMLDivElement>(null);
   const [placed, setPlaced] = useState(() => new Map(placements.map((placement) => [placement.companyId, placement])));
@@ -34,6 +45,14 @@ export function PositioningMap({ companies, placements, axes }: { companies: Map
   const [labels, setLabels] = useState(axes);
   const [editingAxes, setEditingAxes] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Suggested positions can be dragged; dropping one records it as the person's own placement.
+  const [suggested, setSuggested] = useState(() => new Map<string, { x: number; y: number }>());
+
+  async function adjustSuggestion(companyId: string, x: number, y: number) {
+    const failure = await decideSuggestion(companyId, { decision: "adjust", x, y });
+    setError(failure);
+    if (!failure) router.refresh();
+  }
 
   function pointFor(event: { clientX: number; clientY: number }) {
     const box = mapRef.current?.getBoundingClientRect();
@@ -138,7 +157,28 @@ export function PositioningMap({ companies, placements, axes }: { companies: Map
             </button>
           );
         })}
-        {!placed.size ? <p className="absolute inset-0 grid place-items-center px-6 text-center text-xs text-ink-muted">Pick a company below, then click here to place it.</p> : null}
+        {suggestions.map((spot) => {
+          const company = companies.find((item) => item.id === spot.companyId);
+          if (!company) return null;
+          return (
+            <button
+              key={`suggested-${spot.companyId}`}
+              type="button"
+              title={`${company.name}: suggested ${spot.x} across, ${spot.y} up. Drag to adjust, then use Accept below.`}
+              aria-label={`${company.name}: suggested position ${spot.x} across, ${spot.y} up`}
+              onPointerDown={(event) => { event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId); setDragging(`s:${spot.companyId}`); }}
+              onPointerMove={(event) => { if (dragging === `s:${spot.companyId}`) { const point = pointFor(event); if (point) setSuggested((current) => new Map(current).set(spot.companyId, point)); } }}
+              onPointerUp={(event) => { event.stopPropagation(); if (dragging === `s:${spot.companyId}`) { setDragging(null); const point = pointFor(event); if (point) void adjustSuggestion(spot.companyId, point.x, point.y); } }}
+              onPointerCancel={() => setDragging(null)}
+              className="absolute -translate-x-1/2 translate-y-1/2 cursor-grab text-center"
+              style={{ left: `${(suggested.get(spot.companyId) ?? spot).x}%`, bottom: `${(suggested.get(spot.companyId) ?? spot).y}%` }}
+            >
+              <span className="mx-auto block size-4 rounded-full border-2 border-dashed bg-surface" style={{ borderColor: companyColor(company.id) }} />
+              <span className="block whitespace-nowrap text-[11px] italic text-ink-muted">{company.name}</span>
+            </button>
+          );
+        })}
+        {!placed.size && !suggestions.length ? <p className="absolute inset-0 grid place-items-center px-6 text-center text-xs text-ink-muted">Pick a company below, then click here to place it.</p> : null}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {unplaced.map((company) => (
@@ -154,7 +194,7 @@ export function PositioningMap({ companies, placements, axes }: { companies: Map
         ))}
         {selected && placed.has(selected) ? <Button variant="text" onClick={() => void remove(selected)}>Remove {selectedName}</Button> : null}
       </div>
-      <p className="mt-2 text-[11px] text-ink-muted">Placed by you, not scored by AI.{selected && !placed.has(selected) ? ` Click the map to place ${selectedName}.` : ""}</p>
+      <p className="mt-2 text-[11px] text-ink-muted">Solid dots are placed by you; dashed dots are suggestions from accepted signals.{selected && !placed.has(selected) ? ` Click the map to place ${selectedName}.` : ""}</p>
       {error ? <p role="status" className="mt-1 text-xs text-danger">{error}</p> : null}
     </div>
   );

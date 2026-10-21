@@ -39,6 +39,7 @@ const files = [
   resolve(root, "drizzle/0031_signals.sql"),
   resolve(root, "drizzle/0032_dossiers.sql"),
   resolve(root, "drizzle/0033_onboarding.sql"),
+  resolve(root, "drizzle/0034_positioning.sql"),
 ];
 
 // Column-adding migrations cannot be re-run; skip each once its column exists.
@@ -50,6 +51,7 @@ const columnProbes = {
   "0030_events.sql": ["ci_events", "date_precision"],
   "0031_signals.sql": ["ci_evidence_stage", "prior_version"],
   "0032_dossiers.sql": ["ci_dossiers", "inputs_json"],
+  "0034_positioning.sql": ["ci_positioning_axes", "x_axis_slug"],
 };
 
 for (const file of files) {

@@ -48,3 +48,16 @@ Cross-evidence AI chat, positioning map, file upload, a scheduler, an editable m
 
 ### Not included
 Market-level Trends across entities that cite signals.
+
+## Positioning axes from signals
+
+**Status:** implemented on `claude/multi-company-timeline-context-825a21`. Migration `0034` must be applied to production before deploying. Spec: `docs/positioning-axes-from-signals-plan.md`.
+
+### What changed
+- **Context → Overview → Positioning map** has an axis picker: default axes (breadth of offering, target buyer weight, optional delivery model) and suggested topic axes. A topic is suggested when at least three companies each have two or more accepted signals on it and the per-company share of signals on the topic differs by at least 0.25. Price is not an axis.
+- **Suggest positions** asks a model to place each company, Self included, on the two chosen axes from its accepted self-description and third-party signals only. Each position carries a 0-100 score, a confidence word, a one-sentence rationale and at least two cited signals, all checked against stored signals. Companies with fewer than three such signals show "Not enough evidence".
+- Suggestions are dashed dots. **Accept** places the company; dragging the dashed dot adjusts it and keeps the original suggestion in history; **Reject** needs a reason. A suggestion is marked stale when the company's signals change. Every decision writes a feedback event with the positioning policy version.
+- Without an eligible model nothing is suggested and the operation records why; the manual map works as before. Editing the axis labels by hand returns the map to manual axes.
+
+### Not included
+Scoring on a schedule or per scan, map history over time, and more than two axes at once.
