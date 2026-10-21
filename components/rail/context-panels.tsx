@@ -178,7 +178,7 @@ export function PositioningMap({ companies, placements, axes, suggestions = [] }
             </button>
           );
         })}
-        {!placed.size ? <p className="absolute inset-0 grid place-items-center px-6 text-center text-xs text-ink-muted">Pick a company below, then click here to place it.</p> : null}
+        {!placed.size && !suggestions.length ? <p className="absolute inset-0 grid place-items-center px-6 text-center text-xs text-ink-muted">Pick a company below, then click here to place it.</p> : null}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {unplaced.map((company) => (
