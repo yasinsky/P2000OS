@@ -48,6 +48,8 @@ function database() {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("PRAGMA foreign_keys = ON; CREATE TABLE ci_companies (id TEXT PRIMARY KEY); INSERT INTO ci_companies VALUES ('a'), ('b');");
   sqlite.exec(readFileSync("drizzle/0026_context_manual.sql", "utf8").replaceAll("--> statement-breakpoint", ""));
+  // The axes row also carries the chosen axis slugs from migration 0034.
+  sqlite.exec(readFileSync("drizzle/0034_positioning.sql", "utf8").replaceAll("--> statement-breakpoint", ""));
   return sqlite;
 }
 

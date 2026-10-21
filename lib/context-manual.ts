@@ -83,6 +83,6 @@ export function confidenceWord(confidence: number): "High" | "Medium" | "Low" {
 export const PLACEMENT_UPSERT_SQL = `INSERT INTO ci_positioning_placements (company_id, x, y, updated_at) VALUES (?, ?, ?, ?)
   ON CONFLICT(company_id) DO UPDATE SET x = excluded.x, y = excluded.y, updated_at = excluded.updated_at`;
 export const AXES_UPSERT_SQL = `INSERT INTO ci_positioning_axes (id, x_label, y_label, updated_at) VALUES (1, ?, ?, ?)
-  ON CONFLICT(id) DO UPDATE SET x_label = excluded.x_label, y_label = excluded.y_label, updated_at = excluded.updated_at`;
+  ON CONFLICT(id) DO UPDATE SET x_label = excluded.x_label, y_label = excluded.y_label, x_axis_slug = NULL, y_axis_slug = NULL, updated_at = excluded.updated_at`;
 export const THINKING_POINT_UPSERT_SQL = `INSERT INTO ci_thinking_points (id, title, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET title = excluded.title, body = excluded.body, updated_at = excluded.updated_at`;

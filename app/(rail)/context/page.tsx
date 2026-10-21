@@ -4,6 +4,9 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { AddThinkingPoint, ManualPoint, PositioningMap } from "../../../components/rail/context-panels";
+import { PositioningPanel } from "../../../components/rail/positioning-panel";
+import { getPositioningService } from "../../../lib/competitive-intelligence/positioning-server";
+import type { PositioningState } from "../../../lib/competitive-intelligence/positioning-service";
 import { OnboardingChecklistCard } from "../../../components/rail/onboarding/checklist-card";
 import { PersonaSelect } from "../../../components/rail/persona-select";
 import { ButtonLink, Card, CompanyChip, PageHeader, Pill, TabLinks, Unavailable } from "../../../components/rail/primitives";
@@ -110,6 +113,15 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
     }));
     funnels = settled.flatMap((item) => item ? [item] : []);
   }
+  // Axis choice and suggestions need migration 0034 and signals; without them the map stays manual.
+  let positioning: PositioningState | null = null;
+  if (data && tab === "overview") {
+    try {
+      positioning = await getPositioningService().state();
+    } catch (error) {
+      logFailure("page", "context.positioning", error);
+    }
+  }
   let onboarding: OnboardingStatus | null = null;
   try {
     onboarding = await getOnboardingService().status();
@@ -134,7 +146,16 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
         <div className="mt-4 space-y-4">
           <div className="grid gap-4 lg:grid-cols-3">
             <ThinkingPoints data={data} lens={lens} />
-            <Card title="Positioning map"><PositioningMap key={`${data.axes.xLabel}|${data.axes.yLabel}|${data.placements.length}`} companies={data.matrix.columns} placements={data.placements} axes={data.axes} /></Card>
+            <Card title="Positioning map">
+              <PositioningMap
+                key={`${data.axes.xLabel}|${data.axes.yLabel}|${data.placements.length}|${suggestionKey(positioning)}`}
+                companies={data.matrix.columns}
+                placements={data.placements}
+                axes={data.axes}
+                suggestions={pendingSuggestions(positioning)}
+              />
+              {positioning ? <PositioningPanel key={suggestionKey(positioning)} state={positioning} /> : null}
+            </Card>
             <MatrixCard data={data} />
           </div>
           <StageCoverageCard funnels={funnels} />
@@ -377,3 +398,18 @@ function StageCoverageCard({ funnels }: { funnels: { id: string; name: string; i
     </Card>
   );
 }
+
+/** Pending suggestions that cover both selected axes can be drawn as one dashed dot per company. */
+function pendingSuggestions(state: PositioningState | null) {
+  if (!state?.selection.x || !state.selection.y) return [];
+  const xSlug = state.selection.x.slug;
+  const ySlug = state.selection.y.slug;
+  return state.companies.flatMap((company) => {
+    const x = company.proposals.find((proposal) => proposal.axisSlug === xSlug && proposal.state === "proposed");
+    const y = company.proposals.find((proposal) => proposal.axisSlug === ySlug && proposal.state === "proposed");
+    return x && y ? [{ companyId: company.id, x: x.score, y: y.score }] : [];
+  });
+}
+
+const suggestionKey = (state: PositioningState | null) =>
+  state ? `${state.selection.x?.slug}|${state.selection.y?.slug}|${state.companies.flatMap((company) => company.proposals.map((proposal) => `${proposal.id}:${proposal.state}`)).join(",")}` : "none";
