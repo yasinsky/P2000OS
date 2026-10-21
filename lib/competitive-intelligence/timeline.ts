@@ -1,3 +1,4 @@
+import { CI_BUYING_STAGES, buyingStageLabel } from "./stage-prior";
 import { CI_EVENT_TYPES, isEventType, isMarketEvent, type CiEvent, type CiEventType } from "./events";
 
 /**
@@ -19,6 +20,8 @@ export interface TimelineFilters {
   state: TimelineStateFilter;
   showArchived: boolean;
   showEvidence: boolean;
+  showSignals: boolean;
+  showStages: boolean;
 }
 
 type Params = Record<string, string | string[] | undefined>;
@@ -33,6 +36,8 @@ export function parseTimelineFilters(params: Params): TimelineFilters {
     state: single(params.state) === "all" ? "all" : "accepted",
     showArchived: single(params.showArchived) === "1",
     showEvidence: single(params.evidence) === "1",
+    showSignals: single(params.signals) === "1",
+    showStages: single(params.stages) === "1",
   };
 }
 
@@ -46,6 +51,8 @@ export function timelineHref(base: { scope?: string | null }, filters: TimelineF
   if (next.state !== "accepted") query.set("state", next.state);
   if (next.showArchived) query.set("showArchived", "1");
   if (next.showEvidence) query.set("evidence", "1");
+  if (next.showSignals) query.set("signals", "1");
+  if (next.showStages) query.set("stages", "1");
   return `/context?${query}`;
 }
 
@@ -62,7 +69,7 @@ function monthEndDay(isoDate: string) {
 
 export interface TimelinePoint {
   id: string;
-  kind: "event" | "evidence";
+  kind: "event" | "evidence" | "signal" | "stage";
   companyId: string;
   /** Days from the canvas start; a month-precision event spans [start, end). */
   start: number;
@@ -73,6 +80,8 @@ export interface TimelinePoint {
   label: string;
   date: string;
   eventType: CiEventType | null;
+  /** Extra tooltip text for signal and stage layers. */
+  detail?: string;
 }
 
 export interface TimelineLane {
@@ -112,6 +121,65 @@ export interface TimelineEvidenceItem {
   date: string;
 }
 
+export interface TimelineSignalItem {
+  id: string;
+  companyId: string;
+  statement: string;
+  /** Date of the earliest evidence the signal cites; a signal has no date of its own. */
+  date: string;
+  occurrenceCount: number;
+  claimType: 1 | 2 | 3 | 4;
+}
+
+export interface TimelineStageItem {
+  evidenceId: string;
+  companyId: string;
+  date: string;
+  stage: string;
+}
+
+export interface StageShift {
+  companyId: string;
+  /** First day of the month where the dominant stage changed. */
+  month: string;
+  from: string;
+  to: string;
+  items: number;
+}
+
+/**
+ * Months where a company's content moved to a different buying stage. Evidence is bucketed by
+ * its own date; a month's dominant stage is the one with most items (ties go to the earlier
+ * stage). Months with fewer than `minItems` classified items are skipped so one page cannot
+ * register as a shift. Counts only: a shift says where content went, not why.
+ */
+export function detectStageShifts(items: TimelineStageItem[], minItems = 2): StageShift[] {
+  const order = new Map<string, number>(CI_BUYING_STAGES.map(([slug], index) => [slug, index]));
+  const byCompany = new Map<string, Map<string, Map<string, number>>>();
+  for (const item of items) {
+    if (!order.has(item.stage) || !/^\d{4}-\d{2}/.test(item.date)) continue;
+    const months = byCompany.get(item.companyId) ?? new Map<string, Map<string, number>>();
+    const month = `${item.date.slice(0, 7)}-01`;
+    const counts = months.get(month) ?? new Map<string, number>();
+    counts.set(item.stage, (counts.get(item.stage) ?? 0) + 1);
+    months.set(month, counts);
+    byCompany.set(item.companyId, months);
+  }
+  const shifts: StageShift[] = [];
+  for (const [companyId, months] of byCompany) {
+    let previous: string | null = null;
+    for (const month of [...months.keys()].sort()) {
+      const counts = months.get(month)!;
+      const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
+      if (total < minItems) continue;
+      const dominant = [...counts.entries()].sort((left, right) => right[1] - left[1] || order.get(left[0])! - order.get(right[0])!)[0][0];
+      if (previous && previous !== dominant) shifts.push({ companyId, month, from: previous, to: dominant, items: counts.get(dominant)! });
+      previous = dominant;
+    }
+  }
+  return shifts.sort((left, right) => left.month.localeCompare(right.month) || left.companyId.localeCompare(right.companyId));
+}
+
 /**
  * Which events the canvas shows. Accepted only by default; `state=all` adds proposed
  * ones (drawn dashed). Rejected and superseded events never render but stay stored.
@@ -133,15 +201,19 @@ export function buildTimelineLayout(input: {
   filters: TimelineFilters;
   now: Date;
   evidence?: TimelineEvidenceItem[];
+  signals?: TimelineSignalItem[];
+  stageItems?: TimelineStageItem[];
 }): TimelineLayout {
   const { filters } = input;
   const events = visibleEvents(input.events, filters);
   const companies = input.companies.filter((company) => filters.showArchived || !company.archived);
   const known = new Set(companies.map((company) => company.id));
   const evidence = filters.showEvidence ? (input.evidence ?? []).filter((item) => known.has(item.companyId)) : [];
+  const signals = filters.showSignals ? (input.signals ?? []).filter((item) => known.has(item.companyId)) : [];
+  const shifts = filters.showStages ? detectStageShifts((input.stageItems ?? []).filter((item) => known.has(item.companyId))) : [];
   const nowAbs = Math.floor(input.now.getTime() / DAY_MS);
 
-  const days = [nowAbs, ...events.flatMap((event) => [dayNumber(event.eventDate), event.datePrecision === "month" ? monthEndDay(event.eventDate) : dayNumber(event.eventDate) + 1]), ...evidence.map((item) => dayNumber(item.date))].filter(Number.isFinite);
+  const days = [nowAbs, ...events.flatMap((event) => [dayNumber(event.eventDate), event.datePrecision === "month" ? monthEndDay(event.eventDate) : dayNumber(event.eventDate) + 1]), ...evidence.map((item) => dayNumber(item.date)), ...signals.map((item) => dayNumber(item.date)), ...shifts.flatMap((shift) => [dayNumber(shift.month), monthEndDay(shift.month)])].filter(Number.isFinite);
   const windowDays = filters.window === "all" ? Math.max(30, Math.max(...days) - Math.min(...days)) : WINDOW_DAYS[filters.window];
   // The canvas always shows a full window before Now and a margin after it, then
   // extends to whatever older or future events exist. Events outside the visible
@@ -198,6 +270,22 @@ export function buildTimelineLayout(input: {
         return {
           id: item.id, kind: "evidence" as const, companyId: item.companyId, start, end: start + 1, span: false,
           dashed: false, future: start + startAbs > nowAbs, label: item.title, date: item.date.slice(0, 10), eventType: null,
+        };
+      }),
+      ...signals.filter((item) => item.companyId === company.id).map((item) => {
+        const start = dayNumber(item.date) - startAbs;
+        return {
+          id: item.id, kind: "signal" as const, companyId: item.companyId, start, end: start + 1, span: false,
+          dashed: false, future: start + startAbs > nowAbs, label: item.statement, date: item.date.slice(0, 10), eventType: null,
+          detail: `${item.occurrenceCount} page${item.occurrenceCount === 1 ? "" : "s"} · first seen in evidence dated ${item.date.slice(0, 10)}`,
+        };
+      }),
+      ...shifts.filter((shift) => shift.companyId === company.id).map((shift) => {
+        const start = dayNumber(shift.month) - startAbs;
+        return {
+          id: `${shift.companyId}:${shift.month}`, kind: "stage" as const, companyId: shift.companyId, start, end: monthEndDay(shift.month) - startAbs, span: true,
+          dashed: false, future: false, label: `${buyingStageLabel(shift.from)} → ${buyingStageLabel(shift.to)}`, date: shift.month.slice(0, 7), eventType: null,
+          detail: `Most content that month sits at ${buyingStageLabel(shift.to)} (${shift.items} item${shift.items === 1 ? "" : "s"}); the month before it was ${buyingStageLabel(shift.from)}.`,
         };
       }),
     ].sort(byPosition),

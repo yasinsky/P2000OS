@@ -167,6 +167,8 @@ function LanePoints({ points, color, pxPerDay, threshold, highlighted, byId, onO
   onOpen: (ids: string[]) => void;
 }) {
   const evidence = points.filter((point) => point.kind === "evidence");
+  const signals = points.filter((point) => point.kind === "signal");
+  const stages = points.filter((point) => point.kind === "stage");
   const clusters = clusterPoints(points.filter((point) => point.kind === "event"), threshold);
   return (
     <>
@@ -177,6 +179,25 @@ function LanePoints({ points, color, pxPerDay, threshold, highlighted, byId, onO
           title={`Evidence · ${point.date} · ${point.label}`}
           className="absolute bottom-2 size-2 -translate-x-1/2 rotate-45 border border-ink-muted bg-surface hover:bg-ink-muted"
           style={{ left: point.start * pxPerDay }}
+        />
+      ))}
+      {stages.map((point) => (
+        <span
+          key={point.id}
+          title={`Stage shift · ${point.label}\n${point.detail ?? ""}`}
+          aria-label={`Stage shift in ${point.date}: ${point.label}`}
+          className="absolute bottom-0.5 flex h-2 items-center justify-end overflow-hidden rounded-sm border-r-4 border-ink"
+          style={{ left: point.start * pxPerDay, width: Math.max(10, (point.end - point.start) * pxPerDay), background: `repeating-linear-gradient(135deg, ${color}99 0 3px, transparent 3px 6px)` }}
+        />
+      ))}
+      {signals.map((point) => (
+        <a
+          key={point.id}
+          href={`/exploration?tab=signals#signal-${point.id}`}
+          title={`Signal · ${point.label}\n${point.detail ?? ""}`}
+          aria-label={`Signal: ${point.label}`}
+          className="absolute bottom-3.5 size-2 -translate-x-1/2 rounded-[2px] hover:ring-2 hover:ring-brand"
+          style={{ left: point.start * pxPerDay, background: color }}
         />
       ))}
       {clusters.map((cluster, index) => {
@@ -238,6 +259,8 @@ function Legend() {
       <span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-full border-2 border-dashed border-ink-muted" /> Proposed, not yet reviewed</span>
       <span className="inline-flex items-center gap-1.5"><span className="rounded-full bg-ink px-1 text-[9px] text-surface">+n</span> Overlapping events</span>
       <span className="inline-flex items-center gap-1.5"><span className="size-2 rotate-45 border border-ink-muted" /> Evidence date</span>
+      <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-[2px] bg-ink-muted" /> Signal (first seen)</span>
+      <span className="inline-flex items-center gap-1.5"><span className="h-2 w-6 rounded-sm border-r-4 border-ink bg-ink-muted/40" /> Stage shift (month)</span>
       <span className="inline-flex items-center gap-1.5"><span className="h-3 w-0.5 bg-danger" /> Now</span>
     </div>
   );

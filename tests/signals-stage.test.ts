@@ -649,3 +649,28 @@ test("Trends and axis candidates declare their signal and claim-type prerequisit
   const ready = AXIS_CANDIDATE_READINESS.assess({ evidence: [], acceptedSignals: [signal(1, "a", 2), signal(2, "b", 2), signal(3, "c", 2)], now });
   assert.equal(ready.status, "ready");
 });
+
+test("timeline layers date a signal by its earliest evidence and stages by evidence date", async () => {
+  const f = await open();
+  try {
+    await addPage(f, "t1", "/a", PRICE, "A");
+    await f.run(`INSERT INTO ci_evidence (id, company_id, original_url, canonical_url, title, published_at, retrieved_at, original_content, normalized_content, original_hash, normalized_hash)
+      VALUES ('t2', 'acme', 'https://acme.com/b', 'https://acme.com/b', 'B', '2026-07-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z', 'c', 'c', 't2-o', 't2-n')`);
+    await f.run(`INSERT INTO ci_signals (id, company_id, statement, normalized_statement, claim_type, confidence, state, created_at) VALUES ('sg', 'acme', 'Claim', 'claim', 1, 50, 'accepted', ?)`, now.toISOString());
+    await f.run(`INSERT INTO ci_signals (id, company_id, statement, normalized_statement, claim_type, confidence, state, created_at) VALUES ('sp', 'acme', 'Pending', 'pending', 1, 50, 'proposed', ?)`, now.toISOString());
+    for (const id of ["t1", "t2"]) {
+      await f.run(`INSERT INTO ci_signal_evidence (signal_id, evidence_id, span_id, excerpt, is_occurrence, created_at) VALUES ('sg', ?, 's1', 'x', 0, ?)`, id, now.toISOString());
+    }
+    await f.run(`INSERT INTO ci_signal_evidence (signal_id, evidence_id, span_id, excerpt, is_occurrence, created_at) VALUES ('sp', 't1', 's1', 'x', 0, ?)`, now.toISOString());
+    await f.run(`INSERT INTO ci_evidence_classifications (id, evidence_id, term_id, classification_source, confidence, created_at)
+      SELECT 'cl-t2', 't2', id, 'deterministic', 0.8, ? FROM ci_taxonomy_terms WHERE dimension = 'buying_stage' AND slug = 'supplier_selection'`, now.toISOString());
+    const layers = await f.ci.signals.listTimelineLayers(["acme"]);
+    assert.equal(layers.signals.length, 1, "proposed signals are not layered");
+    assert.equal(layers.signals[0]!.date, "2026-07-01T00:00:00.000Z");
+    assert.equal(layers.signals[0]!.occurrenceCount, 2);
+    same(layers.stageItems, [{ evidenceId: "t2", companyId: "acme", date: "2026-07-01T00:00:00.000Z", stage: "supplier_selection" }]);
+    same(await f.ci.signals.listTimelineLayers([]), { signals: [], stageItems: [] });
+  } finally {
+    await f.mf.dispose();
+  }
+});

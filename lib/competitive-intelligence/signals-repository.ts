@@ -12,6 +12,7 @@ import type {
 } from "./signal-extraction";
 import type { StageRecord } from "./stage-classification";
 import { CI_BUYING_STAGES } from "./stage-prior";
+import type { TimelineSignalItem, TimelineStageItem } from "./timeline";
 import type { CiSignalRelationType } from "./signals-vocabulary";
 import type { CiCompany, CiOperation, CiSignalCandidateSet } from "./types";
 
@@ -531,6 +532,45 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
     const classified = stageRows.reduce((sum, stage) => sum + stage.count, 0);
     const total = num(totals?.total);
     return { total, classified, unclassified: Math.max(0, total - classified), stages: stageRows };
+  }
+
+  /**
+   * Inputs for the Context timeline's signal and stage layers. A signal is placed at the date of
+   * the earliest evidence it cites (it has no date of its own); stages come from the current
+   * classification of each evidence item, dated by the evidence. Read-only.
+   */
+  async listTimelineLayers(companyIds: string[]): Promise<{ signals: TimelineSignalItem[]; stageItems: TimelineStageItem[] }> {
+    if (!companyIds.length) return { signals: [], stageItems: [] };
+    const ids = JSON.stringify(companyIds);
+    const [signals, stages] = await Promise.all([
+      this.db.prepare(`
+        SELECT s.id, s.company_id AS companyId, s.statement, s.claim_type AS claimType,
+          MIN(COALESCE(e.published_at, e.retrieved_at)) AS date, COUNT(DISTINCT se.evidence_id) AS occurrenceCount
+        FROM ci_signals s
+        JOIN ci_signal_evidence se ON se.signal_id = s.id
+        JOIN ci_evidence e ON e.id = se.evidence_id
+        WHERE s.state IN ('accepted','edited') AND s.company_id IN (SELECT value FROM json_each(?))
+        GROUP BY s.id ORDER BY date, s.id LIMIT 500
+      `).bind(ids).all<Row>(),
+      this.db.prepare(`
+        SELECT e.id AS evidenceId, e.company_id AS companyId, COALESCE(e.published_at, e.retrieved_at) AS date, t.slug AS stage
+        FROM ci_evidence e
+        JOIN ci_evidence_classifications ec ON ec.evidence_id = e.id
+        JOIN ci_taxonomy_terms t ON t.id = ec.term_id AND t.dimension = 'buying_stage'
+        WHERE e.company_id IN (SELECT value FROM json_each(?)) AND e.duplicate_of_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
+        ORDER BY date, e.id LIMIT 5000
+      `).bind(ids).all<Row>(),
+    ]);
+    return {
+      signals: signals.results.filter((row) => text(row.date)).map((row) => ({
+        id: String(row.id), companyId: String(row.companyId), statement: String(row.statement), date: String(row.date),
+        occurrenceCount: num(row.occurrenceCount), claimType: num(row.claimType) as 1 | 2 | 3 | 4,
+      })),
+      stageItems: stages.results.filter((row) => text(row.date)).map((row) => ({
+        evidenceId: String(row.evidenceId), companyId: String(row.companyId), date: String(row.date), stage: String(row.stage),
+      })),
+    };
   }
 
   /** Feedback events for the aggregation report, newest first. Read-only. */

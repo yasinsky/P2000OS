@@ -13,6 +13,8 @@ import {
   timelineHref,
   type TimelineCompany,
   type TimelineEvidenceItem,
+  type TimelineSignalItem,
+  type TimelineStageItem,
 } from "../../../lib/competitive-intelligence/timeline";
 import { logFailure } from "../../../lib/monitoring";
 import { parseScope, scopeIds } from "../../../lib/scope";
@@ -31,7 +33,7 @@ export async function TimelineTab({ params }: { params: Params }) {
   const filters = parseTimelineFilters(params);
   const scope = single(params.scope) ?? null;
   const now = new Date();
-  let loaded: { companies: TimelineCompany[]; events: CiEvent[]; trends: CiTrend[]; evidence: TimelineEvidenceItem[] } | null = null;
+  let loaded: { companies: TimelineCompany[]; events: CiEvent[]; trends: CiTrend[]; evidence: TimelineEvidenceItem[]; signals: TimelineSignalItem[]; stageItems: TimelineStageItem[] } | null = null;
   try {
     const repository = getCiRepository();
     const all = await repository.listCompanies({ includeArchived: filters.showArchived });
@@ -45,7 +47,12 @@ export async function TimelineTab({ params }: { params: Params }) {
       eventRepository.listTrends({ companyIds: ids, states: ["proposed", "accepted"], includeArchived: filters.showArchived }),
       filters.showEvidence ? repository.listEvidence({ limit: 300, includeArchived: filters.showArchived }) : Promise.resolve([]),
     ]);
+    // The layers need migration 0031; without it they are empty rather than failing the timeline.
+    const layers = filters.showSignals || filters.showStages
+      ? await repository.signals.listTimelineLayers(ids).catch((error) => { logFailure("page", "context.timeline.layers", error); return { signals: [], stageItems: [] }; })
+      : { signals: [], stageItems: [] };
     loaded = {
+      ...layers,
       companies: companies.map((company) => ({ id: company.id, name: company.name, isSelf: company.isSelf, category: company.category, archived: company.status === "archived" })),
       events,
       trends,
@@ -84,6 +91,8 @@ export async function TimelineTab({ params }: { params: Params }) {
             <Link href={href({ state: "all" })} className={chip(filters.state === "all")}>Include proposed{proposedCount ? ` (${proposedCount})` : ""}</Link>
           </div>
           <Link href={href({ showEvidence: !filters.showEvidence })} aria-pressed={filters.showEvidence} className={chip(filters.showEvidence)}>Show evidence dates</Link>
+          <Link href={href({ showSignals: !filters.showSignals })} aria-pressed={filters.showSignals} className={chip(filters.showSignals)}>Show signals</Link>
+          <Link href={href({ showStages: !filters.showStages })} aria-pressed={filters.showStages} className={chip(filters.showStages)}>Show stage shifts</Link>
           <Link href={href({ showArchived: !filters.showArchived })} aria-pressed={filters.showArchived} className={chip(filters.showArchived)}>Show archived</Link>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Event types">
