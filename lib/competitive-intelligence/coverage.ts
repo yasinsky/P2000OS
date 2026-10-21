@@ -69,11 +69,14 @@ export function projectCoverageCell(
 ): CiCoverageCell {
   const rows = manifest.filter((row) => row.sourceClass === sourceClass);
   const configured = sources.filter((source) => sourceClassOf(source) === sourceClass);
-  const captured = rows.filter((row) => row.collectionStatus === "captured" && (row.accessMode === "collectable" || row.accessMode === "indexed_only"));
+  // Search-grounded discovery records citations as indexed_only; a citation whose fetch failed carries an error code and is not usable.
+  const captured = rows.filter((row) =>
+    (row.accessMode === "collectable" || row.accessMode === "indexed_only") &&
+    (row.collectionStatus === "captured" || (row.collectionStatus === "indexed_only" && !row.safeErrorCode)));
   let state: CiCoverageState;
   if (captured.length || configured.some((source) => source.monitoringState !== "blocked")) state = "found";
   else if (rows.some((row) => row.accessMode === "adapter_required" || row.accessMode === "manual_required")) state = "needs_adapter";
-  else if (configured.length || rows.some((row) => row.accessMode === "blocked_unsupported" || (row.safeErrorCode && BLOCKING_CODES.has(row.safeErrorCode)) || row.collectionStatus === "failed")) state = "blocked";
+  else if (configured.length || rows.some((row) => row.accessMode === "blocked_unsupported" || (row.accessMode === "indexed_only" && Boolean(row.safeErrorCode)) || (row.safeErrorCode && BLOCKING_CODES.has(row.safeErrorCode)) || row.collectionStatus === "failed")) state = "blocked";
   else state = "not_found";
   const decision = configured.length
     ? dominant(configured.map((source) => monitoringToDecision(source.monitoringState)), CI_MANIFEST_DECISIONS)

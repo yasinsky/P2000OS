@@ -23,6 +23,11 @@ const stateTones: Record<CiCoverageState, PillTone> = {
   not_found: "neutral",
 };
 
+/** A person can supply a URL for any class the scan did not find usable and that is not already monitored. */
+function manualAllowed(cell: { state: CiCoverageState; sourceIds: string[] }) {
+  return cell.state !== "found" && cell.sourceIds.length === 0;
+}
+
 /**
  * Step 2 (and step 4 per company): the source-class checklist over the scan manifest.
  * Runs the existing initial scan, then lets the person choose Monitor / Collect once /
@@ -32,8 +37,11 @@ export function SourceChecklistStep({
   company,
   coverage,
   scanStatus,
+  homepageError,
   stepHref,
 }: {
+  /** Error code when the latest scan could not fetch the homepage and fell back to web search. */
+  homepageError?: string | null;
   /** Where to stay after an action, so a refresh does not resume at a later step mid-task. */
   stepHref?: string;
   company: { id: string; name: string; scanState: string };
@@ -44,6 +52,7 @@ export function SourceChecklistStep({
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [manualUrls, setManualUrls] = useState<Record<string, string>>({});
 
   async function post(key: string, endpoint: string, body: Record<string, unknown>, success: string) {
     setPending(key);
@@ -76,7 +85,9 @@ export function SourceChecklistStep({
           {scanning
             ? `Scanning ${company.name}: homepage validation, source discovery, candidate qualification. This can take a minute or two.`
             : scanned
-              ? `Latest scan: ${scanStatus?.replaceAll("_", " ") ?? "done"}. Choose what to do with each source class.`
+              ? homepageError
+                ? `Latest scan: partial. The homepage could not be fetched (${homepageError}), so results come from web search only. Scan again, or add a URL for a class below.`
+                : `Latest scan: ${scanStatus?.replaceAll("_", " ") ?? "done"}. Choose what to do with each source class.`
               : `Scan ${company.name}'s public website to see which source classes exist.`}
         </p>
         <Button
@@ -125,8 +136,30 @@ export function SourceChecklistStep({
                     ) : null}
                   </div>
                 ) : (
-                  <p className="text-xs text-ink-muted">Not found on the public site. If you know where it is, <Link href={`/competitive-intelligence/companies/${company.id}#sources`} className="text-brand-ink hover:underline">add the source on the company page</Link>.</p>
+                  <p className="text-xs text-ink-muted">Not found on the public site. If you know where it is, add its URL to monitor it.</p>
                 )}
+                {manualAllowed(cell) ? (
+                  <form
+                    className="flex items-center gap-1 md:col-span-3"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const url = (manualUrls[key] ?? "").trim();
+                      if (url) void post(`${key}:url`, `/api/v1/competitive-intelligence/companies/${encodeURIComponent(company.id)}/coverage`, { sourceClass: key, decision: "monitor", url }, `${CI_SOURCE_CLASS_LABELS[key as CiSourceClass]}: monitoring ${url}.`);
+                    }}
+                  >
+                    <input
+                      type="url"
+                      value={manualUrls[key] ?? ""}
+                      onChange={(event) => setManualUrls((current) => ({ ...current, [key]: event.target.value }))}
+                      placeholder="https://… URL to monitor"
+                      aria-label={`URL to monitor for ${CI_SOURCE_CLASS_LABELS[key as CiSourceClass]}`}
+                      className="min-w-0 flex-1 rounded-md border border-line bg-surface px-2 py-1 text-xs text-ink"
+                    />
+                    <Button variant="outlined" type="submit" disabled={Boolean(pending) || !(manualUrls[key] ?? "").trim()}>
+                      {pending === `${key}:url` ? "Saving…" : "Monitor URL"}
+                    </Button>
+                  </form>
+                ) : null}
               </li>
             );
           })}

@@ -336,6 +336,8 @@ test("coverage projects manifest states and a Monitor decision creates the sourc
   assert.equal(cell([{ accessMode: "adapter_required", collectionStatus: "skipped" }]).state, "needs_adapter");
   assert.equal(cell([{ collectionStatus: "failed", safeErrorCode: "ROBOTS_BLOCKED" }]).state, "blocked");
   assert.equal(projectCoverageCell("newsroom", [], []).state, "not_found");
+  assert.equal(cell([{ accessMode: "indexed_only", collectionStatus: "indexed_only" }]).state, "found", "a search-discovered citation is a found class");
+  assert.equal(cell([{ accessMode: "indexed_only", collectionStatus: "indexed_only", safeErrorCode: "SOURCE_FETCH_FAILED" }]).state, "blocked", "a citation whose fetch failed is not usable");
 
   const workspace = await openWorkspace();
   try {
@@ -371,6 +373,10 @@ test("coverage projects manifest states and a Monitor decision creates the sourc
     assert.equal(source.sourceType, "newsroom", "the created source keeps the class it was chosen for");
     assert.equal(source.monitoringState, "ignore", "a later decision goes through the source register");
     await assert.rejects(() => service.decideSourceClass("acme", { sourceClass: "release_notes", decision: "monitor" }), (error: { code?: string }) => error.code === "SOURCE_CLASS_NOT_FOUND");
+    await assert.rejects(() => service.decideSourceClass("acme", { sourceClass: "release_notes", decision: "ignore", url: "https://acme.example/releases" }), (error: { code?: string }) => error.code === "INVALID_SOURCE_DECISION");
+    const manual = await service.decideSourceClass("acme", { sourceClass: "release_notes", decision: "monitor", url: "https://acme.example/releases" });
+    assert.equal(manual.createdSource, true, "a person-supplied URL can start monitoring a class the scan did not find");
+    assert.equal((await workspace.repository.listSources("acme")).some((item) => item.sourceType === "release_notes"), true);
     await assert.rejects(() => service.decideSourceClass("acme", { sourceClass: "newsroom", decision: "maybe" }), (error: { code?: string }) => error.code === "INVALID_SOURCE_DECISION");
   } finally {
     await workspace.mf.dispose();
