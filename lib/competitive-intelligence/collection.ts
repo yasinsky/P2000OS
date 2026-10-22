@@ -197,10 +197,17 @@ export function createFirecrawlRenderer(options: {
 
       const metadata = document.metadata ?? {};
       const status = Number.isFinite(metadata.statusCode) ? metadata.statusCode! : 200;
-      const content = document.rawHtml ?? document.html ?? document.markdown ?? "";
-      const contentType = document.rawHtml || document.html
-        ? metadata.contentType ?? "text/html; charset=utf-8"
-        : "text/plain; charset=utf-8";
+      // Heavy pages (LinkedIn, SPA shells) blow past the evidence limit as raw
+      // HTML; their rendered markdown is the readable evidence and fits.
+      const html = document.rawHtml ?? document.html ?? "";
+      const useMarkdown =
+        !html ||
+        (Boolean(document.markdown) &&
+          new TextEncoder().encode(html).byteLength > CI_FETCH_LIMITS.maxResponseBytes);
+      const content = useMarkdown ? document.markdown ?? html : html;
+      const contentType = useMarkdown
+        ? "text/plain; charset=utf-8"
+        : metadata.contentType ?? "text/html; charset=utf-8";
       const response = new Response(content, {
         status,
         headers: { "content-type": contentType },
@@ -483,7 +490,8 @@ async function assertRobotsAllowed(fetcher: FetchLike, target: URL) {
       continue;
     }
     if (!response.ok) {
-      return response.status === 404 || response.status === 410;
+      // RFC 9309: any other 4xx means no robots file, so crawling is allowed.
+      return response.status >= 400 && response.status < 500;
     }
     const text = await readBoundedText(response, CI_FETCH_LIMITS.maxRobotsBytes);
     if (!robotsAllowsPath(text, target.pathname)) {
@@ -599,14 +607,29 @@ export async function resolveRedirectChain(
     let response: Response;
     let transport: AcquiredDocument["transport"] = "direct";
     let providerCredits: number | null = null;
+    let rendered: Awaited<ReturnType<typeof renderAllowedPage>> | null = null;
     if (renderer) {
-      const rendered = await renderAllowedPage(
-        renderer,
-        fetcher,
-        currentUrl,
-        policyVerified,
-        { etag: options.etag, lastModified: options.lastModified },
-      );
+      try {
+        rendered = await renderAllowedPage(
+          renderer,
+          fetcher,
+          currentUrl,
+          policyVerified,
+          { etag: options.etag, lastModified: options.lastModified },
+        );
+      } catch (error) {
+        // A renderer outage or rejection must not sink the source: the robots
+        // policy is already verified, so retry over plain HTTP. Policy and
+        // size errors still surface.
+        const recoverable =
+          error instanceof SourceAcquisitionError &&
+          error.code.startsWith("RENDERER_") &&
+          error.code !== "RENDERER_NOT_CONFIGURED" &&
+          policyVerified;
+        if (!recoverable) throw error;
+      }
+    }
+    if (rendered) {
       response = rendered.response;
       currentUrl = rendered.finalUrl;
       transport = "firecrawl";
