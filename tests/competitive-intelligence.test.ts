@@ -2481,3 +2481,65 @@ test("governance briefs omit legacy opportunities while preserving competitor br
   assert.match(content, /Legacy opportunity/);
   assert.match(content, /## Provenance/);
 });
+
+test("a robots.txt bounced to a sign-in page counts as no robots file", async () => {
+  const document = await acquirePublicDocument("https://notes.example.com/", {
+    fetcher: async (input) => {
+      const url = String(input);
+      if (url.endsWith("/robots.txt")) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://gitlab.com/users/sign_in" },
+        });
+      }
+      return new Response("<html><title>Notes</title><main>Release 1</main></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    },
+  });
+  assert.equal(document.status, "captured");
+  assert.match(document.normalizedContent, /Release 1/);
+});
+
+test("a served robots.txt that returns 403 still blocks", async () => {
+  await assert.rejects(
+    acquirePublicDocument("https://blocked.example.com/", {
+      fetcher: async () => new Response("denied", { status: 403 }),
+    }),
+    { code: "ROBOTS_BLOCKED" },
+  );
+});
+
+test("LinkedIn company pages are collected as search snippets, never fetched", async () => {
+  const { acquireLinkedInSnippets, isLinkedInCompanyUrl } = await import(
+    "../lib/competitive-intelligence/linkedin-snippets"
+  );
+  assert.equal(isLinkedInCompanyUrl("https://se.linkedin.com/company/vicosight"), true);
+  assert.equal(isLinkedInCompanyUrl("https://www.linkedin.com/in/someone"), false);
+  const previous = process.env.TAVILY_API_KEY;
+  process.env.TAVILY_API_KEY = "test-key";
+  try {
+    const requested: string[] = [];
+    const document = await acquireLinkedInSnippets("https://se.linkedin.com/company/vicosight", {
+      fetcher: async (input) => {
+        requested.push(String(input));
+        return new Response(JSON.stringify({
+          results: [
+            { title: "Vicosight", url: "https://se.linkedin.com/company/vicosight", content: "Print analytics company in Stockholm." },
+            { title: "Other", url: "https://www.linkedin.com/company/unrelated", content: "Unrelated." },
+          ],
+          usage: { credits: 1 },
+        }), { status: 200 });
+      },
+    });
+    assert.deepEqual(requested, ["https://api.tavily.com/search"]);
+    assert.equal(document.transport, "search");
+    assert.match(document.normalizedContent, /Print analytics/);
+    assert.doesNotMatch(document.normalizedContent, /Unrelated/);
+    assert.equal(document.providerCredits, 1);
+  } finally {
+    if (previous === undefined) delete process.env.TAVILY_API_KEY;
+    else process.env.TAVILY_API_KEY = previous;
+  }
+});

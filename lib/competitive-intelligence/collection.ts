@@ -39,7 +39,7 @@ export interface AcquiredDocument {
   normalizedContent: string;
   originalHash: string;
   normalizedHash: string;
-  transport: "direct" | "firecrawl";
+  transport: "direct" | "firecrawl" | "search";
   providerCredits: number | null;
 }
 
@@ -457,6 +457,8 @@ export function robotsAllowsPath(
   return applicable[0]?.allow ?? true;
 }
 
+const AUTH_REDIRECT_PATTERN = /(?:^|\/)(?:sign[-_]?in|log[-_]?in|oauth|auth|sso)(?:\/|$)/i;
+
 async function assertRobotsAllowed(fetcher: FetchLike, target: URL) {
   let robotsUrl = new URL("/robots.txt", target.origin);
   for (
@@ -484,6 +486,10 @@ async function assertRobotsAllowed(fetcher: FetchLike, target: URL) {
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
       if (!location || redirectCount === CI_FETCH_LIMITS.maxRedirects) return false;
+      // Hosts behind an access gate (private GitLab Pages, SSO) bounce every
+      // unknown path, robots.txt included, to a sign-in page. That is a missing
+      // robots file, not a policy.
+      if (AUTH_REDIRECT_PATTERN.test(new URL(location, robotsUrl).pathname)) return true;
       robotsUrl = new URL(
         normalizePublicFetchUrl(new URL(location, robotsUrl).toString()),
       );
