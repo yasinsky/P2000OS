@@ -14,6 +14,6 @@ if (!responses.length || responses.some((response) => !response.success)) {
 const applied = new Set(responses.flatMap((response) => response.results.map((row) => row.name)));
 const pending = readdirSync("drizzle").filter((name) => name.endsWith(".sql") && !applied.has(name));
 if (pending.length) {
-  throw new Error(`Production migrations pending: ${pending.join(", ")}. Review and apply them before deploying.`);
+  throw new Error(`Production migrations pending: ${pending.join(", ")}. Review and apply them to production D1 first (wrangler d1 migrations apply p2000 --config wrangler.jsonc --remote), then re-run this workflow.`);
 }
 console.log("Production D1 migrations are current.");

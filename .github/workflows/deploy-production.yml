@@ -23,6 +23,7 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci
+      - run: npm run db:lint
       - run: npm run lint
       - run: npm test
       # deploy:production = migration-ledger check -> build -> deploy -> smoke.
