@@ -5,6 +5,7 @@ import { effectiveGrade, formatGrade, parseGrade } from "./grades";
 import { recordDecision } from "./feedback";
 import { recordEvidenceStage } from "./stage-classification";
 import { CI_STAGE_POLICY_VERSION, isBuyingStageSlug } from "./stage-prior";
+import { acquireLinkedInSnippets, isLinkedInCompanyUrl } from "./linkedin-snippets";
 import {
   acquirePublicDocument,
   type FetchLike,
@@ -1900,11 +1901,15 @@ export class CompetitiveIntelligenceService {
       this.now().getTime() + source.cadenceHours * 3_600_000,
     ).toISOString();
     try {
-      const acquired = await acquirePublicDocument(source.canonicalUrl, {
-        fetcher: this.fetcher,
-        etag: source.etag,
-        lastModified: source.lastModified,
-      });
+      const acquired = isLinkedInCompanyUrl(source.canonicalUrl)
+        ? await acquireLinkedInSnippets(source.canonicalUrl, {
+            fetcher: this.fetcher as typeof fetch | undefined,
+          })
+        : await acquirePublicDocument(source.canonicalUrl, {
+            fetcher: this.fetcher,
+            etag: source.etag,
+            lastModified: source.lastModified,
+          });
       const latest = await this.repository.latestEvidenceForSource(source.id);
       if (
         acquired.status === "unchanged" ||
