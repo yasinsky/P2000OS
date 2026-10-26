@@ -601,7 +601,9 @@ This is an implementation backlog, not a statement that changes have shipped. Ea
 
 ### Implementation progress
 
-**2026-10-26: A01 implemented locally on `audit/ui-ux-app-flows`; not deployed. A02-A14 remain pending.**
+**2026-10-26: A01 and A02 implemented locally on `audit/ui-ux-app-flows`; not deployed. A03-A14 remain pending.**
+
+#### A01 validation and behavior
 
 - Removed the Competitors-only control; All changes to Reset to all for a subset. Last-company removal resets to All. Old `scope=others` URLs become explicit active non-Self competitor IDs with an explanation; zero matches stay an explicit empty selection (`scope=none`), not All.
 - Company identities now preserve Self/category/archive status across scope consumers. Selected archived companies remain visible in the filter. A failed filter read is shown as unavailable and never rewrites a saved selection to an empty one.
@@ -623,6 +625,30 @@ npm exec tsc -- --noEmit
 ```
 
 Targeted ESLint passed for all 21 changed/new code and test files. Local-browser checks passed for subset -> Reset to all restoring default sources, last selection -> All, deliberate source exclusions surviving a reset, clearing sentiment, filtered Statements -> evidence -> return, company list -> Sources tab -> return with archive/scope intact, legacy company-insights redirect, legacy scope migration, explicit empty scope and shared Personas without a company control. The local fixture has two companies and one statement source; larger retrieval/AI-coverage thresholds are A02 and are not validated by these browser results. No production actions or provider requests were performed.
+
+#### A02 validation and behavior
+
+- Added scoped, counted repository pages for Files, statement-source documents, Evidence and Insights. Company restrictions and discovery exclusions now run before limits. Empty company/evidence-ID selections return no records rather than falling through to unrestricted reads. Stable ordering includes an ID tiebreaker.
+- Added visible included/total ranges and previous/next links for active/archived Files, statement-source documents, Evidence and Context Insights. Scope reset returns to the first page. File-local filtering/bulk actions, Statements filtering/chat and persona-ranked insights explicitly describe their page boundary.
+- Files attention counts now query the full matching scope, not just loaded rows. Context Insights and evidence-derived data are scoped in SQL and retain their page metadata. The still-existing export temporarily discloses its included/total counts; A04 will remove it rather than expand or repair it.
+- Chat now previews the first 120 eligible statements in its declared current display order, showing eligible/included counts, source count and partial/omitted companies before sending. It does not promise exhaustive answers for larger pools; narrowing filters can bring a previously excluded statement into the selected input.
+- The chat endpoint reconstructs every submitted statement from stored active, non-archived, non-discovery evidence, enforces the supplied company scope, rejects stale/dismissed/out-of-scope selections and rejects requests over 120 without calling AI. It explicitly loads up to 120 evidence sources, avoiding the former hidden 60-source repository default. The answering service also refuses oversize inputs instead of silently slicing.
+- Answer coverage and cited source links are saved with that question and remain stable when the visible filters change. Unresolved answers label the selected input without falsely claiming the model read it. Statement-source text/sentence derivation limits are disclosed separately from the AI limit.
+
+Validation:
+
+```sh
+node --import tsx --test tests/retrieval-coverage.test.ts tests/statements-chat.test.ts tests/working-context.test.ts tests/scope.test.ts tests/archive.test.ts tests/dataset-files-review.test.ts tests/context-dossier.test.ts
+# Passed: 58/58, including nested D1 integration cases.
+npm run build:vinext
+# Passed.
+npm exec tsc -- --noEmit
+# Same six baseline errors in untouched tests/production-smoke.test.ts and tests/signals-stage.test.ts; no additional diagnostics.
+```
+
+Targeted ESLint passed for all 15 changed/new code and test files. The new [retrieval/coverage tests](../tests/retrieval-coverage.test.ts) seed 130 older target-company records, 130 newer competing-company records, 210 discovery-only records and regulatory/inactive-company fixtures. They verify the 60/100/200 retrieval boundaries, count/filter consistency, archive/attention states, empty selections, page continuity and 120 separately sourced chat statements. The 121st-statement fixture explicitly verifies omitted-company disclosure, service rejection of oversize inputs and inclusion after narrowing. Rendered-UI tests check preflight coverage and page ranges/links.
+
+Local-browser checks verified document/result totals across Statements, Evidence, Files and Context, recovery from an out-of-range page, preflight coverage, and a mocked chat response retaining its original coverage and citation after a company-filter change. The browser response was intercepted locally; no provider was called. No production writes, schema migrations or dependency changes were needed. The temporary local preview was stopped after validation.
 
 ### A01. Replace scope modes with company selection and reset
 

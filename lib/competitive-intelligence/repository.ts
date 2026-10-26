@@ -33,8 +33,17 @@ import { enforceActiveOrganisationLimit, latestSuccessfulUpdate } from "./portfo
 import { markProcessedStatements, type CiEvidenceProduct, type CiEvidenceProductLink } from "./evidence-products";
 import { D1SignalRepository } from "./signals-repository";
 import { isScanCadence, type ScanCadence } from "../regulator-schedule";
+import type { PageOptions, ResultPage } from "../result-page";
 
 type Row = Record<string, unknown>;
+
+function restrictCompanies(where: string[], values: unknown[], column: string, companyIds?: string[]) {
+  if (companyIds === undefined) return;
+  where.push(`${column} IN (SELECT value FROM json_each(?))`);
+  values.push(JSON.stringify(companyIds));
+}
+
+const NOT_DISCOVERY = "COALESCE(json_extract(e.metadata_json, '$.acquisition'), '') != 'search_grounded_discovery'";
 
 function text(value: unknown) {
   return value == null ? null : String(value);
@@ -417,6 +426,18 @@ const STALE_PROFILE_SCAN_MINUTES = 20;
 export class D1CompetitiveIntelligenceRepository {
   constructor(readonly db: D1Database = env.DB) {}
 
+  private async readPage(select: string, where: string[], values: unknown[], order: string, options: PageOptions, defaultLimit: number, maxLimit: number): Promise<ResultPage<Row>> {
+    const limit = Math.min(maxLimit, Math.max(1, Math.floor(options.limit ?? defaultLimit)));
+    const offset = Math.max(0, Math.floor(options.offset ?? 0));
+    const filtered = `${select} WHERE ${where.join(" AND ")}`;
+    const [count, result] = await Promise.all([
+      this.db.prepare(`SELECT COUNT(*) AS total FROM (${filtered})`).bind(...values).first<{ total: number }>(),
+      this.db.prepare(`${filtered} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...values, limit, offset).all<Row>(),
+    ]);
+    if (!count) throw new Error("Result count could not be loaded.");
+    return { items: result.results, total: count.total, limit, offset };
+  }
+
   private signalRepository?: D1SignalRepository;
   /** Signals, buying stage and the feedback reads (migration 0031). */
   get signals(): D1SignalRepository {
@@ -790,8 +811,8 @@ export class D1CompetitiveIntelligenceRepository {
   async listDismissedStatementIds(evidenceIds: string[]): Promise<Set<string>> {
     if (!evidenceIds.length) return new Set();
     const result = await this.db.prepare(
-      `SELECT statement_id AS id FROM ci_statement_dismissals WHERE evidence_id IN (${evidenceIds.map(() => "?").join(",")})`,
-    ).bind(...evidenceIds).all<Row>();
+      "SELECT statement_id AS id FROM ci_statement_dismissals WHERE evidence_id IN (SELECT value FROM json_each(?))",
+    ).bind(JSON.stringify(evidenceIds)).all<Row>();
     return new Set(result.results.map((row) => String(row.id)));
   }
 
@@ -824,8 +845,17 @@ export class D1CompetitiveIntelligenceRepository {
   }
 
   /** Files table rows: every captured evidence version, newest first. Discovery lookups are hidden unless asked for. */
-  async listDatasetFiles(options: { includeDiscovery?: boolean; limit?: number; archived?: boolean } = {}): Promise<DatasetFileRow[]> {
-    const result = await this.db.prepare(`
+  async listDatasetFiles(options: PageOptions & { includeDiscovery?: boolean; archived?: boolean; attentionOnly?: boolean } = {}): Promise<DatasetFileRow[]> {
+    return (await this.listDatasetFilesPage(options)).items;
+  }
+
+  async listDatasetFilesPage(options: PageOptions & { includeDiscovery?: boolean; archived?: boolean; attentionOnly?: boolean } = {}): Promise<ResultPage<DatasetFileRow>> {
+    const where = ["c.status = 'active'", `${options.archived ? "EXISTS" : "NOT EXISTS"} (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)`];
+    const values: unknown[] = [];
+    restrictCompanies(where, values, "e.company_id", options.companyIds);
+    if (!options.includeDiscovery) where.push(NOT_DISCOVERY);
+    if (options.attentionOnly) where.push("(SELECT pr.status FROM ci_processing_runs pr WHERE pr.evidence_id = e.id ORDER BY pr.started_at DESC LIMIT 1) IN ('failed', 'running', 'pending')");
+    const page = await this.readPage(`
       SELECT e.id, e.title, e.company_id AS companyId, c.name AS companyName,
         e.retrieved_at AS retrievedAt, e.published_at AS publishedAt,
         e.metadata_json AS metadataJson,
@@ -834,13 +864,10 @@ export class D1CompetitiveIntelligenceRepository {
         (SELECT GROUP_CONCAT(l.label, '||') FROM ci_evidence_labels l WHERE l.evidence_id = e.id) AS labels
       FROM ci_evidence e
       JOIN ci_companies c ON c.id = e.company_id
-      WHERE c.status = 'active' AND ${options.archived ? "EXISTS" : "NOT EXISTS"} (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
-      ORDER BY e.retrieved_at DESC LIMIT ?
-    `).bind(Math.min(500, Math.max(1, options.limit ?? 200))).all<Row>();
+    `, where, values, "e.retrieved_at DESC, e.id", options, 200, 500);
     const rows: DatasetFileRow[] = [];
-    for (const row of result.results) {
+    for (const row of page.items) {
       const metadata = json<{ acquisition?: string; emailId?: string; file?: { name?: string; type?: string } }>(row.metadataJson, {});
-      if (!options.includeDiscovery && metadata.acquisition === "search_grounded_discovery") continue;
       const type = metadata.file?.type === "pdf" || metadata.file?.type === "pptx" ? metadata.file.type : metadata.file?.type === "eml" || metadata.emailId || metadata.acquisition === "email_intelligence_extraction" ? "eml" : "web";
       const processing = text(row.processingStatus);
       const status = processing === "failed" ? "Failed" : processing === "running" || processing === "pending" ? "Processing" : "Converted";
@@ -856,23 +883,28 @@ export class D1CompetitiveIntelligenceRepository {
         needsAttention: status !== "Converted",
       });
     }
-    return rows;
+    return { ...page, items: rows };
   }
 
   /** Evidence text for statement derivation: active companies, exact duplicates and discovery lookups left out. */
-  async listStatementSources(options: { evidenceIds?: string[]; limit?: number } = {}): Promise<StatementSource[]> {
-    const ids = options.evidenceIds?.slice(0, 200) ?? [];
-    const result = await this.db.prepare(`
+  async listStatementSources(options: PageOptions & { evidenceIds?: string[] } = {}): Promise<StatementSource[]> {
+    return (await this.listStatementSourcesPage(options)).items;
+  }
+
+  async listStatementSourcesPage(options: PageOptions & { evidenceIds?: string[] } = {}): Promise<ResultPage<StatementSource>> {
+    const where = ["c.status = 'active'", "e.duplicate_of_id IS NULL", "NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)", NOT_DISCOVERY];
+    const values: unknown[] = [];
+    restrictCompanies(where, values, "e.company_id", options.companyIds);
+    if (options.evidenceIds !== undefined) {
+      where.push("e.id IN (SELECT value FROM json_each(?))");
+      values.push(JSON.stringify(options.evidenceIds));
+    }
+    const page = await this.readPage(`
       SELECT e.id, e.company_id AS companyId, c.name AS companyName, e.title,
         substr(e.normalized_content, 1, 30000) AS content, e.metadata_json AS metadataJson
       FROM ci_evidence e JOIN ci_companies c ON c.id = e.company_id
-      WHERE c.status = 'active' AND e.duplicate_of_id IS NULL AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
-      ${ids.length ? `AND e.id IN (${ids.map(() => "?").join(",")})` : ""}
-      ORDER BY e.retrieved_at DESC LIMIT ?
-    `).bind(...ids, Math.min(200, Math.max(1, options.limit ?? 60))).all<Row>();
-    return result.results
-      .filter((row) => json<{ acquisition?: string }>(row.metadataJson, {}).acquisition !== "search_grounded_discovery")
-      .map((row) => ({ id: String(row.id), companyId: String(row.companyId), companyName: String(row.companyName), title: String(row.title), content: String(row.content ?? "") }));
+    `, where, values, "e.retrieved_at DESC, e.id", options, 60, 200);
+    return { ...page, items: page.items.map((row) => ({ id: String(row.id), companyId: String(row.companyId), companyName: String(row.companyName), title: String(row.title), content: String(row.content ?? "") })) };
   }
 
   /** Live (not archived) files reduced to the keys duplicate detection compares. */
@@ -2109,9 +2141,20 @@ export class D1CompetitiveIntelligenceRepository {
     includeArchived?: boolean;
     /** Archived (dismissed) evidence only; it is otherwise excluded everywhere. */
     archivedOnly?: boolean;
-  } = {}) {
+  } & PageOptions = {}) {
+    return (await this.listEvidencePage(options)).items;
+  }
+
+  async listEvidencePage(options: {
+    companyId?: string;
+    query?: string;
+    category?: string;
+    includeArchived?: boolean;
+    archivedOnly?: boolean;
+  } & PageOptions = {}): Promise<ResultPage<CiEvidenceSummary>> {
     const where: string[] = [options.archivedOnly ? "EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)" : "NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)"];
     const values: unknown[] = [];
+    restrictCompanies(where, values, "e.company_id", options.companyIds);
     if (options.companyId) {
       where.push("e.company_id = ?");
       values.push(options.companyId);
@@ -2131,13 +2174,8 @@ export class D1CompetitiveIntelligenceRepository {
       )`);
       values.push(options.category);
     }
-    values.push(Math.min(100, Math.max(1, options.limit ?? 50)));
-    const result = await this.db.prepare(`
-      ${evidenceSelect}
-      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-      ORDER BY e.retrieved_at DESC LIMIT ?
-    `).bind(...values).all<Row>();
-    return result.results.map(mapEvidence);
+    const page = await this.readPage(evidenceSelect, where, values, "e.retrieved_at DESC, e.id", options, 50, 100);
+    return { ...page, items: page.items.map(mapEvidence) };
   }
 
   async getEvidence(id: string): Promise<CiEvidenceDetail | null> {
@@ -2401,9 +2439,19 @@ export class D1CompetitiveIntelligenceRepository {
     status?: string;
     limit?: number;
     includeArchived?: boolean;
-  } = {}) {
+  } & PageOptions = {}) {
+    return (await this.listInsightsPage(options)).items;
+  }
+
+  async listInsightsPage(options: {
+    companyId?: string;
+    query?: string;
+    status?: string;
+    includeArchived?: boolean;
+  } & PageOptions = {}): Promise<ResultPage<CiInsight>> {
     const where: string[] = [];
     const values: unknown[] = [];
+    restrictCompanies(where, values, "i.company_id", options.companyIds);
     if (options.companyId) {
       where.push("i.company_id = ?");
       values.push(options.companyId);
@@ -2418,13 +2466,8 @@ export class D1CompetitiveIntelligenceRepository {
     where.push("i.status = ?");
     values.push(options.status ?? "active");
     where.push("i.archived_at IS NULL");
-    values.push(Math.min(100, Math.max(1, options.limit ?? 50)));
-    const result = await this.db.prepare(`
-      ${insightSelect}
-      WHERE ${where.join(" AND ")}
-      ORDER BY i.final_score DESC, i.generated_at DESC, i.id LIMIT ?
-    `).bind(...values).all<Row>();
-    return result.results.map(mapInsight);
+    const page = await this.readPage(insightSelect, where, values, "i.final_score DESC, i.generated_at DESC, i.id", options, 50, 100);
+    return { ...page, items: page.items.map(mapInsight) };
   }
 
   async getInsight(id: string) {

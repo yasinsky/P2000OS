@@ -21,7 +21,9 @@ import { resolveView } from "../../../lib/dashboard-format";
 import { getPersonaRepository } from "../../../lib/personas/server";
 import { sharedKnowledge } from "../../../lib/personas/knowledge";
 import { logFailure } from "../../../lib/monitoring";
-import { toScopeCompany, type ScopeCompany } from "../../../lib/scope";
+import { scopedCompanyIds, toScopeCompany, type ScopeCompany } from "../../../lib/scope";
+import { pageOffset, paramsHref } from "../../../lib/result-page";
+import { ResultPagination } from "../../../components/rail/result-pagination";
 
 export const metadata: Metadata = { title: "Dataset" };
 export const dynamic = "force-dynamic";
@@ -69,9 +71,9 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
   const scope = single(params.scope);
   const repository = getCiRepository();
   const scopeCompanies: ScopeCompany[] = (await safe("scope", () => repository.listCompanies({ includeArchived: true })))?.map(toScopeCompany) ?? [];
-  const files = await safe("files_attention", () => repository.listDatasetFiles());
+  const files = await safe("files_attention", () => repository.listDatasetFilesPage({ companyIds: scopedCompanyIds(scope, scopeCompanies), attentionOnly: true, limit: 1 }));
   const issueCounts = await safe("issues", () => repository.getIssueCounts());
-  const fileAttention = files?.filter((file) => file.needsAttention).length ?? 0;
+  const fileAttention = files?.total ?? 0;
   const openIssues = issueCounts ? issueCounts.source + issueCounts.scan + issueCounts.analysis + issueCounts.review : 0;
   const base = { category, showArchived, attention: false, scope };
   const onboarding = await safe("onboarding", () => getOnboardingService().status());
@@ -94,7 +96,7 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
       />
       <TabLinks label="Dataset sections" tabs={DATASET_TABS.map((id) => ({ href: datasetHref({ ...base, tab: id }), label: tabLabels[id], active: id === tab }))} />
       <div className="mt-6 space-y-6">
-        {tab === "files" ? <FilesTab attention={params.attention === "1"} scope={scope} scopeCompanies={scopeCompanies} /> : null}
+        {tab === "files" ? <FilesTab params={params} attention={params.attention === "1"} scope={scope} scopeCompanies={scopeCompanies} /> : null}
         {tab === "companies" ? <CompaniesTab category={category} showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} /> : null}
         {tab === "sources" ? <SourcesTab showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} view={sourcesView} /> : null}
         {tab === "personas" ? <PersonasTab /> : null}
@@ -103,18 +105,23 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
   );
 }
 
-async function FilesTab({ attention, scope, scopeCompanies }: { attention: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[] }) {
+async function FilesTab({ params, attention, scope, scopeCompanies }: { params: Record<string, string | string[] | undefined>; attention: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[] }) {
   const repository = getCiRepository();
-  const all = await safe("files", () => repository.listDatasetFiles());
+  const companyIds = scopedCompanyIds(scope, scopeCompanies);
+  const all = await safe("files", () => repository.listDatasetFilesPage({ companyIds, attentionOnly: attention, offset: pageOffset(params.page, 200) }));
   if (!all) return <Unavailable what="Files" />;
   const [keys, archived] = await Promise.all([
     safe("file_keys", () => repository.listDuplicateKeys()),
-    safe("files_archived", () => repository.listDatasetFiles({ archived: true })),
+    safe("files_archived", () => repository.listDatasetFilesPage({ archived: true, companyIds, offset: pageOffset(params.archivePage, 200) })),
   ]);
   const duplicates = keys ? markDuplicates(keys) : new Map();
-  const rows = filterByScope(all, (row) => row.companyId, scope, scopeCompanies).map((row) => ({ ...row, duplicateOf: duplicates.get(row.id) ?? null }));
-  const archivedRows = filterByScope(archived ?? [], (row) => row.companyId, scope, scopeCompanies);
-  return <FilesWorkbench rows={rows} archivedRows={archivedRows} companies={scopeCompanies} attentionOnly={attention} />;
+  const rows = all.items.map((row) => ({ ...row, duplicateOf: duplicates.get(row.id) ?? null }));
+  return <>
+    <ResultPagination page={all} href={paramsHref("/dataset", params)} label="Files" />
+    <p className="text-xs text-ink-muted">File search, labels and bulk selection apply to this page. Use the page links to inspect more matching files.</p>
+    <FilesWorkbench rows={rows} archivedRows={archived?.items ?? []} companies={scopeCompanies} attentionOnly={attention} />
+    {archived ? <ResultPagination page={archived} href={paramsHref("/dataset", params)} pageKey="archivePage" label="Archived files" /> : <Unavailable what="Archived files" />}
+  </>;
 }
 
 async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: { category: CiOrganisationCategory; showArchived: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[] }) {

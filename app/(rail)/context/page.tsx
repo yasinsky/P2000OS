@@ -26,6 +26,8 @@ import { logFailure } from "../../../lib/monitoring";
 import { lensBoost, lensMatches, personaTerms } from "../../../lib/personas/lens";
 import { getPersonaRepository } from "../../../lib/personas/server";
 import { companyColor } from "../../../lib/scope";
+import { pageOffset, paramsHref } from "../../../lib/result-page";
+import { ResultPagination } from "../../../components/rail/result-pagination";
 
 export const metadata: Metadata = { title: "Context" };
 export const dynamic = "force-dynamic";
@@ -76,7 +78,7 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
   const showArchived = single(params.showArchived) === "1";
   let data: ContextData | null = null;
   try {
-    data = await loadContextData({ scope, showArchived });
+    data = await loadContextData({ scope, showArchived, insightOffset: pageOffset(params.insightPage, 100), evidenceOffset: pageOffset(params.evidencePage, 100) });
   } catch (error) {
     logFailure("page", "context.load", error);
   }
@@ -144,6 +146,8 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
         </div>
       ) : (
         <div className="mt-4 space-y-4">
+          <ResultPagination page={data.insightPage} href={paramsHref("/context", params)} pageKey="insightPage" label="Insights" />
+          <p className="text-xs text-ink-muted">Thinking points and campaign hooks use the loaded insight page; persona ranking applies within that page. The comparison matrix and reviewed Timeline have their own data.</p>
           <div className="grid gap-4 lg:grid-cols-3">
             <ThinkingPoints data={data} lens={lens} />
             <Card title="Positioning map">

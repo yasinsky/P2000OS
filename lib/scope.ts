@@ -40,6 +40,11 @@ export function matchScope(scope: Scope, companyId: string, companies: ScopeComp
   return scopeIds(scope, companies).includes(companyId);
 }
 
+export function scopedCompanyIds(value: string | null | undefined, companies: ScopeCompany[]): string[] | undefined {
+  const scope = parseScope(value);
+  return scope.mode === "all" ? undefined : scopeIds(scope, companies);
+}
+
 export function canonicalScope(scope: Scope, companies: ScopeCompany[]): Scope {
   return scope.mode === "others" ? { mode: "custom", ids: scopeIds(scope, companies) } : scope;
 }

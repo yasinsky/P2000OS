@@ -1,13 +1,13 @@
 import type { AiReasoningRouter } from "../ai-routing/router";
 import { evidenceIdOf, type Statement } from "../statements";
-import { CI_MODULE_ID } from "./types";
+import { CI_MODULE_ID, CiValidationError } from "./types";
+import { MAX_CHAT_STATEMENTS, planChatInput, type ChatCoverage } from "../chat-coverage";
 
 // "Ask about the evidence": a question answered only from the statements the
 // person currently has in scope. The model never sees anything else, and every
 // citation must be one of the statements it was given.
 
-export const MAX_CHAT_STATEMENTS = 120;
-export const MAX_QUESTION_CHARS = 500;
+export { MAX_CHAT_STATEMENTS, MAX_QUESTION_CHARS } from "../chat-coverage";
 
 const outputSchema = {
   type: "object",
@@ -33,10 +33,14 @@ export async function answerEvidenceQuestion(
   question: string,
   statements: Statement[],
   dependencies: { router?: AiReasoningRouter; id?: () => string } = {},
-): Promise<{ status: "completed" | "unresolved"; answer: string; citations: string[]; taskId: string | null }> {
-  const scoped = statements.slice(0, MAX_CHAT_STATEMENTS);
+): Promise<{ status: "completed" | "unresolved"; answer: string; citations: string[]; taskId: string | null; coverage: ChatCoverage }> {
+  if (statements.length > MAX_CHAT_STATEMENTS) {
+    throw new CiValidationError(`Select at most ${MAX_CHAT_STATEMENTS} statements for one answer.`, "CHAT_INPUT_LIMIT", 400);
+  }
+  const scoped = statements;
+  const { coverage } = planChatInput(scoped);
   if (!scoped.length) {
-    return { status: "unresolved", answer: "There are no statements in scope to answer from. Widen the filters or select more sources.", citations: [], taskId: null };
+    return { status: "unresolved", answer: "There are no statements in scope to answer from. Widen the filters or select more sources.", citations: [], taskId: null, coverage };
   }
   const router = dependencies.router ?? (await import("../ai-routing/service")).getServerAiRouter();
   const taskId = (dependencies.id ?? (() => crypto.randomUUID()))();
@@ -87,7 +91,8 @@ export async function answerEvidenceQuestion(
       answer: result.unresolvedReason ? `I couldn't answer this: ${result.unresolvedReason}` : "I couldn't answer this from the statements in scope.",
       citations: [],
       taskId: result.taskId,
+      coverage,
     };
   }
-  return { status: "completed", ...parsed, taskId: result.taskId };
+  return { status: "completed", ...parsed, taskId: result.taskId, coverage };
 }

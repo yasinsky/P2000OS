@@ -32,7 +32,7 @@ export async function GET(request: Request) {
       timeline: data.timeline,
       briefs: data.briefs,
       companyDossiers,
-    });
+    }) + `\nCoverage: ${data.insightPage.items.length} of ${data.insightPage.total} matching insights; ${data.evidencePage.items.length} of ${data.evidencePage.total} matching evidence records. This export contains only the first page when those totals exceed the included counts.\n`;
     return new Response(markdown, {
       headers: {
         "content-type": "text/markdown; charset=utf-8",

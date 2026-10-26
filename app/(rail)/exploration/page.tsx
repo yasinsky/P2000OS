@@ -19,8 +19,10 @@ import { logFailure } from "../../../lib/monitoring";
 import { personaTerms } from "../../../lib/personas/lens";
 import { getPersonaRepository } from "../../../lib/personas/server";
 import { deriveStatements, withoutDismissed } from "../../../lib/statements";
-import { parseScope, scopeIds, SCOPE_PARAM, toScopeCompany, type ScopeCompany } from "../../../lib/scope";
+import { parseScope, scopeIds, scopedCompanyIds, SCOPE_PARAM, toScopeCompany, type ScopeCompany } from "../../../lib/scope";
 import { parseStatementFilters } from "../../../lib/statement-filters";
+import { pageOffset, paramsHref } from "../../../lib/result-page";
+import { ResultPagination } from "../../../components/rail/result-pagination";
 
 export const metadata: Metadata = { title: "Exploration" };
 export const dynamic = "force-dynamic";
@@ -72,14 +74,17 @@ export default async function ExplorationPage({ searchParams }: { searchParams: 
 
 async function StatementsTab({ params, scope, lens }: { params: Record<string, string | string[] | undefined>; scope: string | undefined; lens: { title: string; terms: string[] } | null }) {
   const repository = getCiRepository();
-  const [sources, companies, archivedStatements] = await Promise.all([
-    safe("statement_sources", () => repository.listStatementSources({ limit: 60 })),
+  const [companies, archivedStatements] = await Promise.all([
     safe("statement_companies", () => repository.listCompanies({ includeArchived: true })),
     safe("statement_archive", () => repository.listArchived("statement")),
   ]);
-  if (!sources || !companies) return <Unavailable what="Statements" />;
+  if (!companies) return <Unavailable what="Statements" />;
   const scopeCompanies: ScopeCompany[] = companies.map(toScopeCompany);
-  const visible = filterByScope(sources, (source) => source.companyId, scope, scopeCompanies);
+  const sourcePage = await safe("statement_sources", () => repository.listStatementSourcesPage({
+    companyIds: scopedCompanyIds(scope, scopeCompanies), limit: 60, offset: pageOffset(params.page, 60),
+  }));
+  if (!sourcePage) return <Unavailable what="Statements" />;
+  const visible = sourcePage.items;
   const dismissed = (await safe("statement_dismissals", () => repository.listDismissedStatementIds(visible.map((source) => source.id)))) ?? new Set<string>();
   const statements = withoutDismissed(deriveStatements(visible), dismissed);
   // Before migration 0024 exists the table is missing; the page must still work, just unlabelled.
@@ -93,10 +98,13 @@ async function StatementsTab({ params, scope, lens }: { params: Record<string, s
   const initialFilters = parseStatementFilters(query);
   return (
     <>
+      <ResultPagination page={sourcePage} href={paramsHref("/exploration", params)} label="Statement sources" />
+      <p className="text-xs text-ink-muted">Filters and chat use this page only. The source picker lists only documents with eligible, non-dismissed statements. Statements are derived from up to the first 30,000 characters and 60 eligible sentences per source; they are not an exhaustive reading of each document.</p>
       <StatementsWorkbench
         key={JSON.stringify(initialFilters)}
         initialFilters={initialFilters}
         returnHref={`/exploration?${query}`}
+        scope={scope}
         sources={visible.filter((source) => withStatements.has(source.id)).map((source) => ({ id: source.id, title: source.title, companyId: source.companyId, companyName: source.companyName }))}
         statements={statements}
         companies={scopeCompanies}
@@ -113,18 +121,23 @@ async function EvidenceTab({ params, scope }: { params: Record<string, string | 
   const category = single(params.category) || undefined;
   const showArchived = single(params.showArchived) === "1";
   const repository = getCiRepository();
-  const [evidence, companies, archivedEvidence] = await Promise.all([
-    safe("evidence", () => repository.listEvidence({ query: q, category, limit: 100, includeArchived: showArchived })),
+  const [companies, archivedEvidence] = await Promise.all([
     safe("companies", () => repository.listCompanies({ includeArchived: showArchived })),
     safe("evidence_archive", () => repository.listArchived("evidence")),
   ]);
-  if (!evidence || !companies) return <Unavailable what="The evidence library" />;
+  if (!companies) return <Unavailable what="The evidence library" />;
   const scopeCompanies: ScopeCompany[] = companies.map(toScopeCompany);
-  const visible = filterByScope(evidence, (item) => item.companyId, scope, scopeCompanies);
+  const evidencePage = await safe("evidence", () => repository.listEvidencePage({
+    query: q, category, limit: 100, includeArchived: showArchived,
+    companyIds: scopedCompanyIds(scope, scopeCompanies), offset: pageOffset(params.page, 100),
+  }));
+  if (!evidencePage) return <Unavailable what="The evidence library" />;
+  const visible = evidencePage.items;
   const groups = groupByCompany(visible);
   const base = { tab: "evidence" as const, q, showArchived, scope };
   return (
     <>
+      <ResultPagination page={evidencePage} href={paramsHref("/exploration", params)} label="Evidence" />
       <Card title="Search and filter">
         <form method="get" className="flex flex-wrap items-center gap-3">
           <input type="hidden" name="tab" value="evidence" />

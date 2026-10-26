@@ -7,6 +7,7 @@ import { lensMatches } from "../../lib/personas/lens";
 import { MAX_SENTIMENT_STATEMENTS, SENTIMENTS, SENTIMENT_BATCH_SIZE, SENTIMENT_MAX_COST_PER_BATCH_USD, type Sentiment, type SentimentRecord } from "../../lib/statement-sentiment";
 import type { Statement } from "../../lib/statements";
 import { selectedSourceIds, statementReturnHref, type StatementFilters } from "../../lib/statement-filters";
+import { MAX_CHAT_STATEMENTS, chatCoverageText, planChatInput, type ChatCoverage } from "../../lib/chat-coverage";
 import { DismissButton } from "./archive-controls";
 import { Modal, Select, Switch } from "./interactive";
 import { Button, Card, CompanyChip, Pill, type PillTone } from "./primitives";
@@ -15,7 +16,7 @@ type Company = { id: string; name: string; self?: boolean };
 type Source = { id: string; title: string; companyId: string; companyName: string };
 type Message =
   | { role: "user"; text: string }
-  | { role: "ai"; text: string; citations?: string[]; unresolved?: boolean };
+  | { role: "ai"; text: string; citations?: string[]; unresolved?: boolean; coverage?: ChatCoverage; references?: Statement[]; originHref?: string };
 
 const themeLabel = new Map<string, string>(CI_TAXONOMY.map(([slug, label]) => [slug, label]));
 const sentimentTone: Record<Sentiment, PillTone> = { positive: "success", neutral: "neutral", negative: "danger", mixed: "warning" };
@@ -23,7 +24,7 @@ const sentimentName = (label: Sentiment) => label.charAt(0).toUpperCase() + labe
 const INTRO = "Ask a question about the statements in scope. Add your own context to make future answers more precise.";
 const EXAMPLES = ["How does pricing differ?", "What security claims are made?"];
 
-export function StatementsWorkbench({ sources, statements, companies, lens, sentiments, initialFilters, returnHref }: {
+export function StatementsWorkbench({ sources, statements, companies, lens, sentiments, initialFilters, returnHref, scope }: {
   sources: Source[];
   statements: Statement[];
   companies: Company[];
@@ -32,6 +33,7 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
   sentiments: Record<string, SentimentRecord>;
   initialFilters: StatementFilters;
   returnHref: string;
+  scope?: string;
 }) {
   const [selection, setSelection] = useState<string[] | null>(initialFilters.sources);
   const enabled = selectedSourceIds(selection, sources.map((source) => source.id));
@@ -65,7 +67,7 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
     .map((statement) => ({ statement, matches: lens ? lensMatches(lens.terms, statement.text) : [] }))
     .sort((left, right) => right.matches.length - left.matches.length);
   const pool = narrow ? rows.map((row) => row.statement) : statements;
-  const poolSources = new Set(pool.map((statement) => statement.evidenceId)).size;
+  const plan = planChatInput(pool);
 
   async function send(question: string) {
     const text = question.trim();
@@ -73,15 +75,22 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
     setInput("");
     setBusy(true);
     setMessages((all) => [...all, { role: "user", text }]);
+    const requestedCoverage = plan.coverage;
     try {
       const response = await fetch("/api/v1/competitive-intelligence/chat", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: text, statementIds: pool.map((statement) => statement.id) }),
+        body: JSON.stringify({ question: text, scope, statementIds: plan.statements.map((statement) => statement.id) }),
       });
-      const body = (await response.json()) as { status?: string; answer?: string; citations?: string[]; error?: string };
+      const body = (await response.json()) as { status?: string; answer?: string; citations?: string[]; error?: string; coverage?: ChatCoverage };
       if (!response.ok) throw new Error(body.error ?? "The question could not be answered.");
-      setMessages((all) => [...all, { role: "ai", text: body.answer ?? "", citations: body.citations, unresolved: body.status !== "completed" }]);
+      if (!body.answer || !body.coverage || body.coverage.included !== requestedCoverage.included) throw new Error("The answer coverage could not be verified. Refresh and try again.");
+      const message: Message = {
+        role: "ai", text: body.answer, citations: body.citations, unresolved: body.status !== "completed",
+        coverage: { ...requestedCoverage, included: body.coverage.included, sources: body.coverage.sources },
+        references: plan.statements.filter((statement) => body.citations?.includes(statement.id)), originHref: currentHref,
+      };
+      setMessages((all) => [...all, message]);
     } catch (caught) {
       setMessages((all) => [...all, { role: "ai", text: caught instanceof Error ? caught.message : "The question could not be answered.", unresolved: true }]);
     } finally {
@@ -154,8 +163,6 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
       setAnalyseNote("That sentiment could not be saved.");
     }
   }
-
-  const statementById = new Map(statements.map((statement) => [statement.id, statement]));
 
   return (
     <div className="grid gap-4 lg:grid-cols-12">
@@ -233,7 +240,8 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
         <div className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-2">
           <div className="min-w-0">
             <p className="text-xs font-medium text-ink">Use current filters</p>
-            <p className="truncate text-xs text-ink-muted">{narrow ? `${rows.length} statements · ${poolSources} sources` : `All ${statements.length} statements, filters ignored`}</p>
+            <p className="text-xs text-ink-muted">{chatCoverageText(plan.coverage)}</p>
+            <p className="text-xs text-ink-muted">{narrow ? "Current filters and display order." : "All statements on this page; local filters ignored, source order retained."} {pool.length > MAX_CHAT_STATEMENTS ? `Only the first ${MAX_CHAT_STATEMENTS} will be read. Narrow filters to focus the answer; this is not exhaustive.` : ""}</p>
           </div>
           <Switch checked={narrow} onChange={setNarrow} label="Use current filters" />
         </div>
@@ -241,13 +249,14 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
           {messages.map((message, index) => (
             <div key={index} className={message.role === "user" ? "ml-8 rounded-lg bg-brand-tint p-3 text-sm text-brand-ink" : `mr-8 rounded-lg p-3 text-sm ${"unresolved" in message && message.unresolved ? "bg-warning-tint text-warning" : "bg-subtle text-ink"}`}>
               <p className="whitespace-pre-wrap">{message.text}</p>
+              {"coverage" in message && message.coverage ? <p className="mt-2 text-xs text-ink-muted">{chatCoverageText(message.coverage, message.unresolved ? "unresolved" : "completed")} Coverage is fixed to the input for this question, not your current filters.</p> : null}
               {"citations" in message && message.citations?.length ? (
                 <p className="mt-2 flex flex-wrap gap-1.5 text-xs text-ink-muted">
                   Sources:
                   {message.citations.map((id) => {
-                    const cited = statementById.get(id);
+                    const cited = message.references?.find((statement) => statement.id === id);
                     return cited
-                      ? <Link key={id} href={`/competitive-intelligence/evidence/${cited.evidenceId}`} currentHref={currentHref} className="rounded bg-surface px-1.5 py-0.5 text-brand-ink hover:underline">{cited.companyName} · {cited.sourceTitle.slice(0, 32)}</Link>
+                      ? <Link key={id} href={`/competitive-intelligence/evidence/${cited.evidenceId}`} currentHref={message.originHref} className="rounded bg-surface px-1.5 py-0.5 text-brand-ink hover:underline">{cited.companyName} · {cited.sourceTitle.slice(0, 32)}</Link>
                       : null;
                   })}
                 </p>

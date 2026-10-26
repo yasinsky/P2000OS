@@ -57,6 +57,7 @@ function ScopeControl({ companies, available }: { companies: ScopeCompany[]; ava
 
   function apply(next: Scope) {
     const params = new URLSearchParams(searchParams.toString());
+    for (const key of ["page", "archivePage", "insightPage", "evidencePage"]) params.delete(key);
     const serialized = serializeScope(next);
     if (serialized) params.set(SCOPE_PARAM, serialized);
     else params.delete(SCOPE_PARAM);
