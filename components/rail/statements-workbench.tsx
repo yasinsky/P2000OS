@@ -1,22 +1,25 @@
 "use client";
 
 import { WorkingContextLink as Link } from "./working-context-link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CI_TAXONOMY } from "../../lib/competitive-intelligence/types";
 import { lensMatches } from "../../lib/personas/lens";
 import { MAX_SENTIMENT_STATEMENTS, SENTIMENTS, SENTIMENT_BATCH_SIZE, SENTIMENT_MAX_COST_PER_BATCH_USD, type Sentiment, type SentimentRecord } from "../../lib/statement-sentiment";
-import type { Statement } from "../../lib/statements";
+import type { Statement, StatementSource } from "../../lib/statements";
+import type { ReadingTask } from "../../lib/competitive-intelligence/evidence-chat";
+import { scopedCompanyIds, type ScopeCompany } from "../../lib/scope";
 import { selectedSourceIds, statementReturnHref, type StatementFilters } from "../../lib/statement-filters";
 import { MAX_CHAT_STATEMENTS, chatCoverageText, planChatInput, type ChatCoverage } from "../../lib/chat-coverage";
 import { DismissButton } from "./archive-controls";
 import { Modal, Select, Switch } from "./interactive";
 import { Button, Card, CompanyChip, Pill, type PillTone } from "./primitives";
+import { EvidenceGapSearch } from "./evidence-gap-search";
 
-type Company = { id: string; name: string; self?: boolean };
+type Company = ScopeCompany;
 type Source = { id: string; title: string; companyId: string; companyName: string };
 type Message =
   | { role: "user"; text: string }
-  | { role: "ai"; text: string; citations?: string[]; unresolved?: boolean; coverage?: ChatCoverage; references?: Statement[]; originHref?: string };
+  | { role: "ai"; text: string; citations?: string[]; unresolved?: boolean; coverage?: ChatCoverage; references?: Statement[]; originHref?: string; question?: string; task?: ReadingTask };
 
 const themeLabel = new Map<string, string>(CI_TAXONOMY.map(([slug, label]) => [slug, label]));
 const sentimentTone: Record<Sentiment, PillTone> = { positive: "success", neutral: "neutral", negative: "danger", mixed: "warning" };
@@ -24,7 +27,7 @@ const sentimentName = (label: Sentiment) => label.charAt(0).toUpperCase() + labe
 const INTRO = "Ask a question about the statements in scope. Add your own context to make future answers more precise.";
 const EXAMPLES = ["How does pricing differ?", "What security claims are made?"];
 
-export function StatementsWorkbench({ sources, statements, companies, lens, sentiments, initialFilters, returnHref, scope }: {
+export function StatementsWorkbench({ sources: initialSources, statements: initialStatements, companies, lens, sentiments, initialFilters, returnHref, scope }: {
   sources: Source[];
   statements: Statement[];
   companies: Company[];
@@ -35,6 +38,20 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
   returnHref: string;
   scope?: string;
 }) {
+  const [capturedSources, setCapturedSources] = useState<StatementSource[]>([]);
+  const [capturedStatements, setCapturedStatements] = useState<Statement[]>([]);
+  const companyIds = scopedCompanyIds(scope, companies);
+  const inScope = (companyId: string) => companyIds === undefined || companyIds.includes(companyId);
+  const sources = [...new Map([...initialSources, ...capturedSources.filter((source) => inScope(source.companyId) && capturedStatements.some((statement) => statement.evidenceId === source.id))].map((source) => [source.id, source])).values()];
+  const statements = [...new Map([...initialStatements, ...capturedStatements.filter((statement) => inScope(statement.companyId))].map((statement) => [statement.id, statement])).values()];
+  const [readingIds, setReadingIds] = useState<string[] | null>(null);
+  const [task, setTask] = useState<ReadingTask>("question");
+  const [searchQuestion, setSearchQuestion] = useState<string | null>(null);
+  const [rejected, setRejected] = useState<string[]>([]);
+  const searchPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (searchQuestion !== null) searchPanel.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [searchQuestion]);
   const [selection, setSelection] = useState<string[] | null>(initialFilters.sources);
   const enabled = selectedSourceIds(selection, sources.map((source) => source.id));
   const [q, setQ] = useState(initialFilters.q);
@@ -66,10 +83,10 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
   const rows = filtered
     .map((statement) => ({ statement, matches: lens ? lensMatches(lens.terms, statement.text) : [] }))
     .sort((left, right) => right.matches.length - left.matches.length);
-  const pool = narrow ? rows.map((row) => row.statement) : statements;
+  const pool = (narrow ? rows.map((row) => row.statement) : statements).filter((statement) => readingIds === null || readingIds.includes(statement.id));
   const plan = planChatInput(pool);
 
-  async function send(question: string) {
+  async function send(question: string, readingTask: ReadingTask = task) {
     const text = question.trim();
     if (!text || busy) return;
     setInput("");
@@ -80,7 +97,7 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
       const response = await fetch("/api/v1/competitive-intelligence/chat", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: text, scope, statementIds: plan.statements.map((statement) => statement.id) }),
+        body: JSON.stringify({ question: text, scope, task: readingTask, statementIds: plan.statements.map((statement) => statement.id) }),
       });
       const body = (await response.json()) as { status?: string; answer?: string; citations?: string[]; error?: string; coverage?: ChatCoverage };
       if (!response.ok) throw new Error(body.error ?? "The question could not be answered.");
@@ -88,15 +105,26 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
       const message: Message = {
         role: "ai", text: body.answer, citations: body.citations, unresolved: body.status !== "completed",
         coverage: { ...requestedCoverage, included: body.coverage.included, sources: body.coverage.sources },
-        references: plan.statements.filter((statement) => body.citations?.includes(statement.id)), originHref: currentHref,
+        references: plan.statements.filter((statement) => body.citations?.includes(statement.id)), originHref: currentHref, question: text, task: readingTask,
       };
       setMessages((all) => [...all, message]);
     } catch (caught) {
-      setMessages((all) => [...all, { role: "ai", text: caught instanceof Error ? caught.message : "The question could not be answered.", unresolved: true }]);
+      setMessages((all) => [...all, { role: "ai", text: caught instanceof Error ? caught.message : "The question could not be answered.", unresolved: true, question: text, task: readingTask }]);
     } finally {
       setBusy(false);
       queueMicrotask(() => log.current?.scrollTo({ top: log.current.scrollHeight }));
     }
+  }
+
+  function selectForReading(id: string) {
+    setReadingIds((current) => [...new Set([...(current ?? []), id])]);
+  }
+
+  function captured(newSources: StatementSource[], newStatements: Statement[]) {
+    setCapturedSources((current) => [...current, ...newSources]);
+    setCapturedStatements((current) => [...current, ...newStatements]);
+    setSelection(newSources.map((source) => source.id));
+    setReadingIds(null); setQ(""); setTheme("All"); setSentimentFilter("All"); setNarrow(true);
   }
 
   const unlabelledInView = rows.filter((row) => !sentimentOf(row.statement)).length;
@@ -216,6 +244,7 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
           <ul className="divide-y divide-line">
             {rows.map(({ statement, matches }) => (
               <li key={statement.id} className="py-3">
+                <label className="mb-1 flex items-center gap-2 text-xs text-ink-muted"><input type="checkbox" aria-label={`Select excerpt: ${statement.text}`} checked={readingIds?.includes(statement.id) ?? false} onChange={(event) => event.target.checked ? selectForReading(statement.id) : setReadingIds((current) => (current ?? []).filter((id) => id !== statement.id))} />Select for reading</label>
                 <p className="text-sm text-ink">{statement.text}</p>
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-muted">
                   <CompanyChip id={statement.companyId} name={statement.companyName} self={companyOf(statement.companyId)?.self} />
@@ -237,6 +266,14 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
       </Card>
 
       <Card className="lg:col-span-4" title="Ask about the evidence">
+        <p className="mb-2 text-xs text-ink-muted">Reading sends only the disclosed stored excerpts to an approved confidential AI provider through the existing router (standard tier, up to $0.05 per task). Ordinary questions never search the web. Interpretations are not source Statements.</p>
+        <label id="evidence-reading" className="mb-2 block text-sm">Reading task
+          <select aria-label="Reading task" value={task} disabled={busy} onChange={(event) => { const value = event.target.value; if (value === "question" || value === "summarize" || value === "compare" || value === "statements") setTask(value); }} className="ml-2 rounded border border-line-strong bg-surface p-1">
+            <option value="question">Answer a question</option><option value="summarize">Summarize selected excerpts</option><option value="compare">Compare supported claims</option><option value="statements">Propose supporting Statements</option>
+          </select>
+        </label>
+        {readingIds !== null ? <p role="status" className="mb-2 text-xs">{pool.length} selected excerpts eligible under current filters. <button type="button" className="text-brand-ink underline" onClick={() => setReadingIds(null)}>Use all eligible excerpts</button></p> : null}
+        {capturedSources.length ? <p className="mb-2 text-xs text-ink-muted">{capturedSources.length} reviewed source(s) loaded in this session in addition to the paged source list.</p> : null}
         <div className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-2">
           <div className="min-w-0">
             <p className="text-xs font-medium text-ink">Use current filters</p>
@@ -261,6 +298,19 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
                   })}
                 </p>
               ) : null}
+              {"question" in message && message.question ? <div className="mt-2 space-y-2">
+                {!message.citations?.length ? <p className="text-xs">No supporting citations were returned. This is not a supported finding; narrow the question or fill the evidence gap.</p> : null}
+                <Button variant="text" onClick={() => setSearchQuestion(message.question ?? "")}>Search for missing evidence</Button>
+                {message.unresolved ? <Button variant="text" disabled={busy} onClick={() => void send(message.question ?? "", message.task)}>Retry reading with current selection</Button> : null}
+                {message.task === "statements" && !message.unresolved ? <div className="space-y-2">
+                  <p className="text-xs">Statement candidates are verbatim stored excerpts. Review relevance; using one only selects it for the next reading task. Existing Statements remain derived from evidence—no paraphrase is saved as a claim.</p>
+                  {message.references?.filter((statement) => !rejected.includes(`${index}:${statement.id}`)).map((statement) => <div key={statement.id} className="rounded border border-line p-2">
+                    <blockquote className="text-sm">{statement.text}</blockquote>
+                    <Link href={`/competitive-intelligence/evidence/${statement.evidenceId}`} currentHref={message.originHref} className="text-xs text-brand-ink underline">{statement.companyName} · {statement.sourceTitle}</Link>
+                    <div className="mt-1 flex flex-wrap gap-1"><Button variant="outlined" onClick={() => { selectForReading(statement.id); setNarrow(false); }}>Use excerpt for reading</Button><Button variant="text" onClick={() => { setRejected((current) => [...current, `${index}:${statement.id}`]); setReadingIds((current) => current === null ? null : current.filter((id) => id !== statement.id)); }}>Reject candidate</Button></div>
+                  </div>)}
+                </div> : null}
+              </div> : null}
             </div>
           ))}
           {busy ? <p className="mr-8 rounded-lg bg-subtle p-3 text-sm text-ink-muted">Reading the statements…</p> : null}
@@ -277,9 +327,11 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
             aria-label="Your question"
             className="h-9 min-w-0 flex-1 rounded-md border border-line-strong bg-surface px-2 text-sm text-ink placeholder:text-ink-muted"
           />
-          <Button type="submit" disabled={busy || !input.trim() || !pool.length}>Send</Button>
+          <Button type="submit" disabled={busy || !input.trim()}>Send</Button>
         </form>
+        <div className="mt-3"><Button variant="outlined" disabled={busy} onClick={() => setSearchQuestion(input)}>Fill a gap with public search</Button></div>
       </Card>
+      {searchQuestion !== null ? <div ref={searchPanel} className="lg:col-span-12"><EvidenceGapSearch key={`${scope}:${searchQuestion}`} companies={companies.filter((company) => company.status !== "archived" && inScope(company.id))} scope={scope} initialQuestion={searchQuestion} onCaptured={captured} onClose={() => setSearchQuestion(null)} /></div> : null}
       <Modal
         open={analyse.stage === "confirm" || analyse.stage === "running"}
         onClose={() => { if (analyse.stage !== "running") setAnalyse({ stage: "closed", pending: 0, batches: 0 }); }}

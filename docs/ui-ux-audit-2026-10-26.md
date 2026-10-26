@@ -603,7 +603,7 @@ This is an implementation backlog, not a statement that changes have shipped. Ea
 
 ### Implementation progress
 
-**2026-10-26: A01-A05 implemented locally on `audit/ui-ux-app-flows`; not deployed. A06-A14 remain pending.**
+**2026-10-26: A01-A06 implemented locally on `audit/ui-ux-app-flows`; not deployed. A07-A14 remain pending.**
 
 #### A01 validation and behavior
 
@@ -716,6 +716,29 @@ npm exec tsc -- --noEmit
 ```
 
 Targeted ESLint and `git diff --check` passed. Local browser tests used intercepted capture/AI responses, not production mutations or live providers: matched/unmatched/duplicate/failed/already-present preparation, zero title requests for manual review/add, consent blocking, title failure/rejection/application, unchanged text/filename, imported-evidence handoff, repeated import reporting zero new files, explicit inventory failure/retry and retained-binary Source/Open/Download. The new inventory card fits 1280/390/320px without internal overflow; the broader existing mobile Files-table issue remains A13. No production data, schema, dependency or prompt changes were made.
+
+#### A06 validation and behavior
+
+- Added explicit reading tasks for a question, summary, supported comparison and supporting-Statement selection. A user can select exact excerpts; the existing coverage preflight, 120-statement bound, server scope/dismissal validation, confidential-provider approval, quota and $0.05 reading ceiling remain intact. Failed reading exposes a current-selection retry without searching.
+- The answer's missing-information explanation has an explicit public-search action; a direct gap-search action works without a preceding model request. The public query is editable and must be approved alongside the active in-scope company before provider charges. Stored evidence and chat history are never added to the search request. Private details must be removed from any suggested query.
+- Reused the existing Tavily/OpenAI search wrappers and usage telemetry, with a distinct gap-search workflow. Tavily gets one requested topic; OpenAI remains bounded to six web-search tool calls. This search path, unlike routed reading, has no per-task dollar cap; the UI discloses that before approval rather than claiming the reading cap covers it.
+- Results remain uncaptured URLs, with search time and unknown publication dates labelled separately. Search-provider synthesis is not stored or passed to chat. Review collects a selected public page with existing URL/robots/redirect/type/size guards and paid rendering explicitly disabled; text/title are inspectable before explicit dataset confirmation. Discard and collection failure write no evidence.
+- Confirmed capture uses immutable evidence storage and derives exact Statements through the existing contract. The stored source is loaded into the reading selection beyond the original source page if necessary, and remains scope-filtered. Subsequent answers cite those stored excerpts. Supporting-Statement proposals display exact source text with source/use/reject actions; using one selects it for reading rather than saving a model paraphrase. No accepted claim/event or automatic follow-up AI request is created.
+
+Validation:
+
+```sh
+npx tsx --test tests/evidence-reading.test.ts tests/statements-chat.test.ts tests/retrieval-coverage.test.ts tests/cost-lab-telemetry.test.ts tests/dataset-files-import.test.ts
+# Passed: 44/44, including persistent D1 search -> reviewed capture -> stored Statements -> cited reading.
+npx tsx --test --test-name-pattern='public URL validation|source acquisition validates|source acquisition rejects|source acquisition enforces|robots policy' tests/competitive-intelligence.test.ts
+# Passed: 6/6 reused public-collector guard cases.
+npm run build:vinext
+# Passed.
+npm exec tsc -- --noEmit
+# Same six baseline diagnostics in untouched tests/production-smoke.test.ts and tests/signals-stage.test.ts; no new diagnostics.
+```
+
+Targeted ESLint and `git diff --check` passed. Local browser checks used intercepted providers: ordinary question -> missing evidence -> approved search -> uncaptured URL -> discard with zero captures -> review/confirm -> exact stored-excerpt selection -> cited reading; supporting-Statement use/reject; provider failure/retry, empty search, collection failure, query edits resetting approval, reading-provider failure/retry with zero searches, scope-restricted company options and 1280/390/320px search-result layouts. Model/prompt output quality has not been tested against live providers; these are contract, persistence and UX checks. No production writes, paid provider calls, dependency additions or migrations were made.
 
 ### A01. Replace scope modes with company selection and reset
 

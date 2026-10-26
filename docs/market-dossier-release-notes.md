@@ -1,3 +1,14 @@
+## Explicit gap search and cited reading (UI/UX audit A06)
+
+**Status:** implemented locally on `audit/ui-ux-app-flows`; not deployed.
+
+- Added explicit question, summary, supported comparison and supporting-Statement reading tasks over selected stored excerpts. Existing confidential routing, provider approval, quota, citation validation and 120-statement coverage rules remain in force. Reading failures expose retry without invoking search.
+- Added **Search for missing evidence** and a direct gap-search action. The user reviews the public query/company and approves charges first; ordinary chat never searches. Reuses the existing instrumented Tavily/OpenAI search wrappers with a distinct gap-search workflow in Dashboards. Search remains provider-billed without a per-task dollar cap, disclosed before approval.
+- Search URLs are uncaptured leads, not stored evidence or chat input. Search time and unverified publication dates are distinct. Selected pages pass the existing safe public collector without paid rendering, then require text/title review and explicit dataset-sharing confirmation.
+- Discard and search/collection failure store nothing. After confirmation, stored source excerpts enter the reading selection and can support cited follow-up answers. Supporting-Statement candidates are exact excerpts with use/reject/source actions, not independently saved model claims. No Timeline events are created by A06.
+
+No schema migration, new provider/dependency, deployment, production mutation or live provider request was required for validation. Prompt contract tests used mocked outputs; live model quality is not established by these tests.
+
 ## Inspectable capture and preparation (UI/UX audit A05)
 
 **Status:** implemented locally on `audit/ui-ux-app-flows`; not deployed.

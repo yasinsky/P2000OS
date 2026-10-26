@@ -99,7 +99,7 @@ async function StatementsTab({ params, scope, lens }: { params: Record<string, s
   return (
     <>
       <ResultPagination page={sourcePage} href={paramsHref("/exploration", params)} label="Statement sources" />
-      <p className="text-xs text-ink-muted">Filters and chat use this page only. The source picker lists only documents with eligible, non-dismissed statements. Statements are derived from up to the first 30,000 characters and 60 eligible sentences per source; they are not an exhaustive reading of each document.</p>
+      <p className="text-xs text-ink-muted">Filters and chat use this page plus any reviewed gap-search sources loaded in this session. The source picker lists only documents with eligible, non-dismissed statements. Statements are derived from up to the first 30,000 characters and 60 eligible sentences per source; they are not an exhaustive reading of each document.</p>
       <StatementsWorkbench
         key={JSON.stringify(initialFilters)}
         initialFilters={initialFilters}

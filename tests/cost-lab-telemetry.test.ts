@@ -461,6 +461,13 @@ test("Tavily discovery merges cited results across queries and reports credit us
     assert.equal(events[0].provider, "tavily");
     assert.equal(events[0].usage.credit_count, requests.length * 2);
     assert.equal(events[0].request_id, "tavily-req-1");
+    assert.equal(events[0].workflow, "company-profile-scan");
+    await discover({
+      companyName: "Acme", websiteUrl: "https://example.com", topics: ["security policy"],
+      telemetryContext: { scanId: "gap", traceId: "gap", externalEventId: "gap:1", workflowId: "ci-evidence-gap-search" },
+    });
+    assert.equal(events[1].workflow, "ci-evidence-gap-search");
+    assert.equal(events[1].usage.search_count, 1, "gap search makes only one advanced Tavily query");
   } finally {
     if (previousKey == null) delete process.env.TAVILY_API_KEY;
     else process.env.TAVILY_API_KEY = previousKey;

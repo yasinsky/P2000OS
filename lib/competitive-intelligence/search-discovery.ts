@@ -24,6 +24,7 @@ export interface CompanySearchDiscoveryInput {
     scanId: string;
     traceId: string;
     externalEventId: string;
+    workflowId?: string;
   };
 }
 
@@ -388,7 +389,7 @@ export function createCompanyProfileWebSearchDiscoverer(options: {
         timestamp: completedAt,
         project: "pmm-os",
         module: "competitor-intelligence",
-        workflow: "company-profile-scan",
+        workflow: telemetryContext.workflowId ?? "company-profile-scan",
         task: "search-grounded-discovery",
         provider: "openai",
         model: actualModel,

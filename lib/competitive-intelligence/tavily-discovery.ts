@@ -157,7 +157,7 @@ export function createCompanyProfileTavilyDiscoverer(options: {
         timestamp: completedAt,
         project: "pmm-os",
         module: "competitor-intelligence",
-        workflow: "company-profile-scan",
+        workflow: input.telemetryContext.workflowId ?? "company-profile-scan",
         task: "search-grounded-discovery",
         provider: "tavily",
         model: "tavily-search-advanced",

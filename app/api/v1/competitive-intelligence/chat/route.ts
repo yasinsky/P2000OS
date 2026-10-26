@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { MAX_CHAT_STATEMENTS, MAX_QUESTION_CHARS, answerEvidenceQuestion } from "@/lib/competitive-intelligence/evidence-chat";
+import { MAX_CHAT_STATEMENTS, MAX_QUESTION_CHARS, READING_TASKS, answerEvidenceQuestion } from "@/lib/competitive-intelligence/evidence-chat";
 import { ciErrorResponse, readRequestObject } from "@/lib/competitive-intelligence/http";
 import { getCiRepository } from "@/lib/competitive-intelligence/repository";
 import { CiValidationError } from "@/lib/competitive-intelligence/types";
@@ -13,6 +13,8 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   try {
     const body = await readRequestObject(request);
+    const task = READING_TASKS.find((item) => item === (body.task ?? "question"));
+    if (!task) throw new CiValidationError("Choose a supported reading task.", "CHAT_TASK_INVALID", 400);
     const question = typeof body.question === "string" ? body.question.trim() : "";
     if (!question || question.length > MAX_QUESTION_CHARS) {
       throw new CiValidationError(`Ask a question of up to ${MAX_QUESTION_CHARS} characters.`, "QUESTION_INVALID", 400);
@@ -39,7 +41,7 @@ export async function POST(request: Request) {
       throw new CiValidationError("Some selected statements are unavailable or outside the company scope. Refresh and select again; no AI request was made.", "CHAT_SELECTION_CHANGED", 409);
     }
     const byId = new Map(statements.map((statement) => [statement.id, statement]));
-    return NextResponse.json(await answerEvidenceQuestion(question, requested.map((id) => byId.get(id)!)));
+    return NextResponse.json(await answerEvidenceQuestion(question, requested.map((id) => byId.get(id)!), { task }));
   } catch (error) {
     return ciErrorResponse(error);
   }

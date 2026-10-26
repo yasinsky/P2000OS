@@ -146,7 +146,7 @@ test("paged retrieval filters before cutoffs and reports the same filtered total
       const endpoint = loadServerModule<typeof import("../app/api/v1/competitive-intelligence/chat/route")>(
         "app/api/v1/competitive-intelligence/chat/route.ts", {
           "@/lib/competitive-intelligence/evidence-chat": {
-            MAX_CHAT_STATEMENTS, MAX_QUESTION_CHARS: 500,
+            MAX_CHAT_STATEMENTS, MAX_QUESTION_CHARS: 500, READING_TASKS: ["question", "summarize", "compare", "statements"],
             answerEvidenceQuestion: async (question: string, statements: Parameters<typeof answerEvidenceQuestion>[1]) => {
               calls++;
               return answerEvidenceQuestion(question, statements, {
@@ -162,8 +162,8 @@ test("paged retrieval filters before cutoffs and reports the same filtered total
         },
       );
       const ids = Array.from({ length: 120 }, (_, index) => `target-${String(index).padStart(3, "0")}#0`);
-      const send = (statementIds: string[], scope = "target") => endpoint.POST(new Request("https://test/chat", {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: "What changed?", statementIds, scope }),
+      const send = (statementIds: string[], scope = "target", task = "question") => endpoint.POST(new Request("https://test/chat", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: "What changed?", statementIds, scope, task }),
       }));
       const response = await send(ids);
       assert.equal(response.status, 200);
@@ -171,6 +171,7 @@ test("paged retrieval filters before cutoffs and reports the same filtered total
       assert.equal(body.coverage.included, 120);
       assert.equal(body.coverage.sources, 120);
       same(body.citations, ["target-119#0"]);
+      assert.equal((await send(ids, "target", "unsupported")).status, 400);
       assert.equal((await send([...ids, "target-120#0"])).status, 400);
       assert.equal((await send(["newer-000#0"])).status, 409);
       assert.equal((await send(["target-000#0"], "none")).status, 409);
