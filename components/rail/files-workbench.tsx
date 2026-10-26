@@ -1,8 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, type DragEvent, type ReactNode } from "react";
-import { SUGGESTED_LABELS, findDuplicate, contentKey, isGenericName, type DatasetFileRow, type FileDraft } from "../../lib/dataset-files";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { SUGGESTED_LABELS, findDuplicate, contentKey, type DatasetFileRow, type FileDraft } from "../../lib/dataset-files";
+import type { ImportableEmail, ImportResult } from "../../lib/dataset-files-import";
 import { Label, Modal, Select, Tabs } from "./interactive";
 import { Button, Card, CompanyChip, Pill, type PillTone } from "./primitives";
 
@@ -11,7 +12,10 @@ type FileAsset = { size: number; contentType: string; name: string };
 type Preview = { markdown: string; sourceHtml: string | null; originalUrl: string | null; asset: FileAsset | null; metadata: Record<string, unknown> };
 type PreviewTab = "Markdown" | "Source" | "Metadata";
 
-const statusTone: Record<DatasetFileRow["status"], PillTone> = { Converted: "success", Processing: "warning", Failed: "danger" };
+const statusTone: Record<DatasetFileRow["status"], PillTone> = {
+  "Source stored": "neutral", "Text ready": "success", "Needs review": "warning",
+  Unresolved: "warning", Processing: "info", Failed: "danger",
+};
 const typeOptions = [
   { value: "All", label: "All" },
   { value: "eml", label: "EML" },
@@ -55,7 +59,9 @@ function FileTile({ id, name, type, pages, asset }: { id: string; name: string; 
             <a href={`${href}?download=1`} className="rounded-full border border-line px-3 py-1 text-sm hover:bg-subtle">Download</a>
           </div>
         ) : type === "pdf" || type === "pptx" || type === "eml" ? (
-          <p className="mt-2 text-xs text-ink-muted">The original file was not kept when this was imported. The Markdown is the preserved text.</p>
+          <p className="mt-2 text-xs text-ink-muted">{type === "eml"
+            ? "No raw email file is stored with this dataset record. Captured raw emails remain in your account-private inbox; Markdown is the preserved dataset text."
+            : "No original binary file is stored with this dataset record. Markdown is the preserved text."}</p>
         ) : null}
       </div>
     </div>
@@ -68,6 +74,14 @@ async function readError(response: Response, fallback: string) {
   } catch {
     return fallback;
   }
+}
+
+async function readCapturedInventory(): Promise<ImportableEmail[]> {
+  const response = await fetch("/api/v1/competitive-intelligence/files/import", { cache: "no-store" });
+  if (!response.ok) throw new Error(await readError(response, "Could not load captured emails."));
+  const result = await response.json() as { emails: ImportableEmail[] };
+  if (!Array.isArray(result.emails)) throw new Error("The capture inventory response was invalid. Retry loading received emails.");
+  return result.emails;
 }
 
 function LabelAdder({ options, onAdd }: { options: string[]; onAdd: (label: string) => void }) {
@@ -115,11 +129,12 @@ function SourceFrame({ html }: { html: string }) {
   const doc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${images ? "https:" : "'none'"}; style-src 'unsafe-inline'"><base target="_blank"><style>body{font:14px/1.5 system-ui,sans-serif;margin:12px;color:#1f2937}img{max-width:100%;height:auto}</style>${html}`;
   return (
     <div className="space-y-2">
+      <p className="text-xs text-ink-muted">Sanitized email HTML preview, not the raw MIME message.</p>
       <div className="flex items-center justify-between text-xs text-ink-muted">
         <span>{images ? "Remote images loaded." : "Remote images are blocked."}</span>
         <Button variant="text" onClick={() => setImages(!images)}>{images ? "Block images" : "Load images"}</Button>
       </div>
-      <iframe title="Original email" sandbox="" srcDoc={doc} className="h-96 w-full rounded border border-line bg-white" />
+      <iframe title="Sanitized email preview" sandbox="" srcDoc={doc} className="h-96 w-full rounded border border-line bg-white" />
     </div>
   );
 }
@@ -153,10 +168,34 @@ function ConfirmDialog({ drafts, companies, progress, onConfirm, onDismiss, onCa
   const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [share, setShare] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
+  const [proposedTitle, setProposedTitle] = useState<string | null>(null);
   const base = drafts[0];
   const d: Draft = { ...base, ...edits };
   const set = (patch: Partial<FileDraft>) => setEdits((current) => ({ ...current, ...patch }));
   const detected = d.confidence > 0.6;
+
+  async function suggestTitle() {
+    setSuggesting(true);
+    setProposedTitle(null);
+    setError(null);
+    try {
+      const response = await fetch("/api/v1/competitive-intelligence/files/titles", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ items: [{ key: "draft", markdown: d.markdown }] }),
+      });
+      if (!response.ok) throw new Error(await readError(response, "Title suggestion failed."));
+      const result = await response.json() as { titles?: { draft?: string }; source?: string };
+      if (result.source !== "ai" || !result.titles?.draft) throw new Error("No AI suggestion was returned. Your title is unchanged.");
+      setProposedTitle(result.titles.draft);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Title suggestion failed. Your file is unchanged.");
+    } finally {
+      setSuggesting(false);
+    }
+  }
 
   async function add() {
     setBusy(true);
@@ -201,13 +240,18 @@ function ConfirmDialog({ drafts, companies, progress, onConfirm, onDismiss, onCa
           <>
             <Button variant="text" onClick={() => setLeaving(true)}>Cancel all</Button>
             <Button variant="outlined" disabled={busy} onClick={() => void dismiss()}>Dismiss</Button>
-            <Button disabled={busy || !d.companyId || !d.markdown.trim()} onClick={() => void add()}>{busy ? "Adding…" : "Add to dataset"}</Button>
+            <Button disabled={busy || suggesting || !d.companyId || !d.title.trim() || !d.markdown.trim() || Boolean(d.emailId && !share)} onClick={() => void add()}>{busy ? "Adding…" : "Add to dataset"}</Button>
           </>
         )
       }
     >
       <QueueProgress index={progress.index} total={progress.total} />
-      <p className="mb-4 text-sm text-ink-muted">Review the converted file and its metadata before adding it to the dataset, or dismiss it.</p>
+      <p className="mb-4 text-sm text-ink-muted">Manual review and Add to dataset use deterministic processing, not AI. Check the title, text, company and labels; preparation does not create insights or accepted events.</p>
+      {d.textReady === false ? <p role="status" className="mb-4 text-sm text-warning">No extractable body text was found. Add usable text manually below, or store this as a source-only file needing attention. No OCR or AI reading has run.</p> : null}
+      {d.emailId ? <label className="mb-4 flex items-start gap-2 rounded-lg bg-warning-tint p-3 text-sm text-ink">
+        <input type="checkbox" checked={share} onChange={(event) => setShare(event.target.checked)} />
+        <span>I confirm copying this email&apos;s reviewed text and metadata from my private capture inbox into the app dataset, visible to people with access to this app. It can then appear in evidence, search, statements and explicitly requested AI tasks. The raw captured email stays account-private.</span>
+      </label> : null}
       {d.duplicate ? (
         <p role="note" className="mb-4 rounded-lg bg-warning-tint px-3 py-2 text-sm text-warning">
           Looks like a {d.duplicate.kind === "exact" ? "copy" : "near-duplicate"} of “{d.duplicate.title}”, which is already in the dataset. Dismiss it, or add it anyway after checking.
@@ -216,9 +260,22 @@ function ConfirmDialog({ drafts, companies, progress, onConfirm, onDismiss, onCa
       <div className="grid gap-6 md:grid-cols-5">
         <div className="space-y-5 text-sm md:col-span-2">
           <label className="block">
-            <span className="mb-1 block text-xs text-ink-muted">File name</span>
-            <input value={d.name} maxLength={300} onChange={(event) => set({ name: event.target.value })} className="w-full rounded-md border border-line-strong bg-surface px-2 py-1.5 text-ink" />
+            <span className="mb-1 block text-xs text-ink-muted">Document title</span>
+            <input value={d.title} maxLength={300} onChange={(event) => set({ title: event.target.value })} className="w-full rounded-md border border-line-strong bg-surface px-2 py-1.5 text-ink" />
           </label>
+          <p className="break-words text-xs text-ink-muted">Original filename (unchanged): {d.name}</p>
+          <div className="space-y-2">
+            <Button variant="outlined" onClick={() => setAiOpen(!aiOpen)}>AI title assistance (optional)</Button>
+            {aiOpen ? <div className="space-y-2 rounded-lg bg-subtle p-3">
+              <p className="text-xs text-ink-muted">Suggest a four-word title for this file. Sends only the first 1,200 characters of the current Markdown to the configured AI provider as confidential input. Economy routing; maximum task cost $0.01. No web search. Nothing is applied until you accept it; manual review remains available.</p>
+              <Button disabled={suggesting || !d.markdown.trim() || d.textReady === false} onClick={() => void suggestTitle()}>{suggesting ? "Suggesting…" : "Suggest title with AI"}</Button>
+              {proposedTitle ? <div role="status" className="space-y-2 text-sm">
+                <p>Current: {d.title}</p><p>Proposed: {proposedTitle}</p>
+                <Button variant="outlined" onClick={() => { set({ title: proposedTitle }); setProposedTitle(null); }}>Apply title</Button>
+                <Button variant="text" onClick={() => setProposedTitle(null)}>Reject suggestion</Button>
+              </div> : null}
+            </div> : null}
+          </div>
           <div>
             <span className="mb-1 flex items-center justify-between text-xs text-ink-muted">
               Company
@@ -259,9 +316,11 @@ function ConfirmDialog({ drafts, companies, progress, onConfirm, onDismiss, onCa
         <div className="flex flex-col gap-2 md:col-span-3">
           <Tabs label="Evidence preview" tabs={[{ id: "Markdown" as const, label: "Markdown (editable)" }, { id: "Source" as const, label: "Source" }]} value={pane} onChange={setPane} />
           {pane === "Markdown" ? (
-            <textarea aria-label="Converted Markdown" value={d.markdown} onChange={(event) => set({ markdown: event.target.value })} className="min-h-80 flex-1 rounded-md border border-line-strong bg-surface p-3 font-mono text-xs leading-relaxed text-ink" />
+            <textarea aria-label="Converted Markdown" value={d.markdown} onChange={(event) => set({ markdown: event.target.value, textReady: Boolean(event.target.value.trim()) })} className="min-h-80 flex-1 rounded-md border border-line-strong bg-surface p-3 font-mono text-xs leading-relaxed text-ink" />
           ) : d.sourceHtml ? <SourceFrame html={d.sourceHtml} /> : (
-            <p className="text-sm text-ink-muted">The original file is not stored; the Markdown is the preserved text.</p>
+            <p className="text-sm text-ink-muted">{d.asset
+              ? "The original binary file is retained. Open or download it from the file preview after adding. The editable Markdown is extracted text, not the original."
+              : "No retained original asset is available in Dataset. The converted Markdown will be preserved when you add it; captured raw emails remain in your private inbox."}</p>
           )}
         </div>
       </div>
@@ -315,7 +374,7 @@ function TriageDialog({ drafts, onContinue, onCancel }: {
       }
     >
       <p className="mb-4 text-sm text-ink-muted">
-        {drafts.length} captured email{drafts.length === 1 ? "" : "s"} could not be added automatically.
+        {drafts.length} captured email{drafts.length === 1 ? "" : "s"} ready for manual review. Nothing has been copied into the app dataset yet.
         {duplicates ? ` ${duplicates} look${duplicates === 1 ? "s" : ""} like files already in the dataset, so Dismiss is suggested.` : ""}
         {" "}Dismissed items stay out of the dataset and every analysis.
       </p>
@@ -329,10 +388,10 @@ function TriageDialog({ drafts, onContinue, onCancel }: {
                 <p className="truncate text-sm font-medium text-ink">{draft.title || draft.name}</p>
                 <p className="truncate text-xs text-ink-muted">
                   {draft.sender ?? "Sender not identified"} · {draft.date}
-                  {draft.duplicate ? ` · matches “${draft.duplicate.title}”` : " · no company identified"}
+                  {draft.duplicate ? ` · matches “${draft.duplicate.title}”` : draft.companyId ? " · company suggested; confirm before adding" : " · no company identified"}
                 </p>
               </div>
-              <Pill tone={draft.duplicate ? "warning" : "info"}>{draft.duplicate ? "Possible duplicate" : "Needs company"}</Pill>
+              <Pill tone={draft.duplicate ? "warning" : "info"}>{draft.duplicate ? "Possible duplicate" : draft.companyId ? "Needs confirmation" : "Needs company"}</Pill>
               <div className="inline-flex rounded-full bg-subtle p-1" role="group" aria-label={`Decision for ${draft.title || draft.name}`}>
                 {([["review", "Review manually"], ["dismiss", "Dismiss"]] as const).map(([value, label]) => (
                   <button
@@ -381,17 +440,36 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const [dragging, setDragging] = useState(false);
   const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
   const [importNote, setImportNote] = useState<string | null>(null);
+  const [inventory, setInventory] = useState<ImportableEmail[] | null>(null);
+  const [inventoryError, setInventoryError] = useState<string | null>(null);
   const [triage, setTriage] = useState<Draft[] | null>(null);
   const [handled, setHandled] = useState(0);
   const [showArchive, setShowArchive] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<DatasetFileRow | null>(null);
+
+  async function refreshInventory() {
+    try {
+      setInventory(await readCapturedInventory());
+      setInventoryError(null);
+    } catch (caught) {
+      setInventoryError(caught instanceof Error ? caught.message : "Could not load captured emails.");
+    }
+  }
+  useEffect(() => {
+    let active = true;
+    void readCapturedInventory().then(
+      (emails) => { if (active) setInventory(emails); },
+      (caught: unknown) => { if (active) setInventoryError(caught instanceof Error ? caught.message : "Could not load captured emails."); },
+    );
+    return () => { active = false; };
+  }, []);
 
   const labelsOf = (row: DatasetFileRow) => labelOverrides[row.id] ?? row.labels;
   const attentionCount = rows.filter((row) => row.needsAttention).length;
   const shown = rows.filter((row) => (type === "All" || row.type === type) && (!attention || row.needsAttention));
   const current = rows.find((row) => row.id === active) ?? null;
   const preview = active ? previews[active] : undefined;
-  const hasSource = typeof preview === "object" && Boolean(preview.sourceHtml || preview.originalUrl);
+  const hasSource = typeof preview === "object" && Boolean(preview.sourceHtml || preview.originalUrl || preview.asset);
   const tab: PreviewTab = chosenTab ?? (hasSource ? "Source" : "Markdown");
 
   async function ingest(list: File[]) {
@@ -417,15 +495,14 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   }
 
   // Re-reads every captured email through the same converter, one request per email.
-  async function importCaptured() {
+  async function importCaptured(emailId?: string) {
     setErrors([]);
     setImportNote(null);
     try {
-      const response = await fetch("/api/v1/competitive-intelligence/files/import", { cache: "no-store" });
-      if (!response.ok) throw new Error(await readError(response, "Could not list captured emails."));
-      const { emails } = (await response.json()) as { emails: { id: string; subject: string }[] };
+      const allEmails = await readCapturedInventory();
+      const emails = allEmails.filter((email) => email.status !== "dismissed" && (!emailId || email.id === emailId));
       if (!emails.length) { setImportNote("No captured emails to import."); return; }
-      let imported = 0;
+      let alreadyPresent = 0;
       const reviews: Draft[] = [];
       const failed: string[] = [];
       setImporting({ done: 0, total: emails.length });
@@ -438,14 +515,14 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
           });
           if (!result.ok) failed.push(`${email.subject}: ${await readError(result, "Could not import.")}`);
           else {
-            const outcome = (await result.json()) as { status: string; draft?: FileDraft };
-            if (outcome.status === "imported") imported += 1;
-            else if (outcome.draft) {
+            const outcome = (await result.json()) as ImportResult;
+            if (outcome.status === "already_present") alreadyPresent += 1;
+            else if (outcome.status === "review") {
               // Duplicates inside the batch are flagged against earlier queued drafts too.
               const earlier = reviews.map((item) => ({ id: item.emailId ?? item.name, title: item.title, companyId: item.companyId, sender: item.sender, date: item.date, key: contentKey(item.markdown) }));
               const inBatch = outcome.draft.duplicate ? null : findDuplicate({ title: outcome.draft.title, companyId: outcome.draft.companyId, sender: outcome.draft.sender, date: outcome.draft.date, key: contentKey(outcome.draft.markdown) }, earlier);
               reviews.push({ ...outcome.draft, duplicate: outcome.draft.duplicate ?? inBatch });
-            }
+            } else failed.push(`${email.subject}: the server returned an unknown import outcome.`);
           }
         } catch {
           failed.push(`${email.subject}: could not import.`);
@@ -453,12 +530,12 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
         setImporting({ done: index + 1, total: emails.length });
       }
       setImportNote(
-        `Imported ${imported} of ${emails.length} captured emails.` +
-        (reviews.length ? ` ${reviews.length} need your review.` : ""),
+        `0 added · ${alreadyPresent} already present · ${reviews.length} need review · ${failed.length} failed. Confirm each reviewed email before it joins the app dataset.`,
       );
       setErrors(failed);
       if (reviews.length) setTriage(reviews);
       router.refresh();
+      void refreshInventory();
     } catch (error) {
       setErrors([error instanceof Error ? error.message : "Could not import captured emails."]);
     } finally {
@@ -535,7 +612,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
     setConfirmDelete(null);
   }
 
-  // Step one of manual review is decided; dismissed items are remembered, the rest get four-word titles, then queue up.
+  // Manual review never requests AI; assistance is a separate explicit action in the review dialog.
   async function continueTriage(decisions: Record<string, "review" | "dismiss">): Promise<string | null> {
     const items = triage ?? [];
     const keyed = items.map((draft, index) => ({ draft, key: draft.emailId ?? `${draft.name}-${index}` }));
@@ -543,28 +620,10 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
     const kept = keyed.filter((item) => decisions[item.key] !== "dismiss");
     const failures = (await Promise.all(dismissed.map((item) => dismissEmail(item.draft)))).filter(Boolean);
     if (failures.length) return failures[0];
-    let titled = kept.map((item) => item.draft);
-    if (kept.length) {
-      try {
-        const response = await fetch("/api/v1/competitive-intelligence/files/titles", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ items: kept.map((item) => ({ key: item.key, markdown: item.draft.markdown, fallback: item.draft.title })) }),
-        });
-        if (response.ok) {
-          const { titles } = (await response.json()) as { titles: Record<string, string> };
-          titled = kept.map(({ draft, key }) => {
-            const title = titles[key];
-            return title && (isGenericName(draft.name) || draft.emailId) ? { ...draft, title, name: `${title}.${draft.type}` } : draft;
-          });
-        }
-      } catch {
-        // Titles are a convenience; the subject-based names stay.
-      }
-    }
     setTriage(null);
     setHandled(0);
-    setDrafts((queue) => [...queue, ...titled]);
+    setDrafts((queue) => [...queue, ...kept.map((item) => item.draft)]);
+    void refreshInventory();
     router.refresh();
     return null;
   }
@@ -580,12 +639,15 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
           content: draft.markdown,
           publishedAt: draft.date,
           labels: draft.labels,
-          ...(draft.emailId ? { emailId: draft.emailId } : {}),
-          file: { name: draft.name, type: draft.type, pages: draft.pages, sender: draft.sender, sourceHtml: draft.sourceHtml, asset: draft.asset ?? null },
+          ...(draft.emailId ? { emailId: draft.emailId, shareWithDataset: true } : {}),
+          file: { name: draft.name, type: draft.type, pages: draft.pages, sender: draft.sender, sourceHtml: draft.sourceHtml, asset: draft.asset ?? null, textReady: draft.textReady },
         }),
       });
       if (!response.ok) return await readError(response, "Could not add the file.");
-      const { evidenceId } = (await response.json()) as { evidenceId: string };
+      const { evidenceId, status } = (await response.json()) as { evidenceId: string; status: string };
+      if (!evidenceId || (status !== "added" && status !== "already_present")) return "The server did not confirm the import outcome. Refresh captured emails before retrying; your review is unchanged.";
+      setImportNote(`${status === "already_present" ? "0 added · 1 already present" : "1 added · 0 already present"} · ${Math.max(0, drafts.length - 1)} left to review · 0 failed on this confirmation.`);
+      void refreshInventory();
       advanceQueue();
       void open(evidenceId);
       router.refresh();
@@ -692,14 +754,34 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <a href="/settings?tab=intake" className="text-sm text-brand-ink hover:underline">Capture address</a>
-            <Button variant="outlined" disabled={importing !== null} onClick={() => void importCaptured()}>
-              {importing ? `Importing ${importing.done}/${importing.total}…` : "Import captured emails"}
+            <Button variant="outlined" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured()}>
+              {importing ? `Preparing ${importing.done}/${importing.total}…` : "Review captured emails"}
             </Button>
             <Button disabled={converting > 0} onClick={() => input.current?.click()}>Upload files</Button>
           </div>
         </div>
       </Card>
 
+      <div id="captured-emails">
+        <Card title="Captured emails · your account" actions={<Button variant="text" onClick={() => void refreshInventory()}>Refresh received emails</Button>}>
+          <p className="text-sm text-ink-muted">Up to the 100 newest received emails, across company filters. Review before copying text into the app dataset. Raw emails remain private; imported text is visible to people with app access.</p>
+          {inventoryError ? <p role="alert" className="mt-2 text-sm text-danger">{inventoryError} Use Refresh received emails to retry; no empty inbox is assumed.</p> : null}
+          {!inventory && !inventoryError ? <p role="status">Loading received emails…</p> : null}
+          {inventory && !inventoryError ? <>
+            <p role="status" className="my-3 text-sm">
+              {inventory.length} received · {inventory.filter((email) => email.status === "pending").length} pending import · {inventory.filter((email) => email.status === "review").length} capture review · {inventory.filter((email) => email.status === "failed").length} capture errors · {inventory.filter((email) => email.status === "already_present").length} already present · {inventory.filter((email) => email.status === "dismissed").length} dismissed
+            </p>
+            <ul className="max-h-64 divide-y divide-line overflow-auto">
+              {inventory.map((email) => <li key={email.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                <div className="min-w-0 flex-1"><p className="break-words">{email.subject}</p><p className="text-xs text-ink-muted">{email.receivedAt.slice(0, 10)} · {email.status.replaceAll("_", " ")}</p></div>
+                {email.evidenceId ? <a href={`/competitive-intelligence/evidence/${encodeURIComponent(email.evidenceId)}`} className="text-brand-ink underline">Open imported evidence</a>
+                  : email.status !== "dismissed" ? <Button variant="outlined" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured(email.id)}>Review email</Button> : null}
+              </li>)}
+            </ul>
+          </> : null}
+        </Card>
+      </div>
+      <p className="text-xs text-ink-muted">Text ready means readable evidence is stored, not that AI analysis, statements, insights or accepted events have been reviewed. For failed, unresolved or review-needed files, open the evidence record to inspect processing and recovery actions.</p>
       {drafts.length > 0 ? (
         <ConfirmDialog
           key={`${drafts[0].name}-${drafts.length}`}
@@ -762,7 +844,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
                         </td>
                         <td className="max-w-64 py-2">
                           <span className="mr-2 rounded bg-subtle px-1 font-mono text-[10px] uppercase">{row.type}</span>
-                          <span className="align-middle">{row.name}</span>
+                          <button type="button" className="align-middle text-left text-brand-ink hover:underline" onClick={() => void open(row.id)}>{row.name}</button>
                           {row.duplicateOf ? (
                             <p className="mt-0.5 text-xs text-warning" title={`Matches “${row.duplicateOf.title}”`}>
                               Possible duplicate of “{row.duplicateOf.title}”. Dismiss suggested.
@@ -799,7 +881,9 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
         <Card className="lg:col-span-2" title="Preview">
           {current ? (
             <div className="space-y-3">
-              <FileTile id={current.id} name={current.name} type={String(preview && typeof preview === "object" ? preview.metadata.type ?? current.type : current.type)} pages={Number(preview && typeof preview === "object" ? preview.metadata.pages ?? 1 : 1)} asset={preview && typeof preview === "object" ? preview.asset : null} />
+              <h3 className="break-words font-medium">{current.name}</h3>
+              <a href={`/competitive-intelligence/evidence/${encodeURIComponent(current.id)}`} className="text-sm text-brand-ink underline">Open evidence and processing details</a>
+              <FileTile id={current.id} name={current.originalName ?? current.name} type={String(preview && typeof preview === "object" ? preview.metadata.type ?? current.type : current.type)} pages={Number(preview && typeof preview === "object" ? preview.metadata.pages ?? 1 : 1)} asset={preview && typeof preview === "object" ? preview.asset : null} />
               <Tabs label="Preview" tabs={(["Source", "Markdown", "Metadata"] as const).map((id) => ({ id, label: id }))} value={tab} onChange={setTab} />
               {preview === "loading" || !preview ? <p className="text-sm text-ink-muted">Loading…</p> : null}
               {preview === "error" ? <p role="alert" className="text-sm text-danger">The preview could not be loaded.</p> : null}
@@ -809,7 +893,9 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
                   {tab === "Source" ? (
                     preview.sourceHtml ? <SourceFrame html={preview.sourceHtml} /> : (
                       <p className="text-sm text-ink-muted">
-                        {preview.originalUrl
+                        {preview.asset
+                          ? "The original binary file is retained. Use Open in new tab or Download above; Markdown shows its extracted text."
+                          : preview.originalUrl
                           ? <>Captured from <a href={preview.originalUrl} target="_blank" rel="noreferrer" className="text-brand-ink hover:underline">the original page</a>.</>
                           : "The original file is not stored; the Markdown is the preserved text."}
                       </p>
@@ -819,6 +905,8 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
                     <dl className="grid grid-cols-2 gap-y-2 text-sm">
                       {([
                         ["Company", current.companyName],
+                        ["Document title", current.name],
+                        ["Original filename", current.originalName ?? "Not recorded"],
                         ["Type", String(preview.metadata.type ?? current.type).toUpperCase()],
                         ["Date", String(preview.metadata.date ?? "")],
                         ["Pages", String(preview.metadata.pages ?? 1)],

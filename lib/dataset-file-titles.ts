@@ -1,9 +1,10 @@
 import type { AiReasoningRouter } from "./ai-routing/router";
 import { cleanTitle } from "./dataset-files";
-import { CI_MODULE_ID } from "./competitive-intelligence/types";
+import { CI_MODULE_ID, CiValidationError } from "./competitive-intelligence/types";
+import { logFailure } from "./monitoring";
 
 export const MAX_TITLE_ITEMS = 25;
-const MAX_MARKDOWN_CHARS = 1_200;
+export const MAX_TITLE_MARKDOWN_CHARS = 1_200;
 
 const outputSchema = {
   type: "object",
@@ -23,12 +24,7 @@ const outputSchema = {
   },
 } as const;
 
-export type TitleItem = { key: string; markdown: string; fallback: string };
-
-/** Fallback when AI is unavailable: the subject line, trimmed to four words. */
-export function fallbackTitle(item: TitleItem): string {
-  return cleanTitle(item.fallback) || cleanTitle(item.markdown.replace(/^#\s*/, "").split("\n")[0]) || "Untitled file";
-}
+export type TitleItem = { key: string; markdown: string };
 
 export function validateTitles(value: unknown, allowed: Set<string>): Map<string, string> | null {
   const titles = (value as { titles?: unknown } | null)?.titles;
@@ -36,24 +32,25 @@ export function validateTitles(value: unknown, allowed: Set<string>): Map<string
   const result = new Map<string, string>();
   for (const entry of titles) {
     const { key, title } = (entry ?? {}) as { key?: unknown; title?: unknown };
-    if (typeof key !== "string" || !allowed.has(key)) return null;
+    if (typeof key !== "string" || !allowed.has(key) || result.has(key)) return null;
     const cleaned = cleanTitle(title);
     if (cleaned) result.set(key, cleaned);
   }
-  return result;
+  return result.size === allowed.size ? result : null;
 }
 
 /**
  * One cheap "economy"-tier call names a batch of files in four words each, from their Markdown.
- * Anything the model does not return, or any failure, falls back to the subject line.
+ * Suggestions are proposals only. Invalid or unavailable output is an explicit failure.
  */
 export async function titleFiles(
   items: TitleItem[],
   dependencies: { router?: AiReasoningRouter; id?: () => string } = {},
-): Promise<{ titles: Record<string, string>; source: "ai" | "fallback" }> {
-  const scoped = items.slice(0, MAX_TITLE_ITEMS);
-  const fallback = Object.fromEntries(scoped.map((item) => [item.key, fallbackTitle(item)]));
-  if (!scoped.length) return { titles: {}, source: "fallback" };
+): Promise<{ titles: Record<string, string>; source: "ai" }> {
+  if (!items.length || items.length > MAX_TITLE_ITEMS || new Set(items.map((item) => item.key)).size !== items.length) {
+    throw new CiValidationError(`Choose 1-${MAX_TITLE_ITEMS} files with distinct keys.`, "INVALID_TITLE_ITEMS", 400);
+  }
+  const scoped = items;
   try {
     const router = dependencies.router ?? (await import("./ai-routing/service")).getServerAiRouter();
     const allowed = new Set(scoped.map((item) => item.key));
@@ -63,7 +60,7 @@ export async function titleFiles(
       moduleId: CI_MODULE_ID,
       workflowId: "ci-file-titles",
       taskKind: "summarization",
-      input: { files: scoped.map((item) => ({ key: item.key, markdown: item.markdown.slice(0, MAX_MARKDOWN_CHARS) })) },
+      input: { files: scoped.map((item) => ({ key: item.key, markdown: item.markdown.slice(0, MAX_TITLE_MARKDOWN_CHARS) })) },
       instructions: [
         "For each file, write a title of exactly four words that says what the document is about.",
         "Use plain words, no quotes, no punctuation, no company boilerplate such as 'Fwd' or 'Newsletter' unless it is the topic.",
@@ -87,9 +84,11 @@ export async function titleFiles(
       metadata: { instruction_version: "ci-file-titles-v1", file_count: scoped.length },
     });
     const parsed = result.status === "completed" || result.status === "completed_with_warnings" ? validateTitles(result.output, allowed) : null;
-    if (!parsed) return { titles: fallback, source: "fallback" };
-    return { titles: Object.fromEntries(scoped.map((item) => [item.key, parsed.get(item.key) ?? fallback[item.key]])), source: "ai" };
-  } catch {
-    return { titles: fallback, source: "fallback" };
+    if (!parsed) throw new CiValidationError("AI title suggestion was not completed. Keep your title or retry.", "TITLE_SUGGESTION_UNRESOLVED", 502);
+    return { titles: Object.fromEntries(parsed), source: "ai" };
+  } catch (error) {
+    logFailure("endpoint", "files.titles", error);
+    if (error instanceof CiValidationError) throw error;
+    throw new CiValidationError("AI title suggestion failed. Your file has not changed; keep your title or retry.", "TITLE_SUGGESTION_FAILED", 502);
   }
 }

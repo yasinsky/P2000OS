@@ -13,7 +13,7 @@ const CAPTURE_DOMAIN = process.env.POSTMARK_CAPTURE_DOMAIN ?? process.env.POSTMA
 const CAPTURE_SUFFIX = process.env.POSTMARK_CAPTURE_SUFFIX ?? "hi";
 
 const VERIFICATION_MESSAGES: Record<string, { tone: PillTone; text: string }> = {
-  success: { tone: "success", text: "Address verified — it can now forward email into the dataset." },
+  success: { tone: "success", text: "Address verified — it can now forward email to your private capture inbox. Review received emails in Dataset Files before adding them to the dataset." },
   invalid: { tone: "danger", text: "That verification link is invalid." },
   expired: { tone: "warning", text: "That verification link expired. Request a new one below." },
   already_used: { tone: "warning", text: "That verification link was already used." },
@@ -50,6 +50,7 @@ export function EmailIntakeSettings(props: Props) {
       <Card title="Capture address unavailable">
         <p className="text-sm text-ink-muted">{SESSION_UNAVAILABLE_MESSAGE[props.unavailableReason]}</p>
         <p className="mt-2 text-sm text-ink-muted">You are already signed in through Cloudflare Access; no separate sign-in is needed.</p>
+        <div className="mt-3"><ButtonLink href="/dataset?tab=files#captured-emails" variant="outlined">Review received emails in Dataset Files</ButtonLink></div>
       </Card>
     );
   }
@@ -81,7 +82,7 @@ export function EmailIntakeSettings(props: Props) {
         )}
       </Step>
 
-      <Step number={2} title="Your alias" description={verifiedEmails.length ? "Anything forwarded here becomes searchable, traceable evidence." : "You can choose this before or after verifying a sender — both steps are independent."}>
+      <Step number={2} title="Your alias" description={verifiedEmails.length ? "Verified forwards arrive in your private capture inbox. Review them in Dataset Files before copying their text into app evidence." : "You can choose this before or after verifying a sender — both steps are independent."}>
         <CaptureAddressManager
           initialHandle={handle}
           initialAddress={handle ? formatCaptureAddress(handle, CAPTURE_SUFFIX, CAPTURE_DOMAIN) : null}
@@ -105,14 +106,15 @@ export function EmailIntakeSettings(props: Props) {
 
       <Card title="Who can see what you send here">
         <div className="space-y-3">
-          <Pill tone="success">Private to your account</Pill>
+          <Pill tone="success">Capture inbox: private to your account</Pill>
           <ul className="list-disc space-y-1.5 pl-5 text-sm text-ink-muted">
             <li>Only verified addresses can forward mail that gets kept — anyone else&apos;s mail is quarantined and never processed.</li>
-            <li>Everything you send is visible only to your own account. No other PMM OS user, and no one outside your organization, can read it.</li>
+            <li>Raw captured emails stay private to your account. In Dataset Files, you can explicitly confirm copying reviewed text and metadata into the app dataset, where people with access to this app can read it in evidence, statements and search. Company matching alone does not import it.</li>
             <li>Attachments are checked by file type before they&apos;re stored — PDFs, plain text, and common images are accepted; executable or script-bearing files are rejected automatically.</li>
             <li>Analysis, when explicitly run, sends that email&apos;s content to the configured AI provider under its standard API Terms of Service — there is no enterprise data-processing agreement in place. This is appropriate for personal, non-commercial use only; revisit before any commercial use.</li>
           </ul>
         </div>
+        <div className="mt-3"><ButtonLink href="/dataset?tab=files#captured-emails" variant="outlined">Review received emails in Dataset Files</ButtonLink></div>
       </Card>
 
       <div><ButtonLink href="/email-intake/release-notes" variant="text">Email Intake release notes ↗</ButtonLink></div>

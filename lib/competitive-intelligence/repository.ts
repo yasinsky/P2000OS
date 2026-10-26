@@ -24,7 +24,7 @@ import type {
 } from "./types";
 import { CiValidationError } from "./types";
 import { resolveDataSources } from "./data-sources";
-import { contentKey, type DatasetFileRow, type DuplicateKey } from "../dataset-files";
+import { contentKey, filePreparationStatus, type DatasetFileRow, type DuplicateKey } from "../dataset-files";
 import { evidenceIdOf, type StatementSource } from "../statements";
 import { AXES_UPSERT_SQL, PLACEMENT_UPSERT_SQL, THINKING_POINT_UPSERT_SQL } from "../context-manual";
 import { STATEMENT_SENTIMENT_UPSERT_SQL, isSentiment, type SentimentRecord } from "../statement-sentiment";
@@ -854,11 +854,11 @@ export class D1CompetitiveIntelligenceRepository {
     const values: unknown[] = [];
     restrictCompanies(where, values, "e.company_id", options.companyIds);
     if (!options.includeDiscovery) where.push(NOT_DISCOVERY);
-    if (options.attentionOnly) where.push("(SELECT pr.status FROM ci_processing_runs pr WHERE pr.evidence_id = e.id ORDER BY pr.started_at DESC LIMIT 1) IN ('failed', 'running', 'pending')");
+    if (options.attentionOnly) where.push("((SELECT pr.status FROM ci_processing_runs pr WHERE pr.evidence_id = e.id ORDER BY pr.started_at DESC LIMIT 1) IN ('failed', 'running', 'pending', 'unresolved', 'pending_review') OR length(trim(e.normalized_content)) = 0 OR json_extract(e.metadata_json, '$.file.textReady') = 0)");
     const page = await this.readPage(`
       SELECT e.id, e.title, e.company_id AS companyId, c.name AS companyName,
         e.retrieved_at AS retrievedAt, e.published_at AS publishedAt,
-        e.metadata_json AS metadataJson,
+        e.metadata_json AS metadataJson, length(trim(e.normalized_content)) > 0 AS hasText,
         (SELECT pr.status FROM ci_processing_runs pr WHERE pr.evidence_id = e.id
           ORDER BY pr.started_at DESC LIMIT 1) AS processingStatus,
         (SELECT GROUP_CONCAT(l.label, '||') FROM ci_evidence_labels l WHERE l.evidence_id = e.id) AS labels
@@ -867,20 +867,21 @@ export class D1CompetitiveIntelligenceRepository {
     `, where, values, "e.retrieved_at DESC, e.id", options, 200, 500);
     const rows: DatasetFileRow[] = [];
     for (const row of page.items) {
-      const metadata = json<{ acquisition?: string; emailId?: string; file?: { name?: string; type?: string } }>(row.metadataJson, {});
+      const metadata = json<{ acquisition?: string; emailId?: string; file?: { name?: string; type?: string; textReady?: boolean } }>(row.metadataJson, {});
       const type = metadata.file?.type === "pdf" || metadata.file?.type === "pptx" ? metadata.file.type : metadata.file?.type === "eml" || metadata.emailId || metadata.acquisition === "email_intelligence_extraction" ? "eml" : "web";
       const processing = text(row.processingStatus);
-      const status = processing === "failed" ? "Failed" : processing === "running" || processing === "pending" ? "Processing" : "Converted";
+      const status = filePreparationStatus(processing, Boolean(row.hasText) && metadata.file?.textReady !== false);
       rows.push({
         id: String(row.id),
-        name: metadata.file?.name ?? String(row.title),
+        name: String(row.title),
+        originalName: metadata.file?.name,
         type,
         companyId: String(row.companyId),
         companyName: String(row.companyName),
         status,
         labels: text(row.labels) ? String(row.labels).split("||") : [],
         date: text(row.publishedAt) ?? String(row.retrievedAt).slice(0, 10),
-        needsAttention: status !== "Converted",
+        needsAttention: status !== "Text ready",
       });
     }
     return { ...page, items: rows };
@@ -983,6 +984,19 @@ export class D1CompetitiveIntelligenceRepository {
   /** Captured emails dismissed before they became evidence; import never offers them again. */
   async dismissImport(emailId: string, now: string) {
     await this.db.prepare("INSERT OR IGNORE INTO ci_dismissed_imports (email_id, dismissed_at) VALUES (?, ?)").bind(emailId, now).run();
+  }
+
+  /** Resolve only email IDs already authorized by the account-private capture repository. */
+  async listImportedEmails(emailIds: string[]): Promise<Map<string, string>> {
+    if (!emailIds.length) return new Map();
+    const result = await this.db.prepare(`
+      SELECT json_extract(metadata_json, '$.emailId') AS emailId, id
+      FROM ci_evidence
+      WHERE json_valid(metadata_json)
+        AND json_extract(metadata_json, '$.emailId') IN (SELECT value FROM json_each(?))
+      ORDER BY retrieved_at, id
+    `).bind(JSON.stringify(emailIds)).all<Row>();
+    return new Map(result.results.map((row) => [String(row.emailId), String(row.id)]));
   }
 
   async listDismissedImportIds(): Promise<Set<string>> {

@@ -3,7 +3,7 @@ import sanitizeHtml from "sanitize-html";
 import { extractText, getDocumentProxy } from "unpdf";
 import { extractHtmlDocument } from "./competitive-intelligence/content";
 import {
-  MAX_FILE_BYTES, MAX_SOURCE_HTML_CHARS, emailMarkdown, fileTypeOf, guessCompany, pdfMarkdown, pptxMarkdown, suggestLabels,
+  MAX_FILE_BYTES, MAX_SOURCE_HTML_CHARS, emailMarkdown, fileTypeOf, guessCompany, pdfMarkdown, pptxMarkdown, stripPageFurniture, suggestLabels,
   type CompanyCandidate, type FileDraft,
 } from "./dataset-files";
 import { PptxError, readPptx } from "./pptx";
@@ -72,6 +72,7 @@ async function convertPdf(bytes: ArrayBuffer, name: string, companies: CompanyCa
   return {
     name,
     type: "pdf",
+    textReady: stripPageFurniture(pages).some((page) => Boolean(page.trim())),
     date: new Date(modifiedAt || Date.now()).toISOString().slice(0, 10),
     pages: pdf.numPages,
     title,
@@ -92,6 +93,7 @@ async function convertPptx(bytes: ArrayBuffer, name: string, companies: CompanyC
   return {
     name,
     type: "pptx",
+    textReady: Boolean(allText.trim()),
     date: new Date(modifiedAt || Date.now()).toISOString().slice(0, 10),
     pages: deck.slides.length,
     title,

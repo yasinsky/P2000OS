@@ -21,6 +21,7 @@ export async function GET(_request: Request, context: { params: Promise<{ eviden
       originalUrl: evidence.originalUrl,
       asset: metadata.file?.asset ? { size: metadata.file.asset.size, contentType: metadata.file.asset.contentType, name: metadata.file.asset.name } : null,
       metadata: {
+        originalName: metadata.file?.name ?? null,
         company: evidence.companyName,
         type: metadata.file?.type ?? (metadata.acquisition === "email_intelligence_extraction" ? "eml" : "web"),
         date: evidence.publishedAt ?? evidence.retrievedAt.slice(0, 10),

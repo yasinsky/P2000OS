@@ -101,6 +101,7 @@ function parseFileMeta(value: unknown) {
     sender: boundedText(raw.sender, "Sender", { max: 320 }) || null,
     sourceHtml: typeof raw.sourceHtml === "string" && raw.sourceHtml ? raw.sourceHtml.slice(0, 150_000) : null,
     asset: parseAsset(raw.asset),
+    ...(typeof raw.textReady === "boolean" ? { textReady: raw.textReady } : {}),
   };
 }
 

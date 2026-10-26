@@ -14,13 +14,14 @@ export async function GET() {
   }
 }
 
-// POST { emailId, action?: "import" | "dismiss" }: import one captured email through the deterministic converter,
+// POST { emailId, action?: "import" | "dismiss" }: prepare one captured email for review through the deterministic converter,
 // or dismiss one that never became a file so import stops offering it.
 // The client loops over GET's list so each request stays short; re-running is safe.
 export async function POST(request: Request) {
   try {
     const { emailId, action } = await readRequestObject(request);
     if (typeof emailId !== "string" || !emailId) throw new CiValidationError("Choose an email to import.", "EMAIL_REQUIRED", 400);
+    if (action !== undefined && action !== "import" && action !== "dismiss") throw new CiValidationError("Choose import or dismiss.", "INVALID_IMPORT_ACTION", 400);
     if (action === "dismiss") {
       await dismissCapturedEmail(emailId);
       return NextResponse.json({ emailId, dismissed: true });

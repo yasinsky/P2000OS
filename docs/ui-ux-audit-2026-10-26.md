@@ -585,7 +585,7 @@ In Context it reweights Thinking points; in Statements it sorts term matches; in
 
 An honest "no insights", "insufficient evidence" or "no accepted events" is a good outcome when evidence is insufficient. Pair it with the smallest next action and explain what will change. Avoid making setup completion or overall success depend on generating more objects for their own sake.
 
-## Open boundary question requiring owner confirmation
+## Capture boundary decision
 
 **R1. Does imported email keep the privacy scope promised in Email capture?**
 
@@ -595,13 +595,15 @@ Sources: [privacy copy](../components/rail/email-intake-settings.tsx#L106), [imp
 
 This audit did not test a second account or establish an access-control vulnerability. Before broader use, verify the intended ownership/audience of imported evidence, statements, exports, and AI requests. Explain any change of audience and require an explicit action if it changes. Keep this distinct from the confirmed manual-review/AI-disclosure issue UX-06.
 
+**Resolved for A05 by the owner:** explicit import may copy reviewed email text/metadata into the **app dataset audience**. Capture/raw MIME remains account-private. Every captured email, including confidently matched material, now requires review and a sharing checkbox before Add to dataset. The server verifies access to the private email and requires explicit consent; company matching does not establish permission. Inventory links to existing imports, including archived evidence, do not expand the raw source's audience or restore it. This is an intentional disclosed audience transition, not a claim that D1 evidence remains account-private.
+
 ## Agent-ready change list
 
 This is an implementation backlog, not a statement that changes have shipped. Each item is a bounded work package; inspect the sources linked in its findings before editing. Dependencies are actual integration prerequisites, not a request to implement everything serially. All 40 original findings are assigned below; WF requirements are additional requested behavior.
 
 ### Implementation progress
 
-**2026-10-26: A01-A04 implemented locally on `audit/ui-ux-app-flows`; not deployed. A05-A14 remain pending.**
+**2026-10-26: A01-A05 implemented locally on `audit/ui-ux-app-flows`; not deployed. A06-A14 remain pending.**
 
 #### A01 validation and behavior
 
@@ -693,6 +695,27 @@ npm exec tsc -- --noEmit
 Targeted ESLint and `git diff --check` passed. Absence tests inspect application callers and the removed feature files; shell rendering includes no export entry point. The retrieval regression now rejects attempts to load export-only evidence from the Context overview, while preserving SQL-scoped insight paging. Timeline regressions still cover reviewed events, optional evidence chronology, regulatory market lanes, review and correction behavior.
 
 Local browser checks at 1280/390/320px found no export action/link in the header or mobile More dialog. Context Dossiers still exposes Company dossiers and Stakeholder briefings; Context Timeline still renders its reviewed-event controls and separate optional evidence-date layer. HTTP checks returned 404 for the retired aggregate API and 200 with Markdown attachment headers for an existing local stakeholder brief. The local fixture has no composed company dossier; the D1 integration test verifies its retained download instead. No production writes, provider calls, schema migrations or dependency changes were needed. The temporary preview was stopped after validation.
+
+#### A05 validation and behavior
+
+- Capture Settings links to the account-private Files inventory. Its counts explicitly cover the 100 newest received emails across company filters, distinguishing pending import, capture review/error, imported and dismissed. Failed reads expose retry rather than an empty-inbox success.
+- Resolved R1 as described above. All imports are prepared without storage, then explicitly reviewed and shared. Server-side private-email ownership checks cover review, confirmation and dismissal. Quarantine is refused. Repeated imports detect evidence independently of a new company guess and include archived evidence, without restoring it.
+- Manual review makes no provider request. Optional title preparation uses the existing confidential/economy router and unchanged prompt, discloses up to 1,200 input characters and a $0.01 task ceiling, displays current/proposed titles and requires Apply or Reject. Provider failures, incomplete output and invalid keys are explicit errors, not fallback-title successes. The bounded AI capability here is title assistance; conversion/manual text editing handle other preparation, not a new full-text cleanup platform.
+- Files uses the evidence title, while the original filename and assets remain separate. Preparation states distinguish stored source, readable text, review, running, unresolved and failed work. Scanned/source-only PDFs and empty decks do not appear text-ready. Evidence/processing detail links expose later intelligence work; preparation does not claim to create insights or accepted events.
+- Retained binary assets default to Source with Open/Download. Sanitized email HTML is labelled as a preview, not raw MIME; private captured raw email is not represented as lost or copied into the dataset. Upload original-storage failures now surface.
+
+Validation:
+
+```sh
+npx tsx --test tests/dataset-files-import.test.ts tests/dataset-files-review.test.ts tests/dataset-files.test.ts tests/dataset-files-convert.test.ts tests/retrieval-coverage.test.ts tests/archive.test.ts
+# Passed: 59/59, including D1 integration and API validation cases.
+npm run build:vinext
+# Passed.
+npm exec tsc -- --noEmit
+# Same six baseline diagnostics in untouched tests/production-smoke.test.ts and tests/signals-stage.test.ts; no new diagnostics.
+```
+
+Targeted ESLint and `git diff --check` passed. Local browser tests used intercepted capture/AI responses, not production mutations or live providers: matched/unmatched/duplicate/failed/already-present preparation, zero title requests for manual review/add, consent blocking, title failure/rejection/application, unchanged text/filename, imported-evidence handoff, repeated import reporting zero new files, explicit inventory failure/retry and retained-binary Source/Open/Download. The new inventory card fits 1280/390/320px without internal overflow; the broader existing mobile Files-table issue remains A13. No production data, schema, dependency or prompt changes were made.
 
 ### A01. Replace scope modes with company selection and reset
 

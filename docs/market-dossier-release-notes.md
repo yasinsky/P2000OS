@@ -1,3 +1,15 @@
+## Inspectable capture and preparation (UI/UX audit A05)
+
+**Status:** implemented locally on `audit/ui-ux-app-flows`; not deployed.
+
+- Added the account-private captured-email inventory in Dataset -> Files, linked from capture Settings, with an explicit 100-newest window, status counts, per-email review and imported-evidence links. Errors remain visible with retry.
+- All captured emails now require review and explicit consent before copying reviewed text/metadata into the app-access dataset audience, including confidently matched emails. Raw captured emails remain private. Existing/archived imports report already present without creating or restoring evidence.
+- Manual preparation no longer requests AI. Optional title assistance discloses its bounded input/routing/cost, displays current/proposed titles and requires Apply; rejection and provider/validation failure leave the source and current review unchanged. Deterministic conversion and manual text editing remain available; no automatic full-body AI cleanup was introduced.
+- Unified display titles across Files and evidence/Exploration while retaining original filenames. Added truthful preparation states and attention handling for source-only PDFs/decks; Text ready does not mean insights or events were created.
+- Source panes distinguish retained binary downloads, sanitized email previews, remote links and unavailable assets. Upload asset-storage errors now surface instead of silently discarding the original.
+
+No schema migration, dependency change, production write, deployment or live AI request was required.
+
 ## Aggregate export removal (UI/UX audit A04)
 
 **Status:** implemented locally on `audit/ui-ux-app-flows`; not deployed.

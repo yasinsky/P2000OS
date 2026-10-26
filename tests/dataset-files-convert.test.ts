@@ -23,6 +23,7 @@ test("a .pptx becomes Markdown per slide, in deck order, with notes and bullets"
   ], { title: "" });
   const draft = await convertFile(file("deck.pptx", bytes), companies);
   assert.equal(draft.type, "pptx");
+  assert.equal(draft.textReady, true);
   assert.equal(draft.pages, 3);
   assert.equal(draft.title, "Tangelo Annual Reporting");
   assert.equal(draft.companyId, "tangelo");
@@ -35,6 +36,15 @@ test("the deck's own title property wins and entities are decoded", async () => 
   const draft = await convertFile(file("x.pptx", makePptx([{ title: "R&amp;D plan" }], { title: "Board &amp; Co" })), companies);
   assert.equal(draft.title, "Board & Co");
   assert.match(draft.markdown, /### R&D plan/);
+});
+
+test("source-only PDF and deck retain conversion output without claiming readable body text", async () => {
+  const pdf = await convertFile(file("scan.pdf", makePdf([[]])), companies);
+  assert.equal(pdf.textReady, false);
+  assert.match(pdf.markdown, /no extractable text/i);
+  const deck = await convertFile(file("empty.pptx", makePptx([{ text: [] }])), companies);
+  assert.equal(deck.textReady, false);
+  assert.ok(deck.markdown);
 });
 
 test("zip problems fail with the existing error type", async () => {

@@ -19,6 +19,8 @@ export type FileDraft = {
   pages: number;
   title: string;
   markdown: string;
+  /** False when conversion retained the document but found no extractable body text. */
+  textReady?: boolean;
   /** Sanitized HTML of the original (emails only); shown in a sandboxed frame. */
   sourceHtml: string | null;
   sender: string | null;
@@ -214,13 +216,22 @@ export type DatasetFileRow = {
   type: FileType | "web";
   companyId: string;
   companyName: string;
-  status: "Converted" | "Processing" | "Failed";
+  status: "Source stored" | "Text ready" | "Needs review" | "Unresolved" | "Processing" | "Failed";
+  originalName?: string;
   labels: string[];
   date: string | null;
   needsAttention: boolean;
   /** Set when an older file in the list says the same thing; the newer one is the suggested dismissal. */
   duplicateOf?: DuplicateMatch | null;
 };
+
+export function filePreparationStatus(processing: string | null, hasText: boolean): DatasetFileRow["status"] {
+  if (processing === "failed") return "Failed";
+  if (processing === "unresolved") return "Unresolved";
+  if (processing === "running" || processing === "pending") return "Processing";
+  if (processing === "pending_review") return "Needs review";
+  return hasText ? "Text ready" : "Source stored";
+}
 
 // Duplicate detection and titles for the review queue. Pure so both the import
 // route and the Files list use the same rules.

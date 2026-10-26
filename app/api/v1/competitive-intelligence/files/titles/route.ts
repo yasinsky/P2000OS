@@ -1,19 +1,25 @@
 import { NextResponse } from "next/server";
 import { ciErrorResponse, readRequestObject } from "@/lib/competitive-intelligence/http";
 import { MAX_TITLE_ITEMS, titleFiles, type TitleItem } from "@/lib/dataset-file-titles";
+import { CiValidationError } from "@/lib/competitive-intelligence/types";
 
 export const dynamic = "force-dynamic";
 
-// POST { items: [{ key, markdown, fallback }] }: four-word titles for files queued for manual review,
-// from their Markdown. Uses the cheapest routed model and falls back to the subject when AI is unavailable.
+// Explicit opt-in AI suggestions. The caller reviews every proposed title before applying it.
 export async function POST(request: Request) {
   try {
     const body = await readRequestObject(request);
-    const items: TitleItem[] = (Array.isArray(body.items) ? body.items : [])
-      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
-      .map((item) => ({ key: String(item.key ?? "").slice(0, 120), markdown: String(item.markdown ?? ""), fallback: String(item.fallback ?? "") }))
-      .filter((item) => item.key && item.markdown)
-      .slice(0, MAX_TITLE_ITEMS);
+    if (!Array.isArray(body.items) || !body.items.length || body.items.length > MAX_TITLE_ITEMS) {
+      throw new CiValidationError(`Choose 1-${MAX_TITLE_ITEMS} files.`, "INVALID_TITLE_ITEMS", 400);
+    }
+    const items: TitleItem[] = body.items.map((item: unknown) => {
+      if (!item || typeof item !== "object" || !("key" in item) || !("markdown" in item)
+        || typeof item.key !== "string" || !item.key || item.key.length > 120
+        || typeof item.markdown !== "string" || !item.markdown.trim() || item.markdown.length > 1_000_000) {
+        throw new CiValidationError("Each suggestion needs a valid key and readable text.", "INVALID_TITLE_ITEMS", 400);
+      }
+      return { key: item.key, markdown: item.markdown };
+    });
     return NextResponse.json(await titleFiles(items));
   } catch (error) {
     return ciErrorResponse(error);

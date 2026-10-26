@@ -42,6 +42,16 @@ Email Intake is available at `/email-intake`. Release 0.2 includes:
 
 Postmark preservation, Supabase Auth/PostgreSQL/private Storage/RLS, structured parsing, attachment preservation, recovery, and the Phase 4 preview pipeline are deployed in the linked non-production backend. The current application reads those owner-scoped Supabase records and preserves raw MIME as immutable evidence. Competitive analysis remains explicitly user-triggered and confidential-provider approval gated; if no approved analysis or embedding model is configured, it records an unresolved attempt without transmitting email content. See [Email Intake architecture](docs/email-intake.md) and [release notes](docs/email-intake-release-notes.md).
 
+### Capture to Dataset preparation
+
+Settings -> Email capture links to the **Captured emails · your account** inventory in Dataset -> Files. It shows the account's 100 newest received emails, regardless of company filters, with pending-import, capture-review, capture-error, already-present and dismissed counts. A failed inventory read is an error with retry, not an empty inbox.
+
+Every captured email requires manual review, even when a company is confidently matched. **Add to dataset** requires an explicit confirmation that reviewed text and metadata will be copied from private capture into the app-access audience. The raw captured email stays account-private; the imported text can support dataset evidence, search, Statements and explicitly requested AI tasks. Company association alone never authorizes this copy. Reimporting an existing or archived email reports **already present**, creates no new file and does not restore archived evidence.
+
+Manual review and conversion do not call AI. Optional **AI title assistance** discloses its input (up to 1,200 Markdown characters), configured confidential provider routing, economy tier and $0.01 task ceiling before requesting a suggestion. Compare the current/proposed title, then apply or reject it; failure or rejection changes neither the source nor the review. The title changes only on explicit application; original filenames, assets and text are retained independently. This is title preparation, not automatic full-text cleanup, analysis or Timeline-event creation.
+
+Files, Exploration source lists and evidence details use the same document title. File states distinguish **Source stored**, **Text ready**, **Needs review**, **Processing**, **Unresolved** and **Failed**; Text ready describes readable text, not completed intelligence. PDF/deck conversion with no extracted body text remains source-only and needs attention unless usable text is supplied manually. Source previews distinguish retained binary assets, sanitized email HTML, remote source links and missing assets; raw captured email is not copied into Dataset.
+
 ## Competitive Intelligence
 
 Competitive Intelligence is available at `/competitive-intelligence`. It provides:

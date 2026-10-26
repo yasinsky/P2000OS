@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { Miniflare } from "miniflare";
-import { cleanTitle, contentKey, findDuplicate, isGenericName, markDuplicates, normalizeTitle, type DuplicateKey } from "../lib/dataset-files";
-import { fallbackTitle, titleFiles, validateTitles } from "../lib/dataset-file-titles";
+import { cleanTitle, contentKey, filePreparationStatus, findDuplicate, isGenericName, markDuplicates, normalizeTitle, type DuplicateKey } from "../lib/dataset-files";
+import { MAX_TITLE_ITEMS, titleFiles, validateTitles } from "../lib/dataset-file-titles";
+import { CiValidationError } from "../lib/competitive-intelligence/types";
 import { loadServerModule } from "./helpers/server-module";
 
 const body = "Acme announced a new Pro plan today with usage based pricing for every team size and region worldwide.";
@@ -47,22 +48,58 @@ test("titles are cleaned to four plain words and generic names are recognised", 
 
 test("AI titles use the economy tier and keep only supplied keys", async () => {
   const requests: Record<string, unknown>[] = [];
-  const router = { execute: async (request: Record<string, unknown>) => { requests.push(request); return { status: "completed", output: { titles: [{ key: "a", title: "Acme prices new plan." }] } }; } };
-  const items = [{ key: "a", markdown: md("Acme launches Pro plan"), fallback: "Acme launches Pro plan" }, { key: "b", markdown: md("Other thing"), fallback: "Other thing" }];
+  const router = { execute: async (request: Record<string, unknown>) => { requests.push(request); return { status: "completed", output: { titles: [{ key: "a", title: "Acme prices new plan." }, { key: "b", title: "Other thing" }] } }; } };
+  const items = [{ key: "a", markdown: `${md("Acme launches Pro plan")}${"x".repeat(1300)}` }, { key: "b", markdown: md("Other thing") }];
   const result = await titleFiles(items, { router: router as never, id: () => "task" });
   assert.equal(requests[0].qualityTier, "economy");
+  assert.equal(requests[0].dataSensitivity, "confidential");
+  assert.equal(requests[0].maxCostUsd, 0.01);
+  assert.equal((requests[0].input as { files: { markdown: string }[] }).files[0].markdown.length, 1200);
   assert.equal(JSON.stringify(result.titles), JSON.stringify({ a: "Acme prices new plan", b: "Other thing" }));
   assert.equal(result.source, "ai");
   assert.equal(validateTitles({ titles: [{ key: "zzz", title: "x" }] }, new Set(["a"])), null);
 });
 
-test("titles fall back to the subject when AI is unavailable or invalid", async () => {
-  const items = [{ key: "a", markdown: md("Acme launches Pro plan today everyone"), fallback: "Acme launches Pro plan today everyone" }];
-  const failing = await titleFiles(items, { router: { execute: async () => { throw new Error("down"); } } as never });
-  assert.equal(JSON.stringify(failing), JSON.stringify({ titles: { a: "Acme launches Pro plan" }, source: "fallback" }));
-  const invalid = await titleFiles(items, { router: { execute: async () => ({ status: "completed", output: { titles: [{ key: "x", title: "no" }] } }) } as never });
-  assert.equal(invalid.source, "fallback");
-  assert.equal(fallbackTitle({ key: "k", markdown: "# Heading words here and more", fallback: "" }), "Heading words here and");
+test("AI title failures and incomplete output are explicit, never success-shaped fallback titles", async () => {
+  const items = [{ key: "a", markdown: md("Acme launches Pro plan today everyone") }];
+  await assert.rejects(titleFiles(items, { router: { execute: async () => { throw new Error("down"); } } as never }), /Your file has not changed/);
+  await assert.rejects(titleFiles(items, { router: { execute: async () => ({ status: "completed", output: { titles: [{ key: "x", title: "no" }] } }) } as never }), /not completed/);
+  assert.equal(validateTitles({ titles: [] }, new Set(["a"])), null);
+  assert.equal(validateTitles({ titles: [{ key: "a", title: "one" }, { key: "a", title: "two" }] }, new Set(["a"])), null);
+});
+
+test("title API rejects invalid, duplicate and oversized input before any provider call", async () => {
+  let calls = 0;
+  const router = { execute: async () => { calls++; return { status: "completed", output: { titles: [{ key: "a", title: "Four plain title words" }] } }; } };
+  const next = { NextResponse: { json: Response.json } };
+  const http = loadServerModule<typeof import("../lib/competitive-intelligence/http")>("lib/competitive-intelligence/http.ts", { "next/server": next, "./types": { CiValidationError } });
+  const route = loadServerModule<typeof import("../app/api/v1/competitive-intelligence/files/titles/route")>(
+    "app/api/v1/competitive-intelligence/files/titles/route.ts",
+    {
+      "next/server": next, "@/lib/competitive-intelligence/http": http,
+      "@/lib/competitive-intelligence/types": { CiValidationError },
+      "@/lib/dataset-file-titles": { MAX_TITLE_ITEMS, titleFiles: (items: Parameters<typeof titleFiles>[0]) => titleFiles(items, { router: router as never }) },
+    },
+  );
+  for (const items of [null, [], [{ key: "a", markdown: " " }], [{ key: "a", markdown: "x".repeat(1_000_001) }], [{ key: "a", markdown: body }, { key: "a", markdown: body }], Array.from({ length: 26 }, (_, index) => ({ key: String(index), markdown: body }))]) {
+    const response = await route.POST(new Request("https://test.invalid/titles", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ items }) }));
+    assert.equal(response.status, 400);
+  }
+  assert.equal(calls, 0);
+  const response = await route.POST(new Request("https://test.invalid/titles", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ items: [{ key: "a", markdown: body }] }) }));
+  assert.equal(response.status, 200);
+  assert.equal(calls, 1);
+});
+
+test("preparation statuses distinguish readable text from incomplete or unresolved processing", () => {
+  assert.equal(filePreparationStatus(null, false), "Source stored");
+  assert.equal(filePreparationStatus(null, true), "Text ready");
+  assert.equal(filePreparationStatus("completed", true), "Text ready");
+  assert.equal(filePreparationStatus("deterministic_completed", true), "Text ready");
+  assert.equal(filePreparationStatus("pending_review", true), "Needs review");
+  assert.equal(filePreparationStatus("unresolved", true), "Unresolved");
+  assert.equal(filePreparationStatus("failed", true), "Failed");
+  assert.equal(filePreparationStatus("pending", true), "Processing");
 });
 
 async function schema(db: D1Database) {
@@ -81,7 +118,7 @@ test("archived evidence leaves every list, can be restored, and is only deleted 
     await db.prepare("INSERT INTO ci_companies (id, name, slug) VALUES ('c1', 'Acme', 'acme')").run();
     for (const id of ["e1", "e2"]) {
       await db.prepare(`INSERT INTO ci_evidence (id, company_id, title, retrieved_at, original_content, normalized_content, original_hash, normalized_hash, metadata_json)
-        VALUES (?, 'c1', ?, '2026-10-05T00:00:00Z', 'x', ?, ?, ?, '{}')`).bind(id, `Title ${id}`, `${md(id)}`, `h-${id}`, `n-${id}`).run();
+        VALUES (?, 'c1', ?, '2026-10-05T00:00:00Z', 'x', ?, ?, ?, ?)`).bind(id, `Title ${id}`, `${md(id)}`, `h-${id}`, `n-${id}`, JSON.stringify(id === "e1" ? { emailId: "owned-email", file: { name: "Original newsletter.eml", type: "eml" } } : { file: { name: "Scanned.pdf", type: "pdf", textReady: false } })).run();
     }
     await db.prepare("INSERT INTO ci_evidence_labels (evidence_id, label, created_at) VALUES ('e1', 'Pricing', 'now')").run();
     await db.prepare("INSERT INTO ci_processing_runs (id, evidence_id, status, pipeline_version, started_at) VALUES ('p1', 'e1', 'completed', 'v1', 'now')").run();
@@ -93,6 +130,19 @@ test("archived evidence leaves every list, can be restored, and is only deleted 
       "lib/competitive-intelligence/repository.ts", { "cloudflare:workers": { env: {} } },
     );
     const repository = new D1CompetitiveIntelligenceRepository(db);
+
+    const file = (await repository.listDatasetFiles()).find((row) => row.id === "e1")!;
+    assert.equal(file.name, "Title e1", "Files uses the same evidence title as Exploration");
+    assert.equal(file.originalName, "Original newsletter.eml");
+    assert.equal((await repository.listStatementSources()).find((row) => row.id === "e1")?.title, file.name);
+    assert.equal((await repository.getEvidence("e1"))?.title, file.name);
+    assert.equal((await repository.listImportedEmails(["owned-email"])).get("owned-email"), "e1");
+    assert.equal((await repository.listImportedEmails(["other-email"])).size, 0);
+    assert.equal((await repository.listImportedEmails([])).size, 0);
+    await db.prepare("UPDATE ci_processing_runs SET status = 'unresolved' WHERE id = 'p1'").run();
+    assert.equal((await repository.listDatasetFiles({ attentionOnly: true })).find((row) => row.id === "e1")?.status, "Unresolved");
+    await db.prepare("UPDATE ci_processing_runs SET status = 'completed' WHERE id = 'p1'").run();
+    assert.equal((await repository.listDatasetFiles({ attentionOnly: true }))[0].status, "Source stored");
 
     assert.equal((await repository.listEvidence()).length, 2);
     assert.equal(await repository.archiveEvidence("e1", "2026-10-06T00:00:00Z"), true);

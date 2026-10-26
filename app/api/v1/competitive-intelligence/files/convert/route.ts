@@ -25,7 +25,7 @@ export async function POST(request: Request) {
         await getCiRepository().listDuplicateKeys(),
       );
       // Keep the uploaded original so the preview can open or download it after the file is confirmed.
-      const asset = await storeOriginal(await file.arrayBuffer(), draft.type, file.name).catch(() => null);
+      const asset = await storeOriginal(await file.arrayBuffer(), draft.type, file.name);
       return NextResponse.json({ draft: { ...draft, duplicate, asset } });
     } catch (error) {
       if (error instanceof FileConvertError) {
