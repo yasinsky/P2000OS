@@ -98,6 +98,7 @@ export function SourceChecklistStep({
           {scanning ? "Scanning…" : scanned ? "Scan again" : "Run source scan"}
         </Button>
       </div>
+      <p className="text-xs text-ink-muted">Enable manual capture configures a URL; it does not schedule or start a capture. Collect once records a one-time decision, not a background schedule. Only regulator Background scan settings enable recurring checks; review them in Dataset → Regulators.</p>
       {coverage && scanned ? (
         <ul className="divide-y divide-line rounded-lg border border-line">
           {coverage.cells.map((cell) => {
@@ -132,7 +133,7 @@ export function SourceChecklistStep({
                       );
                     })}
                     {cell.decision === "needs_manual_access" ? (
-                      <Link href={`/competitive-intelligence/companies/${company.id}#sources`} className="ml-1 text-xs text-brand-ink hover:underline">How to add it manually</Link>
+                      <Link href={`/competitive-intelligence/companies/${company.id}?tab=sources#add-source`} className="ml-1 text-xs text-brand-ink hover:underline">How to add it manually</Link>
                     ) : null}
                   </div>
                 ) : (

@@ -19,12 +19,14 @@ import type { CiCompanyPortfolioSummary, CiOrganisationCategory, CiTaxonomySlug 
 import { DATASET_TABS, datasetHref, filterByScope, type DatasetTab } from "../../../lib/dataset-view";
 import { resolveView } from "../../../lib/dashboard-format";
 import { getPersonaRepository } from "../../../lib/personas/server";
-import { sharedKnowledge } from "../../../lib/personas/knowledge";
+import { pendingDecisionLabel, sharedKnowledge, validationClaimLabel } from "../../../lib/personas/knowledge";
 import { logFailure } from "../../../lib/monitoring";
 import { scopedCompanyIds, toScopeCompany, type ScopeCompany } from "../../../lib/scope";
 import { pageOffset, paramsHref } from "../../../lib/result-page";
 import { ResultPagination } from "../../../components/rail/result-pagination";
 import { RegulatorsTab } from "./regulators-tab";
+import { CI_SOURCE_CLASSES } from "../../../lib/competitive-intelligence/types";
+import { REGISTER_STATE_LABELS } from "../../../lib/competitive-intelligence/source-register";
 
 export const metadata: Metadata = { title: "Dataset" };
 export const dynamic = "force-dynamic";
@@ -99,7 +101,7 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
       <div className="mt-6 space-y-6">
         {tab === "files" ? <FilesTab params={params} attention={params.attention === "1"} scope={scope} scopeCompanies={scopeCompanies} /> : null}
         {tab === "companies" ? <CompaniesTab category={category} showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} /> : null}
-        {tab === "sources" ? <SourcesTab showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} view={sourcesView} /> : null}
+        {tab === "sources" ? <SourcesTab showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} view={sourcesView} params={params} /> : null}
         {tab === "personas" ? <PersonasTab /> : null}
         {tab === "regulators" ? <RegulatorsTab params={params} /> : null}
       </div>
@@ -217,7 +219,7 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
 function SourcesViewToggle({ view, showArchived, scope }: { view: "list" | "coverage"; showArchived: boolean; scope: string | undefined }) {
   return (
     <div className="inline-flex rounded-full bg-subtle p-1" role="group" aria-label="Sources view">
-      {([["list", "Configured sources"], ["coverage", "Coverage"]] as const).map(([id, label]) => (
+      {([["list", "Source register"], ["coverage", "Coverage"]] as const).map(([id, label]) => (
         <Link
           key={id}
           href={datasetHref({ tab: "sources", showArchived, scope, view: id })}
@@ -247,11 +249,19 @@ async function CoverageView({ showArchived, scope, scopeCompanies }: { showArchi
   );
 }
 
-async function SourcesTab({ showArchived, scope, scopeCompanies, view }: { showArchived: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[]; view: "list" | "coverage" }) {
+async function SourcesTab({ showArchived, scope, scopeCompanies, view, params }: { showArchived: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[]; view: "list" | "coverage"; params: Record<string, string | string[] | undefined> }) {
   if (view === "coverage") return <CoverageView showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} />;
   const all = await safe("sources", () => getDossierRepository().loadRegister({ includeArchived: showArchived }));
   if (!all) return <Unavailable what="Sources" />;
-  const rows = filterByScope(all, (row) => row.companyId, scope, scopeCompanies);
+  const scoped = filterByScope(all, (row) => row.companyId, scope, scopeCompanies);
+  const value = (key: string) => typeof params[key] === "string" ? params[key] : "";
+  const rows = scoped.filter((row) => (
+    (!value("kind") || row.kind === value("kind")) &&
+    (!value("company") || row.companyId === value("company")) &&
+    (!value("sourceClass") || row.sourceClass === value("sourceClass")) &&
+    (!value("state") || row.monitoringState === value("state")) &&
+    `${row.label} ${row.url} ${row.companyName ?? ""}`.toLowerCase().includes(value("q").toLowerCase())
+  ));
   const configured = rows.filter((row) => row.kind === "source").length;
   return (
     <>
@@ -261,11 +271,24 @@ async function SourcesTab({ showArchived, scope, scopeCompanies, view }: { showA
         <Link href={datasetHref({ tab: "sources", showArchived: !showArchived, scope })} className={buttonClass("outlined")}>{showArchived ? "Hide archived" : "Show archived"}</Link>
       </div>
       <Card title="Source register">
+        <form action="/dataset" className="mb-4 flex flex-wrap items-end gap-3 text-sm">
+          <input type="hidden" name="tab" value="sources" />
+          {scope ? <input type="hidden" name="scope" value={scope} /> : null}
+          {showArchived ? <input type="hidden" name="showArchived" value="1" /> : null}
+          {value("market") === "0" ? <input type="hidden" name="market" value="0" /> : null}
+          <label className="grid gap-1">Find source<input name="q" defaultValue={value("q")} className="max-w-full rounded border border-line bg-surface p-2" /></label>
+          <label className="grid gap-1">Kind<select name="kind" defaultValue={value("kind")} className="rounded border border-line bg-surface p-2"><option value="">All</option><option value="source">Configured</option><option value="candidate">Discovered</option></select></label>
+          <label className="grid gap-1">Organisation<select name="company" defaultValue={value("company")} className="max-w-full rounded border border-line bg-surface p-2"><option value="">All in scope</option>{scopeCompanies.map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}</select></label>
+          <label className="grid gap-1">Source class<select name="sourceClass" defaultValue={value("sourceClass")} className="rounded border border-line bg-surface p-2"><option value="">All classes</option>{CI_SOURCE_CLASSES.map((item) => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
+          <label className="grid gap-1">State<select name="state" defaultValue={value("state")} className="rounded border border-line bg-surface p-2"><option value="">All states</option>{Object.entries(REGISTER_STATE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+          <button type="submit" className={buttonClass("outlined")}>Apply source filters</button>
+          <Link href={datasetHref({ tab: "sources", scope, showArchived })} className="text-brand-ink underline">Clear source filters</Link>
+        </form>
         <p className="mb-3 text-sm text-ink-muted">{configured} configured source{configured === 1 ? "" : "s"} and {rows.length - configured} discovered candidate{rows.length - configured === 1 ? "" : "s"}. Each has a grade, monitoring state, last check, evidence count and a note on why it matters. Public HTML and plain text are supported; authenticated, binary, social API and oversized sources are recorded as explicit review states.</p>
         <SourceRegisterTable
           rows={rows}
           showCompany
-          empty="No sources configured. Add sources from a company profile."
+          empty="No sources match these filters. Clear filters or add a source from a company profile."
           action={(row) => row.kind !== "source"
             ? null
             : row.companyStatus === "archived"
@@ -282,35 +305,36 @@ async function PersonasTab() {
   const personas = await safe("personas", () => getPersonaRepository().list());
   if (!personas) return <Unavailable what="Personas" />;
   const knowledge = personas.reduce((total, persona) => total + sharedKnowledge(persona).knowledge.length, 0);
-  const pending = personas.reduce((total, persona) => total + persona.proposals.filter((update) => update.status === "pending").length, 0);
+  const pending = personas.reduce((total, persona) => total + sharedKnowledge(persona).pendingUpdates, 0);
+  const validation = personas.reduce((total, persona) => total + sharedKnowledge(persona).unresolvedKnowledge, 0);
   return (
     <>
-      <div className="grid gap-4 sm:grid-cols-3">
-        <StatTile label="Buyer personas" value={String(personas.length)} hint="Shared across the Persona lens and Customer Journey" />
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatTile label="Active personas" value={String(personas.length)} hint="Archived profiles are retained in Manage & create" />
         <StatTile label="Source-backed insights" value={String(knowledge)} hint="Usable knowledge, uncertain claims excluded" />
-        <StatTile label="Proposed updates" value={String(pending)} hint="Waiting for owner review" />
+        <Link href="/personas?queue=decisions"><StatTile label="Pending decisions" value={String(pending)} hint="Open personas with proposals to accept or reject" /></Link>
+        <Link href="/personas?queue=validation"><StatTile label="Claims needing validation" value={String(validation)} hint="Open claims excluded from shared knowledge" /></Link>
       </div>
       <Card
         title="Persona library"
         actions={<div className="flex flex-wrap gap-2"><ButtonLink href="/personas" variant="text">Manage & create</ButtonLink><ButtonLink href="/personas/sources" variant="text">Source library</ButtonLink><ButtonLink href="/customer-journey" variant="text">Customer Journey</ButtonLink><ButtonLink href="/competitive-intelligence/personas" variant="text">Persona lens</ButtonLink></div>}
       >
-        <p className="mb-3 text-sm text-ink-muted">Personas are a lens on the market: open one to read its evidence-backed knowledge, or apply the lens to signals in Context.</p>
+        <p className="mb-3 text-sm text-ink-muted">Read shared persona knowledge here. In Context, the lens reweights Thinking points; in Exploration → Statements, it sorts term matches. It does not filter accepted Signals by a persona relation.</p>
         {personas.length ? (
           <ul className="divide-y divide-line">
             {personas.map((persona) => {
               const shared = sharedKnowledge(persona);
-              const review = persona.blocks.length - shared.knowledge.length + shared.pendingUpdates;
               return (
                 <li key={persona.id}>
-                  <Link href={`/personas/${persona.id}`} className="flex items-center gap-4 py-3 hover:bg-subtle">
+                  <div className="flex flex-wrap items-center gap-4 py-3">
                     <div className="min-w-0 flex-1">
                       <p className="text-xs text-ink-muted">{persona.roleGroup}</p>
-                      <p className="truncate text-sm font-medium text-ink">{persona.title}</p>
+                      <Link href={`/personas/${persona.id}`} className="block truncate text-sm font-medium text-brand-ink hover:underline">{persona.title}</Link>
                       <p className="line-clamp-2 text-xs text-ink-muted">{persona.summary}</p>
                     </div>
-                    <span className="hidden text-xs text-ink-muted sm:block">{shared.knowledge.length} insights · {review} to review</span>
+                    <div className="flex flex-wrap gap-2 text-xs text-brand-ink"><span className="text-ink-muted">{shared.knowledge.length} insights</span><Link href={`/personas/${persona.id}?queue=decisions#persona-decisions`} className="underline">{pendingDecisionLabel(shared.pendingUpdates)}</Link><Link href={`/personas/${persona.id}?queue=validation#persona-knowledge`} className="underline">{validationClaimLabel(shared.unresolvedKnowledge)}</Link></div>
                     <Pill tone={persona.hypothesis ? "warning" : "info"}>{persona.hypothesis ? "Hypothesis" : "Baseline"}</Pill>
-                  </Link>
+                  </div>
                 </li>
               );
             })}

@@ -14,7 +14,7 @@ export const CI_MANIFEST_DECISIONS: readonly CiManifestDecision[] = [
 ];
 
 export const CI_DECISION_LABELS: Record<CiManifestDecision, string> = {
-  monitor: "Monitor",
+  monitor: "Enable manual capture",
   collect_once: "Collect once",
   ignore: "Ignore",
   needs_manual_access: "Needs manual access",
@@ -95,4 +95,3 @@ export const CI_DISCOVERY_METHOD_LABELS: Record<CiDiscoveryMethod, string> = {
   own_site: "Your website",
   business_database: "Business database",
 };
-

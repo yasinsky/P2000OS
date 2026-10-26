@@ -22,7 +22,7 @@ export function StageCorrectionForm({ evidenceId, currentSlug }: { evidenceId: s
     );
   }
   return (
-    <form className="ci-form" onSubmit={submit} aria-label="Buying stage correction">
+    <form className="ci-form" onSubmit={submit} aria-label="Content targeting stage correction">
       <div className="ci-taxonomy-grid">
         {CI_BUYING_STAGES.map(([slug, label]) => (
           <label className="ci-check" key={slug}>

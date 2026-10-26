@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { SettingsForm } from "../../../components/settings-form";
 import { DataTable } from "../../../components/rail/charts";
-import { EmailIntakeSettings, type VerifiedAddress } from "../../../components/rail/email-intake-settings";
+import { EmailIntakeSettings } from "../../../components/rail/email-intake-settings";
+import { loadIntakeSettings } from "../../../lib/email-intake/settings";
 import { ButtonLink, Card, PageHeader, Pill, TabLinks } from "../../../components/rail/primitives";
 import { getSupabaseSession } from "../../../lib/supabase/server";
 import { getCostLabDetail } from "../../../lib/cost-lab-data";
@@ -26,7 +27,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
   // plain synchronous render (the page can be rendered to static markup).
   const budgets = tab === "budgets" ? await loadBudgets(params) : null;
   const health = tab === "models" ? await getAiRouterHealth() : null;
-  const intake = tab === "intake" ? await loadIntake() : null;
+  const intake = tab === "intake" ? await loadIntakeSettings(await getSupabaseSession()) : null;
   const verification = typeof params.verification === "string" ? params.verification : undefined;
   return (
     <>
@@ -105,20 +106,4 @@ function ModelsTab({ health }: { health: Awaited<ReturnType<typeof getAiRouterHe
       </Card>
     </>
   );
-}
-
-async function loadIntake() {
-  const { supabase, user, reason } = await getSupabaseSession();
-  if (!user) return { unavailableReason: reason ?? "unavailable" } as const;
-  const [{ data: activeHandle }, { data: addresses }, { data: guideSent }] = await Promise.all([
-    supabase.from("ei_capture_handles").select("id, handle, created_at").eq("status", "active").maybeSingle(),
-    supabase
-      .from("ei_verified_email_addresses")
-      .select("id, email_raw, is_verified, disabled_at, created_at")
-      .is("disabled_at", null)
-      .order("created_at", { ascending: true })
-      .returns<VerifiedAddress[]>(),
-    supabase.from("ei_lifecycle_emails").select("id").eq("email_type", "manual_guide_request").maybeSingle(),
-  ]);
-  return { handle: activeHandle?.handle ?? null, addresses: addresses ?? [], guideSent: Boolean(guideSent) } as const;
 }

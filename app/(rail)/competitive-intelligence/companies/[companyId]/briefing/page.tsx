@@ -7,12 +7,13 @@ import { PageHeader, Section } from "../../../../../../components/ui";
 import { getCiRepository } from "../../../../../../lib/competitive-intelligence/repository";
 import {
   isBriefNotReady,
+  briefReadiness,
   parseWhatChangedHeadlines,
   stripBriefSections,
 } from "../../../../../../lib/competitive-intelligence/stakeholder-brief";
 
 export const metadata: Metadata = { title: "Briefing · Market dossier" };
-export const revalidate = 30;
+export const dynamic = "force-dynamic";
 
 export default async function CompanyBriefingPage({
   params,
@@ -27,7 +28,7 @@ export default async function CompanyBriefingPage({
     repository.listBriefs(companyId),
     repository.listInsights({ companyId, limit: 5 }),
   ]);
-  const brief = briefs.find((item) => item.status === "active") ?? briefs[0] ?? null;
+  const brief = briefs.find((item) => item.status === "active") ?? null;
   const insightByTitle = new Map(insights.map((insight) => [insight.title, insight]));
 
   return (
@@ -40,12 +41,18 @@ export default async function CompanyBriefingPage({
       {!brief ? (
         <div className="empty-state ci-empty-wide">
           <strong>No briefing yet</strong>
-          <p>A competitive brief has not been generated for {company.name} yet.</p>
+          <p>No current briefing is available for {company.name}. Historical versions are not current outputs.</p>
+          <Link className="text-link" href={`/context?tab=dossiers&scope=${encodeURIComponent(company.id)}#briefs`}>Inspect briefing history</Link>
+          <Link className="text-link" href={`/competitive-intelligence/companies/${company.id}`}>Open company inputs and compose a briefing</Link>
         </div>
       ) : isBriefNotReady(brief) ? (
         <div className="empty-state ci-empty-wide">
-          <strong>Not enough evidence yet</strong>
-          <p>There isn&apos;t enough recent, distinct evidence to support a reliable briefing for {company.name} yet.</p>
+          <strong>{briefReadiness(brief).status === "unverified" ? "Readiness not verified" : "Not enough evidence yet"}</strong>
+          <p>{briefReadiness(brief).missing.join(" ")}</p>
+          <p>Checked {formatCiDate(brief.generatedAt)}. This saved version is not a verified current briefing.</p>
+          <Link className="text-link" href={`/exploration?tab=evidence&scope=${encodeURIComponent(company.id)}`}>Inspect captured evidence / analyze inputs</Link>
+          <Link className="text-link" href={`/competitive-intelligence/companies/${company.id}`}>Open company and recompose</Link>
+          <Link className="text-link" href={`/competitive-intelligence/briefs/${brief.id}`}>Inspect saved version and provenance</Link>
         </div>
       ) : (
         <>

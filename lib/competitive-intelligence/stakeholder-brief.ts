@@ -1,9 +1,20 @@
 import type { CiBrief } from "./types";
 
-const NOT_READY_TITLE_SUFFIX = " — not ready";
+export function briefReadiness(brief: Pick<CiBrief, "readiness" | "evidenceCount">) {
+  const gate = brief.readiness;
+  if (!gate) return { status: "unverified" as const, missing: ["This legacy output has no saved readiness check. Inspect its sources and recompose to verify it."] };
+  if (!Array.isArray(gate.missing) || gate.missing.some((item) => typeof item !== "string") ||
+    [gate.distinctEvidenceCount, gate.recentEvidenceCount, gate.officialEvidenceCount, gate.insightCount].some((count) => !Number.isFinite(count) || count < 0)) {
+    return { status: "unverified" as const, missing: ["The saved readiness check is invalid. Inspect sources and recompose this output."] };
+  }
+  if (gate.status !== "ready" || gate.distinctEvidenceCount < 2 || gate.recentEvidenceCount < 1 || gate.insightCount < 1 || brief.evidenceCount < 2 || gate.missing.length) {
+    return { status: "insufficient" as const, missing: gate.missing.length ? gate.missing : ["This output lacks enough distinct evidence or completed insights. Capture and analyze current evidence, then recompose."] };
+  }
+  return { status: "ready" as const, missing: [] };
+}
 
-export function isBriefNotReady(brief: Pick<CiBrief, "title">) {
-  return brief.title.endsWith(NOT_READY_TITLE_SUFFIX);
+export function isBriefNotReady(brief: Pick<CiBrief, "readiness" | "evidenceCount">) {
+  return briefReadiness(brief).status !== "ready";
 }
 
 // Removes named "## Heading" sections (heading plus body) from brief markdown.

@@ -4,10 +4,11 @@
 .persona-page p { line-height: 1.6; }
 .persona-page label { display: grid; gap: 6px; color: var(--rl-ink-muted); font-size: 12px; font-weight: 500; }
 .persona-page input, .persona-page select, .persona-page textarea { width: 100%; min-width: 0; padding: 8px 12px; color: var(--rl-ink); background: var(--rl-surface); border: 1px solid var(--rl-line-strong); border-radius: 8px; font-size: 14px; }
+.persona-page input[type="checkbox"] { width: auto; justify-self: start; }
 .persona-page textarea { resize: vertical; line-height: 1.6; }
 .persona-page input:focus-visible, .persona-page select:focus-visible, .persona-page textarea:focus-visible { outline: 2px solid var(--rl-brand); outline-offset: 0; border-color: var(--rl-brand); }
 .persona-page button:disabled { opacity: .5; cursor: wait; }
-.persona-overview { display: grid; grid-template-columns: repeat(3, 1fr) 1.35fr; border-radius: 12px; overflow: hidden; background: var(--rl-surface); box-shadow: 0 0 0 1px var(--rl-line); }
+.persona-overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) 1.35fr; border-radius: 12px; overflow: hidden; background: var(--rl-surface); box-shadow: 0 0 0 1px var(--rl-line); }
 .persona-overview > div { padding: 20px; border-right: 1px solid var(--rl-line); display: flex; flex-direction: column; gap: 6px; }
 .persona-overview > div:last-child { border: 0; background: var(--rl-brand-tint); }
 .persona-overview strong { font-size: 28px; font-weight: 500; color: var(--rl-ink); }
@@ -30,7 +31,9 @@
 .persona-card-focus { background: var(--rl-subtle); border-radius: 8px; padding: 12px; margin-top: auto; }
 .persona-card-focus small, .persona-value-grid small, .persona-diff small { color: var(--rl-ink-muted); font-size: 12px; font-weight: 500; }
 .persona-card-focus p { font-size: 13px; margin: 4px 0 0; }
-.persona-card-meta { display: flex; gap: 14px; margin: 14px 0; font-size: 12px; color: var(--rl-ink-muted); }
+.persona-card-meta { display: flex; flex-wrap: wrap; gap: 14px; margin: 14px 0; font-size: 12px; color: var(--rl-ink-muted); }
+.persona-card-meta a, .persona-card-footer a, .persona-overview a { color: var(--rl-brand-ink); }
+.persona-card-meta a:hover, .persona-card-footer a:hover, .persona-overview a:hover { text-decoration: underline; }
 .persona-card-footer { border-top: 1px solid var(--rl-line); padding-top: 12px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; font-size: 12px; color: var(--rl-ink-muted); }
 .persona-card-footer strong { color: var(--rl-brand-ink); white-space: nowrap; font-weight: 500; }
 .persona-footnote { color: var(--rl-ink-muted); font-size: 12px; }

@@ -1,23 +1,26 @@
-// Minimal Postmark outbound Send API client, used only for sender-verification
-// emails. Requires POSTMARK_SERVER_TOKEN (Server API Token, distinct from the
+// Postmark outbound client for verification and guide emails.
+// Requires POSTMARK_SERVER_TOKEN (Server API Token, distinct from the
 // inbound webhook secret) and a From address on a confirmed Sending Domain.
-export class PostmarkSendError extends Error {}
+export class PostmarkSendError extends Error {
+  constructor(message: string, public readonly outcome: "rejected" | "unknown" = "unknown") { super(message); }
+}
 
 export async function sendPostmarkEmail(input: {
   to: string;
   subject: string;
   htmlBody: string;
   textBody: string;
-}): Promise<void> {
+}): Promise<{ messageId: string }> {
   const serverToken = process.env.POSTMARK_SERVER_TOKEN;
   const fromEmail = process.env.POSTMARK_VERIFICATION_FROM_EMAIL;
 
   if (!serverToken || !fromEmail) {
-    throw new PostmarkSendError("Postmark outbound sending is not configured.");
+    throw new PostmarkSendError("Postmark outbound sending is not configured.", "rejected");
   }
 
   const response = await fetch("https://api.postmarkapp.com/email", {
     method: "POST",
+    signal: AbortSignal.timeout(15_000),
     headers: {
       Accept: "application/json",
       "Content-Type": "application/json",
@@ -34,7 +37,12 @@ export async function sendPostmarkEmail(input: {
   });
 
   if (!response.ok) {
-    const detail = await response.text();
-    throw new PostmarkSendError(`Postmark send failed (${response.status}): ${detail}`);
+    // A 5xx may follow provider acceptance. Do not treat it as safe to resend.
+    throw new PostmarkSendError(`Postmark send failed (${response.status}).`, response.status >= 400 && response.status < 500 ? "rejected" : "unknown");
   }
+  const result: unknown = await response.json();
+  if (!result || typeof result !== "object" || !("ErrorCode" in result) || typeof result.ErrorCode !== "number") throw new PostmarkSendError("Postmark returned an invalid delivery acknowledgement.");
+  if (result.ErrorCode !== 0) throw new PostmarkSendError("Postmark rejected this email.", "rejected");
+  if (!("MessageID" in result) || typeof result.MessageID !== "string" || !result.MessageID) throw new PostmarkSendError("Postmark did not return a message identifier.");
+  return { messageId: result.MessageID };
 }

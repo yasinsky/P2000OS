@@ -1,9 +1,9 @@
-import { deriveCampaignHooks, normaliseAxes, type Axes, type CampaignHook, type Placement, type ThinkingPoint } from "../context-manual";
+import { deriveCampaignHooks, normaliseAxes, positioningMapKey, type Axes, type CampaignHook, type Placement, type ThinkingPoint } from "../context-manual";
+import { logFailure } from "../monitoring";
 import { buildMatrix, type Matrix } from "../context-view";
 import { parseScope, scopeIds, knowledgeCompanyIds, toScopeCompany, type ScopeCompany } from "../scope";
 import type { ResultPage } from "../result-page";
 import { getCiRepository } from "./repository";
-import { isBriefNotReady } from "./stakeholder-brief";
 import { CI_EVIDENCE_LIBRARY_TAXONOMY, type CiBrief, type CiInsight } from "./types";
 
 export type ContextData = {
@@ -15,6 +15,9 @@ export type ContextData = {
   /** The user's own positioning map: placements for companies still present, and axis labels. */
   placements: Placement[];
   axes: Axes;
+  mapKey: string;
+  mapAvailable: boolean;
+  rubricAxes: boolean;
   thinkingPoints: ThinkingPoint[];
   hooks: CampaignHook[];
 };
@@ -35,9 +38,14 @@ export async function loadContextData(options: { scope?: string; query?: string;
   const companyIds = knowledgeCompanyIds(options.scope, scopeCompanies, options.marketContext !== false);
   const insightPage = await repository.listInsightsPage({ companyIds, query: options.query, limit: 100, offset: options.insightOffset, includeArchived: options.showArchived });
   // The manual parts are optional: before migration 0026 is applied the view still renders without them.
-  const [placements, axes, thinkingPoints] = await Promise.all([
-    repository.listPlacements().catch(() => []),
-    repository.getPositioningAxes().catch(() => null),
+  const [map, thinkingPoints] = await Promise.all([
+    (async () => {
+      const axes = await repository.getPositioningAxes();
+      const placements = await repository.listPlacements();
+      const confirmed = await repository.getPositioningAxes();
+      if (axes?.mapKey !== confirmed?.mapKey) throw new Error("Positioning axes changed while loading. Reload to inspect the current map.");
+      return { axes, placements };
+    })().catch((error) => { logFailure("page", "context.map", error); return null; }),
     repository.listThinkingPoints().catch(() => []),
   ]);
   const inScope = new Set(scopeIds(scope, scopeCompanies));
@@ -49,14 +57,17 @@ export async function loadContextData(options: { scope?: string; query?: string;
   const scopedInsights = insightPage.items;
   const known = new Set(companies.map((company) => company.id));
   return {
-    placements: placements.filter((placement) => known.has(placement.companyId)),
-    axes: normaliseAxes(axes ?? {}),
+    placements: (map?.placements ?? []).filter((placement) => known.has(placement.companyId)),
+    axes: normaliseAxes(map?.axes ?? {}),
+    mapKey: map?.axes?.mapKey ?? positioningMapKey(normaliseAxes(map?.axes ?? {})),
+    mapAvailable: map !== null,
+    rubricAxes: Boolean(map?.axes?.xSlug && map.axes.ySlug),
     thinkingPoints,
     hooks: deriveCampaignHooks(scopedInsights),
     scopeCompanies,
     insights: scopedInsights,
     insightPage,
     matrix,
-    briefs: briefs.filter((brief) => companyIds.includes(brief.companyId) && !isBriefNotReady(brief)),
+    briefs: briefs.filter((brief) => companyIds.includes(brief.companyId)),
   };
 }

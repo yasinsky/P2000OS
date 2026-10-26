@@ -504,6 +504,7 @@ export const ciBriefs = sqliteTable("ci_briefs", {
   id: text("id").primaryKey(),
   companyId: text("company_id").notNull().references(() => ciCompanies.id),
   title: text("title").notNull(),
+  readinessJson: text("readiness_json"),
   contentMarkdown: text("content_markdown").notNull(),
   version: integer("version").notNull().default(1),
   status: text("status").notNull().default("active"),

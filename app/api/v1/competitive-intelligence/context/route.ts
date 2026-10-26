@@ -23,19 +23,23 @@ export async function POST(request: Request) {
         const x = normalisePercent(input.x);
         const y = normalisePercent(input.y);
         if (!companyId || x === null || y === null) throw new CiValidationError("Choose a company and a position.", "CONTEXT_PLACEMENT_INVALID", 400);
-        if (!(await repository.listCompanies({ includeArchived: false })).some((company) => company.id === companyId)) {
+        if (!(await repository.listCompanies({ includeArchived: false })).some((company) => company.id === companyId && company.category === "competitor")) {
           throw new CiValidationError("Company not found.", "CONTEXT_COMPANY_NOT_FOUND", 404);
         }
-        await repository.savePlacement(companyId, x, y, now);
+        if (typeof input.mapKey !== "string") throw new CiValidationError("Reload the map before placing a company.", "POSITIONING_MAP_REQUIRED", 409);
+        await repository.savePlacement(companyId, x, y, now, input.mapKey);
         return NextResponse.json({ companyId, x, y });
       }
       case "unplace":
         if (!companyId) throw new CiValidationError("Choose a company.", "CONTEXT_PLACEMENT_INVALID", 400);
-        await repository.clearPlacement(companyId);
+        if (typeof input.mapKey !== "string") throw new CiValidationError("Reload the map before removing a company.", "POSITIONING_MAP_REQUIRED", 409);
+        if (!(await repository.listCompanies({ includeArchived: false })).some((company) => company.id === companyId && company.category === "competitor")) throw new CiValidationError("Active competitor not found.", "CONTEXT_COMPANY_NOT_FOUND", 404);
+        await repository.clearPlacement(companyId, input.mapKey);
         return NextResponse.json({ companyId });
       case "axes": {
         const axes = normaliseAxes(input);
-        await repository.savePositioningAxes(axes.xLabel, axes.yLabel, now);
+        if (input.confirmReset !== true || typeof input.mapKey !== "string") throw new CiValidationError("Confirm that changing axes clears all company placements, including outside this scope.", "POSITIONING_RESET_REQUIRED", 409);
+        await repository.savePositioningAxes(axes.xLabel, axes.yLabel, now, input.mapKey);
         return NextResponse.json(axes);
       }
       case "point": {

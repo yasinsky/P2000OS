@@ -2,6 +2,7 @@ import type { Budget, ExchangeRate } from "../lib/types";
 import type { AiQuotaScopeView } from "../lib/ai-routing/quota-advisor";
 import { AiTaskQuotaSettings } from "./ai-quota-advisor";
 import { Card, Pill } from "./rail/primitives";
+import { SettingsRetry } from "./settings-retry";
 
 function ReadOnlyField({ label, value }: { label: string; value: string }) {
   return (
@@ -31,7 +32,7 @@ export function SettingsForm({ budget, exchangeRate, quotas }: { budget: Budget 
           <p className="text-sm text-ink-muted">No active budget thresholds. Create an active budget record before budget warnings are shown.</p>
         )}
       </Card>
-      {quotas !== null ? <AiTaskQuotaSettings scopes={quotas} /> : null}
+      {quotas !== null ? <AiTaskQuotaSettings scopes={quotas} /> : <Card title="AI task quotas"><p role="status" className="text-sm text-warning">Quota settings are unavailable. Existing limits have not been removed or reset.</p><SettingsRetry /></Card>}
       <Card title="Data & privacy">
         <p className="mb-4 text-sm text-ink-muted">These values reflect the implemented ingestion contract.</p>
         <dl className="divide-y divide-line text-sm">

@@ -42,6 +42,16 @@ Email Intake is available at `/email-intake`. Release 0.2 includes:
 
 Postmark preservation, Supabase Auth/PostgreSQL/private Storage/RLS, structured parsing, attachment preservation, recovery, and the Phase 4 preview pipeline are deployed in the linked non-production backend. The current application reads those owner-scoped Supabase records and preserves raw MIME as immutable evidence. Competitive analysis remains explicitly user-triggered and confidential-provider approval gated; if no approved analysis or embedding model is configured, it records an unresolved attempt without transmitting email content. See [Email Intake architecture](docs/email-intake.md) and [release notes](docs/email-intake-release-notes.md).
 
+### Settings and guide delivery recovery
+
+Settings -> Email capture loads the alias, active senders and guide history independently. A failed read keeps the affected section visible with **Retry settings** and disables only actions that depend on that missing data; it never offers first-run setup for an unavailable alias or sender list. Retry reloads the current URL, including its settings tab. Budgets & quotas similarly retains an unavailable quota section instead of hiding limits or implying that they were reset.
+
+**Email me a short guide** records each current verified, enabled recipient separately. The service-role-only reservation is atomic; concurrent requests cannot submit the same recipient twice. Confirmed provider rejection or missing outbound configuration leaves that recipient retryable. Successful recipients are skipped on retry, and a newly verified recipient remains eligible. Status labels distinguish requested, submitting, accepted by the provider, failed and unknown. "Submitted" means provider acceptance, not confirmed inbox delivery. Verification resends announce the destination, 24-hour link expiry and inbox/spam guidance; automatic account-email verification explicitly says that no email was needed. No resend cooldown is currently enforced.
+
+Apply the Supabase migration [20261026210000_email_intake_guide_delivery.sql](supabase/migrations/20261026210000_email_intake_guide_delivery.sql) **before deploying A12**. It adds an owner-readable `ei_guide_deliveries` ledger with service-role-only claims/finalization and attempt-ID guards. Existing account-level lifecycle claims do not prove delivery: possible historical recipients are conservatively marked **unknown**, not successful and not automatically resent. Currently enabled verified addresses are used for historical manual claims; historical automatic guides use the account email. The old ledger is retained. The old one-time RPC rejects guide claims after migration so an older app version cannot bypass the new ledger; coordinate migration and app rollout (older guide requests can fail during that interval). First-upload and review-ratio nudges are unchanged.
+
+There is no provider idempotency-key or delivered-webhook guarantee in this integration. A lost response, timeout, 5xx, malformed acknowledgement or crash after reservation is **unknown/unresolved**, not a safe automatic retry. Reload status first. An administrator must reconcile the ledger's recipient, type, attempt ID, timestamp and provider message ID against Postmark logs. Only after confirming **no acceptance** may the service-role operator change that exact `unknown`/abandoned `sending` row to `failed` (record the reconciliation reason in `last_error` and update `updated_at`); if accepted, set `sent` and the confirmed `provider_message_id` instead. Do not clear a live reservation, delete a ledger row or retry merely because a message has not arrived. Unknown outcomes intentionally require this check to avoid duplicate mail.
+
 ### Capture to Dataset preparation
 
 Settings -> Email capture links to the **Captured emails · your account** inventory in Dataset -> Files. It shows the account's 100 newest received emails, regardless of company filters, with pending-import, capture-review, capture-error, already-present and dismissed counts. A failed inventory read is an error with retry, not an empty inbox.
@@ -79,6 +89,57 @@ Dataset -> Regulators remains the place to configure sources and triage updates.
 Exploration and Context include separately labelled **Regulatory market context** by default, independently of company selection. **Hide regulatory context** (`market=0`) excludes regulators from reading/search eligibility and knowledge views; the setting follows tab and primary navigation. Explicit source handoffs can include context again. Selecting a company never establishes that a rule applies to it. The positioning/comparison matrix remains competitor-only.
 
 Regulatory Statements can support cited reading and reviewed chat event candidates through the normal confidential, opt-in flow. Publication and effective dates remain distinct; an effective date must be stated in a cited excerpt, not inferred from publication metadata. Only accepted events appear by default in Timeline's market lane. New/assessed/archived update triage never accepts a proposal or removes preserved Statements. Archiving evidence removes it from new reading, not reviewed event history; archived regulator event links explicitly reveal read-only history.
+
+### Readiness, review and recovery
+
+Company profiles connect the recent material window, pending decisions, accepted knowledge/Signals/events and the deterministic prerequisites for composing a briefing. The input check uses the same newest 20 evidence records and 12 insights as composition; these are bounded input counts, not whole-library totals. Missing prerequisites link to source capture, evidence analysis and the review queue. Empty extraction results, dated events and generated reports are not setup requirements.
+
+Briefings now save their generation-time readiness check alongside immutable content and evidence links. Only active versions with a passing saved check appear as ready in Context. Superseded, insufficient and legacy/unverified outputs remain inspectable and downloadable as saved history. A saved check does not assert that old facts are still current; composition dates remain visible. Legacy outputs are not guessed ready from their title and are not automatically regenerated.
+
+Activity polling failures retain known work with a stale/error message and retry. Review counts represent operations, not individual candidates; they open Issue Center and exact company review groups. Dashboards separates current operations from completed/failed and archived-company history, with result and issue-recovery links.
+
+Dataset -> Sources separates configured sources from discovered candidates, with URL/name, organisation, class, kind and state filters. Configure source uses the stored candidate URL without fetching it or calling AI; Ignore persists the decision. Manual-access candidates open the real company Sources tab and add-source form. Ordinary capture remains on demand; existing regulator Background scan settings are the only recurring exception and still apply to newly configured regulator sources.
+
+**Deployment prerequisite:** apply `drizzle/0035_brief_readiness.sql` to production D1 before deploying this change. Local setup includes the migration; `npm run db:production:check` enforces the production prerequisite. A09 was validated locally only; production was not changed.
+
+### Positioning meaning and persistence
+
+Context's positioning map uses either rubric-backed axes or explicitly labelled free-form/manual axes. Rubric anchors and endpoint meanings are inspectable. Free-form edits are drafts until saved and disable rubric suggestions; they never silently relabel existing scored placements.
+
+Changing, swapping or replacing axes requires confirmation: the change atomically clears **all** saved company placements and invalidates pending suggestions, including outside the selected company scope. Returning to an old pair starts empty; this is an explicit-reset model, not per-axis-pair map storage. Reselecting the unchanged pair preserves placements. Axis choice remains workspace-wide; assessment, topic candidates, suggestion requests and review lists follow the displayed active competitors.
+
+Select a company or dot to enter horizontal/vertical coordinates from 0 to 100. Native buttons/forms provide a pointer-free initial placement and adjustment path; focused saved dots also support arrow-key nudges. Suggestions have accept, numeric-adjust and reasoned-reject controls, including manual coordinates for a partially scored pair. Failed saves restore the saved point (or retain a failed removal), and the map and review panel share an in-flight mutation lock. Axis revisions reject late writes, including after a swap back to the original pair; decisions require the exact pending proposal IDs and current supporting Signals/rubric. Placement and proposal review commit atomically.
+
+**Deployment prerequisite:** apply `drizzle/0036_positioning_revision.sql` after `0035` before deploying A10. It adds an axis revision guard, not map-history storage. The local setup and production migration guard include it. No scoring prompt/provider contract changed; local validation used synthetic data and mocked providers only.
+
+### Persona maintenance, review and lens limits
+
+Use **Edit definition** on a persona to correct every creation field: name, role group, summary, buying roles and ideal customer segment. Corrections keep the same ID, knowledge, sources, proposal history and committee mappings. Writes compare the current aggregate revision; a stale edit returns 409 instead of overwriting another person's work. The form retains failed drafts and warns before a reload discards them.
+
+Names are not identity keys. Correct an existing persona rather than duplicating it; intentional variants may share a name, but should explain their different segment or context. There is no automatic merge or permanent-delete action. **Archive persona** requires confirmation and makes the retained profile read-only. **Restore persona** returns the same profile and pending work to the active library. Archived profiles are excluded from Dataset totals, shared API lists, Customer Journey and active lens choices. The archive flag lives in the existing revisioned JSON aggregate, so A11 adds no database migration.
+
+Dataset, the library, cards, detail and shared layers separate **pending decisions** (proposals to accept/reject) from **claims needing validation** (blocks marked `needs_review` or lacking a usable source). Each work count opens its matching queue. Adding a proposal does not validate the underlying claim; accepting a sourced replacement resolves it, while rejection leaves the claim needing research. The existing shared API names `pendingUpdates` and `unresolvedKnowledge` remain compatible with these units. The same persona POST endpoint accepts `{ action: "edit", revision, title, roleGroup, summary, roles, segment }` and `{ action: "archive" | "restore", revision }`; archived profiles reject all writes except restore.
+
+The lens has different, explicit effects:
+- **Context:** deterministic term-based reweighting of Thinking points, not a filter on Signals, Timeline or positioning.
+- **Exploration → Statements:** term-match sorting within the current result page, not a typed persona relation.
+- **Persona lens / Customer Journey:** selected shared knowledge and prototype committee contributions; no automatic Signal/persona association.
+
+#### Buyer committee journey / content targeting crosswalk
+
+Signals and Evidence retain their eight-stage classification and policy identifiers; persona committee work retains its nine-stage vocabulary. The following links are **related-content filters**, never classification conversions or proof of persona targeting. The inspectable crosswalk appears on Customer Journey and each persona's journey view. Links open accepted Signals at the stated content stage with explicit All-company scope, without a persona filter.
+
+| Committee journey stage | Related content targeting stage | Limit |
+|---|---|---|
+| Recognize the need | Problem identification | Problem-framing content, not a committee-role classification |
+| Internal alignment | Unmapped | Can occur throughout the journey |
+| Consider solutions | Solution exploration | Solution-discovery content, not inferred persona targeting |
+| Evaluate vendors | Supplier selection | Evaluation can also span other content stages |
+| Business case | Unmapped | Spans requirements, validation and purchase |
+| Procurement & security | Validation & consensus | Procurement/security are only part of this broader content stage |
+| Decision & sign-off | Unmapped | A committee milestone is not purchase/onboarding content |
+| Implementation | Purchase & onboarding; Adoption & use | Related to both, not one equivalent stage |
+| Renewal & expansion | Renewal & expansion | Matching names do not establish a persona relation |
 
 ## Competitive Intelligence
 

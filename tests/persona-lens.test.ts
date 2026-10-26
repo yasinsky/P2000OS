@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { lensBoost, lensMatches, personaTerms } from "../lib/personas/lens";
 import type { Persona } from "../lib/personas/types";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { loadServerModule } from "./helpers/server-module";
 
 const persona = {
   id: "p", title: "CFO", roleGroup: "Finance executive", hypothesis: false,
@@ -31,4 +34,26 @@ test("matches are whole words and the boost is capped", () => {
   assert.deepEqual(lensMatches(terms, "Nothing relevant here"), []);
   assert.equal(lensBoost(["a", "b"]), 6);
   assert.equal(lensBoost(Array.from({ length: 20 }, (_, i) => String(i))), 15);
+});
+
+test("lens controls render server-known selection, surface unavailable personas and describe page-specific limits", () => {
+  function render(path: string, selectedId: string, personas = [{ id: "buyer", title: "Buyer" }]) {
+    const { PersonaSelect } = loadServerModule<typeof import("../components/rail/persona-select")>("components/rail/persona-select.tsx", {
+      "next/navigation": { useRouter: () => ({}), usePathname: () => path },
+    });
+    return renderToStaticMarkup(createElement(PersonaSelect, { personas, selectedId }));
+  }
+  const context = render("/context", "buyer");
+  assert.match(context, /value="buyer" selected/);
+  assert.match(context, /Reweights Thinking points/);
+  assert.match(context, /does not filter Signals, Timeline or the map/);
+  assert.match(context, /aria-describedby="persona-lens-effect"/);
+  const statements = render("/exploration", "buyer");
+  assert.match(statements, /Sorts Statements on this page/);
+  assert.match(statements, /does not filter accepted Signals by persona/);
+  const unavailable = render("/context", "archived", []);
+  assert.match(unavailable, /value="archived" selected/);
+  assert.match(unavailable, /Unavailable persona/);
+  assert.match(unavailable, /No persona lens is applied/);
+  assert.equal(render("/context", "", []), "");
 });

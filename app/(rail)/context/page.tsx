@@ -1,10 +1,8 @@
 import { ArchiveSection, DismissButton } from "../../../components/rail/archive-controls";
 import type { Metadata } from "next";
 import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
-import { Suspense } from "react";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
-import { AddThinkingPoint, ManualPoint, PositioningMap } from "../../../components/rail/context-panels";
-import { PositioningPanel } from "../../../components/rail/positioning-panel";
+import { AddThinkingPoint, ManualPoint, PositioningWorkspace } from "../../../components/rail/context-panels";
 import { getPositioningService } from "../../../lib/competitive-intelligence/positioning-server";
 import type { PositioningState } from "../../../lib/competitive-intelligence/positioning-service";
 import { OnboardingChecklistCard } from "../../../components/rail/onboarding/checklist-card";
@@ -29,6 +27,7 @@ import { pageOffset, paramsHref } from "../../../lib/result-page";
 import { ResultPagination } from "../../../components/rail/result-pagination";
 import { MarketContextControl } from "../../../components/rail/market-context-control";
 import { includesMarketContext, knowledgeCompanyIds } from "../../../lib/scope";
+import { briefReadiness, isBriefNotReady } from "../../../lib/competitive-intelligence/stakeholder-brief";
 
 export const metadata: Metadata = { title: "Context" };
 export const dynamic = "force-dynamic";
@@ -120,8 +119,10 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
   let positioning: PositioningState | null = null;
   if (data && tab === "overview") {
     try {
-      positioning = await getPositioningService().state();
+      positioning = await getPositioningService().state(data.matrix.columns.map((company) => company.id));
+      if (positioning.mapKey !== data.mapKey) throw new Error("Positioning axes changed while loading. Reload the map.");
     } catch (error) {
+      positioning = null;
       logFailure("page", "context.positioning", error);
     }
   }
@@ -137,7 +138,7 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
       <PageHeader
         title="Context"
         description="Thinking points, positioning, themes and campaign hooks, with the evidence behind each. Ranking and counts are rule-based."
-        actions={<><Suspense fallback={null}><PersonaSelect personas={personas} /></Suspense><ButtonLink href="/dataset?tab=personas" variant="text">Persona library</ButtonLink></>}
+        actions={<><PersonaSelect personas={personas} selectedId={single(params.persona)} /><ButtonLink href="/dataset?tab=personas" variant="text">Persona library</ButtonLink></>}
       />
       {tabs}
       <MarketContextControl path="/context" params={params} />
@@ -153,14 +154,16 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
           <div className="grid gap-4 lg:grid-cols-3">
             <ThinkingPoints data={data} lens={lens} />
             <Card title="Positioning map">
-              <PositioningMap
-                key={`${data.axes.xLabel}|${data.axes.yLabel}|${data.placements.length}|${suggestionKey(positioning)}`}
+              {data.mapAvailable ? <PositioningWorkspace
+                key={`${data.mapKey}|${data.matrix.columns.map((company) => company.id).join(",")}|${suggestionKey(positioning)}`}
                 companies={data.matrix.columns}
                 placements={data.placements}
                 axes={data.axes}
+                mapKey={data.mapKey}
+                rubricAxes={data.rubricAxes}
                 suggestions={pendingSuggestions(positioning)}
-              />
-              {positioning ? <PositioningPanel key={suggestionKey(positioning)} state={positioning} /> : null}
+                positioning={positioning}
+              /> : <Unavailable what="Positioning map; reload before editing" />}
             </Card>
             <MatrixCard data={data} />
           </div>
@@ -273,6 +276,8 @@ function HooksCard({ data }: { data: ContextData }) {
               {data.scopeCompanies.find((company) => company.id === hook.companyId)?.category === "industry_governance" ? <Pill>Regulatory market context · applicability not inferred</Pill> : null}
               <p className="mt-3 font-medium text-ink">&ldquo;{hook.title}&rdquo;</p>
               <p className="text-sm text-ink-muted">{hook.angle}</p>
+              <p className="mt-2 text-xs text-ink-muted">Repackaged recommended action, not separately researched advice.</p>
+              <Link href={`/competitive-intelligence/insights/${encodeURIComponent(hook.insightId)}`} className="mt-2 inline-block text-sm text-brand-ink underline">Inspect supporting insight / evidence</Link>
               <p className="mt-3"><Pill tone="info">{confidenceWord(hook.confidence)} confidence ({hook.confidence}/100)</Pill></p>
             </Card>
           ))}
@@ -323,18 +328,18 @@ function DossiersCard({ data, dossiers, scope, marketContext }: { data: ContextD
 
 function BriefsSection({ data, archivedBriefs: archived }: { data: ContextData; archivedBriefs: ArchivedItem[] }) {
   const latest = new Map<string, (typeof data.briefs)[number]>();
-  for (const brief of data.briefs) if (!latest.has(brief.companyId)) latest.set(brief.companyId, brief);
+  for (const brief of data.briefs) if (brief.status === "active" && !isBriefNotReady(brief) && !latest.has(brief.companyId)) latest.set(brief.companyId, brief);
   return (
     <div id="briefs" className="scroll-mt-4 space-y-4">
       <Card title="Stakeholder briefings">
-        <p className="mb-3 text-sm text-ink-muted">A plain-language view per company: what changed, why it matters, what to do.</p>
+        <p className="mb-3 text-sm text-ink-muted">Current outputs with a saved passing readiness check: what changed, why it matters, what to do. Readiness is frozen at composition, not a claim that old source facts remain current.</p>
         {latest.size ? (
           <ul className="divide-y divide-line">
             {[...latest.values()].map((brief) => (
               <li key={brief.companyId}>
                 <Link href={`/competitive-intelligence/companies/${brief.companyId}/briefing`} className="flex items-center justify-between gap-3 py-3 hover:bg-subtle">
                   <span className="text-sm font-medium text-ink">{brief.companyName}</span>
-                  <span className="text-xs text-ink-muted">Updated {formatCiDate(brief.generatedAt)} →</span>
+                  <span className="text-xs text-ink-muted">As of {formatCiDate(brief.generatedAt)} →</span>
                 </Link>
               </li>
             ))}
@@ -352,13 +357,13 @@ function BriefsSection({ data, archivedBriefs: archived }: { data: ContextData; 
                     <p className="text-sm font-medium text-ink">{brief.title}</p>
                     <p className="text-xs text-ink-muted">{brief.companyName} · v{brief.version} · {brief.evidenceCount} evidence source{brief.evidenceCount === 1 ? "" : "s"} · {formatCiDate(brief.generatedAt)}</p>
                   </div>
-                  <Pill tone={brief.status === "active" ? "success" : "neutral"}>{brief.status}</Pill>
+                  <span className="flex flex-wrap gap-1"><Pill tone={brief.status === "active" && !isBriefNotReady(brief) ? "success" : "neutral"}>{brief.status === "active" ? briefReadiness(brief).status : "superseded"}</Pill>{isBriefNotReady(brief) ? <span className="text-xs text-ink-muted">{briefReadiness(brief).missing.join(" ")}</span> : null}</span>
                 </Link>
                 <DismissButton entity="brief" id={brief.id} />
               </li>
             ))}
           </ul>
-        ) : <p className="py-6 text-center text-sm text-ink-muted">No briefs generated. Open a company profile and generate an evidence-backed brief.</p>}
+        ) : <p className="py-6 text-center text-sm text-ink-muted">No briefs generated. <Link href="/dataset?tab=companies" className="text-brand-ink underline">Open company inputs</Link> to inspect material and compose an evidence-backed brief. A briefing is optional, not a setup requirement.</p>}
       </Card>
       <ArchiveSection entity="brief" items={archived} title="Archived briefs" />
     </div>
@@ -372,7 +377,8 @@ function BriefsSection({ data, archivedBriefs: archived }: { data: ContextData; 
 function StageCoverageCard({ funnels }: { funnels: { id: string; name: string; isSelf: boolean; coverage: FunnelCoverage }[] }) {
   const shown = funnels.filter((funnel) => funnel.coverage.total > 0);
   return (
-    <Card title="Buying-stage coverage">
+    <Card title="Content targeting stage coverage">
+      <p className="mb-3 text-xs text-ink-muted">Evidence classified by the buying stage it addresses, not persona committee contributions. <Link href="/customer-journey" className="text-brand-ink underline">Compare the journey/content crosswalk</Link>.</p>
       {shown.length ? (
         <div className="overflow-x-auto">
           <table className="w-full text-center text-xs">
@@ -414,9 +420,9 @@ function pendingSuggestions(state: PositioningState | null) {
   const xSlug = state.selection.x.slug;
   const ySlug = state.selection.y.slug;
   return state.companies.flatMap((company) => {
-    const x = company.proposals.find((proposal) => proposal.axisSlug === xSlug && proposal.state === "proposed");
-    const y = company.proposals.find((proposal) => proposal.axisSlug === ySlug && proposal.state === "proposed");
-    return x && y ? [{ companyId: company.id, x: x.score, y: y.score }] : [];
+    const x = company.proposals.find((proposal) => proposal.axisSlug === xSlug && proposal.state === "proposed" && !proposal.stale);
+    const y = company.proposals.find((proposal) => proposal.axisSlug === ySlug && proposal.state === "proposed" && !proposal.stale);
+    return x && y ? [{ companyId: company.id, x: x.score, y: y.score, proposalIds: [x.id, y.id] }] : [];
   });
 }
 

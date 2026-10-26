@@ -1,4 +1,4 @@
-import { addProposal, decideProposal, decisionSchema, PersonaError, proposalSchema } from "@/lib/personas/knowledge";
+import { addProposal, changePersonaLifecycle, decideProposal, decisionSchema, editPersona, editPersonaSchema, personaLifecycleSchema, PersonaError, proposalSchema } from "@/lib/personas/knowledge";
 import { personaErrorResponse, readPersonaRequest } from "@/lib/personas/http";
 import { getPersonaRepository } from "@/lib/personas/server";
 import { getCiRepository } from "@/lib/competitive-intelligence/repository";
@@ -19,6 +19,17 @@ export async function POST(request: Request, context: Context) {
     if (!persona) throw new PersonaError("Persona not found.", 404);
     const deciding = typeof raw === "object" && raw !== null && "decision" in raw;
     const now = new Date().toISOString();
+    const action = typeof raw === "object" && raw !== null && "action" in raw ? raw.action : undefined;
+    if (action === "archive" || action === "restore") {
+      const input = personaLifecycleSchema.parse(raw);
+      return Response.json({ persona: await repository.save(changePersonaLifecycle(persona, input, now), input.revision) });
+    }
+    if (persona.archivedAt) throw new PersonaError("This persona is archived and read-only. Restore it before making changes.", 409);
+    if (action === "edit") {
+      const input = editPersonaSchema.parse(raw);
+      return Response.json({ persona: await repository.save(editPersona(persona, input, now), input.revision) });
+    }
+    if (action !== undefined) throw new PersonaError("Unknown persona action.");
     if (deciding) {
       const input = decisionSchema.parse(raw);
       if (input.revision !== persona.revision) throw new PersonaError("This persona changed. Reload before reviewing.", 409);

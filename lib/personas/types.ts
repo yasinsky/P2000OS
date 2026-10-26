@@ -29,6 +29,7 @@ export type Persona = {
   purchaseCycle: { stepId: string; roleBadges: string[]; contribution: string }[];
   blocks: KnowledgeBlock[]; proposals: Proposal[];
   revision: number; createdAt: string; updatedAt: string;
+  archivedAt?: string | null;
 };
 export type PersonaSource = {
   id: string; title: string; sourceFile: string; sourceType: string; relatedPersonas: string[];

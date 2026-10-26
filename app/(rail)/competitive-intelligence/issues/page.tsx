@@ -9,9 +9,10 @@ import {
 import { Badge, Section } from "../../../../components/ui";
 import { PageHeader } from "../../../../components/rail/primitives";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
+import { operationHref } from "../../../../lib/competitive-intelligence/operation-navigation";
 
 export const metadata: Metadata = { title: "Issue Center · Market dossier" };
-export const revalidate = 30;
+export const dynamic = "force-dynamic";
 
 const categories = [
   ["all", "All malfunctions"],
@@ -53,7 +54,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
           category: category === "all" ? undefined : category,
           includeResolved: query.status === "all",
         }),
-    repository.listOperations({ active: true }),
+    repository.listOperations({ active: true, limit: 200 }),
   ]);
   const issues = rawIssues.filter((issue) => (
     (!query.code || issue.safeErrorCode === query.code) &&
@@ -87,14 +88,14 @@ export default async function CompetitiveIntelligenceIssuesPage({
         })}
       </nav>
       {category === "review" ? (
-        <Section title="Awaiting a user decision" description="These are completed proposals, not operational failures.">
+        <Section title="Awaiting a user decision" description="These are proposal operations, not individual candidate counts or operational failures. Up to 200 current operations for active companies.">
           <div className="ci-issue-list">
             {reviews.length ? reviews.map((operation) => (
               <article className="ci-operational-issue review" key={operation.id}>
                 <div className="badge-row"><Badge tone="info">Awaiting review</Badge><Badge tone="neutral">{operation.operationType.replaceAll("_", " ")}</Badge></div>
                 <h2>{operation.companyName ?? "Market dossier review"}</h2>
                 <p>{operation.message}</p>
-                {operation.resultRoute ? <Link className="button primary" href={operation.resultRoute}>Review now</Link> : null}
+                <Link className="button primary" href={operationHref(operation)}>Review now</Link>
                 <details><summary>Technical IDs</summary><code>{operation.id}</code></details>
               </article>
             )) : <div className="empty-state"><strong>No reviews are waiting</strong><p>Empty valid proposals are recorded as honest outcomes and do not become failures.</p></div>}

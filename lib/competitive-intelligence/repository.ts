@@ -26,7 +26,7 @@ import { CiValidationError } from "./types";
 import { resolveDataSources } from "./data-sources";
 import { contentKey, filePreparationStatus, type DatasetFileRow, type DuplicateKey } from "../dataset-files";
 import { evidenceIdOf, type StatementSource } from "../statements";
-import { AXES_UPSERT_SQL, PLACEMENT_UPSERT_SQL, THINKING_POINT_UPSERT_SQL } from "../context-manual";
+import { CURRENT_MAP_KEY_SQL, DEFAULT_AXES, positioningMapKey, THINKING_POINT_UPSERT_SQL } from "../context-manual";
 import { STATEMENT_SENTIMENT_UPSERT_SQL, isSentiment, type SentimentRecord } from "../statement-sentiment";
 import { buildCascadeDelete, type ArchiveEntity, type ArchivedItem, type ForeignKey } from "./archive";
 import { enforceActiveOrganisationLimit, latestSuccessfulUpdate } from "./portfolio";
@@ -335,6 +335,7 @@ function mapOperation(row: Row): CiOperation {
     retryOfId: text(row.retryOfId),
     companyId: text(row.companyId),
     companyName: text(row.companyName),
+    companyStatus: text(row.companyStatus) as CiOperation["companyStatus"],
     sourceId: text(row.sourceId),
     evidenceId: text(row.evidenceId),
     scanId: text(row.scanId),
@@ -363,7 +364,7 @@ const operationSelect = `
   SELECT o.id, o.operation_type AS operationType,
     o.parent_operation_id AS parentOperationId,
     o.correlation_key AS correlationKey, o.retry_of_id AS retryOfId,
-    o.company_id AS companyId, c.name AS companyName,
+    o.company_id AS companyId, c.name AS companyName, c.status AS companyStatus,
     o.source_id AS sourceId, o.evidence_id AS evidenceId,
     o.scan_id AS scanId, o.analysis_id AS analysisId,
     o.proposal_id AS proposalId, o.brief_id AS briefId,
@@ -1075,21 +1076,49 @@ export class D1CompetitiveIntelligenceRepository {
     return result.results.map((row) => ({ companyId: String(row.companyId), x: number(row.x), y: number(row.y) }));
   }
 
-  async savePlacement(companyId: string, x: number, y: number, now: string) {
-    await this.db.prepare(PLACEMENT_UPSERT_SQL).bind(companyId, x, y, now).run();
+  async savePlacement(companyId: string, x: number, y: number, now: string, mapKey?: string) {
+    const result = await this.db.prepare(`
+      INSERT INTO ci_positioning_placements (company_id, x, y, updated_at)
+      SELECT ?, ?, ?, ? WHERE ${CURRENT_MAP_KEY_SQL} = ?
+      ON CONFLICT(company_id) DO UPDATE SET x = excluded.x, y = excluded.y, updated_at = excluded.updated_at
+    `).bind(companyId, x, y, now, mapKey ?? (await this.getPositioningAxes())!.mapKey).run();
+    if (!result.meta.changes) throw new CiValidationError("The map axes changed. Reload before placing this company.", "POSITIONING_MAP_CHANGED", 409);
   }
 
-  async clearPlacement(companyId: string) {
-    await this.db.prepare("DELETE FROM ci_positioning_placements WHERE company_id = ?").bind(companyId).run();
+  async clearPlacement(companyId: string, mapKey?: string) {
+    const expected = mapKey ?? (await this.getPositioningAxes())!.mapKey;
+    const results = await this.db.batch<Row>([
+      this.db.prepare(`DELETE FROM ci_positioning_placements WHERE company_id = ? AND ${CURRENT_MAP_KEY_SQL} = ?`).bind(companyId, expected),
+      this.db.prepare(`SELECT ${CURRENT_MAP_KEY_SQL} AS mapKey`),
+    ]);
+    if (results[1].results[0]?.mapKey !== expected) throw new CiValidationError("The map axes changed. Reload before removing this company.", "POSITIONING_MAP_CHANGED", 409);
   }
 
-  async getPositioningAxes(): Promise<{ xLabel: string; yLabel: string } | null> {
-    const row = await this.db.prepare("SELECT x_label AS xLabel, y_label AS yLabel FROM ci_positioning_axes WHERE id = 1").first<Row>();
-    return row ? { xLabel: String(row.xLabel), yLabel: String(row.yLabel) } : null;
+  async getPositioningAxes() {
+    const row = await this.db.prepare("SELECT x_label AS xLabel, y_label AS yLabel, x_axis_slug AS xSlug, y_axis_slug AS ySlug, revision FROM ci_positioning_axes WHERE id = 1").first<Row>();
+    const axes = row ? { xLabel: String(row.xLabel), yLabel: String(row.yLabel), xSlug: text(row.xSlug), ySlug: text(row.ySlug), revision: String(row.revision) } : { ...DEFAULT_AXES, xSlug: null, ySlug: null, revision: "legacy" };
+    return { ...axes, mapKey: positioningMapKey(axes) };
   }
 
-  async savePositioningAxes(xLabel: string, yLabel: string, now: string) {
-    await this.db.prepare(AXES_UPSERT_SQL).bind(xLabel, yLabel, now).run();
+  async savePositioningAxes(xLabel: string, yLabel: string, now: string, expectedMapKey?: string, slugs: { xSlug: string; ySlug: string } | null = null) {
+    const current = await this.getPositioningAxes();
+    const expected = expectedMapKey ?? current.mapKey;
+    const unchanged = current.xLabel === xLabel && current.yLabel === yLabel && current.xSlug === (slugs?.xSlug ?? null) && current.ySlug === (slugs?.ySlug ?? null);
+    const revision = unchanged ? current.revision : crypto.randomUUID();
+    const nextKey = positioningMapKey({ xLabel, yLabel, ...slugs, revision });
+    const results = await this.db.batch([
+      this.db.prepare(`DELETE FROM ci_positioning_placements WHERE ${CURRENT_MAP_KEY_SQL} = ? AND ? != ?`).bind(expected, expected, nextKey),
+      this.db.prepare(`UPDATE ci_positioning_proposals SET state = 'rejected', rejection_reason = 'axes_changed', reviewed_at = ?
+        WHERE state = 'proposed' AND ${CURRENT_MAP_KEY_SQL} = ? AND ? != ?`).bind(now, expected, expected, nextKey),
+      this.db.prepare(`
+        INSERT INTO ci_positioning_axes (id, x_label, y_label, x_axis_slug, y_axis_slug, updated_at, revision)
+        SELECT 1, ?, ?, ?, ?, ?, ? WHERE ${CURRENT_MAP_KEY_SQL} = ?
+        ON CONFLICT(id) DO UPDATE SET x_label = excluded.x_label, y_label = excluded.y_label,
+          x_axis_slug = excluded.x_axis_slug, y_axis_slug = excluded.y_axis_slug, updated_at = excluded.updated_at, revision = excluded.revision
+      `).bind(xLabel, yLabel, slugs?.xSlug ?? null, slugs?.ySlug ?? null, now, revision, expected),
+    ]);
+    if (!results[2].meta.changes) throw new CiValidationError("The map axes changed. Reload before changing them again.", "POSITIONING_MAP_CHANGED", 409);
+    return nextKey;
   }
 
   async listThinkingPoints(): Promise<{ id: string; title: string; body: string }[]> {
@@ -2562,12 +2591,18 @@ export class D1CompetitiveIntelligenceRepository {
     policyVersions?: Record<string, string>;
     pattern?: Record<string, unknown>;
   }) {
-    await this.db.prepare(`
+    await this.prepareFeedback(input).run();
+  }
+
+  prepareFeedback(input: Parameters<D1CompetitiveIntelligenceRepository["addFeedback"]>[0], afterChanges?: number) {
+    const statement = this.db.prepare(`
       INSERT INTO ci_feedback (
         id, entity_type, entity_id, task_id, outcome, helpful, comment,
         decision, reason, policy_versions_json, pattern_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).bind(
+      ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      ${afterChanges === undefined ? "" : "WHERE changes() = ?"}
+    `);
+    const values = [
       input.id,
       input.entityType,
       input.entityId,
@@ -2580,7 +2615,10 @@ export class D1CompetitiveIntelligenceRepository {
       JSON.stringify(input.policyVersions ?? {}),
       JSON.stringify(input.pattern ?? {}),
       input.createdAt,
-    ).run();
+    ];
+    // In a decision batch, record feedback only when the preceding guarded update succeeded.
+    if (afterChanges !== undefined) values.push(afterChanges);
+    return statement.bind(...values);
   }
 
   async listFeedback(entityType: string, entityId: string) {
@@ -2683,6 +2721,7 @@ export class D1CompetitiveIntelligenceRepository {
     supersedesId: string | null;
     generatedAt: string;
     evidenceIds: string[];
+    readiness?: import("./types").CiBriefReadiness;
   }) {
     const statements: D1PreparedStatement[] = [];
     if (input.supersedesId) {
@@ -2695,8 +2734,8 @@ export class D1CompetitiveIntelligenceRepository {
       INSERT INTO ci_briefs (
         id, company_id, title, content_markdown, version, status,
         analysis_version, instruction_version, schema_version,
-        supersedes_id, generated_at
-      ) VALUES (?, ?, ?, ?, ?, 'active', '1.0.0', '1.0.0', '1.0.0', ?, ?)
+        supersedes_id, generated_at, readiness_json
+      ) VALUES (?, ?, ?, ?, ?, 'active', '1.0.0', '1.0.0', '1.0.0', ?, ?, ?)
     `).bind(
       input.id,
       input.companyId,
@@ -2705,6 +2744,7 @@ export class D1CompetitiveIntelligenceRepository {
       input.version,
       input.supersedesId,
       input.generatedAt,
+      input.readiness ? JSON.stringify(input.readiness) : null,
     ));
     for (const evidenceId of [...new Set(input.evidenceIds)]) {
       statements.push(this.db.prepare(
@@ -2721,7 +2761,7 @@ export class D1CompetitiveIntelligenceRepository {
     const statement = this.db.prepare(`
       SELECT b.id, b.company_id AS companyId, c.name AS companyName, b.title,
         b.content_markdown AS contentMarkdown, b.version, b.status,
-        b.generated_at AS generatedAt,
+        b.generated_at AS generatedAt, b.readiness_json AS readinessJson,
         (SELECT COUNT(*) FROM ci_brief_evidence be WHERE be.brief_id = b.id) AS evidenceCount
       FROM ci_briefs b JOIN ci_companies c ON c.id = b.company_id
       WHERE b.archived_at IS NULL
@@ -2743,6 +2783,7 @@ export class D1CompetitiveIntelligenceRepository {
       status: String(row.status) as CiBrief["status"],
       generatedAt: String(row.generatedAt),
       evidenceCount: number(row.evidenceCount),
+      readiness: json(row.readinessJson, null),
     }));
   }
 
@@ -2750,7 +2791,7 @@ export class D1CompetitiveIntelligenceRepository {
     const row = await this.db.prepare(`
       SELECT b.id, b.company_id AS companyId, c.name AS companyName, b.title,
         b.content_markdown AS contentMarkdown, b.version, b.status,
-        b.generated_at AS generatedAt,
+        b.generated_at AS generatedAt, b.readiness_json AS readinessJson,
         (SELECT COUNT(*) FROM ci_brief_evidence be WHERE be.brief_id = b.id) AS evidenceCount
       FROM ci_briefs b JOIN ci_companies c ON c.id = b.company_id
       WHERE b.id = ? LIMIT 1
@@ -2765,6 +2806,7 @@ export class D1CompetitiveIntelligenceRepository {
       status: String(row.status) as CiBrief["status"],
       generatedAt: String(row.generatedAt),
       evidenceCount: number(row.evidenceCount),
+      readiness: json<import("./types").CiBriefReadiness | null>(row.readinessJson, null),
     } satisfies CiBrief : null;
   }
 
@@ -3094,6 +3136,21 @@ export class D1CompetitiveIntelligenceRepository {
       evidenceId: text(row.evidenceId),
       createdAt: String(row.createdAt),
     }));
+  }
+
+  async getSourceCandidate(id: string) {
+    const row = await this.db.prepare(`
+      SELECT m.scan_id AS scanId, r.company_id AS companyId
+      FROM ci_scan_manifest m JOIN ci_company_profile_scan_runs r ON r.id = m.scan_id
+      WHERE m.id = ? LIMIT 1
+    `).bind(id).first<Row>();
+    if (!row) return null;
+    const entry = (await this.listScanManifest(String(row.scanId))).find((item) => item.id === id);
+    return entry ? { ...entry, companyId: String(row.companyId) } : null;
+  }
+
+  async decideSourceCandidate(id: string, decision: "monitor" | "ignore") {
+    await this.db.prepare("UPDATE ci_scan_manifest SET decision = ? WHERE id = ?").bind(decision, id).run();
   }
 
   async recordOperationalIssue(input: {

@@ -58,6 +58,7 @@ export interface CiOperation {
   retryOfId: string | null;
   companyId: string | null;
   companyName: string | null;
+  companyStatus?: "active" | "archived" | null;
   sourceId: string | null;
   evidenceId: string | null;
   scanId: string | null;
@@ -634,6 +635,17 @@ export interface CiBrief {
   status: "active" | "superseded";
   generatedAt: string;
   evidenceCount: number;
+  /** Frozen generation-time gate. Null/absent legacy snapshots are unverified, not ready. */
+  readiness?: CiBriefReadiness | null;
+}
+
+export interface CiBriefReadiness {
+  status: "ready" | "insufficient";
+  distinctEvidenceCount: number;
+  recentEvidenceCount: number;
+  officialEvidenceCount: number;
+  insightCount: number;
+  missing: string[];
 }
 
 export interface CiEvidenceClaim {

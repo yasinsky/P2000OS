@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { getSupabaseSession } from "@/lib/supabase/server";
 import { createSupabaseServiceRoleClient } from "@/lib/supabase/service-role";
 import { sendManualGuideEmail } from "@/lib/email-intake/lifecycle-emails";
-import { PostmarkSendError } from "@/lib/postmark/send";
 
 export const dynamic = "force-dynamic";
 
@@ -34,13 +33,14 @@ export async function POST() {
     // authenticated this specific user before we act on their behalf.
     const serviceRoleClient = createSupabaseServiceRoleClient();
     const result = await sendManualGuideEmail(serviceRoleClient, { userId: user.id, emails });
-    if (!result.sent) {
-      return NextResponse.json({ sent: false, message: "The guide was already sent." });
-    }
-    return NextResponse.json({ sent: true, message: `Guide sent to: ${result.recipients.join(", ")}` });
+    return NextResponse.json({
+      ...result,
+      message: result.complete
+        ? "The provider has accepted the guide for every current verified recipient. Inbox delivery is not confirmed."
+        : "Some guide recipients still need attention. Confirmed failures can be retried; in-progress or unknown outcomes are not resent.",
+    });
   } catch (error) {
-    const message = error instanceof PostmarkSendError ? error.message : "Could not send the guide email.";
-    console.error(JSON.stringify({ event: "email_intake.manual_guide_send_failed", error: message }));
-    return NextResponse.json({ error: message }, { status: 502 });
+    console.error({ event: "email_intake.manual_guide_send_failed", error: error instanceof Error ? error.message : "Unknown error" });
+    return NextResponse.json({ error: "Could not finish the guide request. Reload delivery status before retrying; confirmed submissions will not be sent again." }, { status: 502 });
   }
 }

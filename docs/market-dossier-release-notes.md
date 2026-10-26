@@ -1,3 +1,48 @@
+## Recoverable settings and guide delivery (UI/UX audit A12)
+
+**Status:** implemented locally on `audit/ui-ux-app-flows`; not deployed. Apply the Supabase migration `20261026210000_email_intake_guide_delivery.sql` before deployment, in addition to the earlier A09/A10 D1 prerequisites.
+
+- Alias, sender and guide-history reads fail independently into visible unavailable/retry states. Failed reads never unlock duplicate setup. The quota section remains visible with explicit recovery instead of disappearing.
+- Guide state is per intended recipient, with atomic service-role reservation and attempt-guarded finalization. Confirmed failures are retryable; accepted recipients are skipped, including concurrent requests; newly verified recipients remain eligible.
+- Provider acceptance is labelled **submitted**, not delivered. Lost responses, timeouts, server errors and abandoned submissions remain unresolved and require administrator reconciliation before resending. Legacy account-level claims become conservative unknown-recipient states, never proof of delivery.
+- Verification resend announces the address and next steps, or correctly explains automatic verification without a send. Guide instructions now point to Dataset Files and explicit review/import.
+
+Validation and limitations are recorded in the [audit](./ui-ux-audit-2026-10-26.md#a12-validation-and-behavior), with the administrator recovery procedure in the [README](../README.md#settings-and-guide-delivery-recovery). No production mutation, migration application to a linked backend, deployment, commit or real email send.
+
+## Persona corrections and consistent work queues (UI/UX audit A11)
+
+**Status:** implemented locally on `audit/ui-ux-app-flows`; not deployed. A11 uses the existing revisioned persona JSON aggregate and adds no migration.
+
+- All creation fields are correctable on the same persona. Revision conflicts return explicit feedback without discarding the draft; corrections preserve research, sources, nested ICP details and proposal decisions. Creation now navigates to its saved detail without a competing refresh.
+- Defined a non-destructive duplicate/archive policy: intentional variants may share names, no automatic merge/permanent deletion, confirmed archive with read-only history and revision-safe restoration. Active Dataset totals, shared lists and all lens/journey choices exclude archived profiles. Unavailable URL selections are disclosed rather than appearing to apply a lens.
+- Pending proposal decisions and claims needing validation have separate, consistent counts and linked queues across Dataset, library, detail and shared layers. Source-less baseline claims also enter validation. Saving evidence from validation opens the decision queue; accepting/rejecting updates reconciles both units.
+- Labelled each lens's actual effect and distinguished buyer committee work from content targeting classification. The documented/inspectable crosswalk offers related accepted-Signal filters, explicitly leaves non-equivalent stages unmapped and never converts classifications or invents persona relations. Existing stage IDs, model prompts and policies remain unchanged.
+
+Validation is recorded in the [audit](./ui-ux-audit-2026-10-26.md#a11-validation-and-behavior). No production writes, deployment, commit, new dependency or live/paid AI request.
+
+## Positioning meaning and persistence (UI/UX audit A10)
+
+**Status:** implemented locally on `audit/ui-ux-app-flows`; not deployed. Apply `0036_positioning_revision.sql` after `0035` before deployment.
+
+- Selected A10's **confirmed reset** option rather than axis-pair history: changing/swapping axes atomically clears every company's placement and invalidates pending suggestions, explicitly including outside the selected scope. Returning to old axes starts empty; unchanged axes preserve positions.
+- Free-form labels remain drafts until saved, then switch to clearly labelled manual axes without rubric scoring. Rubric axes expose anchors/endpoints. Scoped assessment, topic candidates, generation and review use displayed active competitors; axis selection itself stays workspace-wide.
+- Added labelled numeric initial placement and adjustment controls alongside drag/nudge, including partial suggestions. Failed placement/removal/axis writes preserve the last saved view. A shared mutation lock prevents overlapping map and panel writes.
+- Added revision-guarded writes and exact-proposal review conflicts, including change-away-and-back protection, stale Signal/rubric checks, atomic placement/review and rejection of scoring results returned after an axis change. Suggestions remain proposals until review and never overwrite hand placements during generation.
+
+Validation is recorded in the UI/UX audit: targeted D1 regressions, connected scope/setup tests, production build, ESLint, migration lint and diff checks. TypeScript retains only the six known baseline test diagnostics. Local browser checks used synthetic Signals/proposals and intercepted scoring, not live AI. No production mutation, deployment, commit or dependency addition.
+
+## Connected readiness, review and recovery (UI/UX audit A09)
+
+**Status:** implemented locally on `audit/ui-ux-app-flows`; not deployed. Apply migration `0035_brief_readiness.sql` before deployment.
+
+- Company profiles connect bounded captured-material counts, separate pending decisions and accepted understanding, and the same deterministic readiness check used by briefing composition. Missing inputs link to capture/analysis; no event or report is required for setup.
+- Briefings persist readiness snapshots. Context's ready list excludes superseded, insufficient and legacy/unverified versions; company briefings no longer fall back to superseded output. Saved history, provenance and individual Markdown downloads remain available. Readiness is generation-time, not a freshness guarantee.
+- Header activity preserves known running/review work on failed or malformed polls, labels it stale and offers retry. Counts are operations rather than candidates, with exact review routes. Dashboards separates current work from history and connects results and issue recovery.
+- Sources now have configured/discovered groups and organisation, class, state, kind and text filters. Exact candidate configuration and ignore decisions persist; configuration neither captures material nor calls AI. Unsupported access opens the real manual source-entry destination; archived companies remain read-only. Manual capture versus regulator schedules is explicit.
+- Campaign hooks link to the supporting insight and evidence. Onboarding and empty states teach Dataset -> Exploration -> explicit review -> Context without obsolete Regulators-menu or aggregate-export instructions.
+
+Validation: 144 focused workflow tests and 25 supporting migration/navigation/scope tests passed; production build, changed/new-file ESLint, migration lint and diff checks passed. TypeScript reports only the six previously recorded diagnostics in untouched tests. Local browser checks covered ready/unverified/history distinctions, input prerequisites, stale activity/retry/invalid responses/empty success, exact review routes, persisted source configuration/ignore/filtering/manual recovery, hook support and onboarding guidance. New controls were inspected at 320px; source tables retain local scrolling. No production write, deployment, new dependency or live/paid AI request.
+
 ## Connected regulatory facts and dates (UI/UX audit A08)
 
 **Status:** implemented locally on `audit/ui-ux-app-flows`; not deployed.

@@ -5,9 +5,9 @@ import type { Persona, PersonaSource } from "./types";
 // Revision comparison prevents two reviewers from overwriting one another.
 export class PersonaRepository {
   constructor(private db: D1Database) {}
-  async list(): Promise<Persona[]> {
+  async list({ includeArchived = false }: { includeArchived?: boolean } = {}): Promise<Persona[]> {
     const rows = await this.db.prepare("SELECT profile_json FROM persona_profiles ORDER BY created_at, id").all<{ profile_json: string }>();
-    return rows.results.map((r) => JSON.parse(r.profile_json) as Persona);
+    return rows.results.map((r) => JSON.parse(r.profile_json) as Persona).filter((persona) => includeArchived || !persona.archivedAt);
   }
   async get(id: string): Promise<Persona | null> {
     const row = await this.db.prepare("SELECT profile_json FROM persona_profiles WHERE id = ?").bind(id).first<{ profile_json: string }>();

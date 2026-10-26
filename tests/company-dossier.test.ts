@@ -15,6 +15,7 @@ import { DossierService } from "../lib/competitive-intelligence/dossier-service"
 import { buildSourceRegister } from "../lib/competitive-intelligence/source-register";
 import type { AiReasoningRouter } from "../lib/ai-routing/router";
 import type { CiSource } from "../lib/competitive-intelligence/types";
+import { briefReadiness } from "../lib/competitive-intelligence/stakeholder-brief";
 
 const now = new Date("2026-10-19T12:00:00.000Z");
 const day = (offset: number) => new Date(now.getTime() - offset * 86_400_000).toISOString();
@@ -406,6 +407,76 @@ test("only citations whose excerpt is in the stored evidence text are kept", asy
 });
 
 // --- Source register -----------------------------------------------------------
+
+test("readiness is persisted at composition, superseded outputs remain history and legacy rows stay unverified", async () => {
+  const f = await open();
+  try {
+    const Service = loadCiService();
+    const service = new Service({ repository: f.ci, now: () => now, id: f.id });
+    const insufficient = await service.generateBrief("acme");
+    const first = await f.ci.getBrief(insufficient.briefId);
+    assert.equal(first?.readiness?.status, "insufficient");
+    assert.equal(briefReadiness(first!).status, "insufficient");
+    await addEvidence(f, { id: "ready-e1", content: "First independent source." });
+    await addEvidence(f, { id: "ready-e2", content: "Second independent source." });
+    await addInsight(f, { id: "ready-insight", evidenceId: "ready-e1", excerpt: "First independent source.", generatedAt: day(1) });
+    const generated = await service.generateBrief("acme");
+    const persisted = await f.ci.getBrief(generated.briefId);
+    assert.equal(briefReadiness(persisted!).status, "ready");
+    const rows = await f.ci.listBriefs("acme");
+    same(rows.find((row) => row.id === generated.briefId)?.readiness, JSON.parse(JSON.stringify(persisted?.readiness)));
+    assert.equal(rows.find((row) => row.id === insufficient.briefId)?.status, "superseded");
+    await f.run("UPDATE ci_briefs SET readiness_json = NULL WHERE id = ?", generated.briefId);
+    assert.equal(briefReadiness((await f.ci.getBrief(generated.briefId))!).status, "unverified");
+    assert.match((await f.ci.getBrief(insufficient.briefId))!.contentMarkdown, /insufficient|not ready/i);
+  } finally { await f.mf.dispose(); }
+});
+
+test("exact source candidate decisions persist without capture, reuse sources and respect access/archive boundaries", async () => {
+  const f = await open();
+  try {
+    const Service = loadCiService();
+    const service = new Service({ repository: f.ci, now: () => now, id: f.id });
+    for (const [id, access] of [["candidate-a", "collectable"], ["candidate-b", "collectable"], ["manual", "adapter_required"]]) {
+      await f.run(`INSERT INTO ci_scan_manifest (id, scan_id, requested_url, source_class, access_mode, decision, collection_status, created_at)
+        VALUES (?, 'scan-1', ?, 'product_documentation', ?, 'collect_once', 'skipped', ?)`, id, `https://acme.com/${id}`, access, day(1));
+    }
+    const configured = await service.decideSourceCandidate("candidate-a", { decision: "monitor", url: "https://untrusted.example.com/" });
+    assert.equal(configured.automaticCapture, false);
+    const sources = await f.ci.listSources("acme");
+    assert.equal(sources.length, 1);
+    assert.equal(sources[0].canonicalUrl, "https://acme.com/candidate-a");
+    assert.equal(sources[0].sourceType, "product_documentation");
+    assert.equal((await service.decideSourceCandidate("candidate-a", { decision: "monitor" })).sourceId, configured.sourceId);
+    assert.equal((await f.ci.listSources("acme")).length, 1);
+    assert.equal((await f.ci.listEvidence({ companyId: "acme" })).length, 0);
+    assert.equal((await f.db.prepare("SELECT COUNT(*) AS count FROM ci_source_checks").first<{ count: number }>())?.count, 0);
+    assert.equal((await f.ci.getSourceCandidate("candidate-b"))?.decision, "collect_once");
+    await service.decideSourceCandidate("candidate-b", { decision: "ignore" });
+    assert.equal((await f.ci.getSourceCandidate("candidate-b"))?.decision, "ignore");
+    await assert.rejects(service.decideSourceCandidate("manual", { decision: "monitor" }), /manual access or an adapter/);
+    await assert.rejects(service.decideSourceCandidate("candidate-b", { decision: "wrong" }), /Choose configure/);
+    await f.run("UPDATE ci_companies SET status = 'archived' WHERE id = 'acme'");
+    await assert.rejects(service.decideSourceCandidate("candidate-b", { decision: "monitor" }), /Archived/);
+    await assert.rejects(service.createSource("acme", { url: "https://acme.com/new", label: "New", sourceType: "website" }), /archived/i);
+    await assert.rejects(service.generateBrief("acme"), /read-only/);
+  } finally { await f.mf.dispose(); }
+});
+
+test("a configured URL never hides another company's discovered source", async () => {
+  const f = await open();
+  try {
+    await addSource(f, { id: "same-url", url: "https://shared.example.com/" });
+    const source = (await f.ci.listSources("acme"))[0];
+    const register = buildSourceRegister({ sources: [source], candidates: [{
+      id: "other-candidate", companyId: "other", companyName: "Other", companyStatus: "active",
+      requestedUrl: source.canonicalUrl, finalUrl: null, sourceClass: "blog", accessMode: "collectable",
+      decision: "collect_once", evidenceId: null, createdAt: day(1),
+    }] });
+    assert.equal(register.length, 2);
+    assert.ok(register.some((row) => row.kind === "candidate" && row.companyId === "other"));
+  } finally { await f.mf.dispose(); }
+});
 
 test("the register shows a grade and monitoring state for every configured source and unmonitored candidates", async () => {
   const f = await open();

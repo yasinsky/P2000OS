@@ -1,4 +1,5 @@
 import { barPercent } from "../../lib/dashboard-format";
+import type { ReactNode } from "react";
 
 // Single-series, single-hue marks: the series colour is the brand token, the
 // title names the series (no legend needed), values stay in text ink, and
@@ -45,7 +46,7 @@ export function ColumnChart({ points, format, label }: { points: { label: string
   );
 }
 
-export function DataTable({ columns, rows, empty }: { columns: string[]; rows: (string | number)[][]; empty: string }) {
+export function DataTable({ columns, rows, empty }: { columns: string[]; rows: ReactNode[][]; empty: string }) {
   if (!rows.length) return <p className="py-4 text-sm text-ink-muted">{empty}</p>;
   return (
     <div className="overflow-x-auto">

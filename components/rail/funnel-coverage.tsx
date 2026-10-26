@@ -12,14 +12,14 @@ export function FunnelCoverageBar({ coverage }: { coverage: FunnelCoverage }) {
     return <p className="text-sm text-ink-muted">No evidence yet, so there is no stage distribution. Collect a source first.</p>;
   }
   if (!coverage.classified) {
-    return <p className="text-sm text-ink-muted">{coverage.total} evidence item{coverage.total === 1 ? "" : "s"}, none with a buying stage yet. Stages come from page-address rules and AI analysis; open an evidence item to set one.</p>;
+    return <p className="text-sm text-ink-muted">{coverage.total} evidence item{coverage.total === 1 ? "" : "s"}, none with a content targeting stage yet. Stages come from page-address rules and AI analysis; open an evidence item to set one. This classifies content, not persona committee contributions.</p>;
   }
   const summary = coverage.stages.filter((stage) => stage.count).map((stage) => `${stage.label} ${stage.count}`).join(", ");
   return (
     <div>
       <div
         role="img"
-        aria-label={`Buying-stage coverage: ${summary}. ${coverage.unclassified} without a stage.`}
+        aria-label={`Content targeting stage coverage: ${summary}. ${coverage.unclassified} without a stage.`}
         className="flex h-3 w-full overflow-hidden rounded-full bg-subtle"
       >
         {coverage.stages.map((stage, index) => stage.count ? (

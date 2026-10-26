@@ -1392,8 +1392,8 @@ test("stakeholder briefing helpers strip provenance, detect readiness, and read 
     "- Brief composition: deterministic PMM OS template v1.0.0",
   ].join("\n");
 
-  assert.equal(isBriefNotReady({ title: "Lucanet competitive brief" }), false);
-  assert.equal(isBriefNotReady({ title: "Lucanet competitive brief — not ready" }), true);
+  assert.equal(isBriefNotReady({ evidenceCount: 0 }), true, "a normal title cannot establish readiness for a legacy source-free output");
+  assert.equal(isBriefNotReady({ evidenceCount: 2, readiness: { status: "ready", distinctEvidenceCount: 2, recentEvidenceCount: 1, officialEvidenceCount: 0, insightCount: 1, missing: [] } }), false);
 
   const stripped = stripBriefSections(readyMarkdown, ["Provenance"]);
   assert.doesNotMatch(stripped, /## Provenance/);
@@ -2411,7 +2411,7 @@ test("official flags are accepted for governance sources and evidence while comp
   let category = "industry_governance";
   const Service = loadCiService();
   const service = new Service({ repository: {
-    getCompany: async () => ({ id: "company-1", category }),
+    getCompany: async () => ({ id: "company-1", category, status: "active" }),
     createSource: async (input: Record<string, unknown>) => { sources.push(input); return input; },
     findEvidenceByHash: async () => null,
     insertEvidence: async (input: Record<string, unknown>) => { evidence.push(input); },

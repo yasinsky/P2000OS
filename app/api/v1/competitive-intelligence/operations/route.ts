@@ -18,7 +18,8 @@ export async function GET(request: Request) {
       ? Math.min(720, Math.max(1, configuredReviewStaleAfterHours))
       : 24;
     return NextResponse.json({
-      operations: await repository.listOperations({ active, companyId }),
+      operations: await repository.listOperations({ active, companyId, limit: 200 }),
+      limit: 200,
       reviewStaleAfterHours,
       executionModel: "request_owned",
       note: "Operations are durable, but work runs inside the initiating request in this deployment.",

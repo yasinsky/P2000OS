@@ -10,6 +10,11 @@ export const MAX_POINT_TITLE = 120;
 export const MAX_POINT_BODY = 1000;
 
 export type Axes = { xLabel: string; yLabel: string };
+export function positioningMapKey(axes: Axes & { xSlug?: string | null; ySlug?: string | null; revision?: string }) {
+  return JSON.stringify([axes.xLabel, axes.yLabel, axes.xSlug ?? null, axes.ySlug ?? null, axes.revision ?? "legacy"]);
+}
+export const DEFAULT_MAP_KEY = positioningMapKey(DEFAULT_AXES);
+export const CURRENT_MAP_KEY_SQL = `COALESCE((SELECT json_array(x_label, y_label, x_axis_slug, y_axis_slug, revision) FROM ci_positioning_axes WHERE id = 1), '${DEFAULT_MAP_KEY}')`;
 export type Placement = { companyId: string; x: number; y: number };
 export type ThinkingPoint = { id: string; title: string; body: string };
 

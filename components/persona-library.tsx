@@ -1,20 +1,26 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { matchesPersona, sharedKnowledge } from "@/lib/personas/knowledge";
+import { useRouter, useSearchParams } from "next/navigation";
+import { matchesPersona, pendingDecisionLabel, personaWork, sharedKnowledge, validationClaimLabel } from "@/lib/personas/knowledge";
 import type { Persona } from "@/lib/personas/types";
 import { Badge } from "./ui";
+import { PersonaDefinitionFields } from "./persona-definition-fields";
 
 export function PersonaLibrary({ personas }: { personas: Persona[] }) {
-  const [query, setQuery] = useState(""); const [filter, setFilter] = useState("all");
+  const [query, setQuery] = useState(""); const params = useSearchParams();
+  const filter = params.get("queue") ?? "all";
   const [creating, setCreating] = useState(false); const [busy, setBusy] = useState(false);
   const [error, setError] = useState(""); const router = useRouter();
-  const visible = personas.filter((p) => matchesPersona(p, query) && (filter === "all" || (filter === "hypothesis" ? p.hypothesis : p.proposals.some((u) => u.status === "pending") || p.blocks.some((b) => b.status === "needs_review"))));
+  const visible = personas.filter((p) => {
+    const work = personaWork(p);
+    return matchesPersona(p, query) && (filter === "archived" ? Boolean(p.archivedAt) : !p.archivedAt &&
+      (filter === "decisions" ? work.decisions.length > 0 : filter === "validation" ? work.validation.length > 0 : filter === "hypothesis" ? p.hypothesis : true));
+  });
   return <>
     <div className="persona-toolbar">
       <label className="persona-search">Search personas<input type="search" placeholder="Search roles, needs, knowledge, ICP…" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
-      <label>Show<select value={filter} onChange={(e) => setFilter(e.target.value)}><option value="all">All personas</option><option value="review">Needs review</option><option value="hypothesis">Hypotheses</option></select></label>
+      <label>Show<select value={filter} onChange={(e) => { const next = new URLSearchParams(params.toString()); if (e.target.value === "all") next.delete("queue"); else next.set("queue", e.target.value); router.replace(`/personas${next.size ? `?${next}` : ""}`); }}><option value="all">Active personas</option><option value="decisions">Pending decisions</option><option value="validation">Claims needing validation</option><option value="hypothesis">Hypotheses</option><option value="archived">Archived personas</option></select></label>
       <button className="button primary" onClick={() => setCreating(!creating)} aria-expanded={creating}>{creating ? "Close form" : "+ Create persona"}</button>
     </div>
     {creating && <form className="panel persona-form" onSubmit={async (event) => {
@@ -22,25 +28,24 @@ export function PersonaLibrary({ personas }: { personas: Persona[] }) {
       try {
         const response = await fetch("/api/v1/personas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))) });
         const data = await response.json(); if (!response.ok) throw new Error(data.error);
-        router.push(`/personas/${data.persona.id}`); router.refresh();
+        router.push(`/personas/${data.persona.id}`);
       } catch (error) { setError(error instanceof Error ? error.message : "Could not save persona."); } finally { setBusy(false); }
     }}><h2>Create a persona</h2><p>Start with a hypothesis, then build the knowledge with evidence.</p>
-      <div className="persona-form-grid"><label>Role / persona name<input name="title" required maxLength={140} placeholder="Head of Sustainability" /></label><label>Role group<input name="roleGroup" required maxLength={100} placeholder="Sustainability / ESG" /></label></div>
-      <label>Summary<textarea name="summary" required maxLength={2000} rows={3} /></label>
-      <div className="persona-form-grid"><label>Buying roles, separated by commas<input name="roles" required maxLength={300} placeholder="champion, evaluator" /></label><label>Ideal customer segment<input name="segment" required maxLength={1000} /></label></div>
+      <PersonaDefinitionFields />
+      <p>Correct an existing persona rather than creating a duplicate. Intentional variants may share a name; use a distinct segment or summary to explain the difference. Profiles are never automatically merged.</p>
       {error && <p role="alert" className="persona-error">{error}</p>}<button disabled={busy} className="button primary">{busy ? "Saving…" : "Create persona"}</button>
     </form>}
     <div className="persona-card-grid">{visible.map((p, index) => {
-      const shared = sharedKnowledge(p); const review = p.blocks.length - shared.knowledge.length;
-      return <Link className="persona-card" href={`/personas/${p.id}`} key={p.id}>
+      const shared = sharedKnowledge(p); const work = personaWork(p);
+      return <article className="persona-card" key={p.id}>
         <div className="persona-card-top"><span className={`persona-avatar persona-avatar-${index % 3}`} aria-hidden="true">{p.title.split(/[ ,/]+/).slice(0, 2).map((w) => w[0]).join("")}</span><Badge tone={p.hypothesis ? "warning" : "info"}>{p.hypothesis ? "Hypothesis" : "Imported baseline"}</Badge></div>
-        <p className="eyebrow">{p.roleGroup}</p><h2>{p.title}</h2><p className="persona-summary">{p.summary}</p>
+        <p className="eyebrow">{p.roleGroup}</p><h2><Link href={`/personas/${p.id}`}>{p.title}</Link></h2><p className="persona-summary">{p.summary}</p>
         <div className="badge-row">{p.roleInBuyingProcess.map((r) => <Badge key={r}>{r}</Badge>)}</div>
         <div className="persona-card-focus"><small>Primary challenge · baseline</small><p>{p.primaryPainPoint || "Add evidence to understand this buyer’s challenges."}</p></div>
-        <div className="persona-card-meta"><span>{shared.knowledge.length} usable insights</span><span>{review + shared.pendingUpdates} to review</span></div>
-        <div className="persona-card-footer"><span>{p.icp.companyCharacteristics.region || "Region to validate"}</span><strong>Explore persona ↗</strong></div>
-      </Link>;
+        {p.archivedAt ? <p>Archived · retained for reference, excluded from active lenses and work totals.</p> : <div className="persona-card-meta"><span>{shared.knowledge.length} usable insights</span><Link href={`/personas/${p.id}?queue=decisions#persona-decisions`}>{pendingDecisionLabel(work.decisions.length)}</Link><Link href={`/personas/${p.id}?queue=validation#persona-knowledge`}>{validationClaimLabel(work.validation.length)}</Link></div>}
+        <div className="persona-card-footer"><span>{p.icp.companyCharacteristics.region || "Region to validate"}</span><Link href={`/personas/${p.id}`}>Explore persona ↗</Link></div>
+      </article>;
     })}</div>
-    {!visible.length && <div className="empty-state"><strong>No personas match</strong><p>Try another search or create a persona.</p></div>}
+    {!visible.length && <div className="empty-state"><strong>No personas match</strong><p>Try another search or change Show. Create a persona only for a distinct buyer profile.</p></div>}
   </>;
 }

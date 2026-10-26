@@ -142,7 +142,14 @@ function scoringRouter(score: number) {
   };
 }
 
-const select = (f: Awaited<ReturnType<typeof open>>) => f.service.selectAxes({ xSlug: "breadth_of_offering", ySlug: "target_buyer_weight" });
+async function choose(f: Awaited<ReturnType<typeof open>>, xSlug: string, ySlug: string) {
+  return f.service.selectAxes({ xSlug, ySlug, confirmReset: true, mapKey: (await f.repository.getPositioningAxes()).mapKey });
+}
+const select = (f: Awaited<ReturnType<typeof open>>) => choose(f, "breadth_of_offering", "target_buyer_weight");
+async function decide(f: Awaited<ReturnType<typeof open>>, companyId: string, input: Record<string, unknown>) {
+  const state = await f.service.state();
+  return f.service.decide(companyId, { ...input, mapKey: state.mapKey, proposalIds: state.companies.find((company) => company.id === companyId)?.proposals.filter((proposal) => proposal.state === "proposed").map((proposal) => proposal.id) ?? [] });
+}
 
 test("suggesting scores Self and competitors with enough signals, and reports the rest as not enough evidence", async () => {
   const f = await open(scoringRouter(80));
@@ -173,15 +180,15 @@ test("accepting writes the placement and feedback; adjusting keeps the suggestio
     for (const company of ["us", "acme", "bolt"]) await f.addSignals(company, 3);
     await select(f);
     await f.service.suggest();
-    same(await f.service.decide("us", { decision: "accept" }), { companyId: "us", state: "accepted", point: { x: 62, y: 62 } });
+    same(await decide(f, "us", { decision: "accept" }), { companyId: "us", state: "accepted", point: { x: 62, y: 62 } });
     same(await f.all("SELECT x, y FROM ci_positioning_placements WHERE company_id = 'us'"), [{ x: 62, y: 62 }]);
-    await assert.rejects(() => f.service.decide("acme", { decision: "reject" }), /rejection reason/);
-    await f.service.decide("acme", { decision: "reject", reasonCode: "factually_wrong" });
+    await assert.rejects(() => decide(f, "acme", { decision: "reject" }), /rejection reason/);
+    await decide(f, "acme", { decision: "reject", reasonCode: "factually_wrong" });
     same(await f.all("SELECT * FROM ci_positioning_placements WHERE company_id = 'acme'"), [], "rejected suggestions place nothing");
-    same(await f.service.decide("bolt", { decision: "adjust", x: 20, y: 90 }), { companyId: "bolt", state: "adjusted", point: { x: 20, y: 90 } });
+    same(await decide(f, "bolt", { decision: "adjust", x: 20, y: 90 }), { companyId: "bolt", state: "adjusted", point: { x: 20, y: 90 } });
     const kept = await f.all<{ score: number; state: string }>("SELECT score, state FROM ci_positioning_proposals WHERE company_id = 'bolt' ORDER BY axis_slug");
     same(kept, [{ score: 62, state: "adjusted" }, { score: 62, state: "adjusted" }], "the original AI score stays in history");
-    await assert.rejects(() => f.service.decide("us", { decision: "accept" }), /no pending suggestion/);
+    await assert.rejects(() => decide(f, "us", { decision: "accept" }), /no pending suggestion/);
     const feedback = await f.all<{ decision: string; entity_type: string; policy_versions_json: string }>("SELECT decision, entity_type, policy_versions_json FROM ci_feedback WHERE entity_type = 'positioning' ORDER BY created_at, id");
     same(feedback.map((row: { decision: string }) => row.decision).sort(), ["accept", "edit", "reject"]);
     assert.match(feedback[0]!.policy_versions_json, /positioning-1\.0\.0/);
@@ -216,7 +223,7 @@ test("with no eligible model nothing is suggested and the run records an honest 
     assert.equal((await f.all("SELECT * FROM ci_positioning_proposals")).length, 0);
     const [operation] = await f.all<{ state: string }>("SELECT state FROM ci_operations WHERE operation_type = 'positioning_scoring'");
     assert.equal(operation!.state, "unresolved");
-    await assert.rejects(() => f.service.suggest().then(() => f.service.selectAxes({ xSlug: "x", ySlug: "x" })), /two different axes/);
+    await assert.rejects(() => f.service.suggest().then(() => choose(f, "x", "x")), /two different axes/);
   } finally {
     await f.mf.dispose();
   }
@@ -232,8 +239,8 @@ test("a topic axis can only be chosen while it is suggested, and choosing it set
         await f.run(`INSERT INTO ci_signal_relations (signal_id, relation_type, value) VALUES (?, 'taxonomy_term', ?)`, id, i < onTopic ? "security" : "product");
       }
     }
-    await assert.rejects(() => f.service.selectAxes({ xSlug: "topic:hiring", ySlug: "breadth_of_offering" }), /not available/);
-    await f.service.selectAxes({ xSlug: "topic:security", ySlug: "breadth_of_offering" });
+    await assert.rejects(() => choose(f, "topic:hiring", "breadth_of_offering"), /not available/);
+    await choose(f, "topic:security", "breadth_of_offering");
     const state = await f.service.state();
     assert.equal(state.selection.x?.slug, "topic:security");
     same(await f.all("SELECT x_label AS x, y_label AS y FROM ci_positioning_axes"), [{ x: "Emphasis on security", y: "Breadth of offering" }]);
@@ -243,4 +250,144 @@ test("a topic axis can only be chosen while it is suggested, and choosing it set
   } finally {
     await f.mf.dispose();
   }
+});
+
+test("axis swaps, replacement and return require confirmation and clear all placements, not just the displayed scope", async () => {
+  const f = await open(scoringRouter(60));
+  try {
+    await select(f);
+    const original = await f.repository.getPositioningAxes();
+    await f.repository.savePlacement("acme", 12, 34, now.toISOString(), original.mapKey);
+    await f.repository.savePlacement("bolt", 80, 90, now.toISOString(), original.mapKey);
+    await assert.rejects(f.service.selectAxes({ xSlug: "target_buyer_weight", ySlug: "breadth_of_offering", mapKey: original.mapKey }), /Confirm/);
+    assert.equal((await f.repository.listPlacements()).length, 2);
+    await choose(f, "target_buyer_weight", "breadth_of_offering");
+    same(await f.repository.listPlacements(), []);
+    await f.repository.savePlacement("acme", 40, 50, now.toISOString());
+    await choose(f, "delivery_model", "target_buyer_weight");
+    same(await f.repository.listPlacements(), []);
+    await select(f);
+    assert.notEqual((await f.repository.getPositioningAxes()).mapKey, original.mapKey, "returning to an old pair creates a new revision");
+    same(await f.repository.listPlacements(), [], "old positions are not silently restored");
+    await assert.rejects(f.repository.savePlacement("acme", 99, 99, now.toISOString(), original.mapKey), /axes changed/);
+    await assert.rejects(f.repository.clearPlacement("bolt", original.mapKey), /axes changed/);
+    await assert.rejects(f.repository.savePositioningAxes("Old", "Axes", now.toISOString(), original.mapKey), /axes changed/);
+    same(await f.repository.listPlacements(), []);
+  } finally { await f.mf.dispose(); }
+});
+
+test("failed axis writes roll back resets; reselecting unchanged axes preserves placements", async () => {
+  const f = await open(scoringRouter(60));
+  try {
+    await select(f);
+    await f.repository.savePlacement("acme", 12, 34, now.toISOString());
+    const original = await f.repository.getPositioningAxes();
+    await select(f);
+    assert.equal((await f.repository.getPositioningAxes()).mapKey, original.mapKey);
+    same(await f.repository.listPlacements(), [{ companyId: "acme", x: 12, y: 34 }]);
+    await f.run("CREATE TRIGGER refuse_axis_update BEFORE UPDATE ON ci_positioning_axes BEGIN SELECT RAISE(ABORT, 'test save failure'); END");
+    await assert.rejects(choose(f, "delivery_model", "target_buyer_weight"), /test save failure/);
+    assert.equal((await f.repository.getPositioningAxes()).mapKey, original.mapKey);
+    same(await f.repository.listPlacements(), [{ companyId: "acme", x: 12, y: 34 }]);
+  } finally { await f.mf.dispose(); }
+});
+
+test("scoped assessment, generation and review exclude other companies and invalid scope never invokes a provider", async () => {
+  let requests = 0;
+  const router = scoringRouter(70);
+  const f = await open({ execute: async (input: Parameters<typeof router.execute>[0]) => { requests += 1; return router.execute(input); } });
+  try {
+    for (const company of ["us", "acme", "bolt"]) await f.addSignals(company, 3);
+    await select(f);
+    const state = await f.service.state(["acme"]);
+    same(state.companies.map((company) => company.id), ["acme"]);
+    const result = await f.service.suggest(["acme"], state.mapKey);
+    assert.equal(result.proposed, 2);
+    assert.equal(requests, 1);
+    same((await f.service.state(["bolt"])).companies[0]?.proposals, []);
+    same((await f.all<{ company_id: string }>("SELECT DISTINCT company_id FROM ci_positioning_proposals")).map((row: { company_id: string }) => row.company_id), ["acme"]);
+    await assert.rejects(f.service.suggest([], state.mapKey), /at least one/);
+    await assert.rejects(f.service.suggest(["missing"], state.mapKey), /companies changed/);
+    await assert.rejects(f.service.suggest(["bolt"], "old-map"), /axes changed/);
+    assert.equal(requests, 1);
+  } finally { await f.mf.dispose(); }
+});
+
+test("old proposal IDs, changed signals and changed axes cannot accept an unseen or stale point", async () => {
+  const f = await open(scoringRouter(65));
+  try {
+    await f.addSignals("acme", 3);
+    await select(f);
+    await f.service.suggest(["acme"]);
+    const state = await f.service.state(["acme"]);
+    const proposalIds = state.companies[0]!.proposals.map((proposal) => proposal.id);
+    await assert.rejects(f.service.decide("acme", { decision: "accept", mapKey: state.mapKey, proposalIds: ["unseen"] }), /suggestions changed/);
+    await f.addSignals("acme", 1);
+    await assert.rejects(f.service.decide("acme", { decision: "accept", mapKey: state.mapKey, proposalIds }), /Signals or rubric changed/);
+    same(await f.repository.listPlacements(), []);
+    await choose(f, "delivery_model", "target_buyer_weight");
+    assert.equal((await f.all<{ n: number }>("SELECT COUNT(*) AS n FROM ci_positioning_proposals WHERE state = 'proposed'"))[0]?.n, 0);
+    await assert.rejects(f.service.decide("acme", { decision: "accept", mapKey: state.mapKey, proposalIds }), /axes changed/);
+    await f.repository.savePositioningAxes("Manual reach", "Manual depth", now.toISOString());
+    const manual = await f.service.state(["acme"]);
+    assert.equal(manual.selection.x, null);
+    assert.equal(manual.selection.y, null);
+    await assert.rejects(f.service.suggest(["acme"], manual.mapKey), /Choose the two axes/);
+  } finally { await f.mf.dispose(); }
+});
+
+test("review and placement are atomic and competing decisions cannot overwrite a saved point", async () => {
+  const f = await open(scoringRouter(65));
+  try {
+    await f.addSignals("acme", 3);
+    await select(f);
+    await f.service.suggest(["acme"]);
+    const state = await f.service.state(["acme"]);
+    const ids = state.companies[0]!.proposals.map((proposal) => proposal.id);
+    await f.run("CREATE TRIGGER refuse_proposal_review BEFORE UPDATE ON ci_positioning_proposals BEGIN SELECT RAISE(ABORT, 'test review failure'); END");
+    await assert.rejects(decide(f, "acme", { decision: "accept" }), /test review failure/);
+    same(await f.repository.listPlacements(), []);
+    assert.ok((await f.service.state(["acme"])).companies[0]!.proposals.every((proposal) => proposal.state === "proposed"));
+    await f.run("DROP TRIGGER refuse_proposal_review");
+    await f.run("CREATE TRIGGER refuse_review_feedback BEFORE INSERT ON ci_feedback BEGIN SELECT RAISE(ABORT, 'test feedback failure'); END");
+    await assert.rejects(decide(f, "acme", { decision: "accept" }), /test feedback failure/);
+    same(await f.repository.listPlacements(), []);
+    assert.ok((await f.service.state(["acme"])).companies[0]!.proposals.every((proposal) => proposal.state === "proposed"));
+    await f.run("DROP TRIGGER refuse_review_feedback");
+    await decide(f, "acme", { decision: "adjust", x: 20, y: 30 });
+    await assert.rejects(f.positioning.applyDecision({ companyId: "acme", ids, mapKey: state.mapKey, point: { x: 99, y: 99 }, state: "accepted", rejectionReason: null, reviewedAt: now.toISOString() }), /pending suggestions changed/);
+    same(await f.repository.listPlacements(), [{ companyId: "acme", x: 20, y: 30 }]);
+  } finally { await f.mf.dispose(); }
+});
+
+test("a partial suggestion cannot be accepted but supports explicit numeric adjustment", async () => {
+  const f = await open(scoringRouter(65));
+  try {
+    await f.addSignals("acme", 3);
+    await select(f);
+    await f.service.suggest(["acme"]);
+    await f.run("DELETE FROM ci_positioning_proposals WHERE axis_slug = 'target_buyer_weight'");
+    await assert.rejects(decide(f, "acme", { decision: "accept" }), /Both axes need a suggestion/);
+    same(await f.repository.listPlacements(), []);
+    await decide(f, "acme", { decision: "adjust", x: 24, y: 68 });
+    same(await f.repository.listPlacements(), [{ companyId: "acme", x: 24, y: 68 }]);
+    const feedback = await f.all<{ decision: string }>("SELECT decision FROM ci_feedback WHERE entity_type = 'positioning'");
+    same(feedback.map((row: { decision: string }) => row.decision), ["edit"]);
+  } finally { await f.mf.dispose(); }
+});
+
+test("an in-flight scoring result cannot enter the map after the axes change", async () => {
+  let changeAxes: () => Promise<unknown> = async () => {};
+  const router = scoringRouter(65);
+  const f = await open({ execute: async (input: Parameters<typeof router.execute>[0]) => { await changeAxes(); return router.execute(input); } });
+  try {
+    await f.addSignals("acme", 3);
+    await select(f);
+    changeAxes = () => choose(f, "delivery_model", "target_buyer_weight");
+    const result = await f.service.suggest(["acme"]);
+    assert.equal(result.status, "unresolved");
+    same(await f.all("SELECT id FROM ci_positioning_proposals"), []);
+    same(await f.repository.listPlacements(), []);
+    assert.equal((await f.all<{ state: string }>("SELECT state FROM ci_operations WHERE operation_type = 'positioning_scoring'"))[0]?.state, "unresolved");
+  } finally { await f.mf.dispose(); }
 });

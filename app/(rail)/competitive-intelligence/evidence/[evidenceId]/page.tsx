@@ -164,8 +164,8 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
       </Section>
       {isGovernance ? null : (
         <Section
-          title="Buying stage"
-          description="Which stage of the buyer's journey this content addresses. A deterministic rule on the page address and title sets a prior; the AI result is stored next to it. Corrections change the stage only, never the evidence."
+          title="Content targeting stage"
+          description="Which buying stage this content addresses, not a buyer committee journey mapping or persona relation. A deterministic page-address/title rule sets a prior; the AI result is stored next to it. Corrections change the content classification only, never the evidence or persona journey."
         >
           <dl className="detail-list ci-detail-single">
             <div>

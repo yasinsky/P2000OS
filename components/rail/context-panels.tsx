@@ -5,6 +5,8 @@ import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { MAX_AXIS_LABEL, MAX_POINT_BODY, MAX_POINT_TITLE, type Axes, type Placement, type ThinkingPoint } from "../../lib/context-manual";
 import { companyColor } from "../../lib/scope";
 import { Button, Pill } from "./primitives";
+import { PositioningPanel, type PositioningMutation } from "./positioning-panel";
+import type { PositioningState } from "../../lib/competitive-intelligence/positioning-service";
 
 const ENDPOINT = "/api/v1/competitive-intelligence/context";
 const fieldClass = "w-full rounded-md border border-line-strong bg-surface px-2 py-1 text-sm text-ink placeholder:text-ink-muted";
@@ -30,28 +32,58 @@ async function decideSuggestion(companyId: string, body: Record<string, unknown>
 }
 
 type MapCompany = { id: string; name: string; isSelf: boolean };
+type PositioningMapProps = { companies: MapCompany[]; placements: Placement[]; axes: Axes; mapKey: string; rubricAxes: boolean; suggestions?: Array<Placement & { proposalIds: string[] }> };
+
+export function PositioningWorkspace({ positioning, ...props }: PositioningMapProps & { positioning: PositioningState | null }) {
+  const locked = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const mutation: PositioningMutation = {
+    busy, locked,
+    start: () => { if (locked.current) return false; locked.current = true; setBusy(true); return true; },
+    end: () => { locked.current = false; setBusy(false); },
+  };
+  return <>
+    <PositioningMap {...props} mutation={mutation} />
+    {positioning ? <PositioningPanel state={positioning} mutation={mutation} /> : <p role="status" className="mt-3 text-xs text-danger">Positioning suggestions unavailable. Reload to retry; manual placements remain separate.</p>}
+  </>;
+}
 
 /**
  * A person's own positioning map. Click a company, then click the map (or drag a dot)
- * to place it; arrow keys nudge a focused dot. Suggested positions (dashed) come from accepted signals and stay
- * suggestions until accepted or adjusted.
+ * to place it, or enter coordinates. Arrow keys nudge a focused saved dot.
+ * Dashed suggestions come from accepted signals and require explicit review.
  */
-export function PositioningMap({ companies, placements, axes, suggestions = [] }: { companies: MapCompany[]; placements: Placement[]; axes: Axes; suggestions?: Placement[] }) {
+function PositioningMap({ companies, placements, axes, mapKey, rubricAxes, suggestions = [], mutation }: PositioningMapProps & { mutation: PositioningMutation }) {
   const router = useRouter();
   const mapRef = useRef<HTMLDivElement>(null);
   const [placed, setPlaced] = useState(() => new Map(placements.map((placement) => [placement.companyId, placement])));
   const [selected, setSelected] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
+  const dragOrigin = useRef<{ x: number; y: number } | null>(null);
   const [labels, setLabels] = useState(axes);
   const [editingAxes, setEditingAxes] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const persisted = useRef(new Map(placements.map((placement) => [placement.companyId, placement])));
+  const locked = mutation.locked;
+  const saving = mutation.busy;
+  const [xInput, setXInput] = useState("50");
+  const [yInput, setYInput] = useState("50");
+  const [confirmReset, setConfirmReset] = useState(false);
   // Suggested positions can be dragged; dropping one records it as the person's own placement.
   const [suggested, setSuggested] = useState(() => new Map<string, { x: number; y: number }>());
 
   async function adjustSuggestion(companyId: string, x: number, y: number) {
-    const failure = await decideSuggestion(companyId, { decision: "adjust", x, y });
+    if (!mutation.start()) return;
+    const failure = await decideSuggestion(companyId, { decision: "adjust", x, y, mapKey, proposalIds: suggestions.find((spot) => spot.companyId === companyId)?.proposalIds });
+    mutation.end();
+    setSuggested(new Map());
     setError(failure);
     if (!failure) router.refresh();
+  }
+
+  function selectCompany(companyId: string, selectedPoint?: { x: number; y: number }) {
+    const spot = selectedPoint ?? placed.get(companyId) ?? suggestions.find((item) => item.companyId === companyId) ?? { x: 50, y: 50 };
+    setSelected(companyId); setXInput(String(spot.x)); setYInput(String(spot.y));
   }
 
   function pointFor(event: { clientX: number; clientY: number }) {
@@ -63,28 +95,37 @@ export function PositioningMap({ companies, placements, axes, suggestions = [] }
   }
 
   async function save(companyId: string, x: number, y: number) {
-    setPlaced((current) => new Map(current).set(companyId, { companyId, x, y }));
-    const failure = await post({ action: "place", companyId, x, y });
+    if (!mutation.start()) return;
+    const failure = await post({ action: "place", companyId, x, y, mapKey });
+    mutation.end();
+    if (!failure) persisted.current = new Map(persisted.current).set(companyId, { companyId, x, y });
+    setPlaced(new Map(persisted.current));
+    setXInput(String((persisted.current.get(companyId) ?? { x: 50 }).x));
+    setYInput(String((persisted.current.get(companyId) ?? { y: 50 }).y));
     setError(failure);
     if (!failure) router.refresh();
   }
 
   async function remove(companyId: string) {
-    setPlaced((current) => { const next = new Map(current); next.delete(companyId); return next; });
-    setSelected(null);
-    const failure = await post({ action: "unplace", companyId });
+    if (!mutation.start()) return;
+    const failure = await post({ action: "unplace", companyId, mapKey });
+    mutation.end();
+    if (!failure) { persisted.current.delete(companyId); setPlaced(new Map(persisted.current)); setSelected(null); }
     setError(failure);
     if (!failure) router.refresh();
   }
 
   function onMapClick(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!selected || dragging) return;
+    if (!selected || dragging || locked.current) return;
     const point = pointFor(event);
-    if (point) void save(selected, point.x, point.y);
+    if (point) {
+      if (suggestions.some((spot) => spot.companyId === selected)) void adjustSuggestion(selected, point.x, point.y);
+      else void save(selected, point.x, point.y);
+    }
   }
 
   function onDotMove(event: ReactPointerEvent<HTMLElement>, companyId: string) {
-    if (dragging !== companyId) return;
+    if (dragging !== companyId || !hasDragged(event)) return;
     const point = pointFor(event);
     if (point) setPlaced((current) => new Map(current).set(companyId, { companyId, ...point }));
   }
@@ -93,11 +134,17 @@ export function PositioningMap({ companies, placements, axes, suggestions = [] }
     if (dragging !== companyId) return;
     setDragging(null);
     const point = pointFor(event);
-    if (point) void save(companyId, point.x, point.y);
+    if (point && hasDragged(event)) void save(companyId, point.x, point.y);
+    else setPlaced(new Map(persisted.current));
+    dragOrigin.current = null;
+  }
+
+  function hasDragged(event: { clientX: number; clientY: number }) {
+    return dragOrigin.current !== null && Math.hypot(event.clientX - dragOrigin.current.x, event.clientY - dragOrigin.current.y) > 3;
   }
 
   function nudge(key: string, companyId: string) {
-    const current = placed.get(companyId);
+    const current = persisted.current.get(companyId);
     const step = { ArrowLeft: [-2, 0], ArrowRight: [2, 0], ArrowUp: [0, 2], ArrowDown: [0, -2] }[key];
     if (!current || !step) return false;
     void save(companyId, Math.min(100, Math.max(0, current.x + step[0])), Math.min(100, Math.max(0, current.y + step[1])));
@@ -105,7 +152,9 @@ export function PositioningMap({ companies, placements, axes, suggestions = [] }
   }
 
   async function saveAxes() {
-    const failure = await post({ action: "axes", ...labels });
+    if (!confirmReset || !mutation.start()) return;
+    const failure = await post({ action: "axes", ...labels, mapKey, confirmReset });
+    mutation.end();
     setError(failure);
     if (!failure) { setEditingAxes(false); router.refresh(); }
   }
@@ -116,27 +165,29 @@ export function PositioningMap({ companies, placements, axes, suggestions = [] }
   return (
     <div>
       <div className="mb-2 flex items-center justify-between gap-2">
-        <Pill tone="info">Your view</Pill>
-        <button type="button" onClick={() => setEditingAxes((value) => !value)} className="text-xs text-brand-ink hover:underline">{editingAxes ? "Cancel" : "Edit axes"}</button>
+        <Pill tone="info">{rubricAxes ? "Rubric-backed axes · your placements" : "Manual axes · no rubric scoring"}</Pill>
+        <button type="button" disabled={saving} onClick={() => { setEditingAxes((value) => !value); setLabels(axes); setConfirmReset(false); }} className="text-xs text-brand-ink hover:underline">{editingAxes ? "Cancel" : rubricAxes ? "Use free-form axes" : "Edit axes"}</button>
       </div>
       {editingAxes ? (
         <div className="mb-3 space-y-2">
           <label className="block text-xs text-ink-muted">Horizontal axis<input value={labels.xLabel} maxLength={MAX_AXIS_LABEL} onChange={(event) => setLabels({ ...labels, xLabel: event.target.value })} className={fieldClass} /></label>
           <label className="block text-xs text-ink-muted">Vertical axis<input value={labels.yLabel} maxLength={MAX_AXIS_LABEL} onChange={(event) => setLabels({ ...labels, yLabel: event.target.value })} className={fieldClass} /></label>
-          <Button onClick={() => void saveAxes()}>Save axes</Button>
+          <label className="block text-xs"><input type="checkbox" checked={confirmReset} onChange={(event) => setConfirmReset(event.target.checked)} /> Changing axes clears all company placements and pending suggestions, including outside this scope. Returning to previous axes will not restore them. Free-form axes disable rubric suggestions.</label>
+          <Button disabled={saving || !confirmReset || !labels.xLabel.trim() || !labels.yLabel.trim()} onClick={() => void saveAxes()}>Save axes and reset map</Button>
         </div>
       ) : null}
       <div
         ref={mapRef}
         onPointerUp={onMapClick}
         role="application"
-        aria-label={`Positioning map: ${labels.yLabel} (vertical) against ${labels.xLabel} (horizontal)`}
+        aria-label={`Positioning map: ${axes.yLabel} (vertical) against ${axes.xLabel} (horizontal)`}
+        aria-busy={saving}
         className={`relative aspect-square touch-none rounded-lg border border-line bg-subtle ${selected ? "cursor-crosshair" : ""}`}
       >
         <div className="absolute inset-x-0 top-1/2 border-t border-dashed border-line-strong" />
         <div className="absolute inset-y-0 left-1/2 border-l border-dashed border-line-strong" />
-        <span className="absolute bottom-1 right-2 text-[10px] text-ink-muted">{labels.xLabel}</span>
-        <span className="absolute left-2 top-2 text-[10px] text-ink-muted">{labels.yLabel} ↑</span>
+        <span className="absolute bottom-1 right-2 text-[10px] text-ink-muted">{axes.xLabel}</span>
+        <span className="absolute left-2 top-2 text-[10px] text-ink-muted">{axes.yLabel} ↑</span>
         {companies.filter((company) => placed.has(company.id)).map((company) => {
           const spot = placed.get(company.id)!;
           return (
@@ -144,10 +195,12 @@ export function PositioningMap({ companies, placements, axes, suggestions = [] }
               key={company.id}
               type="button"
               aria-label={`${company.name}: ${spot.x} across, ${spot.y} up. Drag or use arrow keys to move.`}
-              onPointerDown={(event) => { event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId); setDragging(company.id); setSelected(company.id); }}
+              disabled={saving}
+              onClick={() => selectCompany(company.id)}
+              onPointerDown={(event) => { if (locked.current) return; event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId); dragOrigin.current = { x: event.clientX, y: event.clientY }; setDragging(company.id); selectCompany(company.id); }}
               onPointerMove={(event) => onDotMove(event, company.id)}
               onPointerUp={(event) => { event.stopPropagation(); onDotUp(event, company.id); }}
-              onPointerCancel={() => setDragging(null)}
+              onPointerCancel={() => { setDragging(null); dragOrigin.current = null; setPlaced(new Map(persisted.current)); }}
               onKeyDown={(event) => { if (nudge(event.key, company.id)) event.preventDefault(); }}
               className="absolute -translate-x-1/2 translate-y-1/2 cursor-grab text-center focus-visible:outline-2 focus-visible:outline-brand active:cursor-grabbing"
               style={{ left: `${spot.x}%`, bottom: `${spot.y}%` }}
@@ -164,12 +217,14 @@ export function PositioningMap({ companies, placements, axes, suggestions = [] }
             <button
               key={`suggested-${spot.companyId}`}
               type="button"
-              title={`${company.name}: suggested ${spot.x} across, ${spot.y} up. Drag to adjust, then use Accept below.`}
+              title={`${company.name}: suggested ${spot.x} across, ${spot.y} up. Drag to save an adjustment, or select to enter coordinates.`}
               aria-label={`${company.name}: suggested position ${spot.x} across, ${spot.y} up`}
-              onPointerDown={(event) => { event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId); setDragging(`s:${spot.companyId}`); }}
-              onPointerMove={(event) => { if (dragging === `s:${spot.companyId}`) { const point = pointFor(event); if (point) setSuggested((current) => new Map(current).set(spot.companyId, point)); } }}
-              onPointerUp={(event) => { event.stopPropagation(); if (dragging === `s:${spot.companyId}`) { setDragging(null); const point = pointFor(event); if (point) void adjustSuggestion(spot.companyId, point.x, point.y); } }}
-              onPointerCancel={() => setDragging(null)}
+              disabled={saving}
+              onClick={() => selectCompany(spot.companyId, spot)}
+              onPointerDown={(event) => { if (locked.current) return; event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId); dragOrigin.current = { x: event.clientX, y: event.clientY }; setDragging(`s:${spot.companyId}`); }}
+              onPointerMove={(event) => { if (dragging === `s:${spot.companyId}` && hasDragged(event)) { const point = pointFor(event); if (point) setSuggested((current) => new Map(current).set(spot.companyId, point)); } }}
+              onPointerUp={(event) => { event.stopPropagation(); if (dragging === `s:${spot.companyId}`) { setDragging(null); const point = pointFor(event); if (point && hasDragged(event)) void adjustSuggestion(spot.companyId, point.x, point.y); else setSuggested(new Map()); dragOrigin.current = null; } }}
+              onPointerCancel={() => { setDragging(null); dragOrigin.current = null; setSuggested(new Map()); }}
               className="absolute -translate-x-1/2 translate-y-1/2 cursor-grab text-center"
               style={{ left: `${(suggested.get(spot.companyId) ?? spot).x}%`, bottom: `${(suggested.get(spot.companyId) ?? spot).y}%` }}
             >
@@ -178,7 +233,7 @@ export function PositioningMap({ companies, placements, axes, suggestions = [] }
             </button>
           );
         })}
-        {!placed.size && !suggestions.length ? <p className="absolute inset-0 grid place-items-center px-6 text-center text-xs text-ink-muted">Pick a company below, then click here to place it.</p> : null}
+        {!placed.size && !suggestions.length ? <p className="pointer-events-none absolute inset-0 grid place-items-center px-6 text-center text-xs text-ink-muted">Pick a company below, then enter coordinates or click here to place it.</p> : null}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {unplaced.map((company) => (
@@ -186,15 +241,28 @@ export function PositioningMap({ companies, placements, axes, suggestions = [] }
             key={company.id}
             type="button"
             aria-pressed={selected === company.id}
-            onClick={() => setSelected(selected === company.id ? null : company.id)}
+            disabled={saving}
+            onClick={() => selectCompany(company.id)}
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${selected === company.id ? "border-brand bg-brand-tint text-brand-ink" : "border-line-strong text-ink hover:bg-subtle"}`}
           >
             <span aria-hidden="true" className="size-2 rounded-full" style={{ background: companyColor(company.id) }} />{company.name}
           </button>
         ))}
-        {selected && placed.has(selected) ? <Button variant="text" onClick={() => void remove(selected)}>Remove {selectedName}</Button> : null}
+        {selected && placed.has(selected) ? <Button variant="text" disabled={saving} onClick={() => void remove(selected)}>Remove {selectedName}</Button> : null}
       </div>
-      <p className="mt-2 text-[11px] text-ink-muted">Solid dots are placed by you; dashed dots are suggestions from accepted signals.{selected && !placed.has(selected) ? ` Click the map to place ${selectedName}.` : ""}</p>
+      {selected ? <form className="mt-3 space-y-2" onSubmit={(event) => {
+        event.preventDefault();
+        const x = Number(xInput); const y = Number(yInput);
+        if (!xInput.trim() || !yInput.trim() || !Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) { setError("Enter both coordinates from 0 to 100."); return; }
+        if (suggestions.some((spot) => spot.companyId === selected)) void adjustSuggestion(selected, Math.round(x), Math.round(y));
+        else void save(selected, Math.round(x), Math.round(y));
+      }}>
+        <p className="text-xs">Place {selectedName}. 0 is left / bottom; 100 is right / top.</p>
+        <label className="block text-xs">Horizontal: {axes.xLabel}<input type="number" min="0" max="100" step="1" value={xInput} onChange={(event) => setXInput(event.target.value)} className={fieldClass} /></label>
+        <label className="block text-xs">Vertical: {axes.yLabel}<input type="number" min="0" max="100" step="1" value={yInput} onChange={(event) => setYInput(event.target.value)} className={fieldClass} /></label>
+        <Button type="submit" disabled={saving}>{saving ? "Saving position…" : suggestions.some((spot) => spot.companyId === selected) ? "Save adjusted suggestion" : "Save position"}</Button>
+      </form> : null}
+      <p className="mt-2 text-[11px] text-ink-muted">Solid dots are saved placements; dashed dots are suggestions. Drag previews are not saved until released. Failed saves restore the last saved position. Select any company or dot to use coordinate fields; arrow keys nudge saved dots. While a save is pending, further moves are disabled.</p>
       {error ? <p role="status" className="mt-1 text-xs text-danger">{error}</p> : null}
     </div>
   );

@@ -5,6 +5,7 @@ import { REGISTER_STATE_LABELS, registerNeedsAttention, type SourceRegisterRow }
 import { GradeBadge } from "./grade-badge";
 import { Pill, type PillTone } from "./primitives";
 import { SourceRegisterEditor } from "./source-register-editor";
+import { SourceCandidateActions } from "./source-candidate-actions";
 
 const stateTone: Record<SourceRegisterRow["monitoringState"], PillTone> = {
   monitor: "success",
@@ -17,7 +18,7 @@ const stateTone: Record<SourceRegisterRow["monitoringState"], PillTone> = {
 /**
  * The source register (company dossier PRD): one table for Dataset → Sources, the
  * company Sources tab and dossier section 7. Configured sources can be edited inline
- * unless their company is archived; discovered candidates are listed read-only.
+ * unless their company is archived; discovered URLs require an explicit decision.
  */
 export function SourceRegisterTable({ rows, showCompany = false, editable = true, empty, action }: {
   rows: SourceRegisterRow[];
@@ -45,8 +46,9 @@ export function SourceRegisterTable({ rows, showCompany = false, editable = true
             {action ? <th scope="col" className="py-2 font-medium"><span className="sr-only">Actions</span></th> : null}
           </tr>
         </thead>
-        <tbody className="divide-y divide-line">
-          {rows.map((row) => (
+        {(["source", "candidate"] as const).map((kind) => <tbody key={kind} className="divide-y divide-line">
+          <tr><th colSpan={action ? 8 : 7} className="bg-subtle py-2 text-left text-xs font-medium">{kind === "source" ? "Configured sources" : "Discovered candidates · not configured"} · {rows.filter((row) => row.kind === kind).length}</th></tr>
+          {rows.filter((row) => row.kind === kind).map((row) => (
             <tr key={`${row.kind}:${row.id}`} className="align-top">
               <td className="max-w-72 py-3 pr-3">
                 <p className="truncate font-medium text-ink">{row.label}</p>
@@ -60,6 +62,7 @@ export function SourceRegisterTable({ rows, showCompany = false, editable = true
               <td className="py-3 pr-3"><GradeBadge code={row.grade.code} explanation={row.gradeExplanation} origin={row.grade.origin} /></td>
               <td className="py-3 pr-3">
                 <Pill tone={stateTone[row.monitoringState]}>{REGISTER_STATE_LABELS[row.monitoringState]}</Pill>
+                {row.kind === "source" && row.monitoringState === "monitor" ? <p className="mt-1 text-xs text-ink-muted">Enabled for on-demand capture. Regulator background schedules are managed in Dataset → Regulators.</p> : null}
                 {row.accessMode === "adapter_required" ? <p className="mt-1 text-xs text-ink-muted">Needs an adapter</p> : null}
                 {row.companyStatus === "archived" ? <p className="mt-1 text-xs text-ink-muted">Archived · suspended</p> : null}
               </td>
@@ -79,11 +82,12 @@ export function SourceRegisterTable({ rows, showCompany = false, editable = true
                     note={row.note}
                   />
                 ) : null}
+                {editable && row.kind === "candidate" && row.companyStatus === "active" ? <SourceCandidateActions id={row.id} companyId={row.companyId} collectable={row.accessMode === "collectable"} ignored={row.monitoringState === "ignore"} /> : null}
               </td>
               {action ? <td className="py-3 text-right">{action(row)}</td> : null}
             </tr>
           ))}
-        </tbody>
+        </tbody>)}
       </table>
     </div>
   );

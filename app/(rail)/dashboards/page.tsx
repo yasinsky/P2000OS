@@ -9,6 +9,9 @@ import { getCostLabCostOverview } from "../../../lib/cost-lab-data";
 import { resolveCostPeriodSelection } from "../../../lib/cost-periods";
 import { DASHBOARD_VIEWS, formatMicros, formatMs, formatPercent, formatUsd, resolveView, type DashboardView } from "../../../lib/dashboard-format";
 import { logFailure } from "../../../lib/monitoring";
+import Link from "next/link";
+import { operationHref } from "../../../lib/competitive-intelligence/operation-navigation";
+import type { CiOperation, CiOperationalIssue } from "../../../lib/competitive-intelligence/types";
 
 export const metadata: Metadata = { title: "Dashboards" };
 export const dynamic = "force-dynamic";
@@ -140,39 +143,54 @@ const stateTone: Record<string, PillTone> = {
 
 async function OperationsView() {
   const repository = getCiRepository();
-  const [operations, issues] = await Promise.all([
+  const [operations, active, issues] = await Promise.all([
     safe("operations", () => repository.listOperations({ limit: 50 })),
+    safe("active_operations", () => repository.listOperations({ active: true, limit: 200 })),
     safe("issues", () => repository.listOperationalIssues({ limit: 50 })),
   ]);
+  const history = operations?.filter((operation) => operation.companyStatus === "archived" || !["queued", "running", "awaiting_review"].includes(operation.state)) ?? [];
   const counts = new Map<string, number>();
-  for (const operation of operations ?? []) counts.set(operation.state, (counts.get(operation.state) ?? 0) + 1);
+  for (const operation of history) counts.set(operation.state, (counts.get(operation.state) ?? 0) + 1);
   return (
     <>
-      <Card title="Recent operations">
+      <div id="active-operations" className="scroll-mt-24">
+        <Card title="Current work" actions={<ButtonLink href="/competitive-intelligence/issues?category=review" variant="text">Review queue</ButtonLink>}>
+          <p className="mb-3 text-xs text-ink-muted">Running, queued and awaiting-review operations for active companies (up to 200). Counts are operations, not individual proposals. Empty extraction results are valid outcomes.</p>
+          {active === null ? <Unavailable what="Current operations" /> : <OperationTable operations={active} issues={issues ?? []} />}
+        </Card>
+      </div>
+      <Card title="Operation history">
         {operations === null ? <Unavailable what="Operations" /> : operations.length === 0 ? <p className="text-sm text-ink-muted">No operations recorded yet.</p> : (
           <>
             <div className="mb-4 flex flex-wrap gap-2">
               {[...counts].map(([state, count]) => <Pill key={state} tone={stateTone[state] ?? "neutral"}>{count} {state.replaceAll("_", " ")}</Pill>)}
             </div>
-            <DataTable
-              columns={["Operation", "Company", "State", "Started"]}
-              empty=""
-              rows={operations.map((operation) => [operation.operationType.replaceAll("_", " "), operation.companyName ?? "–", operation.state.replaceAll("_", " "), operation.createdAt.slice(0, 16).replace("T", " ")])}
-            />
+            <p className="mb-3 text-xs text-ink-muted">Recent completed/failed work and archived-company operations. Archived records are read-only, not current review work.</p>
+            <OperationTable operations={history} issues={issues ?? []} />
           </>
         )}
       </Card>
       <Card title="Open issues" actions={<ButtonLink href="/competitive-intelligence/issues" variant="text">Open Issue Center</ButtonLink>}>
         {issues === null ? <Unavailable what="Issues" /> : (
           <DataTable
-            columns={["Issue", "Company", "Stage", "Seen"]}
+            columns={["Issue", "Company", "Stage", "Seen", "Next action"]}
             empty="No open issues."
-            rows={issues.map((issue) => [issue.issueType.replaceAll("_", " "), issue.companyName ?? "–", issue.stage.replaceAll("_", " "), issue.occurrenceCount])}
+            rows={issues.map((issue) => [issue.issueType.replaceAll("_", " "), issue.companyName ?? "–", issue.stage.replaceAll("_", " "), issue.occurrenceCount, <Link key={issue.id} href={issue.primaryActionRoute ?? `/competitive-intelligence/issues?code=${encodeURIComponent(issue.safeErrorCode ?? "")}`} className="text-brand-ink underline">Resolve / inspect</Link>])}
           />
         )}
       </Card>
     </>
   );
+}
+
+function OperationTable({ operations, issues }: { operations: CiOperation[]; issues: CiOperationalIssue[] }) {
+  return <DataTable columns={["Operation / outcome", "Company", "State", "Started", "Next action"]} empty="No operations in this group." rows={operations.map((operation) => [
+    <div key={operation.id}><p>{operation.operationType.replaceAll("_", " ")}</p><p className="text-xs text-ink-muted">{operation.message}</p><details className="text-xs"><summary>Technical details</summary>{operation.id}{operation.safeErrorCode ? ` · ${operation.safeErrorCode}` : ""}</details></div>,
+    operation.companyId ? <Link key="company" className="text-brand-ink underline" href={`/competitive-intelligence/companies/${encodeURIComponent(operation.companyId)}`}>{operation.companyName ?? "Company"}{operation.companyStatus === "archived" ? " · Archived / read-only" : ""}</Link> : "Workspace",
+    operation.state.replaceAll("_", " "),
+    operation.createdAt.slice(0, 16).replace("T", " "),
+    <Link key="action" className="text-brand-ink underline" href={operationHref({ ...operation, resultRoute: operation.companyStatus === "archived" ? operation.resultRoute : issues.find((issue) => issue.lastOperationId === operation.id)?.primaryActionRoute ?? operation.resultRoute })}>{operation.companyStatus === "archived" ? "Inspect history" : operation.state === "awaiting_review" ? "Review" : ["failed", "blocked", "unresolved", "stale", "partially_succeeded"].includes(operation.state) ? "Resolve / inspect" : "Open result / progress"}</Link>,
+  ])} />;
 }
 
 /** Policy review: the feedback aggregation, read-only. Proposals are text; nothing here applies them. */

@@ -116,9 +116,10 @@ export async function TimelineTab({ params }: { params: Params }) {
           title="No reviewed events yet"
           description={proposedCount
             ? `${proposedCount} extracted event${proposedCount === 1 ? " is" : "s are"} waiting for review. Accept them in a company's review queue, or include proposed events to preview them here.`
-            : "Events come from two places: add one by hand on a company page, or run “Find events in evidence” there and review what it proposes. Only accepted events show here by default."}
+            : "No accepted dates in this scope is a valid outcome. Read selected Statements in Exploration and optionally find Timeline candidates; review a supported dated proposal before it appears here. Accepting a Signal does not create an event."}
         >
-          <Link href="/dataset?tab=companies" className="text-sm font-medium text-brand-ink hover:underline">Open companies</Link>
+          <Link href={`/exploration?tab=statements${scope ? `&scope=${encodeURIComponent(scope)}` : ""}${filters.marketContext ? "" : "&market=0"}`} className="text-sm font-medium text-brand-ink hover:underline">Read Statements / find dated candidates</Link>
+          {proposedCount ? <Link href="/competitive-intelligence/issues?category=review" className="text-sm font-medium text-brand-ink hover:underline">Open review queue</Link> : null}
           {proposedCount ? <Link href={href({ state: "all" })} className="text-sm font-medium text-brand-ink hover:underline">Include proposed</Link> : null}
         </EmptyState>
       ) : null}

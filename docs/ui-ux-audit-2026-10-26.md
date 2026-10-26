@@ -603,7 +603,7 @@ This is an implementation backlog, not a statement that changes have shipped. Ea
 
 ### Implementation progress
 
-**2026-10-26: A01-A08 implemented locally on `audit/ui-ux-app-flows`; not deployed. A09-A14 remain pending.**
+**2026-10-26: A01-A12 implemented locally on `audit/ui-ux-app-flows`; not deployed. A13-A14 remain pending. D1 migrations 0035 (A09), 0036 (A10) and Supabase migration 20261026210000 (A12) are required before deploying these changes. A11 adds no migration.**
 
 #### A01 validation and behavior
 
@@ -786,6 +786,111 @@ npm exec tsc -- --noEmit
 ```
 
 Changed-file ESLint (including new modules) and `git diff --check` passed. Local browser validation used intercepted reading/extraction with real local evidence and review writes: Dataset -> source-filtered Statements -> cited answer -> proposed effective date -> explicit acceptance -> focused Timeline/source/update links, retained competitor subset, default-proposed exclusion, assessed triage without automatic acceptance, and include/hide across Statements/Evidence/Signals/Timeline. The new connection panel and context control fit 320px. These checks do not establish live model quality. No production writes, paid provider calls, commits, deployments, new dependencies or migrations.
+
+#### A09 validation and behavior
+
+- Added a saved structured briefing-readiness snapshot using migration `0035_brief_readiness.sql`, registered in local setup. Legacy snapshots remain unverified rather than inferred from titles. Only active verified-ready versions enter the ready list; insufficient/unverified/superseded versions retain reasons, dates, provenance and saved downloads. No fallback to superseded output or automatic regeneration.
+- Company profiles connect material, pending decisions, accepted knowledge/Signals/events, current composition prerequisites and gap-resolution links. Readiness uses the same 20-evidence / 12-insight input window as composition; counts explicitly disclose that bound. Saved readiness is a generation-time check, not a claim that old facts remain current. Archived companies cannot compose new outputs.
+- Activity preserves known work on failed/non-OK/malformed polls, announces stale/unavailable state, retries and clears known work only on a valid empty response. Review counts lead to Issue Center, then exact event/Signal/proposal/scan groups. Dashboards separates current work from completed/failed and archived-company history and exposes result/recovery actions; technical identifiers remain available progressively.
+- Source register groups and filters distinguish configured sources from discovered candidates. Exact candidate configure/ignore decisions persist without capture or AI. Promotion reuses matching sources and preserves source class; identical URLs on another company no longer suppress candidates. Unsupported access opens the Sources tab's real add-source form. Source and onboarding labels clarify manual capture versus separately configured regulator schedules.
+- Hooks open their supporting insight/evidence. Onboarding and Timeline empty states connect material -> Statements/cited reading -> explicit review -> accepted Context and explain that empty results, event generation and report generation are not completion requirements.
+
+Validation:
+
+```sh
+npx tsx --test tests/readiness-recovery.test.ts tests/company-dossier.test.ts tests/context-dossier.test.ts tests/context-timeline.test.ts tests/onboarding.test.ts tests/competitive-intelligence.test.ts
+# Passed: 144/144, including real D1 readiness persistence/history, legacy outputs,
+# exact source decisions/reuse/no capture/access/archive boundaries and existing reviewed-event flows.
+npx tsx --test tests/migration-lint.test.ts tests/regulators-navigation.test.ts tests/working-context.test.ts tests/scope.test.ts
+# Passed: 25/25.
+npm run db:lint
+# Passed.
+npm run build:vinext
+# Passed.
+npm exec tsc -- --noEmit
+# Only the same six baseline diagnostics in untouched tests/production-smoke.test.ts
+# and tests/signals-stage.test.ts; no new diagnostics.
+```
+
+Changed/new-file ESLint and `git diff --check` passed. Synthetic local browser fixtures verified current versus legacy/history briefings and no superseded fallback, current prerequisite reasons and recovery links, exact review navigation, failed/malformed activity polls retaining running/review work, successful retry/empty clearing and initial-unavailable state. Real local candidate configure/ignore writes survived reload, source filters submitted correctly, manual recovery found the real add-source form, and campaign hooks opened the exact supporting insight. Onboarding's final step teaches the connected journey without demanding generated objects. At 320px the new source filter form fit within its card and the source table retained local scrolling; this is not a claim that the separate A13 responsive backlog is resolved. AI/provider requests were blocked; existing event acceptance is covered by the connected regression suite and prior A07/A08 browser checks, not a new live-model onboarding experiment. Migration 0035 was applied only to local D1. No production write, deployment, commit or dependency addition.
+
+#### A10 validation and behavior
+
+- Chose the backlog's confirmed-invalidation option, not per-axis-pair map storage. Changing/swapping/replacing axes atomically clears all placements and invalidates pending proposals, including outside scope; returning to an old pair starts empty. Unchanged reselection is a no-op for placement meaning. Controls disclose the workspace-wide reset and require confirmation before writing.
+- Free-form edits stay drafts without relabelling the displayed map. Saving them resets placements and clears rubric selection. Rubric endpoints/anchors are inspectable, and manual-only mode cannot generate rubric suggestions. Assessment, topic candidates, generation and review now use the displayed active competitors; generation validates supplied IDs and the axis revision before providers.
+- Added numeric initial placement and adjustment, including partial suggestions, using labelled native controls/forms. Selecting a dot opens coordinates without reviewing it; only a drag beyond a small movement threshold saves an adjustment. Saved dots retain arrow-key nudges; pointer previews do not become saved claims before successful persistence. Failed saves restore persisted coordinates; failed removal and failed axis change retain the saved view. A shared map/panel lock serializes mutations rather than allowing out-of-order nudges or concurrent review to overwrite each other.
+- Migration `0036_positioning_revision.sql` guards writes against axis changes, including away-and-back changes to the same pair. Stale map writes and exact-proposal conflicts surface explicitly. Placement, proposal state and feedback commit together; failed review or feedback rolls all back. Signal/rubric drift prevents stale accept/adjust; stale suggestions may still be rejected. Scoring results returned after an axis change cannot enter the new map. No prompt, model-selection, dependency or schedule change.
+
+Validation:
+
+```sh
+npx tsx --test tests/positioning.test.ts tests/context-manual.test.ts tests/context-dossier.test.ts tests/onboarding.test.ts tests/working-context.test.ts tests/scope.test.ts tests/migration-lint.test.ts tests/readiness-recovery.test.ts tests/company-dossier.test.ts tests/competitive-intelligence.test.ts
+# Passed: 159/159, including actual D1 confirmed swaps/replacement/return, unchanged
+# reselection, stale revisions, atomic rollback/review, selected-company generation,
+# Signal drift, partial/manual mode and a scoring result arriving after an axis change.
+npm run db:lint
+# Passed.
+npm run build:vinext
+# Passed.
+npm exec tsc -- --noEmit
+# Only the same six baseline diagnostics in untouched tests/production-smoke.test.ts
+# and tests/signals-stage.test.ts; no new diagnostics.
+```
+
+Changed-file ESLint and `git diff --check` passed. Synthetic local browser fixtures verified numeric placement and reload persistence, dispatched arrow-key nudging, repeated nudges while a request was held in flight (only one request, axis reset/scoring/edit actions also disabled), failed save/removal rollback, successful removal, draft-label cancellation, failed axis-save retention, confirmed manual-axis reset and empty return to rubric axes, disabled manual-mode rubric scoring, scoped generation request IDs/review cards, selection without implicit review, real local proposal acceptance/adjustment/rejection and a 409 for an old map revision. Native pointer/keyboard activation in the shared non-visible browser was unreliable, so this is not a claim of a complete physical keyboard-only browser walkthrough; DOM activation, native buttons/forms and labelled numeric inputs verified the implementation paths. At 320px the map and new controls fit their card; the pre-existing persona-lens/library header overflow remains for A13. Migration 0036 was applied only locally; scoring was intercepted and no live/paid AI request was made. No production mutation, deployment, commit or dependency addition.
+
+#### A11 validation and behavior
+
+- Every creation field is correctable on the existing persona ID: title, role group, summary, buying roles and segment. The shared create/edit fields use the same constraints; comma-only roles are rejected. Corrections preserve nested ICP details, research, sources, pending/decided proposals, committee contributions and hypothesis status. Aggregate revision checks at the API and conditional repository write prevent stale edits, reviews, archive and restore from overwriting one another. Failed drafts stay visible with explicit conflict/retry feedback and a warning that reload discards unsaved input.
+- Defined the duplicate/archive policy: correct an existing profile instead of duplicating it; intentional named variants are allowed and should distinguish their segment/context; never auto-merge. Confirmed archive retains the same ID and full research/decision history as read-only reference, excludes it from active lists/totals/lenses/journey/shared API, and permits revision-safe restoration. Pending work is retained but not counted as active. Legacy JSON without an archive field remains active; no migration or destructive delete was added.
+- Reconciled **pending decisions** (pending proposals) and **claims needing validation** (needs-review or missing-source knowledge blocks) across Dataset, library, cards, detail and shared layers. Counts open separate URL-backed queues, including zero-work states; validation filtering uses the same predicate that excludes claims from shared knowledge. Saving a validation proposal opens decisions; it does not validate the claim until sourced acceptance. Rejection preserves the claim's validation need. Existing shared API field names remain compatible.
+- The create flow no longer refreshes immediately after navigation, avoiding a successful create being stranded on the library. Persona selectors render the server-known selection and page-specific effect without an empty Suspense fallback. Context reweights Thinking points; Statements sort term matches within their current page; shared layers show persona knowledge rather than claiming a Signal/persona association. Unavailable/archived URL selections are explicit. Header actions wrap so the new descriptions fit at 320px.
+- Added an inspectable [documented crosswalk](../README.md#buyer-committee-journey--content-targeting-crosswalk) in persona journey detail and Customer Journey. Committee stages remain distinct from Evidence/Signals content targeting. Internal alignment, business case and sign-off stay unmapped; implementation links to both onboarding and adoption. Related-content links explicitly choose All-company scope and include market context, retain exact content-stage filters through navigation and never imply a persona filter or rewrite either classification system. No model prompt, stage ID, routing, policy or AI-scoring changes.
+
+Validation:
+
+```sh
+npx tsx --test tests/personas.test.ts tests/persona-lens.test.ts tests/working-context.test.ts tests/scope.test.ts tests/signals-stage.test.ts tests/context-dossier.test.ts tests/company-dossier.test.ts tests/readiness-recovery.test.ts
+# Passed: 83/83. Real SQLite repository/API tests cover full corrections and
+# preservation, stale revisions, storage failure without partial writes,
+# source-less baseline counts, proposal acceptance/rejection, archive/restore
+# with pending history, active shared lists, and exact crosswalk filters.
+# Server-render tests cover selected/absent/archived lens values and effect labels.
+npm run build:vinext
+# Passed.
+npm exec tsc -- --noEmit
+# Only the six existing baseline diagnostics in tests/production-smoke.test.ts
+# and tests/signals-stage.test.ts; no new diagnostics.
+npm run db:lint
+# Passed; no new migration.
+```
+
+Changed/new-file ESLint and `git diff --check` passed. Local synthetic browser checks verified create-to-detail navigation, all five corrections and reload persistence, draft cancellation, an actual 409 from a concurrent update with draft retention, failed archive retaining active state/confirmation, confirmed archive/read-only controls, retained pending work, archived library filtering, restored identity/history and active shared-list exclusion. Dataset/library/card totals matched shared API counts (including source-less baseline claims); linked queues contained exactly their work units, sourced acceptance reduced both counts, and an evidence proposal from validation opened decisions. Crosswalk links opened the exact accepted-Signal content stage with All-company scope and no persona filter. Persona forms/queues/crosswalk and the Context selector/header were checked at 320px. Selector changes preserved selected-company and regulatory-context parameters. Local browser automation used DOM activation where native activation was unreliable; this is not a claim of a full physical keyboard-only audit. No production changes, commit, deployment, dependency addition or live/paid AI request.
+
+#### A12 validation and behavior
+
+- Alias, active sender and guide-history reads have independent available/unavailable results. Query errors and rejected reads are logged, never converted into successful empty state. Only affected controls are withheld; unrelated known settings remain usable. Section-local retries reload the current URL. Disconnected capture also offers retry. Quota failures retain a visible section, state that limits were not removed/reset and offer retry.
+- Manual guide delivery uses one durable row per owner/type/normalized recipient, atomic service-role reservation and attempt-guarded finalization. A provider rejection or missing configuration is retryable; retries skip successful recipients and new verified recipients remain eligible. Concurrent requests reserve a recipient once. `sent:false` no longer becomes client success. Row-level reads are owner-scoped; authenticated/anonymous callers cannot mutate the ledger or invoke claim/finalize RPCs.
+- UI labels distinguish not requested, submission in progress, provider accepted, failed and unknown. A Postmark message ID and success acknowledgement establish **submission**, not inbox delivery. A 15-second timeout, network loss, 5xx, malformed acknowledgement or failure to persist an accepted attempt never becomes safe-to-retry success/failure. Reload status; administrators reconcile unknown/abandoned sending states against provider logs before marking accepted or retryable. There is no automatic stale-reservation expiry or end-to-end exactly-once/delivery guarantee.
+- The migration conservatively maps legacy account-wide claims to unknown possible historical recipients rather than inventing success or blindly sending again. Old claims remain intact; their RPC now rejects guide claims so an old app version cannot bypass the recipient ledger during rollout. Post-verification guides share the reservation/finalization mechanism; first-upload and review-ratio nudges are unchanged. The [README](../README.md#settings-and-guide-delivery-recovery) documents coordinated rollout, backfill and operator recovery. No migration was applied to a linked Supabase backend.
+- Verification resend announces destination, inbox/spam guidance and 24-hour expiry; auto-verification says no email was sent. Errors do not announce success. No cooldown is currently enforced. Guide instructions use Dataset Files and explicit review/import rather than an obsolete Review destination.
+
+Validation:
+
+```sh
+npx tsx --test tests/settings-recovery.test.ts tests/ai-quota-page-resilience.test.ts tests/email-intake-verification.test.ts tests/email-intake-supabase-ui.test.ts
+# Passed: 27/27.
+npm run build:vinext
+# Passed.
+npm exec tsc -- --noEmit
+# Only the six known baseline diagnostics in production-smoke/signals-stage tests.
+npm run db:lint
+# Passed. The new migration is Supabase PostgreSQL, not D1.
+```
+
+An isolated PGlite PostgreSQL execution applied the actual old lifecycle and new delivery migrations and verified conservative legacy backfill, reservation uniqueness, failed retry, accepted/unknown no-resend, attempt-ID compare-and-set, newly added recipients, tenant RLS, authenticated/anonymous mutation/RPC denial, blocked obsolete guide claims and unchanged first-upload one-time behavior. The validator was installed only in the session workspace after the package was unavailable; repository dependencies are unchanged. Provider/API tests use synthetic transports, not live Postmark. Changed-file ESLint and `git diff --check` passed.
+
+Browser validation used the local app for disconnected capture and reload, plus an isolated local harness rendering the actual settings components with runtime session/router boundaries stubbed. The harness verified each alias/sender/guide/quota failure -> reload recovery without setup controls, confirmed guide rejection -> successful retry -> disabled submitted action, announced verification resend, and unknown-outcome resend blocking/status reload. New notices, recipient lists and controls fit 320px without document overflow. Provider endpoints were intercepted; no real email was sent. This is not a claim of live inbox delivery, production-backend migration testing or a full physical keyboard-only walkthrough. No production mutation, deployment or commit.
 
 ### A01. Replace scope modes with company selection and reset
 

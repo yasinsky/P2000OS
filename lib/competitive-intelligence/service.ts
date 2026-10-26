@@ -1379,6 +1379,7 @@ export class CompetitiveIntelligenceService {
     if (!company) {
       throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
     }
+    if (company.status !== "active") throw new CiValidationError("Archived companies are read-only.", "COMPANY_ARCHIVED", 409);
     const rawUrl = boundedText(input.url, "Source URL", {
       required: true,
       max: 2_000,
@@ -1416,6 +1417,33 @@ export class CompetitiveIntelligenceService {
     };
     source.reliabilityGrade = effectiveGrade(source).code;
     return this.repository.createSource(source);
+  }
+
+  async decideSourceCandidate(candidateId: string, input: Record<string, unknown>) {
+    const candidate = await this.repository.getSourceCandidate(candidateId);
+    if (!candidate) throw new CiValidationError("Discovered source not found.", "SOURCE_CANDIDATE_NOT_FOUND", 404);
+    const company = await this.repository.getCompany(candidate.companyId);
+    if (!company || company.status !== "active") throw new CiValidationError("Archived or unavailable companies cannot change sources.", "COMPANY_ARCHIVED", 409);
+    if (input.decision !== "monitor" && input.decision !== "ignore") throw new CiValidationError("Choose configure for manual capture or ignore.", "SOURCE_DECISION_INVALID", 400);
+    let sourceId: string | null = null;
+    if (input.decision === "monitor") {
+      if (candidate.accessMode !== "collectable") throw new CiValidationError("This source needs manual access or an adapter. Open the company Sources tab to add supported material.", "SOURCE_ACCESS_UNSUPPORTED", 409);
+      const url = normalizePublicUrl(candidate.finalUrl ?? candidate.requestedUrl);
+      const existing = (await this.repository.listSources(company.id)).find((source) => source.canonicalUrl === url);
+      const source = existing ?? await this.createSource(company.id, {
+        url, label: `${candidate.sourceClass.replaceAll("_", " ")} · ${company.name}`, sourceType: candidate.sourceClass,
+      });
+      sourceId = source.id;
+      if (existing && existing.monitoringState !== "monitor") await this.updateSourceRegister(existing.id, { monitoringState: "monitor" });
+    }
+    await this.repository.decideSourceCandidate(candidateId, input.decision);
+    await recordDecision(this.repository, {
+      entityType: "source_candidate", entityId: candidateId,
+      decision: input.decision === "ignore" ? "ignore" : "accept",
+      comment: `Discovered source ${input.decision === "ignore" ? "ignored" : "configured for capture"}.`,
+      pattern: { sourceClass: candidate.sourceClass, accessMode: candidate.accessMode },
+    }, { id: this.id, now: this.now });
+    return { candidateId, decision: input.decision, sourceId, automaticCapture: false };
   }
 
   /**
@@ -2216,6 +2244,9 @@ export class CompetitiveIntelligenceService {
     if (!company) {
       throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
     }
+    if (company.status === "archived") {
+      throw new CiValidationError("Archived companies are read-only. Restore the company before composing a new briefing.", "COMPANY_ARCHIVED", 409);
+    }
     const operation = await this.beginOperation({
       operationType: "brief_generation",
       companyId,
@@ -2347,6 +2378,7 @@ export class CompetitiveIntelligenceService {
       supersedesId,
       generatedAt,
       evidenceIds: evidence.map((item) => item.id),
+      readiness,
     });
     return { briefId, version, readiness: readiness.status };
   }

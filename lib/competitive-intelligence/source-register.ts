@@ -47,7 +47,7 @@ export interface RegisterCandidate {
 }
 
 export const REGISTER_STATE_LABELS: Record<SourceRegisterState, string> = {
-  monitor: "Monitored",
+  monitor: "Selected for capture",
   collect_once: "Collect once",
   ignore: "Ignored",
   needs_manual_access: "Needs manual access",
@@ -106,13 +106,13 @@ export function buildSourceRegister(input: {
       evidenceCount: input.evidenceCounts?.get(source.id) ?? 0,
     };
   });
-  const configured = new Set(input.sources.flatMap((source) => [urlKey(source.canonicalUrl), urlKey(source.url)]));
+  const configured = new Set(input.sources.flatMap((source) => [`${source.companyId}|${urlKey(source.canonicalUrl)}`, `${source.companyId}|${urlKey(source.url)}`]));
   const seen = new Map<string, RegisterCandidate>();
   const counts = new Map<string, number>();
   // Newest manifest entry per company and URL wins; every entry that collected evidence counts.
   for (const candidate of [...(input.candidates ?? [])].sort((left, right) => right.createdAt.localeCompare(left.createdAt))) {
     const key = `${candidate.companyId}|${urlKey(candidate.finalUrl ?? candidate.requestedUrl)}`;
-    if (configured.has(urlKey(candidate.finalUrl ?? candidate.requestedUrl)) || configured.has(urlKey(candidate.requestedUrl))) continue;
+    if (configured.has(key) || configured.has(`${candidate.companyId}|${urlKey(candidate.requestedUrl)}`)) continue;
     if (candidate.evidenceId) counts.set(key, (counts.get(key) ?? 0) + 1);
     if (!seen.has(key)) seen.set(key, candidate);
   }

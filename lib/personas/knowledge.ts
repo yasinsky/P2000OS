@@ -8,7 +8,13 @@ const url = z.string().trim().max(2000).refine((value) => {
 }, "Use an http or https source URL.");
 export const createPersonaSchema = z.object({
   title: text(140), roleGroup: text(100), summary: text(2000),
-  roles: text(300), segment: text(1000),
+  roles: text(300).refine((value) => value.split(",").some((role) => role.trim()), "Enter at least one buying role."), segment: text(1000),
+});
+export const editPersonaSchema = createPersonaSchema.extend({
+  action: z.literal("edit"), revision: z.number().int().positive(),
+});
+export const personaLifecycleSchema = z.object({
+  action: z.enum(["archive", "restore"]), revision: z.number().int().positive(),
 });
 export const proposalSchema = z.object({
   revision: z.number().int().positive(), blockId: z.string().max(200).nullable().default(null),
@@ -33,7 +39,38 @@ export function makePersona(input: z.infer<typeof createPersonaSchema>, id: stri
     purchaseCycle: [], blocks: [], proposals: [], revision: 1, createdAt: now, updatedAt: now,
   };
 }
+export function editPersona(persona: Persona, input: z.infer<typeof editPersonaSchema>, now: string): Persona {
+  if (input.revision !== persona.revision) throw new PersonaError("This persona changed. Reload before correcting its definition.", 409);
+  if (persona.archivedAt) throw new PersonaError("Restore this persona before changing it.", 409);
+  return {
+    ...persona, title: input.title, roleGroup: input.roleGroup, summary: input.summary,
+    roleInBuyingProcess: input.roles.split(",").map((role) => role.trim()).filter(Boolean),
+    icp: { ...persona.icp, segment: input.segment }, revision: persona.revision + 1, updatedAt: now,
+  };
+}
+export function changePersonaLifecycle(persona: Persona, input: z.infer<typeof personaLifecycleSchema>, now: string): Persona {
+  if (input.revision !== persona.revision) throw new PersonaError("This persona changed. Reload before changing its archive state.", 409);
+  if (Boolean(persona.archivedAt) === (input.action === "archive")) throw new PersonaError("This persona's archive state already changed. Reload the latest version.", 409);
+  return { ...persona, archivedAt: input.action === "archive" ? now : null, revision: persona.revision + 1, updatedAt: now };
+}
+
+export function needsPersonaValidation(block: Persona["blocks"][number]) {
+  return block.status === "needs_review" || !block.sources.some((source) => source.documentId !== "needs-source");
+}
+export function personaWork(persona: Persona) {
+  return {
+    decisions: persona.proposals.filter((proposal) => proposal.status === "pending"),
+    validation: persona.blocks.filter(needsPersonaValidation),
+  };
+}
+export function pendingDecisionLabel(count: number) {
+  return `${count} pending decision${count === 1 ? "" : "s"}`;
+}
+export function validationClaimLabel(count: number) {
+  return `${count} claim${count === 1 ? "" : "s"} needing validation`;
+}
 export function addProposal(persona: Persona, input: z.infer<typeof proposalSchema>, id: string, now: string): Persona {
+  if (persona.archivedAt) throw new PersonaError("Restore this persona before adding evidence.", 409);
   const block = input.blockId ? persona.blocks.find((b) => b.id === input.blockId) : null;
   if (input.blockId && !block) throw new PersonaError("That knowledge block no longer exists.", 404);
   if (block && block.category !== input.category) throw new PersonaError("Use the existing block’s topic for an update.");
@@ -50,6 +87,7 @@ export function addProposal(persona: Persona, input: z.infer<typeof proposalSche
   return { ...persona, proposals: [proposal, ...persona.proposals], revision: persona.revision + 1, updatedAt: now };
 }
 export function decideProposal(persona: Persona, input: z.infer<typeof decisionSchema>, now: string): Persona {
+  if (persona.archivedAt) throw new PersonaError("Restore this persona before reviewing proposals.", 409);
   const proposal = persona.proposals.find((p) => p.id === input.proposalId);
   if (!proposal) throw new PersonaError("Update not found.", 404);
   if (proposal.status !== "pending") throw new PersonaError("This update has already been reviewed.", 409);
@@ -69,7 +107,7 @@ export function decideProposal(persona: Persona, input: z.infer<typeof decisionS
     proposals: persona.proposals.map((p) => p.id === proposal.id ? { ...p, status: input.decision, decidedAt: now } : p) };
 }
 export function sharedKnowledge(persona: Persona) {
-  const knowledge = persona.blocks.filter((b) => b.status !== "needs_review" && b.sources.some((s) => s.documentId !== "needs-source"));
+  const knowledge = persona.blocks.filter((block) => !needsPersonaValidation(block));
   return {
     id: persona.id, title: persona.title, roleGroup: persona.roleGroup, hypothesis: persona.hypothesis,
     revision: persona.revision, updatedAt: persona.updatedAt, knowledge,
@@ -79,6 +117,6 @@ export function sharedKnowledge(persona: Persona) {
   };
 }
 export function matchesPersona(persona: Persona, query: string) {
-  return JSON.stringify([persona.title, persona.roleGroup, persona.summary, persona.icp, persona.blocks, persona.stakeholders])
+  return JSON.stringify([persona.title, persona.roleGroup, persona.summary, persona.roleInBuyingProcess, persona.icp, persona.blocks, persona.stakeholders])
     .toLowerCase().includes(query.trim().toLowerCase());
 }

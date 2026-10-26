@@ -1,5 +1,5 @@
 import { classifyDiscoverySource } from "./profile-scan";
-import type { CiSource, CiSourceClass } from "./types";
+import { CI_SOURCE_CLASSES, type CiSource, type CiSourceClass } from "./types";
 
 /**
  * Two-axis source grades (framework D1, adapted from the NATO Admiralty system).
@@ -108,6 +108,8 @@ const SOURCE_TYPE_CLASSES: Record<string, CiSourceClass> = {
 };
 
 export function sourceClassOf(source: Pick<CiSource, "sourceType" | "url">): CiSourceClass {
+  const controlled = CI_SOURCE_CLASSES.find((item) => item === source.sourceType.toLowerCase());
+  if (controlled) return controlled;
   const byType = SOURCE_TYPE_CLASSES[source.sourceType.toLowerCase()];
   if (byType) return byType;
   try {

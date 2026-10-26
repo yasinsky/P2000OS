@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { addProposal, createPersonaSchema, decideProposal, makePersona, matchesPersona, proposalSchema, sharedKnowledge } from "../lib/personas/knowledge";
+import { addProposal, changePersonaLifecycle, createPersonaSchema, decideProposal, editPersona, editPersonaSchema, makePersona, matchesPersona, needsPersonaValidation, pendingDecisionLabel, personaWork, proposalSchema, sharedKnowledge, validationClaimLabel } from "../lib/personas/knowledge";
 import { PersonaRepository } from "../lib/personas/repository";
 import { readPersonaRequest } from "../lib/personas/http";
 import { JOURNEY_STAGES } from "../lib/personas/types";
+import { JOURNEY_CONTENT_CROSSWALK, relatedStageHref } from "../lib/personas/stage-crosswalk";
+import { CI_BUYING_STAGE_SLUGS } from "../lib/competitive-intelligence/stage-prior";
+import { workingContextHref } from "../lib/working-context";
 import { loadServerModule } from "./helpers/server-module";
 
 // Run the real repository SQL against SQLite, including conditional updates.
@@ -156,4 +159,141 @@ test("API verifies quoted library and market evidence and keeps canonical proven
     assert.equal(persona.proposals[0].source.documentTitle, "Canonical market source");
     assert.equal(persona.proposals[0].source.sourceType, "market_signal");
   } finally { f.sqlite.close(); }
+});
+
+test("all creation fields can be corrected without replacing research, identity or nested context", async () => {
+  const f = fixture();
+  try {
+    const original = (await f.repository.get("cfo-martha"))!;
+    const fields = editPersonaSchema.parse({ action: "edit", revision: 1, title: "Corrected buyer", roleGroup: "New group", summary: "Corrected context", roles: "champion, approver", segment: "New segment" });
+    const edited = await f.repository.save(editPersona(original, fields, now), 1);
+    const reloaded = (await f.anotherRepository.get(original.id))!;
+    assert.deepEqual(reloaded, edited);
+    assert.equal(edited.title, fields.title); assert.equal(edited.roleGroup, fields.roleGroup);
+    assert.equal(edited.summary, fields.summary); assert.equal(edited.icp.segment, fields.segment);
+    assert.deepEqual(edited.roleInBuyingProcess, ["champion", "approver"]);
+    assert.ok(matchesPersona(edited, "approver"));
+    assert.deepEqual(edited.icp.companyCharacteristics, original.icp.companyCharacteristics);
+    assert.deepEqual(edited.icp.salesNotes, original.icp.salesNotes);
+    assert.deepEqual(edited.blocks, original.blocks); assert.deepEqual(edited.proposals, original.proposals);
+    assert.deepEqual(edited.purchaseCycle, original.purchaseCycle);
+    assert.equal(edited.hypothesis, original.hypothesis); assert.equal(edited.createdAt, original.createdAt);
+    assert.equal(edited.revision, 2); assert.equal(edited.updatedAt, now);
+    assert.throws(() => editPersona(edited, fields, now), /persona changed/);
+    await assert.rejects(f.anotherRepository.save(editPersona(original, { ...fields, title: "Lost edit" }, now), 1), /Someone updated/);
+    assert.equal((await f.repository.get(original.id))!.title, fields.title);
+    for (const field of ["title", "roleGroup", "summary", "roles", "segment"]) {
+      assert.equal(editPersonaSchema.safeParse({ ...fields, [field]: " " }).success, false, field);
+    }
+    assert.equal(createPersonaSchema.safeParse({ ...fields, roles: ", , " }).success, false);
+  } finally { f.sqlite.close(); }
+});
+
+test("decision and validation queues reconcile with shared knowledge, including source-less baseline claims", async () => {
+  const f = fixture();
+  try {
+    const personas = await f.repository.list();
+    assert.equal(pendingDecisionLabel(1), "1 pending decision"); assert.equal(pendingDecisionLabel(0), "0 pending decisions");
+    assert.equal(validationClaimLabel(1), "1 claim needing validation"); assert.equal(validationClaimLabel(2), "2 claims needing validation");
+    for (const persona of personas) {
+      const shared = sharedKnowledge(persona); const work = personaWork(persona);
+      assert.equal(work.decisions.length, shared.pendingUpdates);
+      assert.equal(work.validation.length, shared.unresolvedKnowledge);
+      assert.equal(work.validation.length + shared.knowledge.length, persona.blocks.length);
+      assert.ok(work.decisions.every((proposal) => proposal.status === "pending"));
+    }
+    const persona = personas[0];
+    const block = { ...persona.blocks[0], status: "baseline" as const, sources: [] };
+    assert.ok(needsPersonaValidation(block), "lack of a source needs validation even without needs_review status");
+    const unvalidated = { ...persona, blocks: [block], proposals: [] };
+    const proposed = addProposal(unvalidated, { ...input(), blockId: block.id, category: block.category }, "validate", now);
+    assert.equal(personaWork(proposed).validation.length, 1, "proposal alone does not validate a claim");
+    assert.equal(personaWork(proposed).decisions.length, 1);
+    const rejected = decideProposal(proposed, { revision: proposed.revision, proposalId: "validate", decision: "rejected" }, now);
+    assert.equal(personaWork(rejected).validation.length, 1); assert.equal(personaWork(rejected).decisions.length, 0);
+    const accepted = decideProposal(proposed, { revision: proposed.revision, proposalId: "validate", decision: "accepted" }, now);
+    assert.equal(personaWork(accepted).validation.length, 0); assert.equal(personaWork(accepted).decisions.length, 0);
+    assert.equal(sharedKnowledge(accepted).knowledge.length, 1);
+  } finally { f.sqlite.close(); }
+});
+
+test("archive and restore preserve aggregate history and active consumers exclude archived personas by default", async () => {
+  const f = fixture();
+  try {
+    const original = (await f.repository.get("cfo-martha"))!;
+    const proposed = addProposal(original, input(), "archive-pending", now);
+    await f.repository.save(proposed, 1);
+    const archived = changePersonaLifecycle(proposed, { action: "archive", revision: 2 }, now);
+    await f.repository.save(archived, 2);
+    assert.equal((await f.repository.list()).length, 4);
+    assert.equal((await f.repository.list({ includeArchived: true })).length, 5);
+    assert.deepEqual((await f.repository.get(original.id))?.proposals, proposed.proposals);
+    assert.throws(() => addProposal(archived, { ...input(), revision: 3 }, "blocked", now), /Restore/);
+    assert.throws(() => decideProposal(archived, { proposalId: "archive-pending", decision: "accepted", revision: 3 }, now), /Restore/);
+    assert.throws(() => editPersona(archived, { action: "edit", revision: 3, title: "Changed", roleGroup: "Finance", summary: "Draft", roles: "buyer", segment: "SMB" }, now), /Restore/);
+    assert.throws(() => changePersonaLifecycle(archived, { action: "restore", revision: 2 }, now), /persona changed/);
+    const restored = changePersonaLifecycle(archived, { action: "restore", revision: 3 }, now);
+    await f.repository.save(restored, 3);
+    assert.equal((await f.repository.list()).length, 5);
+    assert.deepEqual(restored.blocks, original.blocks); assert.deepEqual(restored.purchaseCycle, original.purchaseCycle);
+    assert.deepEqual(restored.proposals, proposed.proposals);
+    assert.throws(() => changePersonaLifecycle(restored, { action: "restore", revision: 4 }, now), /already changed/);
+  } finally { f.sqlite.close(); }
+});
+
+test("persona API correction, archive, shared lists and restore enforce revisions and read-only state", async () => {
+  const f = fixture();
+  try {
+    const bindings = { "@/lib/personas/server": { getPersonaRepository: () => f.repository } };
+    const route = loadServerModule<typeof import("../app/api/v1/personas/[personaId]/route")>("app/api/v1/personas/[personaId]/route.ts", {
+      ...bindings, "@/lib/competitive-intelligence/repository": { getCiRepository: () => { throw new Error("Unexpected evidence lookup"); } },
+    });
+    const collection = loadServerModule<typeof import("../app/api/v1/personas/route")>("app/api/v1/personas/route.ts", bindings);
+    const request = (body: object) => new Request("http://localhost:3000/api/v1/personas/cfo-martha", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const post = (body: object) => route.POST(request(body), { params: Promise.resolve({ personaId: "cfo-martha" }) });
+    const fields = { action: "edit", revision: 1, title: "Corrected CFO", roleGroup: "Finance", summary: "Updated profile", roles: "approver", segment: "Enterprise" };
+    assert.equal((await post({ ...fields, revision: undefined })).status, 400);
+    assert.equal((await post({ ...fields, summary: "" })).status, 400);
+    let response = await post(fields);
+    assert.equal(response.status, 200); assert.equal((await response.json()).persona.revision, 2);
+    assert.equal((await post(fields)).status, 409);
+    f.sqlite.exec("CREATE TRIGGER refuse_persona_update BEFORE UPDATE ON persona_profiles BEGIN SELECT RAISE(ABORT, 'save failure'); END");
+    assert.equal((await post({ ...fields, revision: 2, title: "Not persisted" })).status, 503);
+    assert.equal((await f.repository.get("cfo-martha"))!.title, fields.title);
+    f.sqlite.exec("DROP TRIGGER refuse_persona_update");
+    response = await post({ action: "archive", revision: 2 });
+    assert.equal(response.status, 200);
+    for (const body of [{ ...fields, revision: 3 }, { ...input(), revision: 3 }, { revision: 3, proposalId: "x", decision: "accepted" }]) assert.equal((await post(body)).status, 409);
+    let shared = await (await collection.GET(new Request("http://localhost:3000/api/v1/personas?view=shared"))).json();
+    assert.ok(!shared.personas.some((persona: { id: string }) => persona.id === "cfo-martha"));
+    assert.equal((await post({ action: "restore", revision: 2 })).status, 409);
+    assert.equal((await post({ action: "restore", revision: 3 })).status, 200);
+    shared = await (await collection.GET(new Request("http://localhost:3000/api/v1/personas?view=shared"))).json();
+    assert.ok(shared.personas.some((persona: { id: string; title: string }) => persona.id === "cfo-martha" && persona.title === fields.title));
+    assert.equal((await post({ action: "unknown", ...input(), revision: 4 })).status, 400);
+    // Intentional variants are permitted; names are not identity keys and never auto-merge.
+    const variant = await collection.POST(request({ ...fields, segment: "Distinct segment" }));
+    assert.equal(variant.status, 201);
+    const second = (await variant.json()).persona;
+    assert.notEqual(second.id, "cfo-martha"); assert.equal(second.title, fields.title);
+  } finally { f.sqlite.close(); }
+});
+
+test("stage crosswalk covers every committee stage, leaves non-equivalent work unmapped and links exact content filters", () => {
+  assert.deepEqual(Object.keys(JOURNEY_CONTENT_CROSSWALK).sort(), JOURNEY_STAGES.map(([id]) => id).sort());
+  for (const mapping of Object.values(JOURNEY_CONTENT_CROSSWALK)) {
+    assert.ok(mapping.explanation.length > 25);
+    for (const stage of mapping.stages) {
+      assert.ok(CI_BUYING_STAGE_SLUGS.includes(stage));
+      const url = new URL(relatedStageHref(stage), "http://localhost");
+      assert.equal(url.pathname, "/exploration"); assert.equal(url.searchParams.get("tab"), "signals");
+      assert.equal(url.searchParams.get("stage"), stage);
+      assert.equal(url.searchParams.has("persona"), false, "no unsupported persona relation implied");
+      const carried = new URL(workingContextHref(relatedStageHref(stage), "/personas/cfo-martha?scope=acme&market=0"), "http://localhost");
+      assert.equal(carried.searchParams.get("scope"), "all");
+      assert.equal(carried.searchParams.get("market"), "1");
+    }
+  }
+  for (const id of ["alignment", "business-case", "decision"] as const) assert.deepEqual(JOURNEY_CONTENT_CROSSWALK[id].stages, []);
+  assert.deepEqual(JOURNEY_CONTENT_CROSSWALK.implementation.stages, ["purchase_onboarding", "adoption_use"]);
 });

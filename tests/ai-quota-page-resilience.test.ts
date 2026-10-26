@@ -105,12 +105,14 @@ test("real local D1 without migration 0015 rejects advisor queries but the pages
   }
 });
 
-test("real cost hint and settings widgets omit unavailable quota data", async () => {
+test("cost hints omit unavailable estimates but settings retain a recoverable quota section", async () => {
   const { AiActionCostHint } = await import("../components/ai-quota-advisor");
   const { SettingsForm } = await import("../components/settings-form");
   assert.equal(renderToStaticMarkup(createElement(AiActionCostHint, { advice: null })), "");
   const html = renderToStaticMarkup(createElement(SettingsForm, { budget: null, exchangeRate: null, quotas: null }));
   assert.ok(html.includes("Cost &amp; currency"));
   assert.ok(html.includes("Data &amp; privacy"));
-  assert.ok(!html.includes("AI task quotas"));
+  assert.ok(html.includes("AI task quotas"));
+  assert.ok(html.includes("Quota settings are unavailable"));
+  assert.ok(html.includes("Retry settings"));
 });

@@ -14,6 +14,25 @@ Every new release-note entry must keep three explicit dimensions together:
 
 Verification and release boundaries remain separate: locally verified work is not described as hosted, and a backend capability is not described as visible until its authenticated browser flow is accepted.
 
+## Local, not deployed · 26 October 2026 · Recoverable capture settings and guides (A12)
+
+### What changed
+
+- Settings distinguishes failed alias/sender/history reads from first-run setup and offers retry without changing saved configuration.
+- Guide delivery is recorded per recipient, with atomic reservation and confirmed-failure retries that skip accepted recipients. Newly verified recipients remain eligible. Submitted means accepted by Postmark, not confirmed inbox delivery.
+- Unknown provider outcomes and legacy account-wide claims are never blindly resent. Administrator reconciliation is required before retrying them.
+- Verification resends announce destination, expiry and next steps; automatic verification is not described as an email send.
+
+### Why it was done
+
+Failed reads previously looked like an unconfigured account, and a failed guide send could be permanently labelled already sent. Account-wide claims also skipped addresses verified later.
+
+### Goal and user value
+
+Users can recover known failures without recreating capture settings or duplicating email submissions, while seeing which recipient still needs attention.
+
+Requires Supabase migration `20261026210000_email_intake_guide_delivery.sql` before deployment. No linked-backend migration or real email send was performed. See [operator recovery](../README.md#settings-and-guide-delivery-recovery) and [A12 validation](./ui-ux-audit-2026-10-26.md#a12-validation-and-behavior). First-upload/review-ratio nudges are unchanged.
+
 ## Prepared 24 September 2026 · A ranked triage queue with explained order, bulk actions and linked copies
 
 ### What changed

@@ -1,9 +1,11 @@
 import { getCiRepository } from "./repository";
 import type { PositioningAxisDef } from "./positioning";
+import { CURRENT_MAP_KEY_SQL } from "../context-manual";
+import { CiValidationError } from "./types";
 
 /**
- * Storage for positioning axes and suggested positions (migration 0034). Placements stay
- * in the main repository; accepting a suggestion writes there through the service.
+ * Storage for positioning axes and suggested positions (migrations 0034/0036).
+ * Review batches atomically update placements, proposals and feedback.
  */
 
 type Row = Record<string, unknown>;
@@ -66,23 +68,15 @@ export class D1PositioningRepository {
     return { xSlug: text(row?.xSlug), ySlug: text(row?.ySlug) };
   }
 
-  /** Selecting axes also sets the map's labels, so the existing map reads them unchanged. */
-  async saveSelection(selection: { xSlug: string; ySlug: string; xLabel: string; yLabel: string }, now: string) {
-    await this.db.prepare(`
-      INSERT INTO ci_positioning_axes (id, x_label, y_label, x_axis_slug, y_axis_slug, updated_at) VALUES (1, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET x_label = excluded.x_label, y_label = excluded.y_label,
-        x_axis_slug = excluded.x_axis_slug, y_axis_slug = excluded.y_axis_slug, updated_at = excluded.updated_at
-    `).bind(selection.xLabel, selection.yLabel, selection.xSlug, selection.ySlug, now).run();
-  }
-
-  async insertProposals(rows: PositioningProposalInsert[]) {
+  async insertProposals(rows: PositioningProposalInsert[], mapKey: string) {
     if (!rows.length) return;
-    await this.db.batch(rows.map((row) => this.db.prepare(`
+    const results = await this.db.batch(rows.map((row) => this.db.prepare(`
       INSERT INTO ci_positioning_proposals (id, company_id, axis_slug, score, confidence, rationale, signal_ids_json, fingerprint,
         state, operation_id, task_id, provider_id, model_id, schema_version, policy_version, rubric_version, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ? WHERE ${CURRENT_MAP_KEY_SQL} = ?
     `).bind(row.id, row.companyId, row.axisSlug, row.score, row.confidence, row.rationale, JSON.stringify(row.signalIds), row.fingerprint,
-      row.operationId, row.taskId, row.providerId, row.modelId, row.schemaVersion, row.policyVersion, row.rubricVersion, row.createdAt)));
+      row.operationId, row.taskId, row.providerId, row.modelId, row.schemaVersion, row.policyVersion, row.rubricVersion, row.createdAt, mapKey)));
+    if (results.some((result) => result.meta.changes !== 1)) throw new CiValidationError("The map axes changed during scoring. Reload before trying again.", "POSITIONING_MAP_CHANGED", 409);
   }
 
   /** The newest proposal per company and axis; older ones stay stored as history. */
@@ -117,6 +111,27 @@ export class D1PositioningRepository {
       WHERE state = 'proposed' AND id IN (SELECT value FROM json_each(?))
     `).bind(update.state, update.rejectionReason ?? null, update.reviewedAt, JSON.stringify(ids)).run();
     return Number(result.meta?.changes ?? 0);
+  }
+
+  async applyDecision(input: { companyId: string; ids: string[]; mapKey: string; point: { x: number; y: number } | null; state: "accepted" | "adjusted" | "rejected"; rejectionReason: string | null; reviewedAt: string }, feedback?: D1PreparedStatement) {
+    const pending = `SELECT COUNT(*) FROM ci_positioning_proposals p WHERE p.state = 'proposed' AND p.company_id = ? AND p.id IN (SELECT value FROM json_each(?))
+      AND NOT EXISTS (SELECT 1 FROM ci_positioning_proposals n WHERE n.company_id = p.company_id AND n.axis_slug = p.axis_slug
+        AND (n.created_at > p.created_at OR (n.created_at = p.created_at AND n.id > p.id)))`;
+    const ids = JSON.stringify(input.ids);
+    const statements: D1PreparedStatement[] = [];
+    if (input.point) statements.push(this.db.prepare(`
+      INSERT INTO ci_positioning_placements (company_id, x, y, updated_at)
+      SELECT ?, ?, ?, ? WHERE ${CURRENT_MAP_KEY_SQL} = ? AND (${pending}) = ?
+      ON CONFLICT(company_id) DO UPDATE SET x = excluded.x, y = excluded.y, updated_at = excluded.updated_at
+    `).bind(input.companyId, input.point.x, input.point.y, input.reviewedAt, input.mapKey, input.companyId, ids, input.ids.length));
+    statements.push(this.db.prepare(`
+      UPDATE ci_positioning_proposals SET state = ?, rejection_reason = ?, reviewed_at = ?
+      WHERE ${CURRENT_MAP_KEY_SQL} = ? AND (${pending}) = ? AND id IN (SELECT value FROM json_each(?))
+    `).bind(input.state, input.rejectionReason, input.reviewedAt, input.mapKey, input.companyId, ids, input.ids.length, ids));
+    const reviewIndex = statements.length - 1;
+    if (feedback) statements.push(feedback);
+    const results = await this.db.batch(statements);
+    if (results[reviewIndex]?.meta.changes !== input.ids.length) throw new CiValidationError("The map or pending suggestions changed. Reload before reviewing.", "POSITIONING_REVIEW_CONFLICT", 409);
   }
 }
 

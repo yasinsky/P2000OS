@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
-import { Suspense } from "react";
 import { AddEvidenceForm } from "../../../components/competitive-intelligence-actions";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { ArchiveSection, DismissButton } from "../../../components/rail/archive-controls";
@@ -60,7 +59,7 @@ export default async function ExplorationPage({ searchParams }: { searchParams: 
       <PageHeader
         title="Exploration"
         description="Search the preserved evidence, with every result traceable to its original source."
-        actions={tab === "statements" ? <Suspense fallback={null}><PersonaSelect personas={personas.map((item) => ({ id: item.id, title: item.title }))} /></Suspense> : undefined}
+        actions={tab === "statements" ? <PersonaSelect personas={personas.map((item) => ({ id: item.id, title: item.title }))} selectedId={single(params.persona)} /> : undefined}
       />
       <TabLinks label="Exploration sources" tabs={EXPLORATION_TABS.map((id) => ({ href: explorationHref({ tab: id, scope, persona: persona?.id, marketContext: includesMarketContext(params.market), evidence: single(params.evidence) }), label: tabLabels[id], active: id === tab }))} />
       <MarketContextControl path="/exploration" params={params} />
@@ -233,7 +232,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
               {CI_SIGNAL_CLAIM_TYPES.map(([value, label]) => <option key={value} value={value}>{value} · {label}</option>)}
             </select>
           </label>
-          <label className="flex flex-col gap-1 text-xs text-ink-muted">Buying stage
+          <label className="flex flex-col gap-1 text-xs text-ink-muted">Content targeting stage
             <select name="stage" defaultValue={filters.stage ?? ""} className={inputClass}>
               <option value="">Any</option>
               {CI_BUYING_STAGES.map(([slug, label]) => <option key={slug} value={slug}>{label}</option>)}

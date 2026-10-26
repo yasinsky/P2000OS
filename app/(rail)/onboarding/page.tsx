@@ -158,9 +158,12 @@ function ContextualizeStepPanel({ status }: { status: OnboardingStatus }) {
     <>
       <div className="mb-4 space-y-2 text-sm text-ink-muted">
         <p>Your first view of the market. {status.timelineAvailable
-          ? "The evolution timeline shows accepted and manual events per company; Trends appear once at least two companies have accepted material."
+          ? "The evolution timeline shows reviewed accepted dates per organisation and regulatory market context. Trends are optional and need at least three accepted events for an organisation."
           : "The event timeline is not available in this deployment yet, so this shows the Context overview: positioning, the cross-competitor matrix and the latest evidence."}</p>
         <p>The positioning map stays a placeholder until you set axes and place companies on it.</p>
+        <p>Dataset collects and prepares material. Exploration derives exact source Statements and answers cited questions. Optional AI can propose Signals and dated events, but those remain proposals until reviewed. Context presents reviewed events and understanding; accepting a Signal does not automatically create an Insight or event.</p>
+        <p><Link href="/dataset?tab=files" className="text-brand-ink underline">Add / review material</Link> → <Link href="/exploration?tab=statements" className="text-brand-ink underline">Read Statements / ask a cited question</Link> → <Link href="/competitive-intelligence/issues?category=review" className="text-brand-ink underline">Review saved proposals</Link> → <Link href="/context?tab=timeline" className="text-brand-ink underline">Use accepted dates on Timeline</Link>.</p>
+        <p>No dated event, Signal or generated report is required to finish setup. An empty result can be correct.</p>
         {check?.pending ? <p className="rounded-lg bg-subtle px-3 py-2 text-xs">Check pending: {check.detail}</p> : null}
       </div>
       <div className="rounded-xl border border-line p-3 md:p-4">

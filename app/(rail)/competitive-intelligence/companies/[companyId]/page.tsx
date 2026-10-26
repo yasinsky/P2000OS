@@ -34,6 +34,7 @@ import { ManualEventForm } from "../../../../../components/rail/timeline/manual-
 import { getDossierRepository } from "../../../../../lib/competitive-intelligence/dossier-server";
 import type { DossierSummary, StoredDossier } from "../../../../../lib/competitive-intelligence/dossier-repository";
 import { logFailure } from "../../../../../lib/monitoring";
+import { assessBriefReadiness } from "../../../../../lib/competitive-intelligence/brief-readiness";
 
 const COMPANY_TABS = [["profile", "Profile"], ["sources", "Sources"], ["dossier", "Dossier"]] as const;
 type CompanyTab = (typeof COMPANY_TABS)[number][0];
@@ -43,14 +44,14 @@ function resolveCompanyTab(value: string | undefined): CompanyTab {
 }
 
 export const metadata: Metadata = { title: "Company · Market dossier" };
-export const revalidate = 30;
+export const dynamic = "force-dynamic";
 
 export default async function CompanyPage({
   params,
   searchParams,
 }: {
   params: Promise<{ companyId: string }>;
-  searchParams: Promise<{ proposal?: string; scan?: string; event?: string; tab?: string; version?: string }>;
+  searchParams: Promise<{ proposal?: string; scan?: string; event?: string; signal?: string; tab?: string; version?: string }>;
 }) {
   const { companyId } = await params;
   const query = await searchParams;
@@ -61,26 +62,30 @@ export default async function CompanyPage({
   if (!company) notFound();
   const isRegulator = company.category === "industry_governance";
   const tab = resolveCompanyTab(query.tab);
-  const [evidence, insights, scans, revisions, proposals, knowledgeItems] = await Promise.all([
-    repository.listEvidence({ companyId, limit: 12 }),
-    repository.listInsights({ companyId, limit: 8 }),
+  const [briefEvidence, briefInsights, scans, revisions, proposals, knowledgeItems] = await Promise.all([
+    repository.listEvidence({ companyId, limit: 20 }),
+    repository.listInsights({ companyId, limit: 12 }),
     repository.listCompanyProfileScans(companyId),
     repository.listCompanyProfileRevisions(companyId),
     repository.listProfileProposals({ companyId }),
     repository.listCompanyKnowledgeItems(companyId),
   ]);
+  const evidence = briefEvidence.slice(0, 12);
+  const insights = briefInsights.slice(0, 8);
+  const inputReadiness = assessBriefReadiness(briefEvidence, briefInsights, new Date(), company.category);
   // Events need migration 0030; before it is applied the page renders without them.
   const [eventSets, eventHistory] = await Promise.all([
-    getEventService().listEventCandidateSets(companyId).catch((): CiEventCandidateSet[] => []),
-    getEventRepository().listEventHistory(companyId).catch((): CiEvent[] | null => null),
+    getEventService().listEventCandidateSets(companyId).catch((error): CiEventCandidateSet[] | null => { logFailure("page", "company.event_reviews", error); return null; }),
+    getEventRepository().listEventHistory(companyId).catch((error): CiEvent[] | null => { logFailure("page", "company.event_history", error); return null; }),
   ]);
   const latestScan = scans[0] ?? null;
   // Signals and stage tables arrive with migration 0031; the page degrades if they are missing.
-  const [signalSets, funnel] = await Promise.all([
-    repository.signals.listSignalCandidateSets(companyId).catch(() => []),
+  const [signalSets, funnel, acceptedSignals] = await Promise.all([
+    repository.signals.listSignalCandidateSets(companyId).catch((error) => { logFailure("page", "company.signal_reviews", error); return null; }),
     isRegulator ? Promise.resolve(null) : repository.signals.funnelCoverage(companyId).catch(() => null),
+    repository.signals.listAcceptedSignalsForReadiness(companyId).catch((error) => { logFailure("page", "company.accepted_signals", error); return null; }),
   ]);
-  const reviews = companyProfileReviewQueue(scans, proposals, query, { events: eventSets, signals: signalSets });
+  const reviews = companyProfileReviewQueue(scans, proposals, query, { events: eventSets ?? [], signals: signalSets ?? [] });
   const pendingSuggestions = reviews.reduce((count, review) => count + review.pendingCount, 0);
   const collectedCount = latestScan?.evidence.filter((item) => item.evidenceId).length ?? 0;
   const failedCount = latestScan?.evidence.filter((item) => item.collectionStatus === "failed").length ?? 0;
@@ -110,7 +115,7 @@ export default async function CompanyPage({
               hasScans={scans.length > 0}
               disabled={company.status === "archived"}
             />
-            <ApiActionButton
+            {company.status === "active" ? <ApiActionButton
               endpoint={`/api/v1/competitive-intelligence/companies/${company.id}/briefs`}
               pendingLabel="Generating…"
               success="Competitive brief generated."
@@ -121,7 +126,7 @@ export default async function CompanyPage({
               }}
             >
               Generate brief
-            </ApiActionButton>
+            </ApiActionButton> : null}
           </>
         }
       />
@@ -140,9 +145,24 @@ export default async function CompanyPage({
       <div className="ci-profile-strip">
         <div><span>Website</span>{company.websiteUrl ? <a href={company.websiteUrl} target="_blank" rel="noreferrer">{new URL(company.websiteUrl).hostname} ↗</a> : <strong>Not configured</strong>}</div>
         <div><span>Latest profile scan</span><strong>{latestScan?.status.replaceAll("_", " ") ?? "Not scanned"}</strong></div>
-        <div><span>Pending suggestions</span><strong>{pendingSuggestions}</strong></div>
+        <div><span>Pending decisions</span>{eventSets === null || signalSets === null ? <strong>Review count unavailable</strong> : <Link href="#profile-review" className="text-link">{pendingSuggestions} · open review queue</Link>}</div>
         <div><span>Profile revisions</span><strong>{revisions.length}</strong></div>
       </div>
+      {eventSets === null || signalSets === null ? <Unavailable what="Some proposal reviews; known profile reviews remain below" /> : null}
+      <Section title="Readiness & next steps" description="Material, decisions and accepted understanding are separate. AI, dated events and reports are optional.">
+        <ul className="space-y-2 text-sm">
+          <li><Link className="text-link" href={`/exploration?tab=evidence&scope=${encodeURIComponent(company.id)}`}>Material: {briefEvidence.length} recent evidence records in the briefing input window (up to 20)</Link>.</li>
+          <li><Link className="text-link" href="#profile-review">Review: {eventSets === null || signalSets === null ? "count unavailable; inspect known proposals" : `${pendingSuggestions} pending decisions`}</Link>.</li>
+          <li>Accepted understanding: {knowledgeItems.length} profile knowledge items; {acceptedSignals === null ? "Signal count unavailable" : `${acceptedSignals.length} accepted Signals for active companies`}; {eventHistory === null ? "event count unavailable" : `${eventHistory.filter((event) => event.state === "accepted").length} accepted events`}. <Link className="text-link" href={`/exploration?tab=signals&scope=${encodeURIComponent(company.id)}`}>Inspect Signals</Link> · <Link className="text-link" href={`/context?tab=timeline&scope=${encodeURIComponent(company.id)}${company.status === "archived" ? "&showArchived=1" : ""}`}>Inspect Timeline</Link></li>
+          <li><strong>{company.status === "archived" ? "Archived: restore before composing new outputs." : inputReadiness.status === "ready" ? "An evidence-backed briefing can be composed now." : "Briefing prerequisites are not met yet."}</strong> This is a deterministic check over the same 20-evidence / 12-insight window used by composition, not an AI request.</li>
+        </ul>
+        {inputReadiness.missing.length ? <ul className="mt-2 list-disc pl-5 text-sm">{inputReadiness.missing.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
+        <div className="mt-3 flex flex-wrap gap-3 text-sm">
+          <Link className="text-link" href={`/competitive-intelligence/companies/${company.id}?tab=sources#add-source`}>Add / capture current source material</Link>
+          <Link className="text-link" href={`/exploration?tab=evidence&scope=${encodeURIComponent(company.id)}`}>Inspect evidence / complete analysis</Link>
+          <Link className="text-link" href={`/context?tab=dossiers&scope=${encodeURIComponent(company.id)}#briefs`}>Inspect current outputs and saved history</Link>
+        </div>
+      </Section>
       <div className="ci-two-column ci-two-column--wide">
         <Section
           title="Company profile"
@@ -258,7 +278,7 @@ export default async function CompanyPage({
       ) : null}
       {funnel ? (
         <Section
-          title="Buying-stage coverage"
+          title="Content targeting stage coverage"
           description="Where this company's content sits in the buyer's journey. Counts of evidence per stage; nothing is scored."
           action={company.status === "active" ? (
             <ApiActionButton
@@ -340,7 +360,7 @@ export default async function CompanyPage({
       )}
       <Section title="Recent intelligence" action={<Link className="text-link" href={`/context?scope=${company.id}`}>All insights →</Link>}>
         <div className="ci-insight-list">
-          {insights.length ? insights.map((insight) => <InsightCard insight={insight} key={insight.id} />) : <div className="empty-state"><strong>No completed insights</strong><p>Analyze captured evidence. If AI is unavailable, PMM OS records an unresolved analysis instead of fabricating an answer.</p></div>}
+          {insights.length ? insights.map((insight) => <InsightCard insight={insight} key={insight.id} />) : <div className="empty-state"><strong>No completed insights</strong><p>Statements are source excerpts; accepted Signals and Timeline events are separate reviewed objects, not automatic Insights. Read stored material without generating an Insight, or explicitly analyze an evidence record. AI failure is recorded as unresolved.</p><Link className="text-link" href={`/exploration?tab=statements&scope=${company.id}`}>Read Statements / ask a cited question</Link><Link className="text-link" href={`/exploration?tab=evidence&scope=${company.id}`}>Inspect evidence / choose analysis</Link></div>}
         </div>
       </Section>
       <Section title="Activity timeline" description="Evidence versions are preserved rather than overwritten">
@@ -444,11 +464,11 @@ async function SourcesTab({ companyId, active, category }: { companyId: string; 
           />
         ) : <Unavailable what="The source register" />}
       </Section>
-      <Section title="Add monitoring source">
+      <div id="add-source" className="scroll-mt-24"><Section title="Add source for capture">
         {active
           ? <AddSourceForm companyId={companyId} category={category} />
           : <div className="empty-state"><strong>Archived · read-only</strong><p>Restore the company before adding a source.</p></div>}
-      </Section>
+      </Section></div>
     </>
   );
 }

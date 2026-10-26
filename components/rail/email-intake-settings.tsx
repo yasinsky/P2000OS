@@ -6,7 +6,9 @@ import {
   VerifiedAddressRowActions,
 } from "../email-intake-settings-actions";
 import { formatCaptureAddress } from "../../supabase/functions/_shared/capture-address";
-import { SESSION_UNAVAILABLE_MESSAGE, type SupabaseSession } from "../../lib/supabase/server";
+import { SESSION_UNAVAILABLE_MESSAGE } from "../../lib/supabase/server";
+import type { IntakeSettings } from "../../lib/email-intake/settings";
+import { SettingsRetry } from "../settings-retry";
 import { ButtonLink, Card, Pill, type PillTone } from "./primitives";
 
 const CAPTURE_DOMAIN = process.env.POSTMARK_CAPTURE_DOMAIN ?? process.env.POSTMARK_INBOUND_DOMAIN ?? "inbound.pmm.zone";
@@ -19,12 +21,12 @@ const VERIFICATION_MESSAGES: Record<string, { tone: PillTone; text: string }> = 
   already_used: { tone: "warning", text: "That verification link was already used." },
 };
 
-export type VerifiedAddress = { id: string; email_raw: string; is_verified: boolean; disabled_at: string | null; created_at: string };
+export type { VerifiedAddress } from "../../lib/email-intake/settings";
+type Props = { verification?: string } & IntakeSettings;
 
-type Props = { verification?: string } & (
-  | { unavailableReason: NonNullable<SupabaseSession["reason"]> }
-  | { unavailableReason?: undefined; handle: string | null; addresses: VerifiedAddress[]; guideSent: boolean }
-);
+function Unavailable({ children }: { children: ReactNode }) {
+  return <div><p role="status" className="text-sm text-warning">{children} Existing settings have not been changed.</p><SettingsRetry /></div>;
+}
 
 function Step({ number, title, description, children }: { number: number; title: string; description: string; children: ReactNode }) {
   return (
@@ -50,11 +52,13 @@ export function EmailIntakeSettings(props: Props) {
       <Card title="Capture address unavailable">
         <p className="text-sm text-ink-muted">{SESSION_UNAVAILABLE_MESSAGE[props.unavailableReason]}</p>
         <p className="mt-2 text-sm text-ink-muted">You are already signed in through Cloudflare Access; no separate sign-in is needed.</p>
+        <SettingsRetry />
         <div className="mt-3"><ButtonLink href="/dataset?tab=files#captured-emails" variant="outlined">Review received emails in Dataset Files</ButtonLink></div>
       </Card>
     );
   }
-  const { handle, addresses, guideSent } = props;
+  const { handle, guide } = props;
+  const addresses = props.addresses.available ? props.addresses.value : [];
   const verifiedEmails = addresses.filter((address) => address.is_verified).map((address) => address.email_raw);
   return (
     <div className="max-w-3xl space-y-4">
@@ -62,15 +66,15 @@ export function EmailIntakeSettings(props: Props) {
       {notice ? <p role="status" className={`rounded-lg px-3 py-2 text-sm ${notice.tone === "success" ? "bg-success-tint text-success" : notice.tone === "danger" ? "bg-danger-tint text-danger" : "bg-warning-tint text-warning"}`}>{notice.text}</p> : null}
 
       <Step number={1} title="Verify your senders" description="Prove you own the addresses you'll forward from. We'll email a secret link to confirm each one.">
-        {addresses.length ? (
+        {!props.addresses.available ? <Unavailable>Verified senders could not be loaded. Adding senders is unavailable until this read succeeds.</Unavailable> : addresses.length ? (
           <ul className="divide-y divide-line">
             {addresses.map((address) => (
               <li key={address.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
                 <span className="min-w-0 break-all text-sm text-ink">{address.email_raw}</span>
-                <span className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <Pill tone={address.is_verified ? "success" : "warning"}>{address.is_verified ? "Verified" : "Pending verification"}</Pill>
-                  <VerifiedAddressRowActions addressId={address.id} isVerified={address.is_verified} isDisabled={Boolean(address.disabled_at)} />
-                </span>
+                  <VerifiedAddressRowActions addressId={address.id} email={address.email_raw} isVerified={address.is_verified} isDisabled={Boolean(address.disabled_at)} />
+                </div>
               </li>
             ))}
           </ul>
@@ -83,12 +87,13 @@ export function EmailIntakeSettings(props: Props) {
       </Step>
 
       <Step number={2} title="Your alias" description={verifiedEmails.length ? "Verified forwards arrive in your private capture inbox. Review them in Dataset Files before copying their text into app evidence." : "You can choose this before or after verifying a sender — both steps are independent."}>
-        <CaptureAddressManager
-          initialHandle={handle}
-          initialAddress={handle ? formatCaptureAddress(handle, CAPTURE_SUFFIX, CAPTURE_DOMAIN) : null}
+        {handle.available ? <CaptureAddressManager
+          key={handle.value ?? "unconfigured"}
+          initialHandle={handle.value}
+          initialAddress={handle.value ? formatCaptureAddress(handle.value, CAPTURE_SUFFIX, CAPTURE_DOMAIN) : null}
           captureDomain={CAPTURE_DOMAIN}
           captureSuffix={CAPTURE_SUFFIX}
-        />
+        /> : <Unavailable>Your capture alias could not be loaded. Choosing or changing it is unavailable until this read succeeds.</Unavailable>}
       </Step>
 
       {addresses.length ? (
@@ -99,8 +104,10 @@ export function EmailIntakeSettings(props: Props) {
 
       <Step number={4} title="Done" description="Get a short guide emailed to every verified address, or save your address to your contacts.">
         <div className="flex flex-wrap items-center gap-2">
-          <GuideEmailButton alreadySent={guideSent} verifiedEmails={verifiedEmails} />
-          <a className="button secondary" href="/api/v1/email-intake/settings/vcard" download>Save to address book</a>
+          {!props.addresses.available || !guide.available
+            ? <Unavailable>Guide recipients or delivery status could not be loaded. Sending is unavailable until these reads succeed.</Unavailable>
+            : <GuideEmailButton key={JSON.stringify([verifiedEmails, guide.value])} initialDeliveries={guide.value} verifiedEmails={verifiedEmails} />}
+          {handle.available && handle.value ? <a className="button secondary" href="/api/v1/email-intake/settings/vcard" download>Save to address book</a> : null}
         </div>
       </Step>
 

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendPostmarkEmail } from "../postmark/send";
 import { sendPostVerificationGuideEmail } from "../email-intake/lifecycle-emails";
+export { normalizeEmail } from "../email-intake/address";
 
 const VERIFICATION_TTL_MS = 1000 * 60 * 60 * 24; // 24 hours
 
@@ -9,15 +10,6 @@ async function sha256Hex(input: string): Promise<string> {
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
-}
-
-// Lowercase the domain only; local-part case and provider-specific quirks
-// (e.g. Gmail dots) are preserved deliberately, mirroring the inbound function.
-export function normalizeEmail(raw: string): string {
-  const trimmed = raw.trim();
-  const at = trimmed.lastIndexOf("@");
-  if (at === -1) return trimmed.toLowerCase();
-  return `${trimmed.slice(0, at)}@${trimmed.slice(at + 1).toLowerCase()}`;
 }
 
 function readHttpBaseUrl(value: string | undefined): URL | null {
