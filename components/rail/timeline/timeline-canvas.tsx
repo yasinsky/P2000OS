@@ -19,18 +19,19 @@ const MARKET_COLOR = "#64748b";
  * span, proposed events dashed, and overlapping points collapsed into "+n" clusters.
  * The window preset sets the zoom; everything outside it is reached by scrolling.
  */
-export function TimelineCanvas({ layout, events, trends, trendCompanies, readOnlyCompanyIds }: {
+export function TimelineCanvas({ layout, events, trends, trendCompanies, readOnlyCompanyIds, initialEventId }: {
   layout: TimelineLayout;
   events: CiEvent[];
   trends: CiTrend[];
   trendCompanies: TrendCompany[];
   readOnlyCompanyIds: string[];
+  initialEventId?: string;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [labelWidth, setLabelWidth] = useState(WIDE_LABEL);
   const [scrollLeft, setScrollLeft] = useState(0);
-  const [open, setOpen] = useState<string[] | null>(null);
+  const [open, setOpen] = useState<string[] | null>(initialEventId && events.some((event) => event.id === initialEventId) ? [initialEventId] : null);
   const [trendId, setTrendId] = useState<string | null>(null);
   const byId = useMemo(() => new Map(events.map((event) => [event.id, event])), [events]);
   const highlighted = useMemo(() => {
@@ -61,10 +62,12 @@ export function TimelineCanvas({ layout, events, trends, trendCompanies, readOnl
     scroller.current?.scrollTo({ left: Math.max(0, nowX - width * 0.85), behavior });
   }
   useEffect(() => {
-    if (pxPerDay) scrollToNow("auto");
+    const point = initialEventId ? layout.lanes.flatMap((lane) => lane.points).find((item) => item.id === initialEventId) : undefined;
+    if (pxPerDay && point) scroller.current?.scrollTo({ left: Math.max(0, point.start * pxPerDay - width * 0.5), behavior: "auto" });
+    else if (pxPerDay) scrollToNow("auto");
     // Re-centre only when the zoom changes, not on every scroll.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pxPerDay, layout.windowDays]);
+  }, [pxPerDay, layout.windowDays, initialEventId]);
 
   const nowHidden = width > 0 && (nowX < scrollLeft || nowX > scrollLeft + width);
   const nowSide = nowX < scrollLeft ? "left" : "right";

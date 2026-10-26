@@ -62,6 +62,16 @@ Results remain **uncaptured leads** with URLs, search time and unverified public
 
 After capture, eligible exact Statements from the stored source are loaded into the reading selection, including when the source is outside the original paged list. Inspect coverage and ask again for a cited answer; no answer, claim or Timeline event is automatically created. Captured evidence persists normally and is linked directly. In-session source additions still obey company scope; search results and reading-selection changes are not persisted as knowledge.
 
+### Reviewed Timeline events from chat
+
+Use **Find timeline candidates** for the current selected excerpts, or opt into **Also suggest Timeline candidates alongside the answer** before sending a reading task. This optional step is off by default to preserve ordinary reading's cost/consent boundary. Extraction uses the existing confidential standard-tier router, with a separate $0.08 ceiling per selected organisation; the UI discloses the organisation count and combined ceiling before approval. It never searches the web. Suggestions alongside an answer use that answer's input snapshot, not later filter changes.
+
+The server reconstructs the selected stored Statements, checks scope/dismissals, and passes exact excerpt spans to the existing event extractor. Proposed events retain source citations, task/operation provenance and the chat question. Publication and effective dates are distinct; retrieval dates never supply occurrence dates. Month-only dates stay month precision; dated windows can have separate labelled start/end candidates. **Needs date** excerpts cannot be accepted: collect/select source text resolving the date/year, then propose again.
+
+Candidate cards show the organisation, type, date/precision, future status, exact excerpt and rationale. **Add to Timeline · review** opens description/type/date editing and explicit confirmation; date changes must be supported by a cited excerpt. **Reject candidate** stores a rejection with its reason. Proposals are already persisted: **Save for review · open queue** opens the existing company review queue without accepting anything. Partial reviews leave remaining proposals queued; accepted edits retain supersession history. Repeated proposals/clicks do not duplicate accepted events. Provider/save errors remain visible, and unresolved organisations can be retried without rerunning successful organisations.
+
+Every accepted event links to Context Timeline with its company in scope, its detail open and the canvas focused on its date, including future events. Conflicting type/review filters are widened with an explanation; unavailable, rejected, archived or superseded selections are explicitly reported instead of displaying an apparently empty destination.
+
 ## Competitive Intelligence
 
 Competitive Intelligence is available at `/competitive-intelligence`. It provides:

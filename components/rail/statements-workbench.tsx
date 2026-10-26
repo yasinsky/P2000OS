@@ -14,12 +14,13 @@ import { DismissButton } from "./archive-controls";
 import { Modal, Select, Switch } from "./interactive";
 import { Button, Card, CompanyChip, Pill, type PillTone } from "./primitives";
 import { EvidenceGapSearch } from "./evidence-gap-search";
+import { ChatTimelineCandidates } from "./chat-timeline-candidates";
 
 type Company = ScopeCompany;
 type Source = { id: string; title: string; companyId: string; companyName: string };
 type Message =
   | { role: "user"; text: string }
-  | { role: "ai"; text: string; citations?: string[]; unresolved?: boolean; coverage?: ChatCoverage; references?: Statement[]; originHref?: string; question?: string; task?: ReadingTask };
+  | { role: "ai"; text: string; citations?: string[]; unresolved?: boolean; coverage?: ChatCoverage; references?: Statement[]; originHref?: string; question?: string; task?: ReadingTask; timelineInput?: { statements: Statement[]; scope?: string; autoStart: boolean } };
 
 const themeLabel = new Map<string, string>(CI_TAXONOMY.map(([slug, label]) => [slug, label]));
 const sentimentTone: Record<Sentiment, PillTone> = { positive: "success", neutral: "neutral", negative: "danger", mixed: "warning" };
@@ -46,6 +47,8 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
   const statements = [...new Map([...initialStatements, ...capturedStatements.filter((statement) => inScope(statement.companyId))].map((statement) => [statement.id, statement])).values()];
   const [readingIds, setReadingIds] = useState<string[] | null>(null);
   const [task, setTask] = useState<ReadingTask>("question");
+  const [suggestTimeline, setSuggestTimeline] = useState(false);
+  const [findTimeline, setFindTimeline] = useState<{ statements: Statement[]; scope?: string; question: string } | null>(null);
   const [searchQuestion, setSearchQuestion] = useState<string | null>(null);
   const [rejected, setRejected] = useState<string[]>([]);
   const searchPanel = useRef<HTMLDivElement>(null);
@@ -106,6 +109,7 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
         role: "ai", text: body.answer, citations: body.citations, unresolved: body.status !== "completed",
         coverage: { ...requestedCoverage, included: body.coverage.included, sources: body.coverage.sources },
         references: plan.statements.filter((statement) => body.citations?.includes(statement.id)), originHref: currentHref, question: text, task: readingTask,
+        ...(body.status === "completed" && plan.statements.length ? { timelineInput: { statements: plan.statements, scope, autoStart: suggestTimeline } } : {}),
       };
       setMessages((all) => [...all, message]);
     } catch (caught) {
@@ -272,6 +276,7 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
             <option value="question">Answer a question</option><option value="summarize">Summarize selected excerpts</option><option value="compare">Compare supported claims</option><option value="statements">Propose supporting Statements</option>
           </select>
         </label>
+        <label className="mb-2 flex items-start gap-2 text-xs"><input type="checkbox" checked={suggestTimeline} disabled={busy} onChange={(event) => setSuggestTimeline(event.target.checked)} />Also suggest Timeline candidates alongside the answer (optional confidential AI; up to $0.08 per organisation, {new Set(plan.statements.map((statement) => statement.companyId)).size} selected; up to ${(new Set(plan.statements.map((statement) => statement.companyId)).size * 0.08).toFixed(2)} extra). Saved as proposals only; review before accepting.</label>
         {readingIds !== null ? <p role="status" className="mb-2 text-xs">{pool.length} selected excerpts eligible under current filters. <button type="button" className="text-brand-ink underline" onClick={() => setReadingIds(null)}>Use all eligible excerpts</button></p> : null}
         {capturedSources.length ? <p className="mb-2 text-xs text-ink-muted">{capturedSources.length} reviewed source(s) loaded in this session in addition to the paged source list.</p> : null}
         <div className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-2">
@@ -310,6 +315,7 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
                     <div className="mt-1 flex flex-wrap gap-1"><Button variant="outlined" onClick={() => { selectForReading(statement.id); setNarrow(false); }}>Use excerpt for reading</Button><Button variant="text" onClick={() => { setRejected((current) => [...current, `${index}:${statement.id}`]); setReadingIds((current) => current === null ? null : current.filter((id) => id !== statement.id)); }}>Reject candidate</Button></div>
                   </div>)}
                 </div> : null}
+                {message.timelineInput ? <ChatTimelineCandidates statements={message.timelineInput.statements} scope={message.timelineInput.scope} question={message.question} autoStart={message.timelineInput.autoStart} /> : null}
               </div> : null}
             </div>
           ))}
@@ -329,8 +335,9 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
           />
           <Button type="submit" disabled={busy || !input.trim()}>Send</Button>
         </form>
-        <div className="mt-3"><Button variant="outlined" disabled={busy} onClick={() => setSearchQuestion(input)}>Fill a gap with public search</Button></div>
+        <div className="mt-3 flex flex-wrap gap-2"><Button variant="outlined" disabled={busy} onClick={() => setSearchQuestion(input)}>Fill a gap with public search</Button><Button variant="outlined" disabled={busy || !plan.statements.length} onClick={() => setFindTimeline({ statements: plan.statements, scope, question: input.trim() || "Find dated occurrences, deadlines and effective dates in these selected excerpts." })}>Find timeline candidates</Button></div>
       </Card>
+      {findTimeline ? <Card className="lg:col-span-12"><ChatTimelineCandidates key={JSON.stringify([findTimeline.question, findTimeline.scope, findTimeline.statements.map((statement) => statement.id)])} {...findTimeline} /></Card> : null}
       {searchQuestion !== null ? <div ref={searchPanel} className="lg:col-span-12"><EvidenceGapSearch key={`${scope}:${searchQuestion}`} companies={companies.filter((company) => company.status !== "archived" && inScope(company.id))} scope={scope} initialQuestion={searchQuestion} onCaptured={captured} onClose={() => setSearchQuestion(null)} /></div> : null}
       <Modal
         open={analyse.stage === "confirm" || analyse.stage === "running"}

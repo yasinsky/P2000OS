@@ -64,6 +64,13 @@ export async function TimelineTab({ params }: { params: Params }) {
   if (!loaded) {
     return <Unavailable what="The timeline (events need migration 0030)" />;
   }
+  const requestedEventId = single(params.event);
+  const focusedEvent = loaded.events.find((event) => event.id === requestedEventId && !event.supersededById && (event.state === "accepted" || event.state === "proposed"));
+  const adjustedForFocus = Boolean(focusedEvent && ((filters.types.length && !filters.types.includes(focusedEvent.eventType)) || (focusedEvent.state === "proposed" && filters.state !== "all")));
+  if (focusedEvent) {
+    if (filters.types.length && !filters.types.includes(focusedEvent.eventType)) filters.types = [];
+    if (focusedEvent.state === "proposed") filters.state = "all";
+  }
   const layout = buildTimelineLayout({ ...loaded, filters, now });
   const href = (patch: Parameters<typeof timelineHref>[2]) => timelineHref({ scope }, filters, patch);
   const toggleType = (type: (typeof CI_EVENT_TYPES)[number]) => href({ types: filters.types.includes(type) ? filters.types.filter((item) => item !== type) : [...filters.types, type] });
@@ -81,6 +88,7 @@ export async function TimelineTab({ params }: { params: Params }) {
   const anyEvents = loaded.events.some((event) => event.state === "accepted") || (filters.state === "all" && proposedCount > 0);
   return (
     <div className="space-y-4">
+      {requestedEventId ? <p role="status" className="text-sm text-ink-muted">{focusedEvent ? adjustedForFocus ? "Event selected. Type/review filters were widened to reveal it; the selected company scope is unchanged." : "Event selected and focused on the Timeline." : "This event is not available in the current company scope, is archived, rejected or has been superseded. Choose its company or inspect its review history."}</p> : null}
       <Card>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <div className="flex items-center gap-1.5" role="group" aria-label="Window">
@@ -112,7 +120,7 @@ export async function TimelineTab({ params }: { params: Params }) {
           {proposedCount ? <Link href={href({ state: "all" })} className="text-sm font-medium text-brand-ink hover:underline">Include proposed</Link> : null}
         </EmptyState>
       ) : null}
-      <TimelineCanvas layout={layout} events={loaded.events} trends={loaded.trends} trendCompanies={trendCompanies} readOnlyCompanyIds={readOnly} />
+      <TimelineCanvas key={`${scope ?? "all"}:${requestedEventId ?? "timeline"}`} layout={layout} events={loaded.events} trends={loaded.trends} trendCompanies={trendCompanies} readOnlyCompanyIds={readOnly} initialEventId={focusedEvent?.id} />
       <p className="text-xs text-ink-muted">
         Positions come from stored event dates; nothing on this view is scored by AI. Rejected and corrected events are kept in each company&apos;s event history.
         {filters.showArchived ? " Archived organisations are shown read-only." : ""}

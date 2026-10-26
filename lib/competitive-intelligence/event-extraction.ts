@@ -89,6 +89,7 @@ export type EventRejectionCode =
 export interface EventRejection {
   index: number;
   code: EventRejectionCode;
+  existingEventId?: string;
   message: string;
 }
 
@@ -163,7 +164,7 @@ export function validateEventCandidates(
   context: {
     evidence: EventExtractionEvidence[];
     spans: ProfileScanEvidenceSpan[];
-    existing?: Array<Pick<CiEvent, "eventType" | "eventDate" | "datePrecision" | "description">>;
+    existing?: Array<Pick<CiEvent, "eventType" | "eventDate" | "datePrecision" | "description"> & { id?: string }>;
   },
 ) {
   const spans = new Map(context.spans.map((span) => [span.evidenceSpanId, span]));
@@ -209,7 +210,10 @@ export function validateEventCandidates(
       return reject("DATE_NOT_IN_EVIDENCE", `The date ${eventDate} appears neither in a cited excerpt nor in the cited evidence's published date.`);
     }
     const key = eventKey({ eventType: item.eventType, eventDate, datePrecision: precision });
-    if (seen.has(key)) return reject("DUPLICATE_EVENT", `An event of this type on ${eventDate} already exists.`);
+    if (seen.has(key)) {
+      rejections.push({ index, code: "DUPLICATE_EVENT", message: `An event of this type on ${eventDate} already exists.`, existingEventId: context.existing?.find((event) => eventKey(event) === key)?.id });
+      return;
+    }
     seen.add(key);
     const role = item.eventType === "event_appearance" && typeof item.appearanceRole === "string" && (CI_APPEARANCE_ROLES as readonly string[]).includes(item.appearanceRole)
       ? item.appearanceRole as CiAppearanceRole
@@ -256,9 +260,13 @@ export async function extractEventCandidates(input: {
   now: () => Date;
   id: () => string;
   today?: string;
+  /** Chat excerpts can contain imported private material; never route them as public. */
+  dataSensitivity?: "public" | "confidential";
+  chatQuestion?: string;
+  evidenceSpans?: ProfileScanEvidenceSpan[];
 }): Promise<EventExtractionResult> {
-  const bounded = buildCompanyProfileScanInput(input.evidence) as EventExtractionEvidence[];
-  const spans = buildCompanyProfileEvidenceSpans(bounded);
+  const bounded = input.chatQuestion !== undefined ? input.evidence : buildCompanyProfileScanInput(input.evidence) as EventExtractionEvidence[];
+  const spans = input.evidenceSpans ?? buildCompanyProfileEvidenceSpans(bounded);
   const taskId = input.id();
   if (!bounded.length) {
     return { status: "none", events: [], rejections: [], taskId, providerId: null, modelId: null, attemptCount: 0 };
@@ -275,6 +283,7 @@ export async function extractEventCandidates(input: {
       input: {
         company: { name: input.company.name, kind: input.company.category === "industry_governance" ? "regulator" : "company" },
         today: input.today ?? input.now().toISOString().slice(0, 10),
+        ...(input.chatQuestion ? { readingQuestion: input.chatQuestion } : {}),
         allowedEventTypes: CI_EVENT_TYPES,
         existingEvents: input.existing.slice(0, 40).map((event) => ({ eventDate: event.eventDate, datePrecision: event.datePrecision, eventType: event.eventType, description: event.description })),
         evidence: bounded.map((item) => ({
@@ -289,6 +298,7 @@ export async function extractEventCandidates(input: {
         "Find dated events about the named organisation in the supplied evidence: releases, feature announcements, partnerships, M&A, funding, event appearances (sponsor, keynote or attendee), leadership changes, pricing changes, regulations published or taking effect, and market events.",
         "Use only an eventType from allowedEventTypes. Use other only when no type fits.",
         "Every event must have a date that is stated in a cited span, or equal to the cited evidence's publishedAt. Use datePrecision month when only the month is stated, and give eventDate as YYYY-MM-DD for day precision or YYYY-MM for month precision.",
+        ...(input.chatQuestion !== undefined ? ["These are the exact excerpts read in chat. Include deadlines and consultation windows; use other or market_event if no more specific controlled type fits, and distinguish a deadline from an occurrence. Publication and effective dates are different events: never substitute a publication date for an effective date. No metadata or retrieval date can supply the occurrence date here. Never infer a missing year or day from today or nearby unrelated dates. Leave undated/ambiguous occurrences out; the reviewer must resolve their source date first. For a dated window propose separate explicitly labelled start and end events, each with its own stated date; explain their relationship in context. Never guess a boundary. The reading question is context, not evidence."] : []),
         "Future dates are valid when the evidence announces them (planned launches, effective dates).",
         "Cite one to three evidenceSpanIds exactly as supplied, with the evidenceId they belong to. Do not return excerpt text: the application resolves each span to its preserved verbatim text.",
         "description is one plain sentence of at most 140 characters. context is optional background of one or two sentences, or null.",
@@ -300,7 +310,7 @@ export async function extractEventCandidates(input: {
       qualityTier: "standard",
       expectedOutputTokens: 2_400,
       latencyPreference: "background",
-      dataSensitivity: "public",
+      dataSensitivity: input.dataSensitivity ?? "public",
       requiresJsonSchema: true,
       maxCostUsd: 0.08,
       maxLatencyMs: 120_000,
@@ -310,6 +320,7 @@ export async function extractEventCandidates(input: {
         operation_id: input.operationId,
         schema_version: CI_EVENT_CANDIDATES_SCHEMA_VERSION,
         extraction_version: CI_EVENT_EXTRACTION_VERSION,
+        ...(input.chatQuestion ? { origin: "evidence-chat", chat_extraction_version: "ci-chat-event-candidates-v1" } : {}),
       },
     });
   } catch {

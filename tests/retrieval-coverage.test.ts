@@ -157,6 +157,7 @@ test("paged retrieval filters before cutoffs and reports the same filtered total
           "@/lib/competitive-intelligence/http": { ciErrorResponse, readRequestObject },
           "@/lib/competitive-intelligence/repository": { getCiRepository: () => repository },
           "@/lib/competitive-intelligence/types": { CiValidationError },
+          "@/lib/competitive-intelligence/chat-selection": loadServerModule("lib/competitive-intelligence/chat-selection.ts", { "./types": { CiValidationError } }),
           "@/lib/statements": await import("../lib/statements"),
           "@/lib/scope": { scopedCompanyIds, toScopeCompany },
         },

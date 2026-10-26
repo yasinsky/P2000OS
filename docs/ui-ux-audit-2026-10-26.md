@@ -603,7 +603,7 @@ This is an implementation backlog, not a statement that changes have shipped. Ea
 
 ### Implementation progress
 
-**2026-10-26: A01-A06 implemented locally on `audit/ui-ux-app-flows`; not deployed. A07-A14 remain pending.**
+**2026-10-26: A01-A07 implemented locally on `audit/ui-ux-app-flows`; not deployed. A08-A14 remain pending.**
 
 #### A01 validation and behavior
 
@@ -739,6 +739,29 @@ npm exec tsc -- --noEmit
 ```
 
 Targeted ESLint and `git diff --check` passed. Local browser checks used intercepted providers: ordinary question -> missing evidence -> approved search -> uncaptured URL -> discard with zero captures -> review/confirm -> exact stored-excerpt selection -> cited reading; supporting-Statement use/reject; provider failure/retry, empty search, collection failure, query edits resetting approval, reading-provider failure/retry with zero searches, scope-restricted company options and 1280/390/320px search-result layouts. Model/prompt output quality has not been tested against live providers; these are contract, persistence and UX checks. No production writes, paid provider calls, dependency additions or migrations were made.
+
+#### A07 validation and behavior
+
+- Added **Find timeline candidates** for selected excerpts and optional suggestions alongside reading answers. The extra task is off by default so ordinary reading keeps its existing consent/cost boundary. Opting in discloses confidential standard-tier routing, the selected organisation count and the combined ceiling ($0.08 per organisation). Suggestions beside an answer use the original reading input/scope snapshot.
+- Shared the chat endpoint's server reconstruction of stored Statements, scope/dismissal checks and 120-excerpt bound. Chat extraction uses exact per-Statement spans (not concatenated or unselected document text), with no profile-scan six-document cutoff. Publication metadata is excluded as a date anchor; retrieval dates are never supplied. Prompts distinguish publication/effectiveness and labelled window boundaries; deterministic date/span/type validation still governs persistence.
+- Reused proposed-event storage, durable extraction operations, existing company review queue, evidence-product/feedback recording and immutable corrections. Cards include source/rationale, date precision and future status. Inline review supports description/type/date edits, confirmation, rejection/reason and cancel/keep-for-review. Needs-date source excerpts cannot be accepted; capture/select a source resolving their date/year before proposing again.
+- Added partial-set reviews while retaining whole-set callers. Validate every decision before writing; an edited proposal's acceptance/correction is atomic. Duplicate proposal inserts are guarded inside D1 batches, repeat reviews return explicit conflicts, and matching events link to inspection. Only reviewed accepted events count for the default Timeline. Unresolved-organisation retries leave successful proposals intact.
+- Accepted-event links include the organisation and event ID. Context opens the detail and scrolls the canvas to the date, including outside the current time window; conflicting type/review filters widen with an explanation. Unavailable scope/state is reported explicitly.
+
+Validation:
+
+```sh
+npx tsx --test tests/context-timeline.test.ts tests/retrieval-coverage.test.ts tests/evidence-reading.test.ts tests/statements-chat.test.ts
+# Passed: 46/46, including D1 chat proposal -> partial review/edit/reject -> persisted Timeline,
+# month/day/date grounding, publication/effectiveness, window boundaries, duplicate/race guards,
+# failed-edit rollback, approval/scope/dismissal/archive checks and filtered deep-link loading.
+npm run build:vinext
+# Passed.
+npm exec tsc -- --noEmit
+# Same six baseline diagnostics in untouched tests/production-smoke.test.ts and tests/signals-stage.test.ts; no new diagnostics.
+```
+
+Targeted ESLint and `git diff --check` passed. Local browser checks used intercepted AI extraction/answers with real local review writes: suggestions alongside a cited answer, explicit find/approval, source/date/future/Needs date display, cancel/save-for-review, accept/edit/reject, save failure preserving review state, unresolved-provider retry, duplicate inspection and accepted-event deep-link/modal/canvas focus with conflicting filters. Candidate/review panels fit 390px and 320px; an existing unrelated persona-lens control still causes 9px page overflow at 320px. No production writes, live/paid provider calls, dependency additions or migrations; live extraction quality is not established.
 
 ### A01. Replace scope modes with company selection and reset
 

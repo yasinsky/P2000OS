@@ -254,6 +254,8 @@ export interface CiReviewDecisionEntry {
   itemId: string;
   decision: CiReviewDecision;
   editedValue?: string;
+  /** Event review only: source-supported date/precision and controlled type corrections. */
+  editedEvent?: { eventDate: string; datePrecision: "day" | "month"; eventType: string };
   reasonCode?: string;
   mergeMode?: CiSuggestionMergeMode;
   /** Signals only: "same" confirms a proposed match (adds an occurrence), anything else keeps a new signal. */

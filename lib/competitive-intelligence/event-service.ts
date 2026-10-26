@@ -1,12 +1,14 @@
 import type { AiReasoningRouter } from "../ai-routing/router";
+import type { Statement } from "../statements";
 import { normalizeEvidenceText } from "./content";
 import {
   CI_EVENT_CANDIDATES_SCHEMA_VERSION,
   CI_EVENT_EXTRACTION_VERSION,
   extractEventCandidates,
   summarizeRejections,
+  dateMentionedIn,
 } from "./event-extraction";
-import { CI_EVENT_DESCRIPTION_MAX, parseManualEventInput, type CiEvent, type CiEventInsert } from "./events";
+import { CI_EVENT_DESCRIPTION_MAX, isEventType, normalizeEventDate, parseManualEventInput, type CiEvent, type CiEventInsert } from "./events";
 import { listEvidenceForEvents, type D1EventRepository } from "./events-repository";
 import { markProcessed } from "./evidence-products";
 import { recordDecision } from "./feedback";
@@ -277,6 +279,57 @@ export class CiEventService {
     }
   }
 
+  /** A chat run reads only its server-reconstructed excerpts, not whole documents or page metadata dates. */
+  async extractChatEvents(companyId: string, statements: Statement[], question: string) {
+    const company = await this.activeCompany(companyId);
+    if (!statements.length || statements.some((statement) => statement.companyId !== companyId)) {
+      throw new CiValidationError("Choose stored excerpts from this organisation.", "EVENT_CHAT_SELECTION_INVALID", 400);
+    }
+    const operation = await this.operation({
+      operationType: "event_extraction", companyId, stage: "chat_event_extraction",
+      message: "Finding Timeline candidates in the selected chat excerpts.",
+      resultRoute: `/competitive-intelligence/companies/${companyId}#profile-review`,
+    });
+    try {
+      const evidenceIds = [...new Set(statements.map((statement) => statement.evidenceId))];
+      const evidence = evidenceIds.map((id) => ({
+        id, title: statements.find((statement) => statement.evidenceId === id)!.sourceTitle,
+        canonicalUrl: "", normalizedContent: statements.filter((statement) => statement.evidenceId === id).map((statement) => statement.text).join("\n\n"),
+        publishedAt: null,
+      }));
+      const existing = await this.deps.events.listEvents({ companyIds: [companyId], states: ["proposed", "accepted"], includeArchived: true });
+      const result = await extractEventCandidates({
+        company, evidence, existing, operationId: operation.id, router: this.deps.router,
+        now: this.now, id: this.id, dataSensitivity: "confidential", chatQuestion: question,
+        evidenceSpans: statements.map((statement) => ({
+          evidenceId: statement.evidenceId, evidenceSpanId: `${statement.id}:chat`, text: statement.text,
+        })),
+      });
+      if (result.status === "unresolved") {
+        await this.finish(operation.id, { state: "unresolved", message: result.reason, safeErrorCode: result.safeErrorCode, retryable: true });
+        return { companyId, operationId: operation.id, status: "unresolved" as const, reason: result.reason, candidates: [], rejections: result.rejections };
+      }
+      await this.deps.events.insertEvents(result.events.map((event) => ({
+        ...event, manualNote: `Proposed from chat reading: ${question}`.slice(0, 1000),
+      })), { deduplicate: true });
+      const candidates = await this.deps.events.listEvents({ companyIds: [companyId], operationId: operation.id, states: ["proposed"] });
+      await this.finish(operation.id, {
+        state: candidates.length ? "awaiting_review" : "succeeded", stage: candidates.length ? "review" : "no_events",
+        attemptCount: result.attemptCount,
+        message: `${candidates.length} chat Timeline candidates await review; ${result.rejections.length} validation rejections.${candidates.length < result.events.length ? " Already-saved matching events were not duplicated." : ""}`,
+        resultRoute: `/competitive-intelligence/companies/${companyId}?event=${operation.id}#profile-review`,
+      });
+      return {
+        companyId, operationId: operation.id, status: candidates.length ? "proposed" as const : "none" as const,
+        candidates,
+        rejections: result.rejections,
+      };
+    } catch (error) {
+      await this.finish(operation.id, { state: "failed", message: "Chat event extraction failed. Check the review queue before retrying.", safeErrorCode: "EVENT_CHAT_EXTRACTION_FAILED", retryable: true });
+      throw error;
+    }
+  }
+
   /** Extraction runs with proposed events, shaped as review-queue candidate sets. */
   async listEventCandidateSets(companyId: string): Promise<CiEventCandidateSet[]> {
     const operationIds = await this.deps.events.listProposedEventOperations(companyId);
@@ -313,16 +366,25 @@ export class CiEventService {
 
   /**
    * Applies the shared decision list to one candidate set. Accept sets the event
-   * accepted; Edit accepts it and writes the edited description as a superseding row;
+   * accepted; Edit atomically accepts it and writes a superseding correction;
    * Reject keeps the row as rejected with its reason. Every decision is a structured
    * feedback event, and evidence behind accepted events is marked processed.
    */
   async reviewEventCandidates(companyId: string, setId: string, body: Record<string, unknown>) {
     await this.activeCompany(companyId);
-    const pending = await this.deps.events.listEvents({ companyIds: [companyId], operationId: setId, states: ["proposed"], includeArchived: true });
+    const allPending = await this.deps.events.listEvents({ companyIds: [companyId], operationId: setId, states: ["proposed"], includeArchived: true });
+    if (body.itemIds !== undefined && (!Array.isArray(body.itemIds) || !body.itemIds.length || body.itemIds.some((id) => typeof id !== "string" || !allPending.some((event) => event.id === id)))) {
+      throw new CiValidationError("Select pending events from this candidate set.", "EVENT_REVIEW_SELECTION_INVALID", 409);
+    }
+    const selected = Array.isArray(body.itemIds) ? new Set(body.itemIds) : null;
+    const pending = selected ? allPending.filter((event) => selected.has(event.id)) : allPending;
     if (!pending.length) throw new CiValidationError("This candidate set has nothing left to review.", "EVENT_SET_NOT_PENDING", 409);
     const decisions = Array.isArray(body.decisions) ? body.decisions as CiReviewDecisionEntry[] : [];
+    if (decisions.some((entry) => !entry || typeof entry !== "object" || typeof entry.itemId !== "string" || (entry.editedValue !== undefined && typeof entry.editedValue !== "string"))) {
+      throw new CiValidationError("Each event decision needs a valid item ID and text edit.", "EVENT_DECISION_INVALID");
+    }
     const byId = new Map(decisions.filter((entry) => entry && typeof entry.itemId === "string").map((entry) => [entry.itemId, entry]));
+    if (byId.size !== decisions.length) throw new CiValidationError("Submit each event decision once.", "EVENT_DECISION_INVALID");
     for (const id of byId.keys()) {
       if (!pending.some((event) => event.id === id)) throw new CiValidationError("A decision refers to an event outside this set.", "EVENT_DECISION_UNKNOWN_ITEM");
     }
@@ -332,6 +394,24 @@ export class CiEventService {
     if (!isDecisionListComplete(ids, decisionMap, reasonMap)) {
       throw new CiValidationError("Review every event in this set; a rejection needs a reason.", "EVENT_DECISIONS_INCOMPLETE");
     }
+    // Validate the whole request before applying any decisions.
+    for (const entry of byId.values()) {
+      if (entry.decision === "reject" && !REJECTION_CODES.has(entry.reasonCode ?? "")) throw new CiValidationError("Choose a rejection reason from the list.", "EVENT_REJECTION_REASON_INVALID");
+      if (entry.decision === "edit" && (!(entry.editedValue ?? "").trim() || (entry.editedValue ?? "").trim().replace(/\s+/g, " ").length > CI_EVENT_DESCRIPTION_MAX)) {
+        throw new CiValidationError(`An edited description must be 1 to ${CI_EVENT_DESCRIPTION_MAX} characters.`, "EVENT_EDIT_INVALID");
+      }
+      if (entry.editedEvent !== undefined) {
+        const edit = entry.editedEvent;
+        if (entry.decision !== "edit" || !edit || (edit.datePrecision !== "day" && edit.datePrecision !== "month") || !normalizeEventDate(edit.eventDate, edit.datePrecision) || !isEventType(edit.eventType)) {
+          throw new CiValidationError("Choose a valid event date, precision and type.", "EVENT_EDIT_INVALID");
+        }
+        const event = pending.find((item) => item.id === entry.itemId)!;
+        const date = normalizeEventDate(edit.eventDate, edit.datePrecision)!;
+        if ((date !== event.eventDate || edit.datePrecision !== event.datePrecision) && !event.citations.some((citation) => dateMentionedIn(citation.excerpt, date, edit.datePrecision))) {
+          throw new CiValidationError("The edited date and precision must be stated in a supporting excerpt. Resolve the source date before accepting.", "EVENT_EDIT_DATE_UNSUPPORTED");
+        }
+      }
+    }
     const reviewedAt = this.now().toISOString();
     const outcome = { accepted: [] as string[], edited: [] as string[], rejected: [] as string[] };
     for (const event of pending) {
@@ -340,7 +420,7 @@ export class CiEventService {
       const policyVersions = { eventExtractionSchema: CI_EVENT_CANDIDATES_SCHEMA_VERSION, eventExtraction: CI_EVENT_EXTRACTION_VERSION };
       if (entry.decision === "reject") {
         if (!REJECTION_CODES.has(entry.reasonCode ?? "")) throw new CiValidationError("Choose a rejection reason from the list.", "EVENT_REJECTION_REASON_INVALID");
-        if (!await this.deps.events.reviewEvent(event.id, { state: "rejected", rejectionReason: entry.reasonCode, reviewedAt })) continue;
+        if (!await this.deps.events.reviewEvent(event.id, { state: "rejected", rejectionReason: entry.reasonCode, reviewedAt })) throw new CiValidationError("This event was reviewed elsewhere. Refresh the queue to check its state.", "EVENT_REVIEW_CONFLICT", 409);
         await recordDecision(this.deps.repository, { entityType: "event", entityId: event.id, decision: "reject", reason: entry.reasonCode, taskId: event.taskId, policyVersions, pattern }, { id: this.id, now: this.now });
         outcome.rejected.push(event.id);
         continue;
@@ -350,20 +430,22 @@ export class CiEventService {
       if (entry.decision === "edit" && (!edited || edited.length > CI_EVENT_DESCRIPTION_MAX)) {
         throw new CiValidationError(`An edited description must be 1 to ${CI_EVENT_DESCRIPTION_MAX} characters.`, "EVENT_EDIT_INVALID");
       }
-      if (!await this.deps.events.reviewEvent(event.id, { state: "accepted", reviewedAt })) continue;
-      if (entry.decision === "edit" && edited !== event.description) {
+      if (entry.decision === "edit" && (edited !== event.description || entry.editedEvent)) {
         finalId = this.id();
-        await this.deps.events.supersedeEvent(event.id, {
+        const saved = await this.deps.events.acceptWithCorrection(event.id, {
           ...this.toInsert(event),
           id: finalId,
           description: edited,
+          ...(entry.editedEvent ? { eventDate: normalizeEventDate(entry.editedEvent.eventDate, entry.editedEvent.datePrecision)!, datePrecision: entry.editedEvent.datePrecision, eventType: isEventType(entry.editedEvent.eventType) ? entry.editedEvent.eventType : event.eventType } : {}),
           state: "accepted",
           supersedesId: event.id,
           createdAt: reviewedAt,
           reviewedAt,
-        });
+        }, reviewedAt);
+        if (!saved) throw new CiValidationError("This event was reviewed elsewhere. Refresh the queue to check its state.", "EVENT_REVIEW_CONFLICT", 409);
         outcome.edited.push(finalId);
       } else {
+        if (!await this.deps.events.reviewEvent(event.id, { state: "accepted", reviewedAt })) throw new CiValidationError("This event was reviewed elsewhere. Refresh the queue to check its state.", "EVENT_REVIEW_CONFLICT", 409);
         outcome.accepted.push(event.id);
       }
       await recordDecision(this.deps.repository, {
@@ -373,7 +455,8 @@ export class CiEventService {
       await markProcessed(this.deps.repository, event.citations.map((citation) => citation.evidenceId), { type: "event", id: finalId }, this.now());
     }
     const operation = await this.deps.repository.getOperation(setId);
-    if (operation && operation.state === "awaiting_review") {
+    const remaining = await this.deps.events.listEvents({ companyIds: [companyId], operationId: setId, states: ["proposed"], includeArchived: true });
+    if (operation && operation.state === "awaiting_review" && !remaining.length) {
       await this.finish(setId, {
         state: "succeeded", stage: "review_completed",
         message: `Review applied: ${outcome.accepted.length + outcome.edited.length} accepted, ${outcome.rejected.length} rejected.`,

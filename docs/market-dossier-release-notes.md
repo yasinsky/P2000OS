@@ -1,3 +1,15 @@
+## Reviewed Timeline events from chat (UI/UX audit A07)
+
+**Status:** implemented locally on `audit/ui-ux-app-flows`; not deployed.
+
+- Added explicit **Find timeline candidates** for selected stored excerpts and optional, off-by-default suggestions alongside cited reading answers. A separate confidential extraction task costs up to $0.08 per selected organisation; count/combined ceiling and proposal persistence are disclosed before approval. Ordinary reading remains unchanged unless opted in.
+- Reused the existing event extractor, durable operations, company review queue and feedback path. Server-reconstructed exact Statement spans prevent citation forgery and unselected-source leakage. Proposals keep source/chat/task provenance; extraction never creates accepted events or searches.
+- Added inline review/description/type/date edits, source inspection, rejection reasons, save-for-review links and accepted-event links. Source-supported date edits preserve month/day precision; publication/effective dates stay separate, retrieval dates cannot anchor events, and unresolved-date excerpts cannot be accepted. Windows use separate labelled boundaries, not a new interval model.
+- Added partial-set review, whole-request validation before writes, atomic edited acceptance, duplicate-insertion guards and explicit review conflicts. Provider/save failures remain visible; retry targets unresolved organisations. Existing matching events link to inspection instead of being merged.
+- Context Timeline opens and focuses deep-linked events even beyond the current window. Conflicting type/review filters widen with an explanation; unavailable scope/state is explicitly reported.
+
+Validation uses mocked providers and local D1/browser fixtures only; it does not establish live model extraction quality. No new dependency, schema migration, production mutation or deployment.
+
 ## Explicit gap search and cited reading (UI/UX audit A06)
 
 **Status:** implemented locally on `audit/ui-ux-app-flows`; not deployed.

@@ -175,30 +175,39 @@ export class D1EventRepository {
     return map;
   }
 
-  private insertStatements(event: CiEventInsert) {
+  private insertStatements(event: CiEventInsert, deduplicate = false, reviewOf?: string) {
     return [
       this.db.prepare(`
         INSERT INTO ci_events (
           id, company_id, event_date, date_precision, event_type, appearance_role, description,
           context, state, origin, manual_note, source_url, confidence, rationale, supersedes_id,
           operation_id, task_id, schema_version, rejection_reason, created_at, reviewed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ${deduplicate ? `WHERE NOT EXISTS (
+          SELECT 1 FROM ci_events existing WHERE existing.company_id = ?
+            AND existing.event_type = ? AND existing.event_date = ? AND existing.date_precision = ?
+            AND existing.state IN ('accepted', 'proposed')
+            AND NOT EXISTS (SELECT 1 FROM ci_events replacement WHERE replacement.supersedes_id = existing.id)
+        )` : ""}
+        ${reviewOf ? "WHERE EXISTS (SELECT 1 FROM ci_events WHERE id = ? AND state = 'proposed')" : ""}
       `).bind(
         event.id, event.companyId, event.eventDate, event.datePrecision, event.eventType, event.appearanceRole,
         event.description, event.context, event.state, event.origin, event.manualNote, event.sourceUrl,
         event.confidence, event.rationale, event.supersedesId, event.operationId, event.taskId,
         event.schemaVersion, event.rejectionReason, event.createdAt, event.reviewedAt,
+        ...(deduplicate ? [event.companyId, event.eventType, event.eventDate, event.datePrecision] : []),
+        ...(reviewOf ? [reviewOf] : []),
       ),
       ...event.citations.map((citation) => this.db.prepare(`
         INSERT OR IGNORE INTO ci_event_evidence (event_id, evidence_id, excerpt, evidence_span_id, created_at)
-        VALUES (?, ?, ?, ?, ?)
-      `).bind(event.id, citation.evidenceId, citation.excerpt, citation.evidenceSpanId, event.createdAt)),
+        SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ci_events WHERE id = ?)
+      `).bind(event.id, citation.evidenceId, citation.excerpt, citation.evidenceSpanId, event.createdAt, event.id)),
     ];
   }
 
   /** Inserts events with their citations atomically. */
-  async insertEvents(events: CiEventInsert[]) {
-    const statements = events.flatMap((event) => this.insertStatements(event));
+  async insertEvents(events: CiEventInsert[], options: { deduplicate?: boolean } = {}) {
+    const statements = events.flatMap((event) => this.insertStatements(event, options.deduplicate));
     if (statements.length) await this.db.batch(statements);
   }
 
@@ -210,6 +219,16 @@ export class D1EventRepository {
     if (replacement.supersedesId !== previousId) throw new Error("A replacement must point at the event it supersedes.");
     await this.db.batch(this.insertStatements(replacement));
     return this.getEvent(replacement.id);
+  }
+
+  /** Editing a proposal must not accept its unedited row if saving the correction fails. */
+  async acceptWithCorrection(previousId: string, replacement: CiEventInsert, reviewedAt: string) {
+    if (replacement.supersedesId !== previousId || replacement.state !== "accepted") throw new Error("An accepted correction must point to its proposal.");
+    const results = await this.db.batch([
+      ...this.insertStatements(replacement, false, previousId),
+      this.db.prepare("UPDATE ci_events SET state = 'accepted', reviewed_at = ? WHERE id = ? AND state = 'proposed'").bind(reviewedAt, previousId),
+    ]);
+    return Number(results[results.length - 1].meta?.changes ?? 0) > 0;
   }
 
   /** Review decision on a proposed event. Accepted or rejected rows are never changed again. */

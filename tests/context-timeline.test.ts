@@ -3,6 +3,12 @@ import test from "node:test";
 import { readFile, readdir } from "node:fs/promises";
 import { Miniflare } from "miniflare";
 import { loadServerModule } from "./helpers/server-module";
+import { deriveStatements } from "../lib/statements";
+import { resolveChatSelection } from "../lib/competitive-intelligence/chat-selection";
+import { CiValidationError } from "../lib/competitive-intelligence/types";
+import { ciErrorResponse, readRequestObject } from "../lib/competitive-intelligence/http";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createElement } from "react";
 import { dateInMetadata, dateMentionedIn, validateEventCandidates } from "../lib/competitive-intelligence/event-extraction";
 import { CI_EVENT_TYPES, normalizeEventDate, parseManualEventInput, type CiEvent } from "../lib/competitive-intelligence/events";
 import { buildCompanyProfileEvidenceSpans } from "../lib/competitive-intelligence/profile-scan";
@@ -469,4 +475,177 @@ test("signal and stage layers only render when asked and sit in their company's 
   same(acme.points.map((point) => point.kind), ["stage", "signal"]);
   assert.match(acme.points[1].detail ?? "", /5 pages/);
   assert.equal(on.lanes.find((lane) => lane.id === "us")!.points.length, 0);
+});
+
+test("chat-selected excerpts persist confidential cited proposals, partial review, supported edits and Timeline handoff", async () => {
+  const { mf, db, repository, events, make } = await openWorkspace();
+  try {
+    const texts = [
+      "Acme released the new Atlas product on 12 March 2026 for all enterprise users.",
+      "The regulation was published on 2 April 2026 and becomes effective on 1 January 2027.",
+      "Acme pricing changes take effect in September 2026 across all enterprise plans.",
+      "The next consultation deadline is in June but no year has been published yet.",
+      ...Array.from({ length: 4 }, (_, i) => `Acme enterprise product documentation explains the security controls in detail ${i}.`),
+    ];
+    const selected = [];
+    for (const [index, content] of texts.entries()) {
+      const id = `chat-${index}`;
+      const full = `${content}\n\nUnselected source content announced a merger on 1 February 2025 to all customers.`;
+      await db.prepare(`INSERT INTO ci_evidence (id, company_id, title, canonical_url, published_at, retrieved_at, original_content, normalized_content, original_hash, normalized_hash)
+        VALUES (?, 'acme', 'Chat source', 'https://acme.example/news', '2026-04-02', '2026-10-19', ?, ?, ?, ?)`).bind(id, full, full, id, id).run();
+      selected.push(deriveStatements([{ id, companyId: "acme", companyName: "Acme", title: "Chat source", content: full }])[0]);
+    }
+    const resolved = await resolveChatSelection({ statementIds: selected.map((statement) => statement.id), scope: "acme" }, repository);
+    assert.equal(resolved.statements.length, 8);
+    let output = { events: [
+      candidate({ evidence: [{ evidenceId: "chat-0", evidenceSpanId: `${selected[0].id}:chat` }] }),
+      candidate({ eventType: "regulation_published", eventDate: "2026-04-02", description: "Regulation published", evidence: [{ evidenceId: "chat-1", evidenceSpanId: `${selected[1].id}:chat` }] }),
+      candidate({ eventType: "regulation_effective", eventDate: "2027-01-01", description: "Regulation takes effect", evidence: [{ evidenceId: "chat-1", evidenceSpanId: `${selected[1].id}:chat` }] }),
+      candidate({ eventType: "pricing_change", eventDate: "2026-09", datePrecision: "month", evidence: [{ evidenceId: "chat-2", evidenceSpanId: `${selected[2].id}:chat` }] }),
+      candidate({ eventType: "partnership", eventDate: "2026-04-02", evidence: [{ evidenceId: "chat-3", evidenceSpanId: `${selected[3].id}:chat` }] }),
+      candidate({ eventDate: "June", evidence: [{ evidenceId: "chat-3", evidenceSpanId: `${selected[3].id}:chat` }] }),
+      candidate({ evidence: [{ evidenceId: "ev-1", evidenceSpanId: "ev-1:span-001" }] }),
+    ] };
+    const requests: Record<string, unknown>[] = [];
+    const service = make({ execute: async (request: Record<string, unknown> & { taskId: string }) => { requests.push(request); return completed(output).execute(request); } });
+    const run = await service.extractChatEvents("acme", resolved.statements, "What dates matter?");
+    assert.equal(requests[0].dataSensitivity, "confidential");
+    assert.equal(requests[0].maxCostUsd, 0.08);
+    assert.equal((requests[0].input as { evidence: unknown[] }).evidence.length, 8, "chat does not silently truncate to the profile scan's six-document limit");
+    assert.equal(JSON.stringify(requests[0].input).includes("Unselected source"), false);
+    assert.equal(JSON.stringify(requests[0].input).includes('"publishedAt":null'), true);
+    assert.equal(run.status, "proposed");
+    assert.equal(run.candidates.length, 4);
+    same(run.rejections.map((item) => item.code), ["DATE_NOT_IN_EVIDENCE", "INVALID_DATE", "UNKNOWN_EVIDENCE_SPAN"]);
+    assert.equal((await events.listEvents({ states: ["accepted"] })).length, 0, "saving a proposal is not acceptance");
+    assert.equal((await service.listEventCandidateSets("acme"))[0].items.length, 4);
+    assert.equal(run.candidates.every((item) => item.manualNote?.includes("What dates matter?")), true);
+    for (const item of run.candidates) assert.ok(selected.some((statement) => item.citations.every((citation) => citation.evidenceId === statement.evidenceId && citation.excerpt === statement.text)));
+    const month = run.candidates.find((item) => item.datePrecision === "month")!;
+    const release = run.candidates.find((item) => item.eventType === "release")!;
+    const effective = run.candidates.find((item) => item.eventType === "regulation_effective")!;
+    const publication = run.candidates.find((item) => item.eventType === "regulation_published")!;
+    await assert.rejects(service.reviewEventCandidates("acme", run.operationId, { itemIds: [month.id], decisions: [{ itemId: month.id, decision: "edit", editedValue: "Pricing changed", editedEvent: { eventDate: "2026-09-01", datePrecision: "day", eventType: "pricing_change" } }] }), /must be stated in a supporting excerpt/);
+    assert.equal((await events.getEvent(month.id))?.state, "proposed");
+    const edited = await service.reviewEventCandidates("acme", run.operationId, { itemIds: [month.id], decisions: [{ itemId: month.id, decision: "edit", editedValue: "New enterprise pricing", editedEvent: { eventDate: "2026-09", datePrecision: "month", eventType: "pricing_change" } }] });
+    assert.equal(edited.edited.length, 1);
+    const replacement = await events.getEvent(edited.edited[0]);
+    assert.equal(replacement?.datePrecision, "month");
+    assert.equal(replacement?.supersedesId, month.id);
+    assert.equal((await repository.getOperation(run.operationId))?.state, "awaiting_review", "partial review leaves remaining proposals queued");
+    await service.reviewEventCandidates("acme", run.operationId, { itemIds: [release.id], decisions: [{ itemId: release.id, decision: "reject", reasonCode: "irrelevant" }] });
+    await service.reviewEventCandidates("acme", run.operationId, { itemIds: [effective.id, publication.id], decisions: [{ itemId: effective.id, decision: "accept" }, { itemId: publication.id, decision: "accept" }] });
+    assert.equal((await repository.getOperation(run.operationId))?.state, "succeeded");
+    await assert.rejects(service.reviewEventCandidates("acme", run.operationId, { itemIds: [effective.id], decisions: [{ itemId: effective.id, decision: "accept" }] }), /pending events/);
+    const stored = await events.listEvents({ states: ["accepted"] });
+    assert.equal(stored.length, 3);
+    const layout = buildTimelineLayout({ now, companies, events: stored, filters: filters() });
+    assert.equal(layout.lanes.flatMap((lane) => lane.points).some((point) => point.id === effective.id && point.future), true);
+    output = { events: [candidate({ eventType: "regulation_effective", eventDate: "2027-01-01", evidence: [{ evidenceId: "chat-1", evidenceSpanId: `${selected[1].id}:chat` }] })] };
+    const repeated = await service.extractChatEvents("acme", resolved.statements, "Same dates?");
+    assert.equal(repeated.candidates.length, 0);
+    same(repeated.rejections.map((item) => item.code), ["DUPLICATE_EVENT"]);
+  } finally { await mf.dispose(); }
+});
+
+test("chat event API revalidates scope, statement dismissal, approval and provider failures without accepting anything", async () => {
+  const { mf, db, repository, make, events } = await openWorkspace();
+  try {
+    const content = "Acme releases its new enterprise product on 12 March 2026 for all users.";
+    await db.prepare(`INSERT INTO ci_evidence (id, company_id, title, retrieved_at, original_content, normalized_content, original_hash, normalized_hash) VALUES ('api-chat', 'acme', 'Chat', '2026-03-12', ?, ?, 'api-o', 'api-n')`).bind(content, content).run();
+    let calls = 0;
+    const service = make({ execute: async () => { calls++; return { status: "unresolved", unresolvedReason: "Provider unavailable; retry later.", failureCode: "PROVIDER_UNAVAILABLE", attempts: [] }; } });
+    const endpoint = loadServerModule<typeof import("../app/api/v1/competitive-intelligence/chat/events/route")>("app/api/v1/competitive-intelligence/chat/events/route.ts", {
+      "@/lib/competitive-intelligence/http": { ciErrorResponse, readRequestObject },
+      "@/lib/competitive-intelligence/chat-selection": { resolveChatSelection },
+      "@/lib/competitive-intelligence/repository": { getCiRepository: () => repository },
+      "@/lib/competitive-intelligence/event-service-server": { getEventService: () => service },
+      "@/lib/competitive-intelligence/types": { CiValidationError },
+    });
+    const post = (patch: Record<string, unknown> = {}) => endpoint.POST(new Request("https://test/chat/events", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: "Find dates", statementIds: ["api-chat#0"], scope: "acme", approved: true, ...patch }) }));
+    assert.equal((await post({ approved: false })).status, 400);
+    assert.equal((await post({ scope: "us" })).status, 409);
+    assert.equal((await post({ statementIds: ["forged#0"] })).status, 409);
+    assert.equal((await post({ statementIds: Array(121).fill("api-chat#0") })).status, 400);
+    assert.equal(calls, 0);
+    const response = await post();
+    assert.equal(response.status, 200);
+    const body = await response.json() as { sets: { status: string; reason: string }[] };
+    assert.equal(body.sets[0].status, "unresolved");
+    assert.match(body.sets[0].reason, /Provider unavailable/);
+    assert.equal((await events.listEvents()).length, 0);
+    await db.prepare("INSERT INTO ci_statement_dismissals (statement_id, evidence_id, text, archived_at) VALUES ('api-chat#0', 'api-chat', ?, 'now')").bind(content).run();
+    assert.equal((await post()).status, 409);
+    await db.prepare("UPDATE ci_companies SET status = 'archived' WHERE id = 'acme'").run();
+    assert.equal((await post()).status, 409);
+    assert.equal(calls, 1);
+  } finally { await mf.dispose(); }
+});
+
+test("event review validates every edit before writing any earlier accept decision", async () => {
+  const { mf, events, make } = await openWorkspace();
+  try {
+    const service = make(completed({ events: [candidate({}), candidate({ eventType: "pricing_change", eventDate: "2026-09", datePrecision: "month", evidence: [ref("ev-1", 2)] })] }));
+    const run = await service.extractEvents("acme");
+    const pending = await events.listEvents({ operationId: run.operationId, states: ["proposed"] });
+    await assert.rejects(events.acceptWithCorrection(pending[0].id, { ...pending[0], id: "broken-correction", state: "accepted", supersedesId: pending[0].id, description: "" }, now.toISOString()), /CHECK/);
+    assert.equal((await events.getEvent(pending[0].id))?.state, "proposed", "failed correction rolls back acceptance");
+    await assert.rejects(service.reviewEventCandidates("acme", run.operationId, { decisions: [{ itemId: pending[0].id, decision: "accept" }, { itemId: pending[1].id, decision: "edit", editedValue: " " }] }), /edited description/);
+    assert.equal((await events.listEvents({ states: ["accepted"] })).length, 0);
+    await assert.rejects(service.reviewEventCandidates("acme", run.operationId, { decisions: [{ itemId: pending[0].id, decision: "accept" }, { itemId: pending[1].id, decision: "edit", editedValue: 5 }] }), /text edit/);
+    assert.equal((await events.listEvents({ states: ["proposed"] })).length, 2);
+  } finally { await mf.dispose(); }
+});
+
+test("chat extraction keeps dated window boundaries distinct and atomically deduplicates competing proposal inserts", async () => {
+  const { mf, db, repository, events, make } = await openWorkspace();
+  try {
+    const content = "The consultation runs from September 2027 through December 2027 for all interested organisations.";
+    await db.prepare(`INSERT INTO ci_evidence (id, company_id, title, retrieved_at, original_content, normalized_content, original_hash, normalized_hash) VALUES ('window-chat', 'acme', 'Window', '2026-10-19', ?, ?, 'window-o', 'window-n')`).bind(content, content).run();
+    const selected = (await resolveChatSelection({ statementIds: ["window-chat#0"], scope: "acme" }, repository)).statements;
+    const source = [{ evidenceId: "window-chat", evidenceSpanId: "window-chat#0:chat" }];
+    const service = make(completed({ events: [
+      candidate({ eventDate: "2027-09", datePrecision: "month", eventType: "other", description: "Consultation opens", context: "Start of the September-December 2027 consultation window.", evidence: source }),
+      candidate({ eventDate: "2027-12", datePrecision: "month", eventType: "other", description: "Consultation closes", context: "End of the same consultation window.", evidence: source }),
+    ] }));
+    const run = await service.extractChatEvents("acme", selected, "Find consultation window boundaries");
+    assert.equal(run.candidates.length, 2);
+    same(run.candidates.map((item) => [item.eventDate, item.datePrecision]).sort(), [["2027-09-01", "month"], ["2027-12-01", "month"]]);
+    const original = run.candidates[0];
+    const copy = (id: string) => ({ ...original, id, supersedesId: null });
+    await Promise.all([
+      events.insertEvents([copy("competing-1")], { deduplicate: true }),
+      events.insertEvents([copy("competing-2")], { deduplicate: true }),
+    ]);
+    assert.equal((await events.listEvents({ ids: ["competing-1", "competing-2"] })).length, 0);
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM ci_event_evidence WHERE event_id IN ('competing-1','competing-2')").first<{ n: number }>())?.n, 0, "a skipped duplicate has no orphan citations");
+    await service.reviewEventCandidates("acme", run.operationId, { decisions: run.candidates.map((item) => ({ itemId: item.id, decision: "accept" })) });
+    const points = buildTimelineLayout({ now, companies, events: await events.listEvents({ states: ["accepted"] }), filters: filters() }).lanes.flatMap((lane) => lane.points);
+    assert.equal(points.filter((point) => point.span && point.future).length, 2);
+    const other = { ...original, eventType: "market_event" as const };
+    await Promise.all([
+      events.insertEvents([{ ...other, id: "fresh-competing-1" }], { deduplicate: true }),
+      events.insertEvents([{ ...other, id: "fresh-competing-2" }], { deduplicate: true }),
+    ]);
+    assert.equal((await events.listEvents({ ids: ["fresh-competing-1", "fresh-competing-2"] })).length, 1, "atomic insert guards competing extraction snapshots too");
+  } finally { await mf.dispose(); }
+});
+
+test("Timeline deep links focus accepted/proposed events beyond Now, widen conflicting filters and explain unavailable scope", async () => {
+  let canvas: { initialEventId?: string; layout: ReturnType<typeof buildTimelineLayout> } | undefined;
+  const target = event({ id: "focused", eventDate: "2029-06-01", state: "proposed" });
+  const { TimelineTab } = loadServerModule<typeof import("../app/(rail)/context/timeline-tab")>("app/(rail)/context/timeline-tab.tsx", {
+    "next/link": ({ children }: { children: React.ReactNode }) => children,
+    "../../../components/rail/timeline/timeline-canvas": { TimelineCanvas: (props: NonNullable<typeof canvas>) => { canvas = props; return createElement("div", {}, "Canvas"); } },
+    "../../../lib/competitive-intelligence/repository": { getCiRepository: () => ({ listCompanies: async () => [{ id: "acme", name: "Acme", isSelf: false, category: "competitor", status: "active" }] }) },
+    "../../../lib/competitive-intelligence/events-repository": { getEventRepository: () => ({ listEvents: async ({ companyIds }: { companyIds: string[] }) => companyIds.includes("acme") ? [target] : [], listTrends: async () => [] }) },
+  });
+  const html = renderToStaticMarkup(await TimelineTab({ params: { scope: "acme", event: "focused", types: "funding", state: "accepted", window: "90d" } }));
+  assert.match(html, /filters were widened to reveal it/);
+  assert.equal(canvas?.initialEventId, "focused");
+  const point = canvas?.layout.lanes.flatMap((lane) => lane.points).find((item) => item.id === target.id);
+  assert.ok(point?.future && point.end < canvas!.layout.totalDays);
+  const unavailable = renderToStaticMarkup(await TimelineTab({ params: { scope: "none", event: "focused" } }));
+  assert.match(unavailable, /not available in the current company scope/);
+  assert.equal(canvas?.initialEventId, undefined);
 });
