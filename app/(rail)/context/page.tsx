@@ -1,6 +1,6 @@
 import { ArchiveSection, DismissButton } from "../../../components/rail/archive-controls";
 import type { Metadata } from "next";
-import Link from "next/link";
+import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
 import { Suspense } from "react";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { AddThinkingPoint, ManualPoint, PositioningMap } from "../../../components/rail/context-panels";
@@ -186,6 +186,7 @@ function ThinkingPoints({ data, lens }: { data: ContextData; lens: Lens }) {
         <AddThinkingPoint />
       </header>
       <div className="max-h-[32rem] overflow-y-auto p-4">
+        <p className="mb-3 text-xs text-ink-muted">Your added notes are workspace-wide; company selection filters the evidence-backed insights below.</p>
         <ul className="space-y-2">
           {data.thinkingPoints.map((point) => <li key={point.id} className="rounded-lg border border-line p-3"><ManualPoint point={point} /></li>)}
           {ranked.map(({ insight, matches }) => (

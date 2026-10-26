@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { WorkingContextLink as Link } from "./working-context-link";
 import type { ReactNode } from "react";
 import { formatCiDate } from "../competitive-intelligence-ui";
 import { REGISTER_STATE_LABELS, registerNeedsAttention, type SourceRegisterRow } from "../../lib/competitive-intelligence/source-register";

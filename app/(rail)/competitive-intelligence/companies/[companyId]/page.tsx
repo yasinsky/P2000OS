@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { WorkingContextLink as Link } from "../../../../../components/rail/working-context-link";
 import { notFound } from "next/navigation";
 import {
   AddSourceForm,
@@ -200,7 +200,7 @@ export default async function CompanyPage({
                   {company.status === "active" ? (
                     <div className="flex flex-wrap items-center gap-3">
                       <CompanyProfileScanAction companyId={company.id} hasScans label="Retry scan" primary />
-                      <a href={isRegulator ? "#data-sources" : `/competitive-intelligence/companies/${company.id}?tab=sources`} className="text-brand-ink hover:underline">{isRegulator ? "Add or fix data sources" : "Check the website and sources"}</a>
+                      <Link href={isRegulator ? "#data-sources" : `/competitive-intelligence/companies/${company.id}?tab=sources`} className="text-brand-ink hover:underline">{isRegulator ? "Add or fix data sources" : "Check the website and sources"}</Link>
                     </div>
                   ) : null}
                 </div>
@@ -338,7 +338,7 @@ export default async function CompanyPage({
         </div>
       </Section>
       )}
-      <Section title="Recent intelligence" action={<Link className="text-link" href={`/competitive-intelligence/insights?company=${company.id}`}>All insights →</Link>}>
+      <Section title="Recent intelligence" action={<Link className="text-link" href={`/context?scope=${company.id}`}>All insights →</Link>}>
         <div className="ci-insight-list">
           {insights.length ? insights.map((insight) => <InsightCard insight={insight} key={insight.id} />) : <div className="empty-state"><strong>No completed insights</strong><p>Analyze captured evidence. If AI is unavailable, PMM OS records an unresolved analysis instead of fabricating an answer.</p></div>}
         </div>

@@ -1,11 +1,12 @@
 "use client";
 
-import Link from "next/link";
+import { WorkingContextLink as Link } from "./working-context-link";
 import { useRef, useState } from "react";
 import { CI_TAXONOMY } from "../../lib/competitive-intelligence/types";
 import { lensMatches } from "../../lib/personas/lens";
 import { MAX_SENTIMENT_STATEMENTS, SENTIMENTS, SENTIMENT_BATCH_SIZE, SENTIMENT_MAX_COST_PER_BATCH_USD, type Sentiment, type SentimentRecord } from "../../lib/statement-sentiment";
 import type { Statement } from "../../lib/statements";
+import { selectedSourceIds, statementReturnHref, type StatementFilters } from "../../lib/statement-filters";
 import { DismissButton } from "./archive-controls";
 import { Modal, Select, Switch } from "./interactive";
 import { Button, Card, CompanyChip, Pill, type PillTone } from "./primitives";
@@ -22,19 +23,22 @@ const sentimentName = (label: Sentiment) => label.charAt(0).toUpperCase() + labe
 const INTRO = "Ask a question about the statements in scope. Add your own context to make future answers more precise.";
 const EXAMPLES = ["How does pricing differ?", "What security claims are made?"];
 
-export function StatementsWorkbench({ sources, statements, companies, lens, sentiments }: {
+export function StatementsWorkbench({ sources, statements, companies, lens, sentiments, initialFilters, returnHref }: {
   sources: Source[];
   statements: Statement[];
   companies: Company[];
   lens: { title: string; terms: string[] } | null;
   /** Stored sentiment labels by statement key. */
   sentiments: Record<string, SentimentRecord>;
+  initialFilters: StatementFilters;
+  returnHref: string;
 }) {
-  const [enabled, setEnabled] = useState<string[]>(sources.map((source) => source.id));
-  const [q, setQ] = useState("");
-  const [theme, setTheme] = useState("All");
+  const [selection, setSelection] = useState<string[] | null>(initialFilters.sources);
+  const enabled = selectedSourceIds(selection, sources.map((source) => source.id));
+  const [q, setQ] = useState(initialFilters.q);
+  const [theme, setTheme] = useState(initialFilters.theme);
   const [narrow, setNarrow] = useState(true);
-  const [sentimentFilter, setSentimentFilter] = useState("All");
+  const [sentimentFilter, setSentimentFilter] = useState(initialFilters.sentiment);
   const [overrides, setOverrides] = useState<Record<string, SentimentRecord | null>>({});
   const [analyse, setAnalyse] = useState<{ stage: "closed" | "counting" | "confirm" | "running"; pending: number; batches: number } >({ stage: "closed", pending: 0, batches: 0 });
   const [analyseNote, setAnalyseNote] = useState<string | null>(null);
@@ -42,6 +46,7 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const log = useRef<HTMLDivElement>(null);
+  const currentHref = statementReturnHref(returnHref, { q, theme, sentiment: sentimentFilter, sources: selection });
 
   const companyOf = (id: string) => companies.find((company) => company.id === id);
   const themes = [...new Set(statements.flatMap((statement) => statement.themes))].sort();
@@ -155,6 +160,7 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
   return (
     <div className="grid gap-4 lg:grid-cols-12">
       <Card className="lg:col-span-3" title={`Sources (${enabled.length}/${sources.length})`}>
+        {selection !== null ? <p role="status" className="mb-3 text-xs text-ink-muted">Selected sources only. <button type="button" onClick={() => setSelection(null)} className="text-brand-ink underline">Use all sources</button></p> : null}
         {sources.length ? (
           <ul className="space-y-3">
             {sources.map((source) => (
@@ -164,7 +170,10 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
                     type="checkbox"
                     className="mt-1"
                     checked={enabled.includes(source.id)}
-                    onChange={() => setEnabled(enabled.includes(source.id) ? enabled.filter((id) => id !== source.id) : [...enabled, source.id])}
+                    onChange={() => setSelection((current) => {
+                      const ids = current ?? sources.map((item) => item.id);
+                      return ids.includes(source.id) ? ids.filter((id) => id !== source.id) : [...ids, source.id];
+                    })}
                   />
                   <span className="min-w-0">
                     <span className="block truncate">{source.title}</span>
@@ -204,7 +213,7 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-muted">
                   <CompanyChip id={statement.companyId} name={statement.companyName} self={companyOf(statement.companyId)?.self} />
                   {statement.themes.slice(0, 3).map((slug) => <Pill key={slug}>{themeLabel.get(slug) ?? slug}</Pill>)}
-                  <Link href={`/competitive-intelligence/evidence/${statement.evidenceId}`} className="hover:underline">Source</Link>
+                  <Link href={`/competitive-intelligence/evidence/${statement.evidenceId}`} currentHref={currentHref} className="hover:underline">Source</Link>
                   <SentimentControl record={sentimentOf(statement)} onChange={(value) => void correct(statement, value)} />
                   {matches.length ? <span className="text-brand-ink">Matches: {matches.slice(0, 4).join(", ")}</span> : null}
                   <DismissButton entity="statement" id={statement.id} text={statement.text} />
@@ -215,7 +224,7 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
         ) : (
           <p className="py-8 text-center text-sm text-ink-muted">
             {statements.length ? "No statements match these filters." : "No statements yet. Add files in Dataset to start."}
-            {statements.length ? <> <button type="button" onClick={() => { setTheme("All"); setQ(""); setEnabled(sources.map((source) => source.id)); }} className="text-brand-ink hover:underline">Clear filters</button></> : null}
+            {statements.length ? <> <button type="button" onClick={() => { setTheme("All"); setQ(""); setSentimentFilter("All"); setSelection(null); }} className="text-brand-ink hover:underline">Clear filters</button></> : null}
           </p>
         )}
       </Card>
@@ -238,7 +247,7 @@ export function StatementsWorkbench({ sources, statements, companies, lens, sent
                   {message.citations.map((id) => {
                     const cited = statementById.get(id);
                     return cited
-                      ? <Link key={id} href={`/competitive-intelligence/evidence/${cited.evidenceId}`} className="rounded bg-surface px-1.5 py-0.5 text-brand-ink hover:underline">{cited.companyName} · {cited.sourceTitle.slice(0, 32)}</Link>
+                      ? <Link key={id} href={`/competitive-intelligence/evidence/${cited.evidenceId}`} currentHref={currentHref} className="rounded bg-surface px-1.5 py-0.5 text-brand-ink hover:underline">{cited.companyName} · {cited.sourceTitle.slice(0, 32)}</Link>
                       : null;
                   })}
                 </p>

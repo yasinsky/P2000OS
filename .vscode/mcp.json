@@ -1,27 +1,4 @@
 {
   "servers": {
-    "tavily": {
-      "type": "http",
-      "url": "https://mcp.tavily.com/mcp/"
-    },
-    "notion": {
-      "type": "http",
-      "url": "https://mcp.notion.com/mcp"
-    },
-    "github": {
-      "type": "http",
-      "url": "https://api.githubcopilot.com/mcp/"
-    },
-    "google-drive": {
-      "type": "stdio",
-      "command": "npx",
-      "args": [
-        "-y",
-        "@piotr-agier/google-drive-mcp"
-      ],
-      "env": {
-        "GOOGLE_APPLICATION_CREDENTIALS": "/Users/dimmi/.config/p2000/google-pm.json"
-      }
-    }
   }
 }

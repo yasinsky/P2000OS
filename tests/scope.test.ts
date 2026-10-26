@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_SCOPE, companyColor, matchScope, parseScope, scopeIds, scopeLabel, serializeScope, toggleCompany } from "../lib/scope";
+import { DEFAULT_SCOPE, canonicalScope, companyColor, companyScopeApplies, matchScope, parseScope, scopeIds, scopeLabel, serializeScope, toggleCompany, toScopeCompany } from "../lib/scope";
 
 const companies = [
   { id: "a", name: "Acme", self: true },
@@ -38,9 +38,39 @@ test("toggling companies builds a custom set and falls back to all when emptied"
 
 test("scope labels and company colours are stable", () => {
   assert.equal(scopeLabel(DEFAULT_SCOPE, companies), "All companies");
-  assert.equal(scopeLabel({ mode: "others", ids: [] }, companies), "Competitors only");
+  assert.equal(scopeLabel({ mode: "others", ids: [] }, companies), "Bolt, Cirrus");
   assert.equal(scopeLabel(parseScope("b,c"), companies), "Bolt, Cirrus");
   assert.equal(scopeLabel(parseScope("a,b,c"), companies), "3 companies");
   assert.equal(companyColor("b"), companyColor("b"));
   assert.match(companyColor("anything"), /^#[0-9a-f]{6}$/);
+});
+
+test("legacy scope becomes an explicit active competitor subset without widening empty matches", () => {
+  const portfolio = [
+    ...companies,
+    { id: "reg", name: "Regulator", category: "industry_governance" },
+    { id: "old", name: "Archived", status: "archived" },
+  ];
+  assert.deepEqual(canonicalScope(parseScope("others"), portfolio), { mode: "custom", ids: ["b", "c"] });
+  const empty = canonicalScope(parseScope("others"), [companies[0]]);
+  assert.equal(serializeScope(empty), "none");
+  assert.deepEqual(parseScope(serializeScope(empty)), { mode: "custom", ids: [] });
+  assert.deepEqual(scopeIds(empty, companies), []);
+  assert.equal(scopeLabel(empty, companies), "No matching companies");
+  assert.equal(serializeScope(DEFAULT_SCOPE), null);
+  assert.deepEqual(toggleCompany(parseScope("none"), "b", companies), { mode: "custom", ids: ["b"] });
+});
+
+test("typed company identities retain Self, category and archive state", () => {
+  assert.deepEqual(toScopeCompany({ id: "a", name: "Acme", isSelf: true, category: "competitor", status: "active" }),
+    { id: "a", name: "Acme", self: true, category: "competitor", status: "active" });
+});
+
+test("shared and regulatory surfaces do not advertise a company filter", () => {
+  for (const [path, tab] of [["/dataset", "personas"], ["/dataset", "regulators"], ["/settings", null], ["/dashboards", null], ["/regulators", null], ["/personas/a", null]]) {
+    assert.equal(companyScopeApplies(path!, tab ?? null), false, `${path} ${tab}`);
+  }
+  for (const [path, tab] of [["/dataset", "files"], ["/dataset", "companies"], ["/exploration", "evidence"], ["/context", "timeline"]]) {
+    assert.equal(companyScopeApplies(path!, tab ?? null), true, `${path} ${tab}`);
+  }
 });

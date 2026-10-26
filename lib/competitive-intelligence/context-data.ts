@@ -1,7 +1,7 @@
 import { deriveCampaignHooks, normaliseAxes, type Axes, type CampaignHook, type Placement, type ThinkingPoint } from "../context-manual";
 import { buildMatrix, type Matrix, type TimelineItem } from "../context-view";
 import { filterByScope } from "../dataset-view";
-import { parseScope, scopeIds, scopeLabel, type ScopeCompany } from "../scope";
+import { parseScope, scopeIds, scopeLabel, toScopeCompany, type ScopeCompany } from "../scope";
 import { getCiRepository } from "./repository";
 import { isBriefNotReady } from "./stakeholder-brief";
 import { CI_EVIDENCE_LIBRARY_TAXONOMY, type CiBrief, type CiInsight } from "./types";
@@ -40,7 +40,7 @@ export async function loadContextData(options: { scope?: string; query?: string;
     repository.getPositioningAxes().catch(() => null),
     repository.listThinkingPoints().catch(() => []),
   ]);
-  const scopeCompanies: ScopeCompany[] = companies.map((company) => ({ id: company.id, name: company.name, self: company.isSelf }));
+  const scopeCompanies: ScopeCompany[] = companies.map(toScopeCompany);
   const inScope = new Set(scopeIds(scope, scopeCompanies));
   const matrix = buildMatrix(
     portfolio.map((company) => ({ id: company.id, name: company.name, isSelf: company.isSelf, evidenceCategoryCounts: company.evidenceCategoryCounts })),

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { companyColor } from "../../lib/scope";
+import { WorkingContextLink } from "./working-context-link";
 
 export type ButtonVariant = "filled" | "outlined" | "text";
 
@@ -49,8 +50,8 @@ export function PageHeader({ title, description, actions }: { title: string; des
   );
 }
 
-export function BackLink({ href, children }: { href: string; children: ReactNode }) {
-  return <Link href={href} className="mb-3 inline-flex items-center gap-1 text-sm font-medium text-brand-ink hover:underline">← {children}</Link>;
+export function BackLink({ href }: { href: string; children: ReactNode }) {
+  return <WorkingContextLink href={href} back className="mb-3 inline-flex items-center gap-1 text-sm font-medium text-brand-ink hover:underline">← Back</WorkingContextLink>;
 }
 
 /** Header for a record opened from a rail view: way back, status pills, title and primary actions. */
@@ -125,14 +126,14 @@ export function TabLinks({ label, tabs }: { label: string; tabs: { href: string;
   return (
     <nav aria-label={label} className="flex gap-4 border-b border-line">
       {tabs.map((tab) => (
-        <Link
+        <WorkingContextLink
           key={tab.href}
           href={tab.href}
           aria-current={tab.active ? "page" : undefined}
           className={`-mb-px border-b-2 px-1 pb-2 text-sm ${tab.active ? "border-brand font-medium text-ink" : "border-transparent text-ink-muted hover:text-ink"}`}
         >
           {tab.label}
-        </Link>
+        </WorkingContextLink>
       ))}
     </nav>
   );

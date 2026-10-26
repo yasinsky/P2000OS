@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
 import { ApiActionButton, CompanyProfileScanAction } from "../../../components/competitive-intelligence-actions";
 import { CompanyLogo } from "../../../components/company-logo";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
@@ -21,7 +21,7 @@ import { resolveView } from "../../../lib/dashboard-format";
 import { getPersonaRepository } from "../../../lib/personas/server";
 import { sharedKnowledge } from "../../../lib/personas/knowledge";
 import { logFailure } from "../../../lib/monitoring";
-import type { ScopeCompany } from "../../../lib/scope";
+import { toScopeCompany, type ScopeCompany } from "../../../lib/scope";
 
 export const metadata: Metadata = { title: "Dataset" };
 export const dynamic = "force-dynamic";
@@ -68,7 +68,7 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
   const showArchived = single(params.showArchived) === "1";
   const scope = single(params.scope);
   const repository = getCiRepository();
-  const scopeCompanies: ScopeCompany[] = (await safe("scope", () => repository.listCompanies()))?.map((company) => ({ id: company.id, name: company.name, self: company.isSelf })) ?? [];
+  const scopeCompanies: ScopeCompany[] = (await safe("scope", () => repository.listCompanies({ includeArchived: true })))?.map(toScopeCompany) ?? [];
   const files = await safe("files_attention", () => repository.listDatasetFiles());
   const issueCounts = await safe("issues", () => repository.getIssueCounts());
   const fileAttention = files?.filter((file) => file.needsAttention).length ?? 0;

@@ -3,8 +3,9 @@
 //   (absent) | "all"  every company
 //   "others"          every company except the self company
 //   "id1,id2"         an explicit set
+//   "none"            an empty legacy selection, never an unrestricted view
 
-export type ScopeCompany = { id: string; name: string; self?: boolean };
+export type ScopeCompany = { id: string; name: string; self?: boolean; category?: string; status?: string };
 export type Scope = { mode: "all" | "others" | "custom"; ids: string[] };
 
 export const SCOPE_PARAM = "scope";
@@ -13,6 +14,7 @@ export const DEFAULT_SCOPE: Scope = { mode: "all", ids: [] };
 export function parseScope(value: string | null | undefined): Scope {
   const raw = value?.trim();
   if (!raw || raw === "all") return DEFAULT_SCOPE;
+  if (raw === "none") return { mode: "custom", ids: [] };
   if (raw === "others") return { mode: "others", ids: [] };
   const ids = [...new Set(raw.split(",").map((id) => id.trim()).filter(Boolean))];
   return ids.length ? { mode: "custom", ids } : DEFAULT_SCOPE;
@@ -21,7 +23,7 @@ export function parseScope(value: string | null | undefined): Scope {
 /** Returns null for the default scope so the param can be omitted. */
 export function serializeScope(scope: Scope): string | null {
   if (scope.mode === "others") return "others";
-  if (scope.mode === "custom" && scope.ids.length) return scope.ids.join(",");
+  if (scope.mode === "custom") return scope.ids.length ? scope.ids.join(",") : "none";
   return null;
 }
 
@@ -30,7 +32,7 @@ export function scopeIds(scope: Scope, companies: ScopeCompany[]): string[] {
     const known = new Set(companies.map((company) => company.id));
     return scope.ids.filter((id) => known.has(id));
   }
-  if (scope.mode === "others") return companies.filter((company) => !company.self).map((company) => company.id);
+  if (scope.mode === "others") return companies.filter((company) => !company.self && company.category !== "industry_governance" && company.status !== "archived").map((company) => company.id);
   return companies.map((company) => company.id);
 }
 
@@ -38,9 +40,22 @@ export function matchScope(scope: Scope, companyId: string, companies: ScopeComp
   return scopeIds(scope, companies).includes(companyId);
 }
 
+export function canonicalScope(scope: Scope, companies: ScopeCompany[]): Scope {
+  return scope.mode === "others" ? { mode: "custom", ids: scopeIds(scope, companies) } : scope;
+}
+
+export function toScopeCompany(company: { id: string; name: string; isSelf: boolean; category: string; status: string }): ScopeCompany {
+  return { id: company.id, name: company.name, self: company.isSelf, category: company.category, status: company.status };
+}
+
+export function companyScopeApplies(pathname: string, tab: string | null): boolean {
+  if (pathname === "/dataset") return tab !== "personas" && tab !== "regulators";
+  return pathname === "/exploration" || pathname === "/context" || /^\/competitive-intelligence\/(companies|evidence|insights|briefs)\/[^/]+(?:\/briefing)?\/?$/.test(pathname);
+}
+
 /** Toggle one company; emptying a custom set falls back to "all". */
 export function toggleCompany(scope: Scope, companyId: string, companies: ScopeCompany[]): Scope {
-  const current = scope.mode === "custom" ? scope.ids : [];
+  const current = scope.mode === "all" ? [] : scopeIds(scope, companies);
   const next = current.includes(companyId) ? current.filter((id) => id !== companyId) : [...current, companyId];
   const known = new Set(companies.map((company) => company.id));
   const ids = next.filter((id) => known.has(id));
@@ -49,9 +64,8 @@ export function toggleCompany(scope: Scope, companyId: string, companies: ScopeC
 
 export function scopeLabel(scope: Scope, companies: ScopeCompany[]): string {
   if (scope.mode === "all") return "All companies";
-  if (scope.mode === "others") return "Competitors only";
   const names = scopeIds(scope, companies).map((id) => companies.find((company) => company.id === id)?.name).filter(Boolean);
-  return names.length > 2 ? `${names.length} companies` : names.join(", ") || "All companies";
+  return names.length > 2 ? `${names.length} companies` : names.join(", ") || "No matching companies";
 }
 
 // Stable per-company dot colour (wireframe palette) so a company looks the

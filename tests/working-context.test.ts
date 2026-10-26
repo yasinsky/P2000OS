@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { localViewHref, workingContextHref } from "../lib/working-context";
+import { parseStatementFilters, selectedSourceIds, statementReturnHref } from "../lib/statement-filters";
+import nextConfig from "../next.config";
+
+test("list -> detail -> related detail -> back retains scope, filters and origin", () => {
+  const list = "/exploration?tab=evidence&scope=b&q=pricing&showArchived=1&category=pricing";
+  const detail = workingContextHref("/competitive-intelligence/evidence/e1", list);
+  assert.equal(new URL(detail, "https://test").searchParams.get("scope"), "b");
+  assert.equal(workingContextHref("/exploration?tab=evidence", detail, true), list);
+  const related = workingContextHref("/competitive-intelligence/evidence/e2", detail);
+  assert.equal(workingContextHref("/exploration?tab=evidence", related, true), detail);
+  assert.equal(workingContextHref("/exploration?tab=evidence", workingContextHref("/exploration?tab=evidence", related, true), true), list);
+});
+
+test("company tabs preserve working context, while explicit destination scope wins", () => {
+  const list = "/dataset?tab=companies&scope=b&showArchived=1";
+  const company = workingContextHref("/competitive-intelligence/companies/b", list);
+  const sources = workingContextHref("/competitive-intelligence/companies/b?tab=sources", company);
+  assert.equal(new URL(sources, "https://test").searchParams.get("returnTo"), list);
+  assert.equal(new URL(sources, "https://test").searchParams.get("scope"), "b");
+  const insights = workingContextHref("/context?scope=c", sources);
+  assert.equal(new URL(insights, "https://test").searchParams.get("scope"), "c");
+});
+
+test("return navigation rejects external, control-character and non-view destinations", () => {
+  assert.equal(localViewHref(`/${"a".repeat(6001)}`), null);
+  for (const unsafe of ["https://outside.test", "//outside.test/exploration", "/\\outside.test", "/api/delete", "/login", "/exploration\n", "/exploration/../api/delete"]) {
+    assert.equal(localViewHref(unsafe), null, unsafe);
+    const from = `/competitive-intelligence/evidence/e1?scope=b&returnTo=${encodeURIComponent(unsafe)}`;
+    assert.equal(workingContextHref("/exploration?tab=evidence", from, true), "/exploration?tab=evidence&scope=b");
+  }
+});
+
+test("default all-sources selection follows client scope expansion and contraction", () => {
+  assert.deepEqual(selectedSourceIds(null, ["s1", "s2"]), ["s1", "s2"]);
+  assert.deepEqual(selectedSourceIds(null, ["s1", "s2", "s3"]), ["s1", "s2", "s3"]);
+  assert.deepEqual(selectedSourceIds(null, ["s3"]), ["s3"]);
+});
+
+test("deliberate source restrictions persist but never include ineligible sources", () => {
+  assert.deepEqual(selectedSourceIds(["s1", "s3"], ["s1", "s2"]), ["s1"]);
+  assert.deepEqual(selectedSourceIds(["s1", "s3"], ["s1", "s2", "s3"]), ["s1", "s3"]);
+  assert.deepEqual(selectedSourceIds([], ["s1"]), []);
+});
+
+test("statement detail return serializes every local filter, including zero selected sources", () => {
+  const filters = { q: "security", theme: "security", sentiment: "mixed", sources: ["s1"] };
+  const href = statementReturnHref("/exploration?scope=b&persona=p", filters);
+  assert.deepEqual(parseStatementFilters(new URL(href, "https://test").searchParams), filters);
+  const none = statementReturnHref(href, { ...filters, sources: [] });
+  assert.deepEqual(parseStatementFilters(new URL(none, "https://test").searchParams).sources, []);
+  const clear = statementReturnHref(href, { q: "", theme: "All", sentiment: "All", sources: null });
+  const params = new URL(clear, "https://test").searchParams;
+  assert.deepEqual(parseStatementFilters(params), { q: "", theme: "All", sentiment: "All", sources: null });
+  assert.equal(params.get("scope"), "b");
+  assert.equal(params.get("persona"), "p");
+});
+
+test("legacy company insights redirect precedes the general redirect and maps company to scope", async () => {
+  const redirects = await nextConfig.redirects!();
+  const matches = redirects.filter((rule) => rule.source === "/competitive-intelligence/insights");
+  assert.equal(matches[0].destination, "/context?scope=:companyId");
+  assert.equal(matches[0].has?.[0].type, "query");
+  assert.equal(matches[1].destination, "/context");
+});

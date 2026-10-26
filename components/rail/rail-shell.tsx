@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, type ReactNode } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import {
-  DEFAULT_SCOPE, SCOPE_PARAM, companyColor, parseScope, scopeIds, serializeScope, toggleCompany,
+  DEFAULT_SCOPE, SCOPE_PARAM, canonicalScope, companyColor, companyScopeApplies, parseScope, scopeIds, serializeScope, toggleCompany,
   type Scope, type ScopeCompany,
 } from "../../lib/scope";
 import { icons } from "./icons";
@@ -38,13 +38,22 @@ function withScope(href: string, scopeParam: string | null) {
   return scopeParam ? `${href}?${SCOPE_PARAM}=${encodeURIComponent(scopeParam)}` : href;
 }
 
-function ScopeControl({ companies }: { companies: ScopeCompany[] }) {
+function ScopeControl({ companies, available }: { companies: ScopeCompany[]; available: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const scope = parseScope(searchParams.get(SCOPE_PARAM));
-  const hasSelf = companies.some((company) => company.self);
+  const rawScope = searchParams.get(SCOPE_PARAM);
+  const scope = canonicalScope(parseScope(rawScope), companies);
+  const [legacyNotice, setLegacyNotice] = useState(rawScope === "others");
   const selected = new Set(scopeIds(scope, companies));
+  const serialized = serializeScope(scope);
+
+  useEffect(() => {
+    if (rawScope !== "others" || !available) return;
+    const params = new URLSearchParams(searchParams.toString());
+    params.set(SCOPE_PARAM, serialized ?? "none");
+    router.replace(`${pathname}?${params}`);
+  }, [rawScope, serialized, searchParams, pathname, router, available]);
 
   function apply(next: Scope) {
     const params = new URLSearchParams(searchParams.toString());
@@ -55,27 +64,22 @@ function ScopeControl({ companies }: { companies: ScopeCompany[] }) {
     router.replace(query ? `${pathname}?${query}` : pathname);
   }
 
-  const modes: { id: Scope["mode"]; label: string }[] = [
-    { id: "all", label: "All" },
-    ...(hasSelf ? [{ id: "others" as const, label: "Competitors only" }] : []),
-  ];
+  if (!companyScopeApplies(pathname, searchParams.get("tab"))) return null;
+  if (!available) return <p role="status" className="text-xs text-warning">Company filters unavailable. Reload to retry; your selection has not changed.</p>;
 
   return (
+    <div className="min-w-0 max-w-full">
     <div role="group" aria-label="Company scope" className="flex max-w-full items-center gap-1 overflow-x-auto rounded-full bg-subtle p-1">
-      {modes.map((mode) => (
         <button
-          key={mode.id}
           type="button"
-          role="radio"
-          aria-checked={scope.mode === mode.id}
-          onClick={() => apply(mode.id === "all" ? DEFAULT_SCOPE : { mode: "others", ids: [] })}
-          className={`shrink-0 rounded-full px-3 py-1 text-sm ${scope.mode === mode.id ? "bg-surface font-medium text-ink shadow-sm" : "text-ink-muted hover:text-ink"}`}
+          aria-pressed={scope.mode === "all"}
+          onClick={() => apply(DEFAULT_SCOPE)}
+          className={`shrink-0 rounded-full px-3 py-1 text-sm ${scope.mode === "all" ? "bg-surface font-medium text-ink shadow-sm" : "text-ink-muted hover:text-ink"}`}
         >
-          {mode.label}
+          {scope.mode === "all" ? "All" : "Reset to all"}
         </button>
-      ))}
       {companies.length ? <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-line-strong" /> : null}
-      {companies.map((company) => {
+      {companies.filter((company) => company.status !== "archived" || selected.has(company.id) && scope.mode === "custom").map((company) => {
         const on = scope.mode === "custom" && selected.has(company.id);
         return (
           <button
@@ -87,10 +91,14 @@ function ScopeControl({ companies }: { companies: ScopeCompany[] }) {
           >
             <span aria-hidden="true" className="size-2 rounded-full" style={{ background: companyColor(company.id) }} />
             {company.name}
+            {company.status === "archived" ? <span className="text-xs">Archived</span> : null}
             {company.self ? <span className="rounded bg-brand-tint px-1 text-[10px] font-medium text-brand-ink">You</span> : null}
           </button>
         );
       })}
+    </div>
+    {scope.mode === "custom" && !selected.size ? <p role="status" className="mt-1 text-xs text-warning">No matching companies. Reset to all or select a company.</p> : null}
+    {legacyNotice ? <p role="status" className="mt-1 text-xs text-ink-muted">Saved competitor filter converted to a company selection. <button type="button" onClick={() => setLegacyNotice(false)} className="underline">Dismiss</button></p> : null}
     </div>
   );
 }
@@ -129,7 +137,7 @@ function RailNav() {
   );
 }
 
-export function RailShell({ companies, children }: { companies: ScopeCompany[]; children: ReactNode }) {
+export function RailShell({ companies, scopeAvailable = true, children }: { companies: ScopeCompany[]; scopeAvailable?: boolean; children: ReactNode }) {
   const pathname = usePathname();
   const current = railSectionFor(pathname);
   return (
@@ -139,7 +147,7 @@ export function RailShell({ companies, children }: { companies: ScopeCompany[]; 
         <p className="text-lg font-medium text-ink">Market dossier{current ? ` · ${current.label}` : ""}</p>
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
           <ActivityIndicator />
-          <Suspense fallback={null}><ScopeControl companies={companies} /></Suspense>
+          <Suspense fallback={null}><ScopeControl companies={companies} available={scopeAvailable} /></Suspense>
           <Suspense fallback={null}><DossierDialog /></Suspense>
         </div>
       </header>

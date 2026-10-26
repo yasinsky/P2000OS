@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
 import { Suspense } from "react";
 import { AddEvidenceForm } from "../../../components/competitive-intelligence-actions";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
@@ -19,7 +19,8 @@ import { logFailure } from "../../../lib/monitoring";
 import { personaTerms } from "../../../lib/personas/lens";
 import { getPersonaRepository } from "../../../lib/personas/server";
 import { deriveStatements, withoutDismissed } from "../../../lib/statements";
-import { parseScope, scopeIds, SCOPE_PARAM, type ScopeCompany } from "../../../lib/scope";
+import { parseScope, scopeIds, SCOPE_PARAM, toScopeCompany, type ScopeCompany } from "../../../lib/scope";
+import { parseStatementFilters } from "../../../lib/statement-filters";
 
 export const metadata: Metadata = { title: "Exploration" };
 export const dynamic = "force-dynamic";
@@ -61,7 +62,7 @@ export default async function ExplorationPage({ searchParams }: { searchParams: 
       />
       <TabLinks label="Exploration sources" tabs={EXPLORATION_TABS.map((id) => ({ href: explorationHref({ tab: id, scope, persona: persona?.id }), label: tabLabels[id], active: id === tab }))} />
       <div className="mt-6 space-y-6">
-        {tab === "statements" ? <StatementsTab scope={scope} lens={persona ? { title: persona.title, terms: personaTerms(persona) } : null} /> : null}
+        {tab === "statements" ? <StatementsTab params={params} scope={scope} lens={persona ? { title: persona.title, terms: personaTerms(persona) } : null} /> : null}
         {tab === "evidence" ? <EvidenceTab params={params} scope={scope} /> : null}
         {tab === "signals" ? <SignalsTab params={params} scope={scope} /> : null}
       </div>
@@ -69,24 +70,33 @@ export default async function ExplorationPage({ searchParams }: { searchParams: 
   );
 }
 
-async function StatementsTab({ scope, lens }: { scope: string | undefined; lens: { title: string; terms: string[] } | null }) {
+async function StatementsTab({ params, scope, lens }: { params: Record<string, string | string[] | undefined>; scope: string | undefined; lens: { title: string; terms: string[] } | null }) {
   const repository = getCiRepository();
   const [sources, companies, archivedStatements] = await Promise.all([
     safe("statement_sources", () => repository.listStatementSources({ limit: 60 })),
-    safe("statement_companies", () => repository.listCompanies()),
+    safe("statement_companies", () => repository.listCompanies({ includeArchived: true })),
     safe("statement_archive", () => repository.listArchived("statement")),
   ]);
   if (!sources || !companies) return <Unavailable what="Statements" />;
-  const scopeCompanies: ScopeCompany[] = companies.map((company) => ({ id: company.id, name: company.name, self: company.isSelf }));
+  const scopeCompanies: ScopeCompany[] = companies.map(toScopeCompany);
   const visible = filterByScope(sources, (source) => source.companyId, scope, scopeCompanies);
   const dismissed = (await safe("statement_dismissals", () => repository.listDismissedStatementIds(visible.map((source) => source.id)))) ?? new Set<string>();
   const statements = withoutDismissed(deriveStatements(visible), dismissed);
   // Before migration 0024 exists the table is missing; the page must still work, just unlabelled.
   const sentiments = (await safe("statement_sentiments", () => repository.getStatementSentiments(statements.map((statement) => statement.key)))) ?? {};
   const withStatements = new Set(statements.map((statement) => statement.evidenceId));
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    const item = single(value);
+    if (item !== undefined) query.set(key, item);
+  }
+  const initialFilters = parseStatementFilters(query);
   return (
     <>
       <StatementsWorkbench
+        key={JSON.stringify(initialFilters)}
+        initialFilters={initialFilters}
+        returnHref={`/exploration?${query}`}
         sources={visible.filter((source) => withStatements.has(source.id)).map((source) => ({ id: source.id, title: source.title, companyId: source.companyId, companyName: source.companyName }))}
         statements={statements}
         companies={scopeCompanies}
@@ -109,7 +119,7 @@ async function EvidenceTab({ params, scope }: { params: Record<string, string | 
     safe("evidence_archive", () => repository.listArchived("evidence")),
   ]);
   if (!evidence || !companies) return <Unavailable what="The evidence library" />;
-  const scopeCompanies: ScopeCompany[] = companies.map((company) => ({ id: company.id, name: company.name }));
+  const scopeCompanies: ScopeCompany[] = companies.map(toScopeCompany);
   const visible = filterByScope(evidence, (item) => item.companyId, scope, scopeCompanies);
   const groups = groupByCompany(visible);
   const base = { tab: "evidence" as const, q, showArchived, scope };
@@ -177,7 +187,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
   const repository = getCiRepository();
   const companies = await safe("signal_companies", () => repository.listCompanies());
   if (!companies) return <Unavailable what="Signals (apply migration 0031 first)" />;
-  const scopeCompanies: ScopeCompany[] = companies.map((company) => ({ id: company.id, name: company.name, self: company.isSelf }));
+  const scopeCompanies: ScopeCompany[] = companies.map(toScopeCompany);
   const signals = await safe("signals", () => repository.signals.listSignals({
     ...filters, companyIds: scopeIds(parseScope(scope), scopeCompanies), limit: 100,
   }));

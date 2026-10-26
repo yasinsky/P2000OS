@@ -17,7 +17,7 @@ import {
   type TimelineStageItem,
 } from "../../../lib/competitive-intelligence/timeline";
 import { logFailure } from "../../../lib/monitoring";
-import { parseScope, scopeIds } from "../../../lib/scope";
+import { parseScope, scopeIds, toScopeCompany } from "../../../lib/scope";
 
 type Params = Record<string, string | string[] | undefined>;
 const single = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
@@ -37,7 +37,7 @@ export async function TimelineTab({ params }: { params: Params }) {
   try {
     const repository = getCiRepository();
     const all = await repository.listCompanies({ includeArchived: filters.showArchived });
-    const inScope = new Set(scopeIds(parseScope(scope), all.map((company) => ({ id: company.id, name: company.name, self: company.isSelf }))));
+    const inScope = new Set(scopeIds(parseScope(scope), all.map(toScopeCompany)));
     // Regulators set the market context for everyone, so their events always show in the band.
     const companies = all.filter((company) => inScope.has(company.id) || company.category === "industry_governance");
     const ids = companies.map((company) => company.id);

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { WorkingContextLink as Link } from "./rail/working-context-link";
 import type { ReactNode } from "react";
 import type {
   CiEvidenceSummary,

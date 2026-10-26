@@ -1,0 +1,39 @@
+{
+	"mcpServers": {
+		"tavily": {
+			"type": "http",
+			"url": "https://mcp.tavily.com/mcp/",
+			"tools": [
+				"*"
+			]
+		},
+		"github": {
+			"type": "http",
+			"url": "https://api.githubcopilot.com/mcp/",
+			"tools": [
+				"*"
+			]
+		},
+		"google-drive": {
+			"type": "stdio",
+			"command": "npx",
+			"args": [
+				"-y",
+				"@piotr-agier/google-drive-mcp"
+			],
+			"tools": [
+				"*"
+			],
+			"env": {
+				"GOOGLE_APPLICATION_CREDENTIALS": "/Users/dimmi/.config/p2000/google-pm.json"
+			}
+		},
+		"notion": {
+			"type": "http",
+			"url": "https://mcp.notion.com/mcp",
+			"tools": [
+				"*"
+			]
+		}
+	}
+}
