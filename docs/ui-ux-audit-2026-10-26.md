@@ -343,7 +343,7 @@ The 40 original findings below contain 6 P1, 28 P2 and 6 P3 items. Conditional/f
 
 - **Observed:** the export dialog offers Timeline while Context Timeline displays reviewed events, signals and optional evidence dates.
 - **Cause:** export data still populates `timeline` from evidence retrieval/publication dates and renders those as Timeline. It does not export the reviewed event timeline.
-- **Sources:** [export dialog](../components/rail/dossier-dialog.tsx#L13), [Context export data](../lib/competitive-intelligence/context-data.ts#L61), [export Timeline](../lib/competitive-intelligence/dossier.ts#L92).
+- **Sources:** the former `components/rail/dossier-dialog.tsx`, aggregate API and `lib/competitive-intelligence/dossier.ts` serializer were removed by A04; [retained Context data](../lib/competitive-intelligence/context-data.ts) and [absence/retained-download regressions](../tests/context-dossier.test.ts).
 - **Decision / end state:** remove "Export market dossier" and the associated aggregate-export dialog/entry points. Do not implement the previously suggested export repair or replacement export. Context Timeline remains the canonical reviewed-event view.
 - **Implementation:** inspect callers before deleting dialog, serializer, API or export-only data assembly. Remove code only used by this feature; preserve shared company-dossier, stakeholder-briefing and Timeline functionality. Retire feature-specific routes explicitly rather than leaving broken links or a hidden active UI.
 - **Acceptance:** no primary, overflow, mobile or empty-state action opens market-dossier export. Existing event display, company dossiers and briefings still work. Export-only tests are removed/replaced with absence and retained-feature regression tests; evidence dates remain distinguishable from accepted events in Context.
@@ -601,7 +601,7 @@ This is an implementation backlog, not a statement that changes have shipped. Ea
 
 ### Implementation progress
 
-**2026-10-26: A01, A02 and A03 implemented locally on `audit/ui-ux-app-flows`; not deployed. A04-A14 remain pending.**
+**2026-10-26: A01-A04 implemented locally on `audit/ui-ux-app-flows`; not deployed. A05-A14 remain pending.**
 
 #### A01 validation and behavior
 
@@ -672,6 +672,27 @@ npm exec tsc -- --noEmit
 Targeted ESLint passed for changed implementation/test files. The new [navigation/workspace tests](../tests/regulators-navigation.test.ts) render a selected regulatory update, inspect unchanged cadence/version/count/source data, verify read-only loading and unavailable-settings behavior, and test the redirect and rail contracts. Existing schedule tests verify archive/restore retains stored settings. Production smoke expectations now include the canonical tab and the legacy redirect; production smoke itself was not run.
 
 Local browser checks at 320/390/768px found no horizontal body overflow on the Regulators tab and no obscured final content. The mobile bar measured 65px rather than the audited stacked ~207px. Keyboard Tab traversed all five Dataset links and scrolled Regulators into view at 320px. More -> Settings retained company scope and browser Back restored the full filtered tab URL. More Escape returned focus to its trigger; cadence arrows, wrap, Home and End changed focus/selection correctly, then Cancel discarded the draft without a save. HTTP/browser checks verified every supported old-link query survived the redirect; a selected-update fixture verifies the actual update detail. No production writes, live AI requests, migrations or dependency changes were needed. Regulatory facts/accepted events across Exploration/Context remain A08, not part of this move.
+
+#### A04 validation and behavior
+
+- Removed the aggregate **Export market dossier** header action, dialog, section selection, API route and feature-only Markdown serializer. The retired `/api/v1/competitive-intelligence/dossier` URL now returns 404; no replacement export or redirect was added.
+- Caller inspection found the evidence-page query, evidence-derived export Timeline, scope label and evidence-offset argument in the Context overview loader were export-only. Removed those reads/fields while retaining scoped insight pagination, the matrix, hooks, company dossier/briefing lists and the separate reviewed-event Timeline loader.
+- Retained company dossier composition/storage, source registers, stakeholder briefings and both individual Markdown download routes unchanged. Replaced export-only tests with absence/retained-download regressions; the company test downloads the exact Markdown from a real composed/stored dossier.
+
+Validation:
+
+```sh
+npx tsx --test tests/context-dossier.test.ts tests/company-dossier.test.ts tests/context-timeline.test.ts tests/regulators-navigation.test.ts tests/retrieval-coverage.test.ts
+# Passed: 58/58, including nested D1 retrieval cases.
+npm run build:vinext
+# Passed.
+npm exec tsc -- --noEmit
+# Same six pre-existing implicit-any diagnostics in tests/production-smoke.test.ts and tests/signals-stage.test.ts; no new diagnostics.
+```
+
+Targeted ESLint and `git diff --check` passed. Absence tests inspect application callers and the removed feature files; shell rendering includes no export entry point. The retrieval regression now rejects attempts to load export-only evidence from the Context overview, while preserving SQL-scoped insight paging. Timeline regressions still cover reviewed events, optional evidence chronology, regulatory market lanes, review and correction behavior.
+
+Local browser checks at 1280/390/320px found no export action/link in the header or mobile More dialog. Context Dossiers still exposes Company dossiers and Stakeholder briefings; Context Timeline still renders its reviewed-event controls and separate optional evidence-date layer. HTTP checks returned 404 for the retired aggregate API and 200 with Markdown attachment headers for an existing local stakeholder brief. The local fixture has no composed company dossier; the D1 integration test verifies its retained download instead. No production writes, provider calls, schema migrations or dependency changes were needed. The temporary preview was stopped after validation.
 
 ### A01. Replace scope modes with company selection and reset
 

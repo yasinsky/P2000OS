@@ -482,7 +482,7 @@ export class D1DossierRepository {
     return result.results.map(mapSummary);
   }
 
-  /** Latest version per company (Context → Dossiers, Export market dossier). */
+  /** Latest version per company (Context → Dossiers). */
   async listLatestDossiers(options: { includeArchived?: boolean } = {}): Promise<DossierSummary[]> {
     const result = await this.db.prepare(`${summarySelect}
       WHERE d.version = (SELECT MAX(x.version) FROM ci_dossiers x WHERE x.company_id = d.company_id)

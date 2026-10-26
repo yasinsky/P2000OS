@@ -123,16 +123,22 @@ test("paged retrieval filters before cutoffs and reports the same filtered total
       assert.equal((await repository.listEvidencePage({ companyIds: ["reg"] })).items[0].id, "reg-0");
     });
 
-    await t.test("Context scopes before its evidence/insight caps and exposes page metadata", async () => {
+    await t.test("Context scopes before its insight cap and does not load export-only evidence", async () => {
+      const contextRepository = new Proxy(repository, {
+        get(target, key, receiver) {
+          if (key === "listEvidencePage") return () => { throw new Error("Context must not load export-only evidence"); };
+          return Reflect.get(target, key, receiver);
+        },
+      });
       const { loadContextData } = loadServerModule<typeof import("../lib/competitive-intelligence/context-data")>(
-        "lib/competitive-intelligence/context-data.ts", { "./repository": { getCiRepository: () => repository } },
+        "lib/competitive-intelligence/context-data.ts", { "./repository": { getCiRepository: () => contextRepository } },
       );
-      const data = await loadContextData({ scope: "target", insightOffset: 100, evidenceOffset: 300 });
+      const data = await loadContextData({ scope: "target", insightOffset: 100 });
       assert.equal(data.insightPage.total, 130);
       assert.equal(data.insights.length, 30);
-      assert.equal(data.evidencePage.total, 340);
-      assert.equal(data.timeline.length, 40);
-      assert.ok(data.timeline.every((item) => item.companyId === "target"));
+      assert.ok(data.insights.every((item) => item.companyId === "target"));
+      assert.equal("timeline" in data, false);
+      assert.equal("evidencePage" in data, false);
     });
 
     await t.test("chat revalidates all 120 selected sources and rejects outside-scope, dismissed and oversize inputs", async () => {

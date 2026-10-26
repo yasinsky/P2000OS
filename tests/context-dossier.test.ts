@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { access, readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { buildMatrix, contextHref, groupTimelineByMonth, heatLevel, monthLabel } from "../lib/context-view";
-import { buildDossierMarkdown, parseDossierSections } from "../lib/competitive-intelligence/dossier";
-import type { CiInsight } from "../lib/competitive-intelligence/types";
+import { loadServerModule } from "./helpers/server-module";
 
 const themes = [["pricing", "Pricing"], ["security", "Security"], ["hiring", "Hiring"]] as const;
 const companies = [
@@ -36,36 +37,47 @@ test("timeline is newest first and grouped by month", () => {
   assert.equal(contextHref({}), "/context");
 });
 
-test("dossier sections default to all and ignore unknown ids", () => {
-  assert.equal(parseDossierSections(null).length, 6);
-  assert.deepEqual(parseDossierSections("matrix,bogus,insights"), ["insights", "matrix"]);
-  assert.equal(parseDossierSections("bogus").length, 6);
+test("aggregate market export has no route, dialog, serializer or application entry points", async () => {
+  for (const path of [
+    "app/api/v1/competitive-intelligence/dossier/route.ts",
+    "components/rail/dossier-dialog.tsx",
+    "lib/competitive-intelligence/dossier.ts",
+  ]) {
+    await assert.rejects(access(path), { code: "ENOENT" });
+  }
+  async function check(directory: string): Promise<void> {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) await check(path);
+      else if (/\.(tsx?|mjs)$/.test(entry.name)) {
+        const text = await readFile(path, "utf8");
+        assert.doesNotMatch(text, /Export market dossier|Export dossier|dossier-dialog|buildDossierMarkdown|parseDossierSections/, path);
+        assert.doesNotMatch(text, /\/api\/v1\/competitive-intelligence\/dossier(?:[?"'`]|$)/, path);
+      }
+    }
+  }
+  await Promise.all(["app", "components", "lib"].map(check));
 });
 
-test("dossier markdown carries only stored data and escapes table cells", () => {
-  const insight = {
-    id: "i1", companyId: "b", companyName: "Bolt", title: "Bolt cuts prices", summary: "Starter plan is cheaper.",
-    implications: ["Pressure on entry tier"], recommendedActions: ["Review packaging"], finalScore: 82, confidence: 71,
-    evidence: [{ id: "e1", title: "Pricing page", excerpt: "", claim: "", originalUrl: "https://bolt.example/pricing", publishedAt: null, retrievedAt: "2026-09-01T00:00:00Z" }],
-  } as unknown as CiInsight;
-  const markdown = buildDossierMarkdown({
-    generatedAt: "2026-10-14T10:00:00Z",
-    scopeLabel: "All companies",
-    sections: ["insights", "actions", "matrix", "timeline", "briefs"],
-    insights: [insight],
-    matrix: { columns: [{ id: "a", name: "Ac|me", isSelf: true }], rows: [{ slug: "pricing", label: "Pricing", cells: [3] }] },
-    timeline: [{ id: "e1", companyId: "b", companyName: "Bolt", title: "Pricing page", date: "2026-09-01T00:00:00Z", categories: [] }],
-    briefs: [],
-  });
-  assert.match(markdown, /^# Market dossier/);
-  assert.match(markdown, /Bolt cuts prices/);
-  assert.match(markdown, /score 82\/100/);
-  assert.match(markdown, /- Pricing page \(https:\/\/bolt\.example\/pricing\)/);
-  assert.match(markdown, /- Review packaging — Bolt: Bolt cuts prices/);
-  assert.match(markdown, /\| Theme \| Ac\\\|me \(Self\) \|/);
-  assert.match(markdown, /\| Pricing \| 3 \|/);
-  assert.match(markdown, /### September 2026/);
-  assert.match(markdown, /No ready briefs in this scope\./);
-  const insightsOnly = buildDossierMarkdown({ generatedAt: "2026-10-14T10:00:00Z", scopeLabel: "x", sections: ["insights"], insights: [], matrix: { columns: [], rows: [] }, timeline: [], briefs: [] });
-  assert.doesNotMatch(insightsOnly, /Theme matrix|Timeline|Briefs/);
+test("individual stakeholder briefings still download their stored Markdown", async () => {
+  const markdown = "# Stakeholder briefing\n\nStored cited content [evidence-a].\n";
+  const { GET } = loadServerModule<typeof import("../app/api/v1/competitive-intelligence/briefs/[briefId]/download/route")>(
+    "app/api/v1/competitive-intelligence/briefs/[briefId]/download/route.ts", {
+      "@/lib/competitive-intelligence/repository": {
+        getCiRepository: () => ({
+          getBrief: async (id: string) => {
+            assert.equal(id, "brief-a");
+            return { companyName: "Acme", version: 3, contentMarkdown: markdown };
+          },
+        }),
+      },
+      "@/lib/competitive-intelligence/http": { ciErrorResponse: (error: unknown) => { throw error; } },
+      "@/lib/competitive-intelligence/types": await import("../lib/competitive-intelligence/types"),
+    },
+  );
+  const response = await GET(new Request("https://test/download"), { params: Promise.resolve({ briefId: "brief-a" }) });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "text/markdown; charset=utf-8");
+  assert.equal(response.headers.get("content-disposition"), 'attachment; filename="acme-competitive-brief-v3.md"');
+  assert.equal(await response.text(), markdown);
 });

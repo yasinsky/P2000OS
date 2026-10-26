@@ -9,7 +9,6 @@ import {
 } from "../../lib/scope";
 import { icons } from "./icons";
 import { ActivityIndicator } from "./activity-indicator";
-import { DossierDialog } from "./dossier-dialog";
 import { ThemeToggle } from "./theme-toggle";
 import { Modal } from "./interactive";
 
@@ -163,7 +162,6 @@ export function RailShell({ companies, scopeAvailable = true, children }: { comp
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
           <ActivityIndicator />
           <Suspense fallback={null}><ScopeControl companies={companies} available={scopeAvailable} /></Suspense>
-          <Suspense fallback={null}><DossierDialog /></Suspense>
         </div>
       </header>
       <main className="min-w-0 p-4 md:p-6">{children}</main>

@@ -78,7 +78,7 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
   const showArchived = single(params.showArchived) === "1";
   let data: ContextData | null = null;
   try {
-    data = await loadContextData({ scope, showArchived, insightOffset: pageOffset(params.insightPage, 100), evidenceOffset: pageOffset(params.evidencePage, 100) });
+    data = await loadContextData({ scope, showArchived, insightOffset: pageOffset(params.insightPage, 100) });
   } catch (error) {
     logFailure("page", "context.load", error);
   }

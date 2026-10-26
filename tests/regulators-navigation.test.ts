@@ -133,7 +133,6 @@ test("rail keeps only three primary destinations and exposes secondary destinati
         useRouter: () => ({ replace: none }),
       },
       "./activity-indicator": { ActivityIndicator: none },
-      "./dossier-dialog": { DossierDialog: none },
       "./theme-toggle": { ThemeToggle: () => createElement("button", null, "Theme") },
     },
   );
@@ -143,6 +142,8 @@ test("rail keeps only three primary destinations and exposes secondary destinati
     assert.ok(html.includes(text), text);
   }
   assert.ok(!html.includes('href="/regulators'));
+  assert.ok(!html.includes("Export market dossier"));
+  assert.ok(!html.includes("/api/v1/competitive-intelligence/dossier"));
   assert.ok(!html.includes('aria-label="Company scope"'));
   assert.ok(html.includes('href="/dashboards?scope=c1"'));
   assert.ok(html.includes('href="/settings?scope=c1"'));

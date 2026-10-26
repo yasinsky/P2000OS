@@ -199,7 +199,7 @@ foundation ──┬── A company-dossier
 - Foundation is one PR, reviewed and merged first. It must apply migration 0029 to production before deploy (same process as 0020 and 0021).
 - A, B, C, D can be developed in parallel on their branches. Each is one PR; each applies its own migration before its deploy.
 - Suggested merge order after foundation: D (signals; A's sections 2 and 3 then have material), B (events; A's section 6 and C's step 5 then have a timeline), A, C. Any order works because every cross-dependency degrades to a gap list or an explained empty state.
-- After all four land: one short follow-up PR for the Export market dossier integration and the redirects for the PRD routes, plus release notes in `market-dossier-release-notes.md`.
+- After all four land: one short follow-up PR for the redirects for the PRD routes, plus release notes in `market-dossier-release-notes.md`. The originally planned Export market dossier integration is superseded by the UI/UX audit A04 decision to remove aggregate export; individual company dossiers and stakeholder briefings remain.
 
 Each PR runs `npm run db:local:setup && npm test && npm run lint && npm run build` and is verified in the local preview before review.
 

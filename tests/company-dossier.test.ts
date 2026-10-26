@@ -13,7 +13,6 @@ import {
 import { D1DossierRepository, leadExcerpt } from "../lib/competitive-intelligence/dossier-repository";
 import { DossierService } from "../lib/competitive-intelligence/dossier-service";
 import { buildSourceRegister } from "../lib/competitive-intelligence/source-register";
-import { buildDossierMarkdown, nestDossierMarkdown, parseDossierSections } from "../lib/competitive-intelligence/dossier";
 import type { AiReasoningRouter } from "../lib/ai-routing/router";
 import type { CiSource } from "../lib/competitive-intelligence/types";
 
@@ -460,28 +459,28 @@ test("a register grade override is recorded as a feedback decision", async () =>
   }
 });
 
-// --- Export market dossier ---------------------------------------------------------
-
-test("the market dossier export includes the stored company dossiers, nested under their own heading", async () => {
-  assert.ok(parseDossierSections(null).includes("company_dossiers"));
+test("an individual company dossier still downloads the exact stored Markdown", async () => {
   const f = await open();
   try {
     await seedSnapshot(f);
     await f.service.compose("acme");
     const latest = await f.dossiers.listLatestDossiers();
     const stored = await f.dossiers.getDossier("acme", latest[0].version);
-    const markdown = buildDossierMarkdown({
-      generatedAt: now.toISOString(), scopeLabel: "All companies", sections: ["company_dossiers"], insights: [],
-      matrix: { columns: [], rows: [] }, timeline: [], briefs: [],
-      companyDossiers: [{ companyName: stored!.companyName, version: stored!.version, composedAt: stored!.composedAt, markdown: stored!.markdown }],
+    assert.ok(stored);
+    const { GET } = loadServerModule<typeof import("../app/api/v1/competitive-intelligence/companies/[companyId]/dossiers/[version]/download/route")>(
+      "app/api/v1/competitive-intelligence/companies/[companyId]/dossiers/[version]/download/route.ts", {
+        "@/lib/competitive-intelligence/dossier-server": { getDossierRepository: () => f.dossiers },
+        "@/lib/competitive-intelligence/http": { ciErrorResponse: (error: unknown) => { throw error; } },
+        "@/lib/competitive-intelligence/types": await import("../lib/competitive-intelligence/types"),
+      },
+    );
+    const response = await GET(new Request("https://test/download"), {
+      params: Promise.resolve({ companyId: "acme", version: String(stored.version) }),
     });
-    assert.match(markdown, /^## Company dossiers$/m);
-    assert.match(markdown, /^### Acme company dossier$/m);
-    assert.match(markdown, /^#### 1\. Company snapshot$/m);
-    assert.match(markdown, /^#### 7\. Source register$/m);
-    assert.equal(nestDossierMarkdown("# A\n## B\ntext"), "### A\n#### B\ntext");
-    const none = buildDossierMarkdown({ generatedAt: now.toISOString(), scopeLabel: "x", sections: ["company_dossiers"], insights: [], matrix: { columns: [], rows: [] }, timeline: [], briefs: [] });
-    assert.match(none, /No company dossiers composed for this scope\./);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "text/markdown; charset=utf-8");
+    assert.equal(response.headers.get("content-disposition"), `attachment; filename="acme-company-dossier-v${stored.version}.md"`);
+    assert.equal(await response.text(), stored.markdown);
   } finally {
     await f.mf.dispose();
   }
