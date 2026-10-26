@@ -205,6 +205,9 @@ export function validateEventCandidates(
       }
     }
     const inExcerpt = citations.some((citation) => dateMentionedIn(citation.excerpt, eventDate, precision));
+    if (!inExcerpt && item.eventType === "regulation_effective") {
+      return reject("DATE_NOT_IN_EVIDENCE", `The effective date ${eventDate} must appear in a cited excerpt; a publication date cannot establish when a rule takes effect.`);
+    }
     const inMetadata = !inExcerpt && citations.some((citation) => dateInMetadata(evidence.get(citation.evidenceId)!.publishedAt, eventDate, precision));
     if (!inExcerpt && !inMetadata) {
       return reject("DATE_NOT_IN_EVIDENCE", `The date ${eventDate} appears neither in a cited excerpt nor in the cited evidence's published date.`);

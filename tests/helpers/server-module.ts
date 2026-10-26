@@ -12,7 +12,7 @@ export function loadServerModule<T>(path: string, stubs: Record<string, unknown>
   runInNewContext(ts.transpileModule(readFileSync(path, "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   }).outputText, {
-    exports, console, URL, Date, Error, Request, Response, crypto, TextEncoder,
+    exports, console, URL, URLSearchParams, Date, Error, Request, Response, crypto, TextEncoder,
     require: (id: string) => Object.hasOwn(stubs, id) ? stubs[id] : require(id),
   }, { filename: path });
   return exports as T;

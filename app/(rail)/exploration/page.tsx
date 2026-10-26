@@ -13,16 +13,16 @@ import { CI_SIGNAL_CLAIM_TYPES, CI_SIGNAL_RELATION_LABELS, CI_SIGNAL_RELATION_TY
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import { CI_EVIDENCE_LIBRARY_TAXONOMY } from "../../../lib/competitive-intelligence/types";
 import { resolveView } from "../../../lib/dashboard-format";
-import { filterByScope } from "../../../lib/dataset-view";
 import { EXPLORATION_TABS, explorationHref, groupByCompany, parseSignalFilters, type ExplorationTab } from "../../../lib/exploration-view";
 import { logFailure } from "../../../lib/monitoring";
 import { personaTerms } from "../../../lib/personas/lens";
 import { getPersonaRepository } from "../../../lib/personas/server";
 import { deriveStatements, withoutDismissed } from "../../../lib/statements";
-import { parseScope, scopeIds, scopedCompanyIds, SCOPE_PARAM, toScopeCompany, type ScopeCompany } from "../../../lib/scope";
+import { includesMarketContext, knowledgeCompanyIds, SCOPE_PARAM, toScopeCompany, type ScopeCompany } from "../../../lib/scope";
 import { parseStatementFilters } from "../../../lib/statement-filters";
 import { pageOffset, paramsHref } from "../../../lib/result-page";
 import { ResultPagination } from "../../../components/rail/result-pagination";
+import { MarketContextControl } from "../../../components/rail/market-context-control";
 
 export const metadata: Metadata = { title: "Exploration" };
 export const dynamic = "force-dynamic";
@@ -62,7 +62,9 @@ export default async function ExplorationPage({ searchParams }: { searchParams: 
         description="Search the preserved evidence, with every result traceable to its original source."
         actions={tab === "statements" ? <Suspense fallback={null}><PersonaSelect personas={personas.map((item) => ({ id: item.id, title: item.title }))} /></Suspense> : undefined}
       />
-      <TabLinks label="Exploration sources" tabs={EXPLORATION_TABS.map((id) => ({ href: explorationHref({ tab: id, scope, persona: persona?.id }), label: tabLabels[id], active: id === tab }))} />
+      <TabLinks label="Exploration sources" tabs={EXPLORATION_TABS.map((id) => ({ href: explorationHref({ tab: id, scope, persona: persona?.id, marketContext: includesMarketContext(params.market), evidence: single(params.evidence) }), label: tabLabels[id], active: id === tab }))} />
+      <MarketContextControl path="/exploration" params={params} />
+      {single(params.evidence) ? <p className="text-sm text-ink-muted">Filtered to one captured source. <Link href={`/competitive-intelligence/evidence/${encodeURIComponent(single(params.evidence)!)}`} className="text-brand-ink underline">Open source</Link> · <Link href={explorationHref({ tab, scope, marketContext: includesMarketContext(params.market) })} className="text-brand-ink underline">Clear source filter</Link>. Archived/duplicate sources have no eligible Statements; regulatory context must be included to read regulator text.</p> : null}
       <div className="mt-6 space-y-6">
         {tab === "statements" ? <StatementsTab params={params} scope={scope} lens={persona ? { title: persona.title, terms: personaTerms(persona) } : null} /> : null}
         {tab === "evidence" ? <EvidenceTab params={params} scope={scope} /> : null}
@@ -81,7 +83,8 @@ async function StatementsTab({ params, scope, lens }: { params: Record<string, s
   if (!companies) return <Unavailable what="Statements" />;
   const scopeCompanies: ScopeCompany[] = companies.map(toScopeCompany);
   const sourcePage = await safe("statement_sources", () => repository.listStatementSourcesPage({
-    companyIds: scopedCompanyIds(scope, scopeCompanies), limit: 60, offset: pageOffset(params.page, 60),
+    companyIds: knowledgeCompanyIds(scope, scopeCompanies, includesMarketContext(params.market)), limit: 60, offset: pageOffset(params.page, 60),
+    ...(single(params.evidence) ? { evidenceIds: [single(params.evidence)!] } : {}),
   }));
   if (!sourcePage) return <Unavailable what="Statements" />;
   const visible = sourcePage.items;
@@ -101,10 +104,11 @@ async function StatementsTab({ params, scope, lens }: { params: Record<string, s
       <ResultPagination page={sourcePage} href={paramsHref("/exploration", params)} label="Statement sources" />
       <p className="text-xs text-ink-muted">Filters and chat use this page plus any reviewed gap-search sources loaded in this session. The source picker lists only documents with eligible, non-dismissed statements. Statements are derived from up to the first 30,000 characters and 60 eligible sentences per source; they are not an exhaustive reading of each document.</p>
       <StatementsWorkbench
-        key={JSON.stringify(initialFilters)}
+        key={JSON.stringify([initialFilters, scope, includesMarketContext(params.market), single(params.evidence)])}
         initialFilters={initialFilters}
         returnHref={`/exploration?${query}`}
         scope={scope}
+        marketContext={includesMarketContext(params.market)}
         sources={visible.filter((source) => withStatements.has(source.id)).map((source) => ({ id: source.id, title: source.title, companyId: source.companyId, companyName: source.companyName }))}
         statements={statements}
         companies={scopeCompanies}
@@ -129,12 +133,12 @@ async function EvidenceTab({ params, scope }: { params: Record<string, string | 
   const scopeCompanies: ScopeCompany[] = companies.map(toScopeCompany);
   const evidencePage = await safe("evidence", () => repository.listEvidencePage({
     query: q, category, limit: 100, includeArchived: showArchived,
-    companyIds: scopedCompanyIds(scope, scopeCompanies), offset: pageOffset(params.page, 100),
+    companyIds: knowledgeCompanyIds(scope, scopeCompanies, includesMarketContext(params.market)), offset: pageOffset(params.page, 100), evidenceId: single(params.evidence),
   }));
   if (!evidencePage) return <Unavailable what="The evidence library" />;
   const visible = evidencePage.items;
   const groups = groupByCompany(visible);
-  const base = { tab: "evidence" as const, q, showArchived, scope };
+  const base = { tab: "evidence" as const, q, showArchived, scope, marketContext: includesMarketContext(params.market), evidence: single(params.evidence) };
   return (
     <>
       <ResultPagination page={evidencePage} href={paramsHref("/exploration", params)} label="Evidence" />
@@ -142,6 +146,8 @@ async function EvidenceTab({ params, scope }: { params: Record<string, string | 
         <form method="get" className="flex flex-wrap items-center gap-3">
           <input type="hidden" name="tab" value="evidence" />
           {scope ? <input type="hidden" name={SCOPE_PARAM} value={scope} /> : null}
+          {!includesMarketContext(params.market) ? <input type="hidden" name="market" value="0" /> : null}
+          {single(params.evidence) ? <input type="hidden" name="evidence" value={single(params.evidence)} /> : null}
           {category ? <input type="hidden" name="category" value={category} /> : null}
           <input name="q" defaultValue={q} placeholder="Search titles and normalized text" aria-label="Search evidence" className={`${inputClass} min-w-64 flex-1`} />
           <label className="flex items-center gap-2 text-sm text-ink-muted"><input type="checkbox" name="showArchived" value="1" defaultChecked={showArchived} />Show archived</label>
@@ -162,7 +168,7 @@ async function EvidenceTab({ params, scope }: { params: Record<string, string | 
         <p className="mt-3 text-xs text-ink-muted">{visible.length} matching evidence version{visible.length === 1 ? "" : "s"}. Every captured version keeps its original, normalized derivative, hashes and retrieval history.</p>
       </Card>
       {groups.length ? groups.map((group) => (
-        <Card key={group.companyId} title={`${group.companyName} · ${group.rows.length} version${group.rows.length === 1 ? "" : "s"}`} actions={group.rows[0].companyStatus === "archived" ? <Pill>Archived · read-only</Pill> : undefined}>
+        <Card key={group.companyId} title={`${group.companyName}${companies.find((company) => company.id === group.companyId)?.category === "industry_governance" ? " · Regulatory market context" : ""} · ${group.rows.length} version${group.rows.length === 1 ? "" : "s"}`} actions={group.rows[0].companyStatus === "archived" ? <Pill>Archived · read-only</Pill> : undefined}>
           <ul className="divide-y divide-line">
             {group.rows.map((item) => (
               <li key={item.id} className="flex items-start gap-2">
@@ -202,10 +208,10 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
   if (!companies) return <Unavailable what="Signals (apply migration 0031 first)" />;
   const scopeCompanies: ScopeCompany[] = companies.map(toScopeCompany);
   const signals = await safe("signals", () => repository.signals.listSignals({
-    ...filters, companyIds: scopeIds(parseScope(scope), scopeCompanies), limit: 100,
+    ...filters, companyIds: knowledgeCompanyIds(scope, scopeCompanies, includesMarketContext(params.market)), limit: 100, evidenceId: single(params.evidence), id: single(params.signal),
   }));
   if (!signals) return <Unavailable what="Signals (apply migration 0031 first)" />;
-  const visible = filterByScope(signals, (signal) => signal.companyId, scope, scopeCompanies);
+  const visible = signals;
   const relation = single(params.relation);
   return (
     <>
@@ -213,10 +219,12 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
         <form method="get" className="flex flex-wrap items-end gap-3">
           <input type="hidden" name="tab" value="signals" />
           {scope ? <input type="hidden" name={SCOPE_PARAM} value={scope} /> : null}
-          <label className="flex flex-col gap-1 text-xs text-ink-muted">Company
+          {!includesMarketContext(params.market) ? <input type="hidden" name="market" value="0" /> : null}
+          {single(params.evidence) ? <input type="hidden" name="evidence" value={single(params.evidence)} /> : null}
+          <label className="flex flex-col gap-1 text-xs text-ink-muted">Organisation
             <select name="company" defaultValue={filters.companyId ?? ""} className={inputClass}>
-              <option value="">All companies</option>
-              {companies.filter((company) => company.status === "active").map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}
+              <option value="">All organisations</option>
+              {companies.filter((company) => company.status === "active").map((company) => <option key={company.id} value={company.id}>{company.name}{company.category === "industry_governance" ? " · Regulatory context" : ""}</option>)}
             </select>
           </label>
           <label className="flex flex-col gap-1 text-xs text-ink-muted">Claim type
@@ -238,7 +246,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
             </select>
           </label>
           <Button type="submit" variant="outlined">Apply</Button>
-          <Link href={explorationHref({ tab: "signals", scope })} className="text-sm text-brand-ink hover:underline">Clear</Link>
+          <Link href={explorationHref({ tab: "signals", scope, marketContext: includesMarketContext(params.market) })} className="text-sm text-brand-ink hover:underline">Clear</Link>
         </form>
       </Card>
       {visible.length ? (
@@ -248,6 +256,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
               <Card>
                 <div className="flex flex-wrap items-center gap-2">
                   <Pill tone="info">{signal.companyName}</Pill>
+                  {companies.find((company) => company.id === signal.companyId)?.category === "industry_governance" ? <Pill>Regulatory market context</Pill> : null}
                   <Pill>Claim type {signal.claimType} · {claimTypeLabel(signal.claimType)}</Pill>
                   {signal.stageAi || signal.stagePrior ? <StageBadge slug={signal.stageAi ?? signal.stagePrior} muted /> : null}
                   <Pill tone={signal.occurrenceCount > 1 ? "success" : "neutral"}>{signal.occurrenceCount} occurrence{signal.occurrenceCount === 1 ? "" : "s"}</Pill>
@@ -259,7 +268,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                     {signal.relations.map((item) => (
                       <Link
                         key={`${item.relationType}-${item.value}`}
-                        href={explorationHref({ tab: "signals", scope, relation: `${item.relationType}:${item.value}` })}
+                        href={explorationHref({ tab: "signals", scope, marketContext: includesMarketContext(params.market), evidence: single(params.evidence), relation: `${item.relationType}:${item.value}` })}
                         className="rounded-full bg-subtle px-2.5 py-0.5 text-xs text-ink-muted hover:bg-brand-tint"
                       >
                         {CI_SIGNAL_RELATION_LABELS[item.relationType]}: {item.value}

@@ -8,7 +8,7 @@ import { SearchDiscoveryError } from "../lib/competitive-intelligence/search-dis
 import { answerEvidenceQuestion, READING_TASKS } from "../lib/competitive-intelligence/evidence-chat";
 import { CiValidationError } from "../lib/competitive-intelligence/types";
 import { deriveStatements, withoutDismissed } from "../lib/statements";
-import { scopedCompanyIds, toScopeCompany } from "../lib/scope";
+import { knowledgeCompanyIds, toScopeCompany } from "../lib/scope";
 import { ciErrorResponse, readRequestObject } from "../lib/competitive-intelligence/http";
 
 const company = { id: "acme", name: "Acme", websiteUrl: "https://acme.example" };
@@ -77,6 +77,7 @@ test("gap -> approved search -> reviewed capture -> stored Statements -> cited r
     }
     await db.prepare("INSERT INTO ci_companies (id, name, slug, website_url) VALUES ('acme', 'Acme', 'acme', 'https://acme.example')").run();
     await db.prepare("INSERT INTO ci_companies (id, name, slug, status) VALUES ('archived', 'Archived', 'archived', 'archived')").run();
+    await db.prepare("INSERT INTO ci_companies (id, name, slug, category, website_url) VALUES ('reg', 'Regulator', 'reg', 'industry_governance', 'https://reg.example')").run();
     const { D1CompetitiveIntelligenceRepository } = loadServerModule<typeof import("../lib/competitive-intelligence/repository")>("lib/competitive-intelligence/repository.ts", { "cloudflare:workers": { env: {} } });
     const repository = new D1CompetitiveIntelligenceRepository(db);
     const Service = loadCiService();
@@ -90,7 +91,7 @@ test("gap -> approved search -> reviewed capture -> stored Statements -> cited r
         "@/lib/competitive-intelligence/service": { getCompetitiveIntelligenceService: () => service },
         "@/lib/competitive-intelligence/search-discovery-server": { discoverCompanyProfileWithWebSearch: async () => { searches++; return result; } },
         "@/lib/competitive-intelligence/gap-search": { searchEvidenceGap, prepareReadingCapture: async (url: string, companyId: string) => { preparations++; return { companyId, originalUrl: url, content: text, title: "Reviewed security", retrievedAt: "2026-10-26" }; } },
-        "@/lib/scope": { scopedCompanyIds, toScopeCompany },
+        "@/lib/scope": { knowledgeCompanyIds, toScopeCompany },
         "@/lib/statements": { deriveStatements, withoutDismissed },
       },
     );
@@ -120,5 +121,13 @@ test("gap -> approved search -> reviewed capture -> stored Statements -> cited r
     assert.equal(answer.status, "completed");
     assert.equal(answer.citations[0], value.statements[0].id);
     assert.equal((await repository.listStatementSources({ evidenceIds: [value.evidenceId] }))[0].content, text);
+    const regulatorySearch = { action: "search", approved: true, question: "reporting deadline", companyId: "reg" };
+    assert.equal((await post({ ...regulatorySearch, marketContext: false })).status, 400);
+    assert.equal((await post({ ...regulatorySearch, marketContext: "false" })).status, 400);
+    assert.equal(searches, 1, "hidden or malformed regulatory inclusion is rejected before the provider");
+    assert.equal((await post({ ...regulatorySearch, marketContext: true })).status, 200);
+    assert.equal(searches, 2, "regulatory search is independent of the selected competitor subset");
+    assert.equal((await post({ action: "prepare", companyId: "reg", marketContext: false, url: result.citations[0].url })).status, 400);
+    assert.equal(preparations, 1);
   } finally { await mf.dispose(); }
 });

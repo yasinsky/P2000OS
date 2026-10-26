@@ -5,7 +5,7 @@ import { getCompetitiveIntelligenceService } from "@/lib/competitive-intelligenc
 import { discoverCompanyProfileWithWebSearch } from "@/lib/competitive-intelligence/search-discovery-server";
 import { prepareReadingCapture, searchEvidenceGap } from "@/lib/competitive-intelligence/gap-search";
 import { CiValidationError } from "@/lib/competitive-intelligence/types";
-import { scopedCompanyIds, toScopeCompany } from "@/lib/scope";
+import { knowledgeCompanyIds, toScopeCompany } from "@/lib/scope";
 import { deriveStatements, withoutDismissed } from "@/lib/statements";
 
 export const dynamic = "force-dynamic";
@@ -14,11 +14,12 @@ export async function POST(request: Request) {
   try {
     const body = await readRequestObject(request);
     if (body.scope !== undefined && typeof body.scope !== "string") throw new CiValidationError("Choose a valid company scope.", "SEARCH_SCOPE_INVALID", 400);
+    if (body.marketContext !== undefined && typeof body.marketContext !== "boolean") throw new CiValidationError("Choose whether to include regulatory market context.", "SEARCH_SCOPE_INVALID", 400);
     const repository = getCiRepository();
     const companies = await repository.listCompanies();
-    const ids = scopedCompanyIds(typeof body.scope === "string" ? body.scope : undefined, companies.map(toScopeCompany));
-    const company = companies.find((item) => item.id === body.companyId && item.status === "active" && (ids === undefined || ids.includes(item.id)));
-    if (!company) throw new CiValidationError("Choose an active company in the current scope.", "SEARCH_COMPANY_INVALID", 400);
+    const ids = knowledgeCompanyIds(typeof body.scope === "string" ? body.scope : undefined, companies.map(toScopeCompany), body.marketContext !== false);
+    const company = companies.find((item) => item.id === body.companyId && item.status === "active" && ids.includes(item.id));
+    if (!company) throw new CiValidationError("Choose an active organisation included by the company scope and regulatory-context setting.", "SEARCH_COMPANY_INVALID", 400);
     if (body.action === "search") {
       if (body.approved !== true) throw new CiValidationError("Confirm the public query and provider search before continuing.", "SEARCH_APPROVAL_REQUIRED", 400);
       if (typeof body.question !== "string") throw new CiValidationError("Enter a public search question.", "SEARCH_QUESTION_INVALID", 400);

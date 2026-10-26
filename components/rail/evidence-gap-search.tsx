@@ -6,9 +6,10 @@ import type { Statement, StatementSource } from "../../lib/statements";
 import { Button, Card } from "./primitives";
 import { Modal } from "./interactive";
 
-export function EvidenceGapSearch({ companies, scope, initialQuestion, onCaptured, onClose }: {
+export function EvidenceGapSearch({ companies, scope, marketContext = true, initialQuestion, onCaptured, onClose }: {
   companies: { id: string; name: string }[];
   scope?: string;
+  marketContext?: boolean;
   initialQuestion: string;
   onCaptured: (sources: StatementSource[], statements: Statement[]) => void;
   onClose: () => void;
@@ -25,7 +26,7 @@ export function EvidenceGapSearch({ companies, scope, initialQuestion, onCapture
 
   async function post<T>(body: Record<string, unknown>): Promise<T> {
     const response = await fetch("/api/v1/competitive-intelligence/reading-search", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope, ...body }),
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope, marketContext, ...body }),
     });
     const value = await response.json() as T & { error?: string };
     if (!response.ok) throw new Error(value.error ?? "The request failed. Nothing was added; retry.");

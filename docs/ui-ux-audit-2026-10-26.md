@@ -603,7 +603,7 @@ This is an implementation backlog, not a statement that changes have shipped. Ea
 
 ### Implementation progress
 
-**2026-10-26: A01-A07 implemented locally on `audit/ui-ux-app-flows`; not deployed. A08-A14 remain pending.**
+**2026-10-26: A01-A08 implemented locally on `audit/ui-ux-app-flows`; not deployed. A09-A14 remain pending.**
 
 #### A01 validation and behavior
 
@@ -762,6 +762,30 @@ npm exec tsc -- --noEmit
 ```
 
 Targeted ESLint and `git diff --check` passed. Local browser checks used intercepted AI extraction/answers with real local review writes: suggestions alongside a cited answer, explicit find/approval, source/date/future/Needs date display, cancel/save-for-review, accept/edit/reject, save failure preserving review state, unresolved-provider retry, duplicate inspection and accepted-event deep-link/modal/canvas focus with conflicting filters. Candidate/review panels fit 390px and 320px; an existing unrelated persona-lens control still causes 9px page overflow at 320px. No production writes, live/paid provider calls, dependency additions or migrations; live extraction quality is not established.
+
+#### A08 validation and behavior
+
+- Traced the existing governance capture, Statement, Signal and event repositories. The disconnect was inconsistent view scope, not a missing regulatory storage/extraction pipeline. Added shared knowledge-scope resolution: selected competitors plus independently included regulators; explicit `market=0` excludes regulators even under All. No applicability relation is inferred or copied.
+- Added labelled include/hide controls across Exploration and Context, preserving the setting across tabs, filters and navigation. Reading, chat candidate extraction and gap search validate the same setting before provider calls. Context insights, briefs and dossiers follow it; the positioning matrix remains competitor-only.
+- Regulatory update/evidence panels follow stored source citations into eligible Statements, accepted Signals and accepted/proposed/rejected dates. Exact source/Signal filters run before limits. Links preserve competitor selections, explicitly reveal regulatory context and return to the same source/update; archived regulator event links enable read-only history. Failed connection reads are logged and shown as Unavailable.
+- Reused A07's cited reading -> proposed event -> explicit review -> focused Context market-lane flow. Publication and effective dates are separate; metadata-only publication dates cannot supply regulatory effectiveness. Triage new/assessed/archived never accepts an event or suppresses preserved facts. Evidence archive excludes new reading without erasing accepted history; exact duplicates do not multiply eligible Statements/updates.
+
+Validation:
+
+```sh
+npx tsx --test tests/context-timeline.test.ts tests/regulators-navigation.test.ts tests/retrieval-coverage.test.ts tests/evidence-reading.test.ts tests/scope.test.ts tests/working-context.test.ts
+# Passed: 64/64, including real D1 capture -> cited reading -> proposals -> review ->
+# Signals/Timeline/source connections; scope on/off, date grounding, triage, duplicates,
+# evidence/company archive, loader source filters and explicit connection-read failures.
+npx tsx --test tests/signals-stage.test.ts tests/statements-chat.test.ts
+# Passed: 28/28 supporting Signal/stage/reading regressions.
+npm run build:vinext
+# Passed.
+npm exec tsc -- --noEmit
+# Same six baseline diagnostics in untouched tests/production-smoke.test.ts and tests/signals-stage.test.ts; no new diagnostics.
+```
+
+Changed-file ESLint (including new modules) and `git diff --check` passed. Local browser validation used intercepted reading/extraction with real local evidence and review writes: Dataset -> source-filtered Statements -> cited answer -> proposed effective date -> explicit acceptance -> focused Timeline/source/update links, retained competitor subset, default-proposed exclusion, assessed triage without automatic acceptance, and include/hide across Statements/Evidence/Signals/Timeline. The new connection panel and context control fit 320px. These checks do not establish live model quality. No production writes, paid provider calls, commits, deployments, new dependencies or migrations.
 
 ### A01. Replace scope modes with company selection and reset
 

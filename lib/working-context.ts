@@ -20,6 +20,7 @@ export function workingContextHref(href: string, currentHref: string, back = fal
   const to = new URL(target, "https://workspace.invalid");
   const scope = from.searchParams.get("scope");
   if (scope && !to.searchParams.has("scope")) to.searchParams.set("scope", scope);
+  if (from.searchParams.get("market") === "0" && !to.searchParams.has("market")) to.searchParams.set("market", "0");
   if (!back && DETAIL_PATH.test(to.pathname)) {
     const origin = to.pathname === from.pathname ? localViewHref(from.searchParams.get("returnTo")) : current;
     if (origin) to.searchParams.set("returnTo", origin);

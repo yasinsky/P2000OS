@@ -5,6 +5,7 @@ import { CI_EVENT_TYPE_LABELS, formatEventDate, type CiEvent } from "../../../li
 import { StatusMessage, useApiAction } from "../../competitive-intelligence-actions";
 import { Modal } from "../interactive";
 import { Pill, type PillTone } from "../primitives";
+import { WorkingContextLink } from "../working-context-link";
 
 const STATE_TONE: Record<CiEvent["state"], PillTone> = { accepted: "success", proposed: "warning", rejected: "neutral" };
 
@@ -74,7 +75,8 @@ function EventDetail({ event, readOnly }: { event: CiEvent; readOnly: boolean })
               <li key={citation.evidenceId} className="rounded-lg border border-line p-3">
                 <blockquote className="border-l-2 border-line-strong pl-3 text-ink">&ldquo;{citation.excerpt}&rdquo;</blockquote>
                 <p className="mt-2 text-xs text-ink-muted">
-                  <a className="text-brand-ink hover:underline" href={`/competitive-intelligence/evidence/${citation.evidenceId}`}>{citation.evidenceTitle ?? "Stored evidence"}</a>
+                  <WorkingContextLink className="text-brand-ink hover:underline" href={`/competitive-intelligence/evidence/${citation.evidenceId}`}>{citation.evidenceTitle ?? "Stored evidence"}</WorkingContextLink>
+                  {event.companyCategory === "industry_governance" ? <> · <WorkingContextLink className="text-brand-ink hover:underline" href={`/dataset?tab=regulators&update=${encodeURIComponent(citation.evidenceId)}&showArchived=1`}>Regulatory update / triage</WorkingContextLink></> : null}
                   {citation.sourceUrl ? <> · <a className="text-brand-ink hover:underline" href={citation.sourceUrl} target="_blank" rel="noreferrer">Original source ↗</a></> : null}
                   {citation.publishedAt ? ` · published ${citation.publishedAt.slice(0, 10)}` : citation.retrievedAt ? ` · retrieved ${citation.retrievedAt.slice(0, 10)}` : ""}
                 </p>

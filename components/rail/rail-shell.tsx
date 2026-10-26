@@ -32,8 +32,11 @@ const navigation = [
   { href: "/context", label: "Context", icon: icons.context },
 ];
 
-function withScope(href: string, scopeParam: string | null) {
-  return scopeParam ? `${href}?${SCOPE_PARAM}=${encodeURIComponent(scopeParam)}` : href;
+function withScope(href: string, scopeParam: string | null, market?: string | null) {
+  const params = new URLSearchParams();
+  if (scopeParam) params.set(SCOPE_PARAM, scopeParam);
+  if (market === "0") params.set("market", "0");
+  return params.size ? `${href}?${params}` : href;
 }
 
 function ScopeControl({ companies, available }: { companies: ScopeCompany[]; available: boolean }) {
@@ -103,9 +106,10 @@ function ScopeControl({ companies, available }: { companies: ScopeCompany[]; ava
 }
 
 function RailLink({ href, label, icon, active, scopeParam }: { href: string; label: string; icon: ReactNode; active: boolean; scopeParam: string | null }) {
+  const market = useSearchParams().get("market");
   return (
     <Link
-      href={withScope(href, scopeParam)}
+      href={withScope(href, scopeParam, market)}
       aria-current={active ? "page" : undefined}
       className="flex h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[11px] focus-visible:outline-2 focus-visible:outline-brand md:h-auto md:flex-none md:py-1.5"
     >
@@ -117,7 +121,9 @@ function RailLink({ href, label, icon, active, scopeParam }: { href: string; lab
 
 function RailNav() {
   const pathname = usePathname();
-  const scopeParam = serializeScope(parseScope(useSearchParams().get(SCOPE_PARAM)));
+  const searchParams = useSearchParams();
+  const scopeParam = serializeScope(parseScope(searchParams.get(SCOPE_PARAM)));
+  const market = searchParams.get("market");
   const [moreOpen, setMoreOpen] = useState(false);
   const moreActive = ["/dashboards", "/settings"].includes(railSectionFor(pathname)?.href ?? "");
   return (
@@ -142,8 +148,8 @@ function RailNav() {
     </nav>
     <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title="More navigation">
       <nav aria-label="More destinations" className="flex flex-col gap-2">
-        <Link href={withScope("/dashboards", scopeParam)} onClick={() => setMoreOpen(false)} aria-current={railSectionFor(pathname)?.href === "/dashboards" ? "page" : undefined} className="rounded-lg p-3 text-brand-ink hover:bg-subtle">Dashboards</Link>
-        <Link href={withScope("/settings", scopeParam)} onClick={() => setMoreOpen(false)} aria-current={railSectionFor(pathname)?.href === "/settings" ? "page" : undefined} className="rounded-lg p-3 text-brand-ink hover:bg-subtle">Settings</Link>
+        <Link href={withScope("/dashboards", scopeParam, market)} onClick={() => setMoreOpen(false)} aria-current={railSectionFor(pathname)?.href === "/dashboards" ? "page" : undefined} className="rounded-lg p-3 text-brand-ink hover:bg-subtle">Dashboards</Link>
+        <Link href={withScope("/settings", scopeParam, market)} onClick={() => setMoreOpen(false)} aria-current={railSectionFor(pathname)?.href === "/settings" ? "page" : undefined} className="rounded-lg p-3 text-brand-ink hover:bg-subtle">Settings</Link>
       </nav>
       <ThemeToggle />
     </Modal>

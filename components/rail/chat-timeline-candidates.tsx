@@ -12,8 +12,8 @@ type CandidateSet = {
   candidates: CiEvent[]; reason?: string; rejections: { code: string; message: string; index: number; existingEventId?: string }[];
 };
 
-export function ChatTimelineCandidates({ statements, question, scope, autoStart = false }: {
-  statements: Statement[]; question: string; scope?: string; autoStart?: boolean;
+export function ChatTimelineCandidates({ statements, question, scope, marketContext = true, autoStart = false }: {
+  statements: Statement[]; question: string; scope?: string; marketContext?: boolean; autoStart?: boolean;
 }) {
   const [approved, setApproved] = useState(autoStart);
   const [busy, setBusy] = useState(false);
@@ -32,7 +32,7 @@ export function ChatTimelineCandidates({ statements, question, scope, autoStart 
       const selected = retryIds ? statements.filter((statement) => retryIds.has(statement.companyId)) : statements;
       const response = await fetch("/api/v1/competitive-intelligence/chat/events", {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question, scope, statementIds: selected.map((statement) => statement.id), approved: true }),
+        body: JSON.stringify({ question, scope, marketContext, statementIds: selected.map((statement) => statement.id), approved: true }),
       });
       const body = await response.json() as { sets?: CandidateSet[]; error?: string };
       if (!response.ok || !body.sets) throw new Error(body.error ?? "Candidate extraction failed. Check the company review queue before retrying; earlier proposals may already be saved.");
@@ -65,13 +65,13 @@ export function ChatTimelineCandidates({ statements, question, scope, autoStart 
       {set.status === "unresolved" ? <p role="alert" className="text-xs text-danger">{set.reason} No event was accepted. Retry this selection above.</p> : null}
       {set.status === "none" ? <p className="text-xs">No new supported dated events. Existing proposals/accepted events are not duplicated.</p> : null}
       {set.rejections.map((rejection, index) => <p className="text-xs text-warning" key={index}>{rejection.code === "INVALID_DATE" || rejection.code === "DATE_NOT_IN_EVIDENCE" ? "Needs date — " : "Not proposed — "}{rejection.message} Not eligible for acceptance.{rejection.existingEventId ? <> <Link className="text-brand-ink underline" href={`/context?tab=timeline&scope=${encodeURIComponent(set.companyId)}&state=all&event=${encodeURIComponent(rejection.existingEventId)}`}>Inspect existing event</Link></> : null}</p>)}
-      {set.candidates.map((candidate) => <CandidateReview key={candidate.id} candidate={candidate} />)}
+      {set.candidates.map((candidate) => <CandidateReview key={candidate.id} candidate={candidate} scope={scope} />)}
     </div>)}
     {needsDate.length ? <details className="text-xs"><summary>Needs date · {needsDate.length} excerpt(s) without a stated year</summary><p>These are source excerpts, not accepted events. Find a source that resolves the occurrence date/year and select it for reading before proposing again. Never substitute the retrieval date.</p>{needsDate.map((statement) => <blockquote key={statement.id} className="my-2 border-l-2 border-line pl-2">{statement.text} <Link className="text-brand-ink underline" href={`/competitive-intelligence/evidence/${statement.evidenceId}`}>Source</Link></blockquote>)}</details> : null}
   </section>;
 }
 
-function CandidateReview({ candidate }: { candidate: CiEvent }) {
+function CandidateReview({ candidate, scope }: { candidate: CiEvent; scope?: string }) {
   const [reviewing, setReviewing] = useState(false);
   const [description, setDescription] = useState(candidate.description);
   const [date, setDate] = useState(candidate.datePrecision === "month" ? candidate.eventDate.slice(0, 7) : candidate.eventDate);
@@ -83,6 +83,7 @@ function CandidateReview({ candidate }: { candidate: CiEvent }) {
   const [error, setError] = useState<string | null>(null);
   const changed = description.trim() !== candidate.description || date !== (candidate.datePrecision === "month" ? candidate.eventDate.slice(0, 7) : candidate.eventDate) || precision !== candidate.datePrecision || type !== candidate.eventType;
   const displayed = result?.state === "accepted" ? { ...candidate, description, eventDate: normalizeEventDate(date, precision) ?? candidate.eventDate, datePrecision: precision, eventType: type } : candidate;
+  const timelineScope = candidate.companyCategory === "industry_governance" ? scope : candidate.companyId;
 
   async function decide(reject = false) {
     setBusy(true); setError(null);
@@ -106,10 +107,11 @@ function CandidateReview({ candidate }: { candidate: CiEvent }) {
   return <article className="space-y-2 rounded border border-line bg-surface p-3">
     <p className="font-medium">{displayed.description}</p>
     <p className="text-xs">{displayed.companyName} · {CI_EVENT_TYPE_LABELS[displayed.eventType]} · {formatEventDate(displayed)} ({displayed.datePrecision} precision){displayed.eventDate > new Date().toISOString().slice(0, 10) ? " · Future / scheduled, not yet occurred" : ""}</p>
+    {candidate.companyCategory === "industry_governance" ? <p className="text-xs text-ink-muted">Regulatory market context · no applicability to selected companies inferred.</p> : null}
     {candidate.context ? <p className="text-xs">{candidate.context}</p> : null}
     <p className="text-xs text-ink-muted">Rationale: {candidate.rationale || "No rationale supplied."} Verify occurrence vs publication/effective date and any ambiguity before acceptance.</p>
     {candidate.citations.map((citation, index) => <blockquote key={index} className="border-l-2 border-line pl-2 text-xs">{citation.excerpt} <Link className="text-brand-ink underline" href={`/competitive-intelligence/evidence/${citation.evidenceId}`}>Source · {citation.evidenceTitle ?? "captured evidence"}</Link></blockquote>)}
-    {result ? <p role="status" className="text-xs">{result.state === "accepted" ? <>Accepted · <Link className="text-brand-ink underline" href={`/context?tab=timeline&scope=${encodeURIComponent(candidate.companyId)}&event=${encodeURIComponent(result.id)}`}>View accepted event on Timeline</Link></> : "Rejected · not added to Timeline"}</p> : reviewing ? <div className="space-y-2">
+    {result ? <p role="status" className="text-xs">{result.state === "accepted" ? <>Accepted · <Link className="text-brand-ink underline" href={`/context?tab=timeline${timelineScope ? `&scope=${encodeURIComponent(timelineScope)}` : ""}&event=${encodeURIComponent(result.id)}${candidate.companyCategory === "industry_governance" ? "&market=1" : ""}`}>View accepted event on Timeline</Link></> : "Rejected · not added to Timeline"}</p> : reviewing ? <div className="space-y-2">
       <label className="block text-xs">Description<input className="mt-1 w-full rounded border border-line bg-surface p-1" value={description} maxLength={140} disabled={busy} onChange={(event) => setDescription(event.target.value)} /></label>
       <label className="block text-xs">Event type<select className="mt-1 w-full rounded border border-line bg-surface p-1" value={type} disabled={busy} onChange={(event) => { const found = CI_EVENT_TYPES.find((item) => item === event.target.value); if (found) setType(found); }}>{CI_EVENT_TYPES.map((item) => <option key={item} value={item}>{CI_EVENT_TYPE_LABELS[item]}</option>)}</select></label>
       <label className="block text-xs">Date precision<select className="ml-2 rounded border border-line bg-surface p-1" value={precision} disabled={busy} onChange={(event) => { const next = event.target.value === "month" ? "month" : "day"; setPrecision(next); if (next === "month") setDate((current) => current.slice(0, 7)); }}><option value="day">Day</option><option value="month">Month</option></select></label>

@@ -14,25 +14,38 @@ import { getCiRepository } from "../../../../../lib/competitive-intelligence/rep
 import { StageBadge } from "../../../../../components/rail/stage-badge";
 import { StageCorrectionForm } from "../../../../../components/rail/stage-correction";
 import { CI_STAGE_PRIOR_RULES } from "../../../../../lib/competitive-intelligence/stage-prior";
+import { loadRegulatoryConnections, type RegulatoryConnections } from "../../../../../lib/competitive-intelligence/regulatory-connections";
+import { getEventRepository } from "../../../../../lib/competitive-intelligence/events-repository";
+import { RegulatoryKnowledgeLinks } from "../../../../../components/rail/regulatory-knowledge-links";
+import { logFailure } from "../../../../../lib/monitoring";
 
 export const metadata: Metadata = { title: "Evidence detail · Market dossier" };
-export const revalidate = 30;
+export const dynamic = "force-dynamic";
 
-export default async function EvidenceDetailPage({ params }: { params: Promise<{ evidenceId: string }> }) {
+export default async function EvidenceDetailPage({ params, searchParams }: { params: Promise<{ evidenceId: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const { evidenceId } = await params;
+  const query = await searchParams;
+  const scope = Array.isArray(query?.scope) ? query.scope[0] : query?.scope;
   const repository = getCiRepository();
   const evidence = await repository.getEvidence(evidenceId);
   if (!evidence) notFound();
   const annotations = await repository.listAnnotations("evidence", evidenceId);
   const isGovernance = evidence.companyCategory === "industry_governance";
+  let connections: RegulatoryConnections | null = null;
+  if (isGovernance) {
+    try { connections = await loadRegulatoryConnections(repository, getEventRepository(), evidence.companyId, evidence.id); }
+    catch (error) { logFailure("page", "evidence.regulatory_connections", error); }
+  }
   const [stage, products] = await Promise.all([
     isGovernance ? null : repository.signals.getEvidenceStageView(evidenceId).catch(() => null),
     repository.listEvidenceProducts(evidenceId).catch(() => []),
   ]);
   const priorRule = CI_STAGE_PRIOR_RULES.find((rule) => rule.id === stage?.priorRule);
+  const productScope = isGovernance ? scope : evidence.companyId;
+  const productSelection = productScope ? `&scope=${encodeURIComponent(productScope)}` : "";
   const productHref = (product: { type: string; id: string }) => {
-    if (product.type === "signal") return `/exploration?tab=signals#signal-${product.id}`;
-    if (product.type === "event") return "/context?tab=timeline";
+    if (product.type === "signal") return `/exploration?tab=signals&signal=${encodeURIComponent(product.id)}${productSelection}&market=1#signal-${product.id}`;
+    if (product.type === "event") return `/context?tab=timeline&event=${encodeURIComponent(product.id)}${productSelection}&market=1`;
     if (product.type === "dossier") return `/competitive-intelligence/companies/${evidence.companyId}?tab=dossier`;
     return `/competitive-intelligence/companies/${evidence.companyId}`;
   };
@@ -83,6 +96,7 @@ export default async function EvidenceDetailPage({ params }: { params: Promise<{
         <div><span>Media type</span><strong>{evidence.mediaType}</strong></div>
         <div><span>Language</span><strong>{evidence.language ?? "Unknown"}</strong></div>
       </div>
+      {isGovernance ? <RegulatoryKnowledgeLinks evidenceId={evidence.id} companyId={evidence.companyId} connections={connections} scope={scope} /> : null}
       <Card className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-sm font-medium text-ink">Connect this evidence to a buyer</p>

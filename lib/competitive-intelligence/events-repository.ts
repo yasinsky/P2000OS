@@ -42,6 +42,7 @@ export interface ListEventsOptions {
   includeSuperseded?: boolean;
   operationId?: string;
   ids?: string[];
+  evidenceId?: string;
 }
 
 const EVENT_SELECT = `
@@ -100,6 +101,10 @@ export class D1EventRepository {
   async listEvents(options: ListEventsOptions = {}): Promise<CiEvent[]> {
     const where: string[] = [];
     const values: unknown[] = [];
+    if (options.evidenceId) {
+      where.push("EXISTS (SELECT 1 FROM ci_event_evidence se WHERE se.event_id = e.id AND se.evidence_id = ?)");
+      values.push(options.evidenceId);
+    }
     if (options.companyIds) {
       if (!options.companyIds.length) return [];
       where.push(`e.company_id IN (${placeholders(options.companyIds)})`);

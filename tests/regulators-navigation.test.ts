@@ -20,7 +20,7 @@ const update: CiGovernanceUpdate = {
   jurisdiction: "EU", applicability: null, complianceType: "mandatory", categories: [],
 };
 
-function workspace(failSettings = false) {
+function workspace(failSettings = false, failConnections = false) {
   const logs: string[] = [];
   const captured: RegulatorSettingsData[] = [];
   const reads: string[] = [];
@@ -49,6 +49,11 @@ function workspace(failSettings = false) {
   const { RegulatorsTab } = loadServerModule<typeof import("../app/(rail)/dataset/regulators-tab")>(
     "app/(rail)/dataset/regulators-tab.tsx", {
       "../../../lib/competitive-intelligence/repository": { getCiRepository: () => repository },
+      "../../../lib/competitive-intelligence/events-repository": { getEventRepository: () => ({}) },
+      "../../../lib/competitive-intelligence/regulatory-connections": { loadRegulatoryConnections: async () => {
+        if (failConnections) throw new Error("D1 unavailable");
+        return { statementCount: 1, signals: [], events: [] };
+      } },
       "../../../lib/monitoring": { logFailure: (_area: string, action: string) => logs.push(action) },
       "../../../components/rail/working-context-link": { WorkingContextLink: link },
       "../../../components/company-logo": { CompanyLogo: none },
@@ -114,6 +119,15 @@ test("a missing update with no remaining filters does not offer a self-loop reco
   assert.ok(!html.includes("Show it without update filters"));
 });
 
+test("regulatory connection failure is logged and does not hide triage or source links", async () => {
+  const { RegulatorsTab, logs } = workspace(false, true);
+  const html = renderToStaticMarkup(await RegulatorsTab({ params: { update: "update-a", scope: "c1" } }));
+  assert.match(html, /Connected regulatory knowledge could not be loaded/);
+  assert.match(html, /Review update/);
+  assert.match(html, /tab=statements&amp;evidence=update-a&amp;market=1&amp;scope=c1/);
+  assert.deepEqual(logs, ["dataset.regulators.connections"]);
+});
+
 test("legacy route redirects instead of rendering a duplicate regulator workspace", async () => {
   const { GET } = loadServerModule<typeof import("../app/(rail)/regulators/route")>(
     "app/(rail)/regulators/route.ts",
@@ -124,12 +138,13 @@ test("legacy route redirects instead of rendering a duplicate regulator workspac
 });
 
 test("rail keeps only three primary destinations and exposes secondary destinations through More", () => {
+  let query = "tab=regulators&scope=c1";
   const { RailShell, railSectionFor } = loadServerModule<typeof import("../components/rail/rail-shell")>(
     "components/rail/rail-shell.tsx", {
       "next/link": link,
       "next/navigation": {
         usePathname: () => "/dataset",
-        useSearchParams: () => new URLSearchParams("tab=regulators&scope=c1"),
+        useSearchParams: () => new URLSearchParams(query),
         useRouter: () => ({ replace: none }),
       },
       "./activity-indicator": { ActivityIndicator: none },
@@ -149,6 +164,11 @@ test("rail keeps only three primary destinations and exposes secondary destinati
   assert.ok(html.includes('href="/settings?scope=c1"'));
   assert.equal(railSectionFor("/regulators")?.href, "/dataset");
   assert.equal(railSectionFor("/dataset")?.href, "/dataset");
+  query += "&market=0";
+  const hidden = renderToStaticMarkup(createElement(RailShell, props));
+  assert.match(hidden, /href="\/context\?scope=c1&amp;market=0"/);
+  assert.equal(hidden.match(/href="\/dashboards\?scope=c1&amp;market=0"/g)?.length, 2, "desktop and More both retain hidden regulatory context");
+  assert.equal(hidden.match(/href="\/settings\?scope=c1&amp;market=0"/g)?.length, 2);
 });
 
 test("preview selectors use native pressed buttons, while cadence uses a roving radio group", () => {

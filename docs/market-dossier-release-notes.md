@@ -1,3 +1,14 @@
+## Connected regulatory facts and dates (UI/UX audit A08)
+
+**Status:** implemented locally on `audit/ui-ux-app-flows`; not deployed.
+
+- Connected Dataset regulatory updates and evidence detail to exact-source Statements, accepted Signals, proposed/reviewed dates and Context Timeline, with links back to triage and immutable evidence. Existing records and citations are reused; no per-company regulation copies or inferred applicability were added.
+- Added a shared **Regulatory market context** include/hide control to Exploration and Context. Regulators are included independently of selected competitors by default; `market=0` hides them, including from server-validated reading and gap-search selections. Tabs and navigation preserve the choice; explicit regulatory handoffs reveal context and retain the competitor subset.
+- Added source/object filtering before query limits and regulatory labels across knowledge views. Context's competitor matrix remains competitor-only. Proposed/rejected events stay distinct from accepted dates; triage never accepts proposals. Publication metadata cannot establish a regulatory effective date.
+- Preserved duplicate/archive behavior: duplicate capture does not multiply eligible Statements/updates; evidence archive prevents new reading but retains reviewed dates, and archived regulator date links reveal read-only history. Connection failures show Unavailable and are logged rather than reporting empty success.
+
+Validation: 64 focused and 28 supporting regression tests, production build, changed-file ESLint and diff checks passed. TypeScript remains blocked only by six previously recorded diagnostics in untouched tests. Local browser checks covered cited reading -> proposal -> real persisted review -> focused Timeline/source return, independent inclusion across Exploration tabs/Context, triage independence and 320px controls. Providers were intercepted; live extraction quality was not evaluated. No production mutation, deployment, schema migration or dependency change.
+
 ## Reviewed Timeline events from chat (UI/UX audit A07)
 
 **Status:** implemented locally on `audit/ui-ux-app-flows`; not deployed.

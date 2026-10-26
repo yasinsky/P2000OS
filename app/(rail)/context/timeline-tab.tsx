@@ -17,7 +17,8 @@ import {
   type TimelineStageItem,
 } from "../../../lib/competitive-intelligence/timeline";
 import { logFailure } from "../../../lib/monitoring";
-import { parseScope, scopeIds, toScopeCompany } from "../../../lib/scope";
+import { knowledgeCompanyIds, toScopeCompany } from "../../../lib/scope";
+import { MarketContextControl } from "../../../components/rail/market-context-control";
 
 type Params = Record<string, string | string[] | undefined>;
 const single = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
@@ -37,15 +38,14 @@ export async function TimelineTab({ params }: { params: Params }) {
   try {
     const repository = getCiRepository();
     const all = await repository.listCompanies({ includeArchived: filters.showArchived });
-    const inScope = new Set(scopeIds(parseScope(scope), all.map(toScopeCompany)));
-    // Regulators set the market context for everyone, so their events always show in the band.
-    const companies = all.filter((company) => inScope.has(company.id) || company.category === "industry_governance");
+    const inScope = new Set(knowledgeCompanyIds(scope, all.map(toScopeCompany), filters.marketContext));
+    const companies = all.filter((company) => inScope.has(company.id));
     const ids = companies.map((company) => company.id);
     const eventRepository = getEventRepository();
     const [events, trends, evidence] = await Promise.all([
-      eventRepository.listEvents({ companyIds: ids, states: ["accepted", "proposed"], includeArchived: filters.showArchived }),
+      eventRepository.listEvents({ companyIds: ids, states: ["accepted", "proposed"], includeArchived: filters.showArchived, evidenceId: filters.source }),
       eventRepository.listTrends({ companyIds: ids, states: ["proposed", "accepted"], includeArchived: filters.showArchived }),
-      filters.showEvidence ? repository.listEvidence({ limit: 300, includeArchived: filters.showArchived }) : Promise.resolve([]),
+      filters.showEvidence ? repository.listEvidence({ companyIds: ids, limit: 100, includeArchived: filters.showArchived, evidenceId: filters.source }) : Promise.resolve([]),
     ]);
     // The layers need migration 0031; without it they are empty rather than failing the timeline.
     const layers = filters.showSignals || filters.showStages
@@ -88,7 +88,9 @@ export async function TimelineTab({ params }: { params: Params }) {
   const anyEvents = loaded.events.some((event) => event.state === "accepted") || (filters.state === "all" && proposedCount > 0);
   return (
     <div className="space-y-4">
-      {requestedEventId ? <p role="status" className="text-sm text-ink-muted">{focusedEvent ? adjustedForFocus ? "Event selected. Type/review filters were widened to reveal it; the selected company scope is unchanged." : "Event selected and focused on the Timeline." : "This event is not available in the current company scope, is archived, rejected or has been superseded. Choose its company or inspect its review history."}</p> : null}
+      <MarketContextControl path="/context" params={params} />
+      {filters.source ? <p className="text-sm text-ink-muted">Events citing one captured source. <Link href={`/competitive-intelligence/evidence/${encodeURIComponent(filters.source)}`} className="text-brand-ink underline">Open source</Link> · <Link href={href({ source: undefined })} className="text-brand-ink underline">Clear source filter</Link></p> : null}
+      {requestedEventId ? <p role="status" className="text-sm text-ink-muted">{focusedEvent ? adjustedForFocus ? "Event selected. Type/review filters were widened to reveal it; the selected company scope is unchanged." : "Event selected and focused on the Timeline." : "This event is not available in the current company scope or source filter, regulatory context is hidden, or it is archived, rejected or superseded. Include regulatory context, choose its company or inspect its review history."}</p> : null}
       <Card>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <div className="flex items-center gap-1.5" role="group" aria-label="Window">
@@ -120,7 +122,7 @@ export async function TimelineTab({ params }: { params: Params }) {
           {proposedCount ? <Link href={href({ state: "all" })} className="text-sm font-medium text-brand-ink hover:underline">Include proposed</Link> : null}
         </EmptyState>
       ) : null}
-      <TimelineCanvas key={`${scope ?? "all"}:${requestedEventId ?? "timeline"}`} layout={layout} events={loaded.events} trends={loaded.trends} trendCompanies={trendCompanies} readOnlyCompanyIds={readOnly} initialEventId={focusedEvent?.id} />
+      <TimelineCanvas key={`${scope ?? "all"}:${filters.marketContext}:${requestedEventId ?? "timeline"}`} layout={layout} events={loaded.events} trends={loaded.trends} trendCompanies={trendCompanies} readOnlyCompanyIds={readOnly} initialEventId={focusedEvent?.id} />
       <p className="text-xs text-ink-muted">
         Positions come from stored event dates; nothing on this view is scored by AI. Rejected and corrected events are kept in each company&apos;s event history.
         {filters.showArchived ? " Archived organisations are shown read-only." : ""}

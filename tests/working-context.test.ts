@@ -65,3 +65,11 @@ test("legacy company insights redirect precedes the general redirect and maps co
   assert.equal(matches[0].has?.[0].type, "query");
   assert.equal(matches[1].destination, "/context");
 });
+
+test("regulatory context inclusion follows navigation, while explicit source handoffs may reveal it", () => {
+  const from = "/exploration?scope=b&market=0";
+  assert.equal(workingContextHref("/context?tab=timeline", from), "/context?tab=timeline&scope=b&market=0");
+  assert.equal(workingContextHref("/exploration?tab=statements&evidence=reg&market=1", from), "/exploration?tab=statements&evidence=reg&market=1&scope=b");
+  const detail = workingContextHref("/competitive-intelligence/evidence/e1", from);
+  assert.equal(workingContextHref("/exploration", detail, true), from);
+});

@@ -13,6 +13,8 @@ export type ExplorationQuery = {
   minConfidence?: string;
   note?: boolean;
   scope?: string;
+  marketContext?: boolean;
+  evidence?: string;
   /** Signals tab filters. */
   company?: string;
   claimType?: string;
@@ -30,6 +32,8 @@ export function explorationHref(query: ExplorationQuery): string {
   if (query.minConfidence) params.set("minConfidence", query.minConfidence);
   if (query.note) params.set("note", "1");
   if (query.scope) params.set(SCOPE_PARAM, query.scope);
+  if (query.marketContext === false) params.set("market", "0");
+  if (query.evidence) params.set("evidence", query.evidence);
   if (query.persona) params.set("persona", query.persona);
   if (query.company) params.set("company", query.company);
   if (query.claimType) params.set("claimType", query.claimType);

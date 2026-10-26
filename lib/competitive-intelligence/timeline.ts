@@ -1,5 +1,6 @@
 import { CI_BUYING_STAGES, buyingStageLabel } from "./stage-prior";
 import { CI_EVENT_TYPES, isEventType, isMarketEvent, type CiEvent, type CiEventType } from "./events";
+import { includesMarketContext } from "../scope";
 
 /**
  * Pure layout for the Context → Timeline tab. The server builds lanes and day
@@ -22,6 +23,8 @@ export interface TimelineFilters {
   showEvidence: boolean;
   showSignals: boolean;
   showStages: boolean;
+  marketContext: boolean;
+  source?: string;
 }
 
 type Params = Record<string, string | string[] | undefined>;
@@ -38,6 +41,8 @@ export function parseTimelineFilters(params: Params): TimelineFilters {
     showEvidence: single(params.evidence) === "1",
     showSignals: single(params.signals) === "1",
     showStages: single(params.stages) === "1",
+    marketContext: includesMarketContext(params.market),
+    ...(single(params.source) ? { source: single(params.source) } : {}),
   };
 }
 
@@ -53,6 +58,8 @@ export function timelineHref(base: { scope?: string | null }, filters: TimelineF
   if (next.showEvidence) query.set("evidence", "1");
   if (next.showSignals) query.set("signals", "1");
   if (next.showStages) query.set("stages", "1");
+  if (!next.marketContext) query.set("market", "0");
+  if (next.source) query.set("source", next.source);
   return `/context?${query}`;
 }
 
@@ -205,8 +212,8 @@ export function buildTimelineLayout(input: {
   stageItems?: TimelineStageItem[];
 }): TimelineLayout {
   const { filters } = input;
-  const events = visibleEvents(input.events, filters);
-  const companies = input.companies.filter((company) => filters.showArchived || !company.archived);
+  const companies = input.companies.filter((company) => (filters.showArchived || !company.archived) && (filters.marketContext || company.category !== "industry_governance"));
+  const events = visibleEvents(input.events, filters).filter((event) => filters.marketContext || event.companyCategory !== "industry_governance");
   const known = new Set(companies.map((company) => company.id));
   const evidence = filters.showEvidence ? (input.evidence ?? []).filter((item) => known.has(item.companyId)) : [];
   const signals = filters.showSignals ? (input.signals ?? []).filter((item) => known.has(item.companyId)) : [];

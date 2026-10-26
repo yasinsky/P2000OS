@@ -2,13 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile, readdir } from "node:fs/promises";
 import { Miniflare } from "miniflare";
-import { loadServerModule } from "./helpers/server-module";
+import { loadCiService, loadServerModule } from "./helpers/server-module";
 import { deriveStatements } from "../lib/statements";
 import { resolveChatSelection } from "../lib/competitive-intelligence/chat-selection";
 import { CiValidationError } from "../lib/competitive-intelligence/types";
 import { ciErrorResponse, readRequestObject } from "../lib/competitive-intelligence/http";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
+import { knowledgeCompanyIds, toScopeCompany } from "../lib/scope";
+import { answerEvidenceQuestion } from "../lib/competitive-intelligence/evidence-chat";
+import { loadRegulatoryConnections } from "../lib/competitive-intelligence/regulatory-connections";
+import { runSignalExtraction, reviewSignalCandidates } from "../lib/competitive-intelligence/signal-extraction";
+import { RegulatoryKnowledgeLinks } from "../components/rail/regulatory-knowledge-links";
+import { MarketContextControl } from "../components/rail/market-context-control";
 import { dateInMetadata, dateMentionedIn, validateEventCandidates } from "../lib/competitive-intelligence/event-extraction";
 import { CI_EVENT_TYPES, normalizeEventDate, parseManualEventInput, type CiEvent } from "../lib/competitive-intelligence/events";
 import { buildCompanyProfileEvidenceSpans } from "../lib/competitive-intelligence/profile-scan";
@@ -29,7 +35,7 @@ const now = new Date("2026-10-19T12:00:00.000Z");
 // Modules loaded through loadServerModule run in another realm; compare their values as JSON.
 const same = (actual: unknown, expected: unknown, message?: string) =>
   assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected, message);
-const filters = (patch: Partial<TimelineFilters> = {}): TimelineFilters => ({ window: "1y", types: [], state: "accepted", showArchived: false, showEvidence: false, showSignals: false, showStages: false, ...patch });
+const filters = (patch: Partial<TimelineFilters> = {}): TimelineFilters => ({ window: "1y", types: [], state: "accepted", showArchived: false, showEvidence: false, showSignals: false, showStages: false, marketContext: true, ...patch });
 
 function event(patch: Partial<CiEvent> & Pick<CiEvent, "id">): CiEvent {
   return {
@@ -49,6 +55,17 @@ const companies: TimelineCompany[] = [
 ];
 
 // --- Pure layout ------------------------------------------------------------
+
+test("regulatory context toggle preserves company and source filters, resets pagination and event focus", () => {
+  const params = { tab: "timeline", scope: "acme", source: "source-a", event: "event-a", page: "2", insightPage: "3" };
+  const included = renderToStaticMarkup(createElement(MarketContextControl, { path: "/context", params }));
+  assert.match(included, /Regulatory market context · Included/);
+  assert.match(included, /scope=acme&amp;source=source-a&amp;market=0/);
+  assert.doesNotMatch(included, /[?&](amp;)?(event|page|insightPage)=/);
+  const hidden = renderToStaticMarkup(createElement(MarketContextControl, { path: "/context", params: { ...params, market: "0" } }));
+  assert.match(hidden, /Include regulatory context/);
+  assert.doesNotMatch(hidden, /market=0/);
+});
 
 test("lanes put Self first, order points by date, and draw month precision as a span", () => {
   const layout = buildTimelineLayout({
@@ -108,7 +125,7 @@ test("review state and archive visibility: accepted by default, proposed with st
 
 test("filters round-trip through the URL and points cluster within the threshold", () => {
   const parsed = parseTimelineFilters({ window: "2y", types: "release,nonsense,funding", state: "all", showArchived: "1", evidence: "1" });
-  same(parsed, { window: "2y", types: ["release", "funding"], state: "all", showArchived: true, showEvidence: true, showSignals: false, showStages: false });
+  same(parsed, { window: "2y", types: ["release", "funding"], state: "all", showArchived: true, showEvidence: true, showSignals: false, showStages: false, marketContext: true });
   same(parseTimelineFilters({ window: "forever" }), filters());
   assert.equal(timelineHref({ scope: "others" }, filters()), "/context?tab=timeline&scope=others");
   assert.equal(timelineHref({}, parsed, { window: "1y" }), "/context?tab=timeline&types=release%2Cfunding&state=all&showArchived=1&evidence=1");
@@ -195,6 +212,22 @@ test("extraction rejects unknown types, uncited dates and spans that do not belo
   ]);
   assert.equal(validateEventCandidates({ nope: 1 }, { evidence: docs, spans }).rejections[0].code, "MALFORMED_CANDIDATE");
   assert.equal(validateEventCandidates({ events: [candidate({})] }, { evidence: docs, spans, existing: [event({ id: "e", eventType: "release", eventDate: "2026-03-12" })] }).rejections[0].code, "DUPLICATE_EVENT");
+});
+
+test("a regulatory effective date cannot be supplied by publication metadata", () => {
+  const evidence = [{ id: "rule", title: "Reporting rule", canonicalUrl: "https://reg.example/rule", publishedAt: "2026-10-12", normalizedContent: "The regulator has published its enterprise reporting rule.\nThe rule takes effect on 1 April 2027 for reporting organisations." }];
+  const evidenceSpans = buildCompanyProfileEvidenceSpans(evidence);
+  const output = { events: [
+    candidate({ eventType: "regulation_published", eventDate: "2026-10-12", evidence: [ref("rule", 1)] }),
+    candidate({ eventType: "regulation_effective", eventDate: "2026-10-12", evidence: [ref("rule", 1)] }),
+    candidate({ eventType: "regulation_effective", eventDate: "2027-04-01", evidence: [ref("rule", 2)] }),
+  ] };
+  const { candidates, rejections } = validateEventCandidates(output, { evidence, spans: evidenceSpans });
+  same(candidates.map((item) => [item.eventType, item.eventDate, item.dateSource]), [
+    ["regulation_published", "2026-10-12", "metadata"],
+    ["regulation_effective", "2027-04-01", "excerpt"],
+  ]);
+  same(rejections.map((item) => item.code), ["DATE_NOT_IN_EVIDENCE"]);
 });
 
 test("trends need three accepted events and every statement cites two supplied events", () => {
@@ -649,3 +682,140 @@ test("Timeline deep links focus accepted/proposed events beyond Now, widen confl
   assert.match(unavailable, /not available in the current company scope/);
   assert.equal(canvas?.initialEventId, undefined);
 });
+
+  test("A08 regulatory capture -> exact Statements -> cited reading -> reviewed dates/Signals retains one source and independent triage", async () => {
+    const { mf, db, repository, events, make } = await openWorkspace();
+    try {
+      const text = "The regulator published the enterprise reporting rule on 12 October 2026 for public consultation.\n\nThe enterprise reporting rule takes effect on 1 April 2027 for the organisations described in the publication.";
+      let sequence = 0;
+      const Service = loadCiService();
+      const capture = new Service({ repository, now: () => now, id: () => `reg-flow-${++sequence}` });
+      const input = { companyId: "reg", title: "Enterprise reporting rule", content: text, originalUrl: "https://reg.example.com/rules", publishedAt: "2026-10-12", isOfficialSource: true };
+      const saved = await capture.capturePlainText(input);
+      const evidenceId = saved.evidenceId;
+      const updates = await repository.listGovernanceUpdates();
+      assert.equal(updates[0].evidenceId, evidenceId);
+      assert.equal(updates[0].reviewStatus, "new");
+      const scopeCompanies = (await repository.listCompanies()).map(toScopeCompany);
+      const companyIds = knowledgeCompanyIds("acme", scopeCompanies);
+      const sourcePage = await repository.listStatementSourcesPage({ companyIds, evidenceIds: [evidenceId] });
+      assert.equal(sourcePage.total, 1);
+      const selected = deriveStatements(sourcePage.items);
+      assert.equal(selected.length, 2);
+      assert.equal(selected.every((statement) => statement.companyId === "reg"), true);
+      const body = { scope: "acme", marketContext: true, statementIds: selected.map((statement) => statement.id) };
+      const reconstructed = await resolveChatSelection(body, repository);
+      const answer = await answerEvidenceQuestion("When was it published and when does it apply?", reconstructed.statements, {
+        router: completed({ answer: "Published 12 October 2026; effective 1 April 2027.", citations: selected.map((statement) => statement.id) }) as never,
+      });
+      assert.equal(answer.status, "completed");
+      same(answer.citations, selected.map((statement) => statement.id));
+      await assert.rejects(resolveChatSelection({ ...body, marketContext: false }, repository), /outside the company scope/);
+      await assert.rejects(resolveChatSelection({ ...body, marketContext: "false" }, repository), /include regulatory market context/);
+      const service = make(completed({ events: [
+        candidate({ eventType: "regulation_published", eventDate: "2026-10-12", description: "Reporting rule published", evidence: [{ evidenceId, evidenceSpanId: `${selected[0].id}:chat` }] }),
+        candidate({ eventType: "regulation_effective", eventDate: "2027-04-01", description: "Reporting rule effective", evidence: [{ evidenceId, evidenceSpanId: `${selected[1].id}:chat` }] }),
+      ] }));
+      const endpoint = loadServerModule<typeof import("../app/api/v1/competitive-intelligence/chat/events/route")>("app/api/v1/competitive-intelligence/chat/events/route.ts", {
+        "@/lib/competitive-intelligence/http": { ciErrorResponse, readRequestObject },
+        "@/lib/competitive-intelligence/chat-selection": { resolveChatSelection },
+        "@/lib/competitive-intelligence/repository": { getCiRepository: () => repository },
+        "@/lib/competitive-intelligence/event-service-server": { getEventService: () => service },
+        "@/lib/competitive-intelligence/types": { CiValidationError },
+      });
+      const response = await endpoint.POST(new Request("https://test/chat/events", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, approved: true, question: "Find publication and effective dates" }) }));
+      assert.equal(response.status, 200);
+      const result = await response.json() as { sets: { operationId: string; candidates: CiEvent[] }[] };
+      const set = result.sets[0];
+      assert.equal(set.candidates.length, 2);
+      assert.equal((await events.listEvents({ companyIds: ["reg"], states: ["accepted"] })).length, 0);
+      for (const reviewStatus of ["assessed", "archived", "new"] as const) {
+        await repository.setEvidenceReviewState({ evidenceId, reviewStatus, now: now.toISOString() });
+        assert.equal((await resolveChatSelection(body, repository)).statements.length, 2, "triage status never suppresses preserved facts");
+        assert.equal((await events.listEvents({ companyIds: ["reg"], states: ["accepted"] })).length, 0, "triage never accepts a date");
+      }
+      await service.reviewEventCandidates("reg", set.operationId, { decisions: set.candidates.map((item) => ({ itemId: item.id, decision: "accept" })) });
+      const accepted = await events.listEvents({ companyIds, states: ["accepted"] });
+      assert.equal(accepted.length, 2);
+      const layout = buildTimelineLayout({ now, companies, events: accepted, filters: filters() });
+      assert.equal(layout.lanes[0].points.length, 2);
+      assert.equal(layout.lanes[0].points.some((point) => point.future && point.date === "2027-04-01"), true);
+      assert.equal(layout.lanes.find((lane) => lane.id === "acme")?.points.length, 0, "no regulation is duplicated into a selected company's lane");
+      assert.equal(buildTimelineLayout({ now, companies, events: accepted, filters: filters({ marketContext: false }) }).eventCount, 0);
+      let canvasEvents: CiEvent[] = [];
+      const { TimelineTab } = loadServerModule<typeof import("../app/(rail)/context/timeline-tab")>("app/(rail)/context/timeline-tab.tsx", {
+        "../../../components/rail/timeline/timeline-canvas": { TimelineCanvas: ({ events }: { events: CiEvent[] }) => { canvasEvents = events; return createElement("div", {}, "Canvas"); } },
+        "../../../lib/competitive-intelligence/repository": { getCiRepository: () => repository },
+        "../../../lib/competitive-intelligence/events-repository": { getEventRepository: () => events },
+      });
+      renderToStaticMarkup(await TimelineTab({ params: { scope: "acme", source: evidenceId } }));
+      assert.equal(canvasEvents.length, 2, "the real Timeline loader includes source-linked regulatory dates alongside a competitor subset");
+      renderToStaticMarkup(await TimelineTab({ params: { scope: "acme", source: evidenceId, market: "0" } }));
+      assert.equal(canvasEvents.length, 0);
+      renderToStaticMarkup(await TimelineTab({ params: { scope: "acme", source: "missing" } }));
+      assert.equal(canvasEvents.length, 0, "the source filter applies before event loading");
+      const signal = await runSignalExtraction("reg", {
+        store: repository.signals, getCompany: (id) => repository.getCompany(id),
+        evidence: [{ id: evidenceId, title: input.title, canonicalUrl: input.originalUrl, normalizedContent: text }],
+        router: completed({ signalCandidates: [{ statement: selected[1].text, claimType: 1, confidence: 90, rationale: "Explicit regulatory text.", relations: [], matchesSignalId: null, evidenceReferences: [{ evidenceId, evidenceSpanId: `${evidenceId}:span-002`, sourceUrl: input.originalUrl }] }] }) as never,
+        now: () => now, id: () => `reg-signal-${++sequence}`,
+      });
+      assert.equal(signal.candidateCount, 1);
+      assert.equal((await repository.signals.listSignals({ evidenceId })).length, 0);
+      const pending = await repository.signals.listProposedSignalsForSet("reg", signal.operationId);
+      await reviewSignalCandidates(repository.signals, { companyId: "reg", setId: signal.operationId, decisions: [{ itemId: pending[0].id, decision: "accept" }], now: () => now, id: () => `reg-review-${++sequence}` });
+      const linkedSignals = await repository.signals.listSignals({ companyIds, evidenceId });
+      assert.equal(linkedSignals.length, 1);
+      assert.equal((await repository.signals.listSignals({ companyIds: knowledgeCompanyIds("acme", scopeCompanies, false), evidenceId })).length, 0);
+      assert.equal((await repository.signals.listSignals({ id: linkedSignals[0].id })).length, 1);
+      assert.equal((await repository.signals.listSignals({ evidenceId: "missing" })).length, 0);
+      const connections = await loadRegulatoryConnections(repository, events, "reg", evidenceId);
+      assert.equal(connections.statementCount, 2);
+      assert.equal(connections.events.length, 2);
+      assert.equal(connections.signals.length, 1);
+      assert.equal(connections.events.every((event) => event.state === "accepted"), true);
+      const html = renderToStaticMarkup(createElement(RegulatoryKnowledgeLinks, { companyId: "reg", evidenceId, connections, scope: "acme" }));
+      assert.match(html, /market=1&amp;scope=acme/);
+      assert.match(html, /2 accepted events/);
+      assert.match(html, /Dataset update \/ triage/);
+      const duplicate = await capture.capturePlainText(input);
+      assert.equal(duplicate.duplicateOfId, evidenceId);
+      assert.equal((await repository.listGovernanceUpdates()).filter((item) => item.companyId === "reg").length, 1);
+      assert.equal((await repository.listStatementSources({ companyIds: ["reg"] })).length, 1);
+      assert.equal((await repository.listEvidencePage({ evidenceId })).total, 1);
+      assert.equal((await repository.listEvidencePage({ evidenceId: "missing" })).total, 0);
+      assert.equal((await events.listEvents({ evidenceId: duplicate.evidenceId })).length, 0);
+      await repository.archiveEvidence(evidenceId, now.toISOString());
+      await assert.rejects(resolveChatSelection(body, repository), /unavailable/);
+      assert.equal((await repository.listGovernanceUpdates()).length, 0);
+      assert.equal((await events.listEvents({ evidenceId, states: ["accepted"] })).length, 2, "source archive does not erase reviewed event history");
+      await repository.restoreEvidence(evidenceId);
+      assert.equal((await resolveChatSelection(body, repository)).statements.length, 2);
+      await db.prepare("UPDATE ci_companies SET status = 'archived' WHERE id = 'reg'").run();
+      await assert.rejects(resolveChatSelection(body, repository), /unavailable/);
+      assert.equal((await events.listEvents({ evidenceId, states: ["accepted"] })).length, 0);
+      assert.equal((await events.listEvents({ evidenceId, states: ["accepted"], includeArchived: true })).length, 2);
+      renderToStaticMarkup(await TimelineTab({ params: { scope: "acme", source: evidenceId, showArchived: "1" } }));
+      assert.equal(canvasEvents.length, 2);
+      const archived = await loadRegulatoryConnections(repository, events, "reg", evidenceId);
+      const archivedHtml = renderToStaticMarkup(createElement(RegulatoryKnowledgeLinks, { companyId: "reg", evidenceId, connections: archived, scope: "acme" }));
+      assert.match(archivedHtml, /showArchived=1/);
+      assert.match(archivedHtml, /archived regulator history/);
+    } finally { await mf.dispose(); }
+  });
+
+  test("A08 Context insight retrieval includes/hides regulator knowledge independently of the competitor matrix", async () => {
+    const { mf, db, repository } = await openWorkspace();
+    try {
+      await db.prepare("INSERT INTO ci_evidence (id, company_id, title, retrieved_at, original_content, normalized_content, original_hash, normalized_hash) VALUES ('reg-insight-e', 'reg', 'Rule', 'now', 'Rule', 'Rule', 'reg-o', 'reg-n')").run();
+      await db.prepare("INSERT INTO ci_analyses (id, company_id, evidence_id, status, instruction_version, schema_version, analysis_version, generated_at) VALUES ('reg-analysis', 'reg', 'reg-insight-e', 'completed', 'v', 'v', 'v', 'now')").run();
+      await db.prepare(`INSERT INTO ci_insights (id, company_id, analysis_id, title, summary, strategic_importance, relevance, confidence, novelty, recency, evidence_quality, final_score, ranking_policy_version, rationale, generated_at) VALUES ('reg-insight', 'reg', 'reg-analysis', 'Reporting rule', 'Regulatory context', 1,1,1,1,1,1,90,'v','r','now')`).run();
+      const { loadContextData } = loadServerModule<typeof import("../lib/competitive-intelligence/context-data")>("lib/competitive-intelligence/context-data.ts", { "./repository": { getCiRepository: () => repository } });
+      const included = await loadContextData({ scope: "acme" });
+      assert.equal(included.insightPage.total, 1);
+      assert.equal(included.insights[0].companyId, "reg");
+      assert.equal(included.matrix.columns.some((column) => column.id === "reg"), false);
+      assert.equal((await loadContextData({ scope: "acme", marketContext: false })).insightPage.total, 0);
+      assert.equal((await loadContextData({ marketContext: false })).insights.length, 0);
+    } finally { await mf.dispose(); }
+  });

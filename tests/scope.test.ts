@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_SCOPE, canonicalScope, companyColor, companyScopeApplies, matchScope, parseScope, scopeIds, scopeLabel, serializeScope, toggleCompany, toScopeCompany } from "../lib/scope";
+import { DEFAULT_SCOPE, canonicalScope, companyColor, companyScopeApplies, includesMarketContext, knowledgeCompanyIds, matchScope, parseScope, scopeIds, scopeLabel, serializeScope, toggleCompany, toScopeCompany } from "../lib/scope";
 
 const companies = [
   { id: "a", name: "Acme", self: true },
@@ -73,4 +73,17 @@ test("shared and regulatory surfaces do not advertise a company filter", () => {
   for (const [path, tab] of [["/dataset", "files"], ["/dataset", "companies"], ["/exploration", "evidence"], ["/context", "timeline"]]) {
     assert.equal(companyScopeApplies(path!, tab ?? null), true, `${path} ${tab}`);
   }
+});
+
+test("regulatory market context is independent of company subsets and can be explicitly hidden, even under All", () => {
+  const all = [...companies, { id: "reg", name: "Regulator", category: "industry_governance" }];
+  assert.deepEqual(knowledgeCompanyIds("b", all), ["b", "reg"]);
+  assert.deepEqual(knowledgeCompanyIds("b", all, false), ["b"]);
+  assert.deepEqual(knowledgeCompanyIds(undefined, all, false), ["a", "b", "c"]);
+  assert.deepEqual(knowledgeCompanyIds("none", all), ["reg"]);
+  assert.deepEqual(knowledgeCompanyIds("none", all, false), []);
+  assert.deepEqual(knowledgeCompanyIds("reg", all, false), [], "a legacy explicit regulator ID cannot override Hide");
+  assert.equal(includesMarketContext(null), true);
+  assert.equal(includesMarketContext("0"), false);
+  assert.equal(includesMarketContext(["0", "1"]), false);
 });

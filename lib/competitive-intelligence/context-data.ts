@@ -1,7 +1,6 @@
 import { deriveCampaignHooks, normaliseAxes, type Axes, type CampaignHook, type Placement, type ThinkingPoint } from "../context-manual";
 import { buildMatrix, type Matrix } from "../context-view";
-import { filterByScope } from "../dataset-view";
-import { parseScope, scopeIds, scopedCompanyIds, toScopeCompany, type ScopeCompany } from "../scope";
+import { parseScope, scopeIds, knowledgeCompanyIds, toScopeCompany, type ScopeCompany } from "../scope";
 import type { ResultPage } from "../result-page";
 import { getCiRepository } from "./repository";
 import { isBriefNotReady } from "./stakeholder-brief";
@@ -24,7 +23,7 @@ export type ContextData = {
  * Data for the Context overview and dossier/briefing lists, for one scope.
  * Read-only and deterministic: counts and dates come straight from stored records.
  */
-export async function loadContextData(options: { scope?: string; query?: string; showArchived?: boolean; insightOffset?: number }): Promise<ContextData> {
+export async function loadContextData(options: { scope?: string; query?: string; showArchived?: boolean; insightOffset?: number; marketContext?: boolean }): Promise<ContextData> {
   const repository = getCiRepository();
   const scope = parseScope(options.scope);
   const [companies, portfolio, briefs] = await Promise.all([
@@ -33,7 +32,7 @@ export async function loadContextData(options: { scope?: string; query?: string;
     repository.listBriefs(undefined, { includeArchived: options.showArchived }),
   ]);
   const scopeCompanies: ScopeCompany[] = companies.map(toScopeCompany);
-  const companyIds = scopedCompanyIds(options.scope, scopeCompanies);
+  const companyIds = knowledgeCompanyIds(options.scope, scopeCompanies, options.marketContext !== false);
   const insightPage = await repository.listInsightsPage({ companyIds, query: options.query, limit: 100, offset: options.insightOffset, includeArchived: options.showArchived });
   // The manual parts are optional: before migration 0026 is applied the view still renders without them.
   const [placements, axes, thinkingPoints] = await Promise.all([
@@ -58,6 +57,6 @@ export async function loadContextData(options: { scope?: string; query?: string;
     insights: scopedInsights,
     insightPage,
     matrix,
-    briefs: filterByScope(briefs, (item) => item.companyId, options.scope, scopeCompanies).filter((brief) => !isBriefNotReady(brief)),
+    briefs: briefs.filter((brief) => companyIds.includes(brief.companyId) && !isBriefNotReady(brief)),
   };
 }

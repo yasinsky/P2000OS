@@ -2149,6 +2149,7 @@ export class D1CompetitiveIntelligenceRepository {
 
   async listEvidence(options: {
     companyId?: string;
+    evidenceId?: string;
     query?: string;
     category?: string;
     limit?: number;
@@ -2161,6 +2162,7 @@ export class D1CompetitiveIntelligenceRepository {
 
   async listEvidencePage(options: {
     companyId?: string;
+    evidenceId?: string;
     query?: string;
     category?: string;
     includeArchived?: boolean;
@@ -2169,6 +2171,7 @@ export class D1CompetitiveIntelligenceRepository {
     const where: string[] = [options.archivedOnly ? "EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)" : "NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)"];
     const values: unknown[] = [];
     restrictCompanies(where, values, "e.company_id", options.companyIds);
+    if (options.evidenceId) { where.push("e.id = ?"); values.push(options.evidenceId); }
     if (options.companyId) {
       where.push("e.company_id = ?");
       values.push(options.companyId);

@@ -18,7 +18,6 @@ import { CLAIM_STRENGTH_RULE, CLAIM_STRENGTH_WORDS, claimStrength, confidenceWor
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import { getDossierRepository } from "../../../lib/competitive-intelligence/dossier-server";
 import type { DossierSummary } from "../../../lib/competitive-intelligence/dossier-repository";
-import { filterByScope } from "../../../lib/dataset-view";
 import { getOnboardingService } from "../../../lib/competitive-intelligence/onboarding-server";
 import type { OnboardingStatus } from "../../../lib/competitive-intelligence/onboarding";
 import type { ArchivedItem } from "../../../lib/competitive-intelligence/archive";
@@ -28,6 +27,8 @@ import { getPersonaRepository } from "../../../lib/personas/server";
 import { companyColor } from "../../../lib/scope";
 import { pageOffset, paramsHref } from "../../../lib/result-page";
 import { ResultPagination } from "../../../components/rail/result-pagination";
+import { MarketContextControl } from "../../../components/rail/market-context-control";
+import { includesMarketContext, knowledgeCompanyIds } from "../../../lib/scope";
 
 export const metadata: Metadata = { title: "Context" };
 export const dynamic = "force-dynamic";
@@ -48,7 +49,7 @@ function parseTab(value: string | undefined): ContextTab {
 function tabHref(tab: ContextTab, params: Record<string, string | string[] | undefined>) {
   const query = new URLSearchParams();
   if (tab !== "overview") query.set("tab", tab);
-  for (const key of ["scope", "persona", "showArchived"]) {
+  for (const key of ["scope", "persona", "showArchived", "market"]) {
     const value = single(params[key]);
     if (value) query.set(key, value);
   }
@@ -78,7 +79,7 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
   const showArchived = single(params.showArchived) === "1";
   let data: ContextData | null = null;
   try {
-    data = await loadContextData({ scope, showArchived, insightOffset: pageOffset(params.insightPage, 100) });
+    data = await loadContextData({ scope, showArchived, marketContext: includesMarketContext(params.market), insightOffset: pageOffset(params.insightPage, 100) });
   } catch (error) {
     logFailure("page", "context.load", error);
   }
@@ -139,9 +140,10 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
         actions={<><Suspense fallback={null}><PersonaSelect personas={personas} /></Suspense><ButtonLink href="/dataset?tab=personas" variant="text">Persona library</ButtonLink></>}
       />
       {tabs}
+      <MarketContextControl path="/context" params={params} />
       {!data ? <div className="mt-4"><Unavailable what="Context" /></div> : tab === "dossiers" ? (
         <div className="space-y-4">
-          <DossiersCard data={data} dossiers={dossiers} scope={scope} />
+          <DossiersCard data={data} dossiers={dossiers} scope={scope} marketContext={includesMarketContext(params.market)} />
           <BriefsSection data={data} archivedBriefs={archived.brief} />
         </div>
       ) : (
@@ -198,7 +200,7 @@ function ThinkingPoints({ data, lens }: { data: ContextData; lens: Lens }) {
               <Link href={`/competitive-intelligence/insights/${insight.id}`} className="min-w-0 flex-1 hover:underline">
                 <p className="text-sm font-medium text-ink">{insight.title}</p>
                 <p className="text-sm text-ink-muted">{insight.summary}</p>
-                <p className="mt-1 text-xs text-ink-muted">{insight.companyName} · {formatCiDate(insight.generatedAt)} · score {insight.finalScore}/100</p>
+                <p className="mt-1 text-xs text-ink-muted">{insight.companyName}{data.scopeCompanies.find((company) => company.id === insight.companyId)?.category === "industry_governance" ? " · Regulatory market context" : ""} · {formatCiDate(insight.generatedAt)} · score {insight.finalScore}/100</p>
                 {lens && matches.length ? <p className="mt-1 text-xs text-brand-ink">Matches {lens.title}: {matches.slice(0, 5).join(", ")}</p> : null}
               </Link>
               <DismissButton entity="insight" id={insight.id} />
@@ -268,6 +270,7 @@ function HooksCard({ data }: { data: ContextData }) {
             <Card key={hook.id}>
               <p className="mb-1 text-xs text-ink-muted">Against</p>
               <CompanyChip id={hook.companyId} name={hook.companyName} />
+              {data.scopeCompanies.find((company) => company.id === hook.companyId)?.category === "industry_governance" ? <Pill>Regulatory market context · applicability not inferred</Pill> : null}
               <p className="mt-3 font-medium text-ink">&ldquo;{hook.title}&rdquo;</p>
               <p className="text-sm text-ink-muted">{hook.angle}</p>
               <p className="mt-3"><Pill tone="info">{confidenceWord(hook.confidence)} confidence ({hook.confidence}/100)</Pill></p>
@@ -279,11 +282,12 @@ function HooksCard({ data }: { data: ContextData }) {
   );
 }
 
-function DossiersCard({ data, dossiers, scope }: { data: ContextData; dossiers: DossierSummary[] | null; scope: string | undefined }) {
+function DossiersCard({ data, dossiers, scope, marketContext }: { data: ContextData; dossiers: DossierSummary[] | null; scope: string | undefined; marketContext: boolean }) {
   if (!dossiers) return <Unavailable what="Company dossiers" />;
-  const scoped = filterByScope(dossiers, (item) => item.companyId, scope, data.scopeCompanies);
+  const ids = new Set(knowledgeCompanyIds(scope, data.scopeCompanies, marketContext));
+  const scoped = dossiers.filter((item) => ids.has(item.companyId));
   const composed = new Set(scoped.map((item) => item.companyId));
-  const missing = filterByScope(data.scopeCompanies, (company) => company.id, scope, data.scopeCompanies).filter((company) => !composed.has(company.id));
+  const missing = data.scopeCompanies.filter((company) => ids.has(company.id) && !composed.has(company.id));
   return (
     <Card title="Company dossiers">
       <p className="mb-3 text-sm text-ink-muted">The base-knowledge view per company: who they are, what they promise, how the product works, and a graded source register. The latest version per company; sections only render when their evidence gates pass.</p>

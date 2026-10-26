@@ -45,6 +45,16 @@ export function scopedCompanyIds(value: string | null | undefined, companies: Sc
   return scope.mode === "all" ? undefined : scopeIds(scope, companies);
 }
 
+/** Regulatory context is independent of competitor selection, never an applicability assertion. */
+export function knowledgeCompanyIds(value: string | null | undefined, companies: ScopeCompany[], includeMarketContext = true): string[] {
+  const selected = new Set(scopeIds(parseScope(value), companies));
+  return companies.filter((company) => company.category === "industry_governance" ? includeMarketContext : selected.has(company.id)).map((company) => company.id);
+}
+
+export function includesMarketContext(value: string | string[] | null | undefined): boolean {
+  return (Array.isArray(value) ? value[0] : value) !== "0";
+}
+
 export function canonicalScope(scope: Scope, companies: ScopeCompany[]): Scope {
   return scope.mode === "others" ? { mode: "custom", ids: scopeIds(scope, companies) } : scope;
 }

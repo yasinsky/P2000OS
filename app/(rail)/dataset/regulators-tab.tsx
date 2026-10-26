@@ -5,6 +5,9 @@ import { ArchiveSection } from "../../../components/rail/archive-controls";
 import { CompanyProfileScanAction } from "../../../components/competitive-intelligence-actions";
 import { AddRegulatorButton, ArchivedRegulatorsStrip, RegulatorSettingsButton, UploadUpdateButton } from "../../../components/rail/regulator-controls";
 import { RegulatorsChat } from "../../../components/rail/regulators-chat";
+import { RegulatoryKnowledgeLinks } from "../../../components/rail/regulatory-knowledge-links";
+import { loadRegulatoryConnections, type RegulatoryConnections } from "../../../lib/competitive-intelligence/regulatory-connections";
+import { getEventRepository } from "../../../lib/competitive-intelligence/events-repository";
 import { UpdateReviewControls } from "../../../components/rail/update-review-controls";
 import { ButtonLink, Card, Pill, Unavailable, type PillTone } from "../../../components/rail/primitives";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
@@ -80,6 +83,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
   const visible = sortUpdates(filterUpdates(inScope, filters));
   const newCounts = newCountsByRegulator(inScope);
   const selected = visible.find((item) => item.evidenceId === filters.update) ?? null;
+  const connections = selected ? await load("connections", () => loadRegulatoryConnections(repository, getEventRepository(), selected.companyId, selected.evidenceId)) : null;
   const canRevealUpdate = !filters.showArchived || filters.regulator || filters.status || filters.impact || filters.compliance || filters.jurisdiction;
   const now = new Date();
   const when = (date: Date) => formatCiDate(date.toISOString());
@@ -199,7 +203,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
             </Card>
           </div>
           <div className="space-y-6 lg:col-span-2">
-            <UpdateDetail item={selected} />
+            <UpdateDetail item={selected} connections={connections} scope={single(params.scope)} />
             {regulators.length ? <RegulatorsChat key={filters.regulator ?? selected?.companyId ?? "all"} regulators={regulators.map((regulator) => ({ id: regulator.id, name: regulator.name }))} initialId={filters.regulator ?? selected?.companyId} /> : null}
           </div>
         </div>
@@ -211,7 +215,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
   );
 }
 
-function UpdateDetail({ item }: { item: CiGovernanceUpdate | null }) {
+function UpdateDetail({ item, connections, scope }: { item: CiGovernanceUpdate | null; connections: RegulatoryConnections | null; scope?: string }) {
   if (!item) return <Card title="Update detail"><p className="py-6 text-center text-sm text-ink-muted">Select an update to read it and set its impact and status.</p></Card>;
   const rows: [string, string | null][] = [
     ["Regulator", item.companyName],
@@ -240,6 +244,7 @@ function UpdateDetail({ item }: { item: CiGovernanceUpdate | null }) {
         {item.insightId ? <ButtonLink href={`/competitive-intelligence/insights/${item.insightId}`} variant="outlined">Open insight</ButtonLink> : null}
         {item.originalUrl ? <a href={item.originalUrl} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center rounded-full px-4 text-sm font-medium text-brand-ink hover:bg-brand-tint">View on source site</a> : null}
       </div>
+      <div className="mt-4"><RegulatoryKnowledgeLinks evidenceId={item.evidenceId} companyId={item.companyId} connections={connections} scope={scope} /></div>
     </Card>
   );
 }

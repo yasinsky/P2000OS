@@ -1,6 +1,6 @@
 import { MAX_CHAT_STATEMENTS } from "../chat-coverage";
 import { deriveStatements, evidenceIdOf, withoutDismissed } from "../statements";
-import { scopedCompanyIds, toScopeCompany } from "../scope";
+import { knowledgeCompanyIds, toScopeCompany } from "../scope";
 import type { D1CompetitiveIntelligenceRepository } from "./repository";
 import { CiValidationError } from "./types";
 
@@ -16,9 +16,10 @@ export async function resolveChatSelection(body: Record<string, unknown>, reposi
     throw new CiValidationError("Company scope must be a URL scope value.", "CHAT_SCOPE_INVALID", 400);
   }
   const requested = [...new Set(body.statementIds.filter((id): id is string => typeof id === "string"))];
+  if (body.marketContext !== undefined && typeof body.marketContext !== "boolean") throw new CiValidationError("Choose whether to include regulatory market context.", "CHAT_MARKET_CONTEXT_INVALID", 400);
   const evidenceIds = [...new Set(requested.map(evidenceIdOf).filter((id): id is string => Boolean(id)))];
   const companies = await repository.listCompanies();
-  const companyIds = scopedCompanyIds(typeof body.scope === "string" ? body.scope : undefined, companies.map(toScopeCompany));
+  const companyIds = knowledgeCompanyIds(typeof body.scope === "string" ? body.scope : undefined, companies.map(toScopeCompany), body.marketContext !== false);
   const sources = evidenceIds.length ? await repository.listStatementSources({ evidenceIds, companyIds, limit: MAX_CHAT_STATEMENTS }) : [];
   const wanted = new Set(requested);
   const statements = withoutDismissed(deriveStatements(sources), await repository.listDismissedStatementIds(evidenceIds)).filter((statement) => wanted.has(statement.id));

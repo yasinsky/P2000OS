@@ -72,6 +72,14 @@ Candidate cards show the organisation, type, date/precision, future status, exac
 
 Every accepted event links to Context Timeline with its company in scope, its detail open and the canvas focused on its date, including future events. Conflicting type/review filters are widened with an explanation; unavailable, rejected, archived or superseded selections are explicitly reported instead of displaying an apparently empty destination.
 
+### Connected regulatory knowledge
+
+Dataset -> Regulators remains the place to configure sources and triage updates. An update's **Connected regulatory knowledge** panel links the same preserved source to exact-excerpt Statements, accepted Signals and source-citing Timeline events. Evidence details and regulatory Timeline citations link back to the update. These handoffs preserve the selected competitor subset; they do not copy a regulation into each company's knowledge.
+
+Exploration and Context include separately labelled **Regulatory market context** by default, independently of company selection. **Hide regulatory context** (`market=0`) excludes regulators from reading/search eligibility and knowledge views; the setting follows tab and primary navigation. Explicit source handoffs can include context again. Selecting a company never establishes that a rule applies to it. The positioning/comparison matrix remains competitor-only.
+
+Regulatory Statements can support cited reading and reviewed chat event candidates through the normal confidential, opt-in flow. Publication and effective dates remain distinct; an effective date must be stated in a cited excerpt, not inferred from publication metadata. Only accepted events appear by default in Timeline's market lane. New/assessed/archived update triage never accepts a proposal or removes preserved Statements. Archiving evidence removes it from new reading, not reviewed event history; archived regulator event links explicitly reveal read-only history.
+
 ## Competitive Intelligence
 
 Competitive Intelligence is available at `/competitive-intelligence`. It provides:
