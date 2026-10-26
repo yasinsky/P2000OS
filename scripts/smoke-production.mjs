@@ -8,12 +8,13 @@ export function smokeRoutes(env) {
   // Markers must be success-only page content: a segment error boundary still
   // renders the shared shell, so shell/nav text would pass on a broken page.
   return [
-    ["/", "Files, companies, sources and buyer personas in one place.", "/dataset"],
+    ["/", "Files, companies, sources, buyer personas and regulators in one place.", "/dataset"],
     ["/settings", "Cost &amp; currency"],
     // Rail shell (dark-launched): proves the new layout renders in production.
-    ["/dataset", "Files, companies, sources and buyer personas in one place."],
+    ["/dataset", "Files, companies, sources, buyer personas and regulators in one place."],
     ["/exploration?tab=evidence", "Every captured version keeps its original"],
-    ["/regulators", "Filter updates"],
+    ["/dataset?tab=regulators", "Filter updates"],
+    ["/regulators", "Filter updates", "/dataset?tab=regulators"],
     ["/dashboards", "How PMM OS uses AI and what it costs"],
     ["/competitive-intelligence/issues", "Issue Center"],
     ["/dataset?tab=companies", "Tracked companies"],

@@ -1,4 +1,3 @@
-import Link from "next/link";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { companyColor } from "../../lib/scope";
 import { WorkingContextLink } from "./working-context-link";
@@ -21,7 +20,7 @@ export function Button({ variant = "filled", className = "", type = "button", ..
 }
 
 export function ButtonLink({ href, variant = "outlined", children }: { href: string; variant?: ButtonVariant; children: ReactNode }) {
-  return <Link href={href} className={buttonClass(variant)}>{children}</Link>;
+  return <WorkingContextLink href={href} className={buttonClass(variant)}>{children}</WorkingContextLink>;
 }
 
 export type PillTone = "neutral" | "info" | "success" | "warning" | "danger";
@@ -124,13 +123,13 @@ export function CompanyChip({ id, name, self = false }: { id: string; name: stri
 /** Server-rendered tab strip: each tab is a link, so state lives in the URL. */
 export function TabLinks({ label, tabs }: { label: string; tabs: { href: string; label: string; active: boolean }[] }) {
   return (
-    <nav aria-label={label} className="flex gap-4 border-b border-line">
+    <nav aria-label={label} className="flex max-w-full gap-4 overflow-x-auto border-b border-line">
       {tabs.map((tab) => (
         <WorkingContextLink
           key={tab.href}
           href={tab.href}
           aria-current={tab.active ? "page" : undefined}
-          className={`-mb-px border-b-2 px-1 pb-2 text-sm ${tab.active ? "border-brand font-medium text-ink" : "border-transparent text-ink-muted hover:text-ink"}`}
+          className={`shrink-0 border-b-2 px-1 pb-2 text-sm focus-visible:outline-2 focus-visible:outline-brand ${tab.active ? "border-brand font-medium text-ink" : "border-transparent text-ink-muted hover:text-ink"}`}
         >
           {tab.label}
         </WorkingContextLink>

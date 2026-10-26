@@ -10,18 +10,19 @@ The modules share the application shell and Cloudflare D1 while keeping their wo
 
 ## Navigation and views
 
-The application shell is a left rail (a bottom bar on small screens) with five views and Settings:
+The application shell is a left rail with Dataset, Exploration and Context as the primary destinations, plus Dashboards and Settings. On small screens, a single bottom row shows the three primary destinations and More; More contains Dashboards, Settings and the theme control.
 
 | View | What it holds | Replaces |
 | --- | --- | --- |
-| **Dataset** (`/dataset`) | Companies, Sources, and the Email inbox; mark one company as **Self** | `/competitive-intelligence/companies`, `/competitive-intelligence/sources`, `/email-intake` |
+| **Dataset** (`/dataset`) | Files, Companies, Sources, Personas and Regulators; mark one company as **Self** | `/competitive-intelligence/companies`, `/competitive-intelligence/sources`, `/email-intake`, `/regulators` |
 | **Exploration** (`/exploration`) | Evidence library and email evidence search; plain-text evidence capture (`#capture`) | `/competitive-intelligence/evidence`, `/email-intake/search` |
 | **Context** (`/context`) | Insights, theme Matrix, Timeline, Briefs; persona lens link | `/competitive-intelligence/insights`, `/briefs`, `/briefing` |
-| **Regulators** (`/regulators`) | Tracked regulators and standards bodies, their updates, and your own impact/status triage | industry-governance companies and evidence |
 | **Dashboards** (`/dashboards`) | AI spend and usage, model routing and fallbacks, operations and open issues | the retired Cost Lab dashboards |
 | **Settings** (`/settings`) | Budgets and AI task quotas, model routing policy (read-only), Email Intake pointer | the previous Settings page |
 
-The header holds the global **company scope** (`?scope=` in the URL: `all`, `others`, or a list of company ids) and **Export dossier**, a deterministic Markdown export of stored insights, evidence and briefs that makes no AI call. Old URLs redirect to the new views (see `next.config.ts`). All model-routing, AI-usage and cost visibility lives in Settings and Dashboards; the company, evidence, insight and brief detail pages and the Issue Center keep their URLs but render inside this shell (their content still uses the earlier styling, on a light surface in dark mode), and their AI cost hints are replaced by a button tooltip and the Dashboards view. The overview, stakeholder briefing, persona lens, release notes and Email Intake review/settings/detail pages still use the earlier shell and its sticky task bar. The design tokens for the new shell are scoped to `.rail-app` in `app/globals.css`; its components are in `components/rail/`.
+The header's **company scope** uses `?scope=` (All or an explicit company subset); a subset shows **Reset to all**. Legacy `scope=others` links are converted to explicit selections. Shared/global surfaces do not advertise a company filter. Dataset -> Regulators (`/dataset?tab=regulators`) uses its own regulator, jurisdiction, status, impact and type filters; a company selection does not hide regulators. The old `/regulators` route redirects to that tab while preserving supported filters and a selected update. Regulator add/edit/archive, capture/upload, cadence, update triage and history continue to use the same records and APIs; the move does not reset schedules or accept events.
+
+The header also currently holds **Export dossier**, a deterministic Markdown export of stored insights, evidence and briefs that makes no AI call (scheduled for removal in A04 of the UI/UX audit). Other old URLs redirect to the new views (see `next.config.ts`). All model-routing, AI-usage and cost visibility lives in Settings and Dashboards; the company, evidence, insight and brief detail pages and the Issue Center keep their URLs but render inside this shell (their content still uses the earlier styling, on a light surface in dark mode), and their AI cost hints are replaced by a button tooltip and the Dashboards view. The overview, stakeholder briefing, persona lens, release notes and Email Intake review/settings/detail pages still use the earlier shell and its sticky task bar. The design tokens for the new shell are scoped to `.rail-app` in `app/globals.css`; its components are in `components/rail/`.
 
 Migrations `0020_self_company.sql` (the Self company) and `0021_regulator_review_state.sql` (regulator impact and status) must be applied to production D1 before deploying; `npm run db:production:check` stops the deploy otherwise.
 

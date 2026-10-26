@@ -23,7 +23,14 @@ export function Modal({ open, onClose, onRequestClose, title, children, footer, 
     <dialog
       ref={ref}
       onClose={onClose}
-      onCancel={(event) => { if (onRequestClose) { event.preventDefault(); onRequestClose(); } }}
+      onCancel={(event) => { event.preventDefault(); (onRequestClose ?? onClose)(); }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          (onRequestClose ?? onClose)();
+        }
+      }}
       onClick={(event) => { if (event.target === ref.current && !onRequestClose) onClose(); }}
       aria-label={title}
       className={`m-auto w-full rounded-2xl bg-surface p-0 text-ink shadow-xl backdrop:bg-black/30 ${wide ? "max-w-4xl" : "max-w-lg"}`}
@@ -45,15 +52,14 @@ export function Tabs<T extends string>({ tabs, value, onChange, label }: {
   label: string;
 }) {
   return (
-    <div role="tablist" aria-label={label} className="flex gap-4 border-b border-line">
+    <div role="group" aria-label={label} className="flex max-w-full gap-4 overflow-x-auto border-b border-line">
       {tabs.map((tab) => (
         <button
           key={tab.id}
           type="button"
-          role="tab"
-          aria-selected={tab.id === value}
+          aria-pressed={tab.id === value}
           onClick={() => onChange(tab.id)}
-          className={`-mb-px border-b-2 px-1 pb-2 text-sm ${tab.id === value ? "border-brand font-medium text-ink" : "border-transparent text-ink-muted hover:text-ink"}`}
+          className={`shrink-0 border-b-2 px-1 pb-2 text-sm focus-visible:outline-2 focus-visible:outline-brand ${tab.id === value ? "border-brand font-medium text-ink" : "border-transparent text-ink-muted hover:text-ink"}`}
         >
           {tab.label}
         </button>
@@ -84,15 +90,26 @@ export function SegmentedControl<T extends string>({ options, value, onChange, l
   label: string;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex rounded-full bg-subtle p-1">
+    <div role="radiogroup" aria-label={label} className="inline-flex max-w-full flex-wrap rounded-full bg-subtle p-1">
       {options.map((option) => (
         <button
           key={option.id}
           type="button"
           role="radio"
           aria-checked={option.id === value}
+          tabIndex={option.id === (value ?? options[0]?.id) ? 0 : -1}
+          onKeyDown={(event) => {
+            const index = options.findIndex((item) => item.id === option.id);
+            const next = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1
+              : event.key === "ArrowRight" || event.key === "ArrowDown" ? (index + 1) % options.length
+              : event.key === "ArrowLeft" || event.key === "ArrowUp" ? (index - 1 + options.length) % options.length : null;
+            if (next === null) return;
+            event.preventDefault();
+            event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
+            onChange(options[next].id);
+          }}
           onClick={() => onChange(option.id)}
-          className={`rounded-full px-3 py-1 text-sm ${option.id === value ? "bg-surface font-medium text-ink shadow-sm" : "text-ink-muted hover:text-ink"}`}
+          className={`rounded-full px-3 py-1 text-sm focus-visible:outline-2 focus-visible:outline-brand ${option.id === value ? "bg-surface font-medium text-ink shadow-sm" : "text-ink-muted hover:text-ink"}`}
         >
           {option.label}
         </button>

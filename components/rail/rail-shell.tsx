@@ -11,14 +11,14 @@ import { icons } from "./icons";
 import { ActivityIndicator } from "./activity-indicator";
 import { DossierDialog } from "./dossier-dialog";
 import { ThemeToggle } from "./theme-toggle";
+import { Modal } from "./interactive";
 
 // Sub-pages that live under a rail view keep that view's rail item highlighted.
 // Order matters: the briefing sits under a company URL but belongs to Context.
 const sections: { href: string; label: string; match: RegExp }[] = [
-  { href: "/dataset", label: "Dataset", match: /^\/(dataset|personas)(\/|$)|^\/competitive-intelligence\/companies\/[^/]+\/?$/ },
+  { href: "/dataset", label: "Dataset", match: /^\/(dataset|personas|regulators)(\/|$)|^\/competitive-intelligence\/companies\/[^/]+\/?$/ },
   { href: "/exploration", label: "Exploration", match: /^\/(exploration|competitive-intelligence\/evidence\/[^/]+)(\/|$)/ },
   { href: "/context", label: "Context", match: /^\/(context|customer-journey|competitive-intelligence\/(insights|briefs|personas)(\/|$)|competitive-intelligence\/companies\/[^/]+\/briefing)/ },
-  { href: "/regulators", label: "Regulators", match: /^\/regulators(\/|$)/ },
   { href: "/dashboards", label: "Dashboards", match: /^\/(dashboards|competitive-intelligence\/issues)(\/|$)/ },
   { href: "/settings", label: "Settings", match: /^\/(settings|email-intake|competitive-intelligence\/release-notes)(\/|$)/ },
 ];
@@ -31,7 +31,6 @@ const navigation = [
   { href: "/dataset", label: "Dataset", icon: icons.dataset },
   { href: "/exploration", label: "Exploration", icon: icons.exploration },
   { href: "/context", label: "Context", icon: icons.context },
-  { href: "/regulators", label: "Regulators", icon: icons.regulators },
 ];
 
 function withScope(href: string, scopeParam: string | null) {
@@ -109,7 +108,7 @@ function RailLink({ href, label, icon, active, scopeParam }: { href: string; lab
     <Link
       href={withScope(href, scopeParam)}
       aria-current={active ? "page" : undefined}
-      className="flex flex-1 flex-col items-center gap-1 py-2 text-[11px] md:flex-none md:py-1.5"
+      className="flex h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[11px] focus-visible:outline-2 focus-visible:outline-brand md:h-auto md:flex-none md:py-1.5"
     >
       <span className={`flex h-8 w-14 items-center justify-center rounded-full ${active ? "bg-brand-tint text-brand-ink" : "text-ink-muted"}`}>{icon}</span>
       <span className={active ? "font-medium text-ink" : "text-ink-muted"}>{label}</span>
@@ -120,21 +119,36 @@ function RailLink({ href, label, icon, active, scopeParam }: { href: string; lab
 function RailNav() {
   const pathname = usePathname();
   const scopeParam = serializeScope(parseScope(useSearchParams().get(SCOPE_PARAM)));
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreActive = ["/dashboards", "/settings"].includes(railSectionFor(pathname)?.href ?? "");
   return (
+    <>
     <nav
       aria-label="Primary navigation"
-      className="fixed inset-x-0 bottom-0 z-40 flex border-t border-line bg-surface md:inset-y-0 md:right-auto md:w-20 md:flex-col md:items-center md:border-r md:border-t-0 md:pt-4"
+      className="fixed inset-x-0 bottom-0 z-40 flex border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:inset-y-0 md:right-auto md:w-20 md:flex-col md:items-center md:border-r md:border-t-0 md:pb-0 md:pt-4"
     >
       <Link href="/" aria-label="PMM OS home" className="mb-4 hidden size-10 items-center justify-center rounded-xl bg-brand font-medium text-on-brand md:flex">D</Link>
       {navigation.map((item) => (
         <RailLink key={item.href} {...item} active={railSectionFor(pathname)?.href === item.href} scopeParam={scopeParam} />
       ))}
-      <div className="md:mt-auto md:pb-4">
+      <button type="button" aria-haspopup="dialog" aria-expanded={moreOpen} onClick={() => setMoreOpen(true)} className="flex h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[11px] focus-visible:outline-2 focus-visible:outline-brand md:hidden">
+        <span aria-hidden="true" className={`flex h-8 w-14 items-center justify-center rounded-full text-lg ${moreActive ? "bg-brand-tint text-brand-ink" : "text-ink-muted"}`}>...</span>
+        <span className={moreActive ? "font-medium text-ink" : "text-ink-muted"}>More</span>
+      </button>
+      <div className="hidden md:mt-auto md:flex md:flex-col md:items-center md:pb-4">
         <RailLink href="/dashboards" label="Dashboards" icon={icons.dashboards} active={railSectionFor(pathname)?.href === "/dashboards"} scopeParam={scopeParam} />
         <ThemeToggle />
         <RailLink href="/settings" label="Settings" icon={icons.settings} active={railSectionFor(pathname)?.href === "/settings"} scopeParam={scopeParam} />
       </div>
     </nav>
+    <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title="More navigation">
+      <nav aria-label="More destinations" className="flex flex-col gap-2">
+        <Link href={withScope("/dashboards", scopeParam)} onClick={() => setMoreOpen(false)} aria-current={railSectionFor(pathname)?.href === "/dashboards" ? "page" : undefined} className="rounded-lg p-3 text-brand-ink hover:bg-subtle">Dashboards</Link>
+        <Link href={withScope("/settings", scopeParam)} onClick={() => setMoreOpen(false)} aria-current={railSectionFor(pathname)?.href === "/settings" ? "page" : undefined} className="rounded-lg p-3 text-brand-ink hover:bg-subtle">Settings</Link>
+      </nav>
+      <ThemeToggle />
+    </Modal>
+    </>
   );
 }
 
@@ -142,7 +156,7 @@ export function RailShell({ companies, scopeAvailable = true, children }: { comp
   const pathname = usePathname();
   const current = railSectionFor(pathname);
   return (
-    <div className="rail-app min-h-screen pb-20 md:pb-0 md:pl-20">
+    <div className="rail-app min-h-screen pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0 md:pl-20">
       <Suspense fallback={null}><RailNav /></Suspense>
       <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface/90 px-4 py-3 backdrop-blur md:px-6">
         <p className="text-lg font-medium text-ink">Market dossier{current ? ` · ${current.label}` : ""}</p>
@@ -152,7 +166,7 @@ export function RailShell({ companies, scopeAvailable = true, children }: { comp
           <Suspense fallback={null}><DossierDialog /></Suspense>
         </div>
       </header>
-      <main className="p-4 md:p-6">{children}</main>
+      <main className="min-w-0 p-4 md:p-6">{children}</main>
     </div>
   );
 }

@@ -21,7 +21,7 @@ export type RegulatorFilters = {
 };
 
 export function regulatorsHref(filters: RegulatorFilters): string {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams({ tab: "regulators" });
   if (filters.regulator) params.set("regulator", filters.regulator);
   if (filters.status) params.set("status", filters.status);
   if (filters.impact) params.set("impact", filters.impact);
@@ -31,7 +31,17 @@ export function regulatorsHref(filters: RegulatorFilters): string {
   if (filters.update) params.set("update", filters.update);
   if (filters.scope) params.set(SCOPE_PARAM, filters.scope);
   const query = params.toString();
-  return query ? `/regulators?${query}` : "/regulators";
+  return `/dataset?${query}`;
+}
+
+export function legacyRegulatorsHref(params: Record<string, string | string[] | undefined>): string {
+  const query = new URLSearchParams({ tab: "regulators" });
+  for (const key of ["regulator", "status", "impact", "compliance", "jurisdiction", "showArchived", "update", SCOPE_PARAM]) {
+    const value = params[key];
+    const item = Array.isArray(value) ? value[0] : value;
+    if (item) query.set(key, item);
+  }
+  return `/dataset?${query}`;
 }
 
 /** Archived updates are hidden unless asked for or explicitly filtered to. */

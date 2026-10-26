@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
-import { distinctJurisdictions, filterUpdates, newCountsByRegulator, regulatorExamplePrompts, regulatorsHref, sortUpdates } from "../lib/regulators-view";
+import { distinctJurisdictions, filterUpdates, legacyRegulatorsHref, newCountsByRegulator, regulatorExamplePrompts, regulatorsHref, sortUpdates } from "../lib/regulators-view";
 import type { CiGovernanceUpdate } from "../lib/competitive-intelligence/types";
 
 test("regulator example prompts preserve the regulator's name", () => {
@@ -62,6 +62,27 @@ test("new counts, jurisdictions and ordering", () => {
 });
 
 test("regulator links carry only set filters", () => {
-  assert.equal(regulatorsHref({}), "/regulators");
-  assert.equal(regulatorsHref({ regulator: "eda", impact: "unset", showArchived: true, update: "x", scope: "a,b" }), "/regulators?regulator=eda&impact=unset&showArchived=1&update=x&scope=a%2Cb");
+  assert.equal(regulatorsHref({}), "/dataset?tab=regulators");
+  assert.equal(regulatorsHref({ regulator: "eda", impact: "unset", showArchived: true, update: "x", scope: "a,b" }), "/dataset?tab=regulators&regulator=eda&impact=unset&showArchived=1&update=x&scope=a%2Cb");
+});
+
+test("legacy regulator links preserve all supported filters and selected update without overriding Dataset tab", () => {
+  const href = legacyRegulatorsHref({
+    regulator: "eda", status: "under_review", impact: "high", compliance: "mandatory",
+    jurisdiction: "EU & Sweden", showArchived: "1", update: ["update-a", "update-b"], scope: "c1,c2",
+    tab: "files", returnTo: "https://outside.example", ignored: "value",
+  });
+  const params = new URL(href, "https://test").searchParams;
+  assert.equal(params.get("tab"), "regulators");
+  assert.equal(params.get("regulator"), "eda");
+  assert.equal(params.get("status"), "under_review");
+  assert.equal(params.get("impact"), "high");
+  assert.equal(params.get("compliance"), "mandatory");
+  assert.equal(params.get("jurisdiction"), "EU & Sweden");
+  assert.equal(params.get("showArchived"), "1");
+  assert.equal(params.get("update"), "update-a");
+  assert.equal(params.get("scope"), "c1,c2");
+  assert.equal(params.has("returnTo"), false);
+  assert.equal(params.has("ignored"), false);
+  assert.equal(legacyRegulatorsHref({}), "/dataset?tab=regulators");
 });

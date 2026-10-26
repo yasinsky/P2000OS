@@ -219,7 +219,7 @@ The 40 original findings below contain 6 P1, 28 P2 and 6 P3 items. Conditional/f
 
 - **Observed/source:** Regulators deliberately ignores competitor scope; dashboards preserve its URL parameter but do not pass it to data loaders; Personas is shared; manual Thinking points are also loaded globally.
 - **Consequence:** the same prominent selected company can imply a restriction that does not apply to the current panel or to a workspace-wide edit.
-- **Sources:** [RailShell](../components/rail/rail-shell.tsx#L132), [RegulatorsPage](../app/(rail)/regulators/page.tsx#L77), [DashboardsPage](../app/(rail)/dashboards/page.tsx#L36), [Context data](../lib/competitive-intelligence/context-data.ts#L55).
+- **Sources:** [RailShell](../components/rail/rail-shell.tsx#L132), [Regulators workspace (moved into Dataset by A03)](../app/(rail)/dataset/regulators-tab.tsx), [DashboardsPage](../app/(rail)/dashboards/page.tsx#L36), [Context data](../lib/competitive-intelligence/context-data.ts#L55).
 - **Fix / end state:** company subsets govern company-owned Files, Statements, Evidence, Signals and Context comparisons. Dataset -> Regulators uses its own regulator/jurisdiction/status filters and an "All regulators" label, not an apparently active competitor filter. Shared Personas, Settings and workspace operations must not display a misleading company filter.
 - **Regulatory context contract:** show regulatory material in clearly labelled Exploration groups and Context's market-context lane. A company subset alone is not evidence of regulatory applicability. Keep market context separately labelled with an explicit include/hide control; do not duplicate a regulation into every company's lane or claim it applies to them without a reviewed relation.
 - **Acceptance:** each surface announces the effective company scope or its global/regulatory exception. Changing a company subset never silently changes a regulator's triage state. Label global notes as global, or associate them with companies. WF-01 defines the cross-tab handoff.
@@ -496,7 +496,7 @@ The 40 original findings below contain 6 P1, 28 P2 and 6 P3 items. Conditional/f
 
 - **Entry/end state:** Dataset contains Files, Companies, Sources, Personas and Regulators. Regulators retains add/edit/archive, source configuration, upload/capture, cadence/next-run visibility, jurisdiction and update triage. The rail has no Regulators item. Redirect `/regulators` and its filtered/deep-linked forms to `Dataset -> Regulators`, preserving the selected update and supported filters.
 - **Knowledge handoff:** captured regulator material remains evidence with its existing identity/provenance. Its extracted Statements/facts appear in Exploration's Statements/Evidence; accepted Signals appear in Signals. Dated regulatory passages can produce proposed events; only reviewed accepted events appear by default on Context Timeline. A triage status such as "assessed" is not event acceptance.
-- **Source grounding:** [existing regulator management](../app/(rail)/regulators/page.tsx), [Dataset composition](../app/(rail)/dataset/page.tsx), [market-event classification](../lib/competitive-intelligence/events.ts), [Timeline layers](../lib/competitive-intelligence/timeline.ts). Reuse the current governance/evidence relationships; an agent must trace missing downstream coverage before adding storage.
+- **Source grounding:** [existing regulator management](../app/(rail)/dataset/regulators-tab.tsx), [Dataset composition](../app/(rail)/dataset/page.tsx), [market-event classification](../lib/competitive-intelligence/events.ts), [Timeline layers](../lib/competitive-intelligence/timeline.ts). Reuse the current governance/evidence relationships; an agent must trace missing downstream coverage before adding storage.
 - **Function filled:** users configure and maintain a regulatory source once, then encounter its facts and dates where they already explore and interpret other material. Preserve impact/compliance triage as human judgement; extraction must not silently assign it.
 - **Acceptance:** one captured regulatory update is reachable from Dataset -> Regulators, its evidence and extracted Statements in Exploration, and an accepted cited event in Context. Each links back to the same origin. Regulator edits/history/cadence survive migration; no duplicated evidence or event is created merely by moving views. Company subsets and the separate regulatory-context control follow UX-09.
 
@@ -601,7 +601,7 @@ This is an implementation backlog, not a statement that changes have shipped. Ea
 
 ### Implementation progress
 
-**2026-10-26: A01 and A02 implemented locally on `audit/ui-ux-app-flows`; not deployed. A03-A14 remain pending.**
+**2026-10-26: A01, A02 and A03 implemented locally on `audit/ui-ux-app-flows`; not deployed. A04-A14 remain pending.**
 
 #### A01 validation and behavior
 
@@ -650,6 +650,29 @@ Targeted ESLint passed for all 15 changed/new code and test files. The new [retr
 
 Local-browser checks verified document/result totals across Statements, Evidence, Files and Context, recovery from an out-of-range page, preflight coverage, and a mocked chat response retaining its original coverage and citation after a company-filter change. The browser response was intercepted locally; no provider was called. No production writes, schema migrations or dependency changes were needed. The temporary local preview was stopped after validation.
 
+#### A03 validation and behavior
+
+- Dataset now includes Regulators alongside Files, Companies, Sources and Personas. The existing workspace is composed into the tab; add/edit/archive/restore, upload/capture entry points, source management, review controls, update detail, archive history and scan scheduling use the same records and APIs. Regulators explicitly covers all regulatory bodies independently of the company comparison.
+- Regulator links target `/dataset?tab=regulators`. The legacy `/regulators` GET handler issues a 307 preserving regulator, status, impact, compliance, jurisdiction, archive visibility, selected update and company scope. It reads the request URL directly: local end-to-end validation caught the vinext page-redirect path receiving empty search parameters, so the redirect is a route handler rather than a page component. No schedules are reset and no data migration is required.
+- Missing regulator settings/source/date reads are logged and disclosed. Settings cannot be edited from fabricated cadence-off defaults after a failed read. Hidden/missing selected updates show an explicit recovery link rather than silently clearing the detail area.
+- Removed the standalone rail destination. Mobile navigation is one row: Dataset, Exploration, Context and More. More provides Dashboards, Settings and theme switching; it supports keyboard activation, Escape dismissal and focus return. The fixed row and main content reserve the same safe-area space.
+- Dataset section links scroll horizontally on narrow screens and remain ordinary keyboard-operable links with current-page state. Preview selectors use native pressed buttons instead of an incomplete ARIA tab pattern; the cadence radio group has roving focus, arrow wrapping and Home/End. Modal Escape/native-cancel handling preserves guarded review behavior.
+
+Validation:
+
+```sh
+npx tsx --test tests/regulators-view.test.ts tests/regulators-navigation.test.ts tests/dataset-view.test.ts tests/regulator-schedule.test.ts tests/regulator-recovery.test.ts tests/scope.test.ts tests/working-context.test.ts tests/production-smoke.test.ts tests/archive.test.ts
+# Passed: 57/57.
+npm run build:vinext
+# Passed.
+npm exec tsc -- --noEmit
+# Same six pre-existing implicit-any diagnostics in tests/production-smoke.test.ts and tests/signals-stage.test.ts; no new diagnostics.
+```
+
+Targeted ESLint passed for changed implementation/test files. The new [navigation/workspace tests](../tests/regulators-navigation.test.ts) render a selected regulatory update, inspect unchanged cadence/version/count/source data, verify read-only loading and unavailable-settings behavior, and test the redirect and rail contracts. Existing schedule tests verify archive/restore retains stored settings. Production smoke expectations now include the canonical tab and the legacy redirect; production smoke itself was not run.
+
+Local browser checks at 320/390/768px found no horizontal body overflow on the Regulators tab and no obscured final content. The mobile bar measured 65px rather than the audited stacked ~207px. Keyboard Tab traversed all five Dataset links and scrolled Regulators into view at 320px. More -> Settings retained company scope and browser Back restored the full filtered tab URL. More Escape returned focus to its trigger; cadence arrows, wrap, Home and End changed focus/selection correctly, then Cancel discarded the draft without a save. HTTP/browser checks verified every supported old-link query survived the redirect; a selected-update fixture verifies the actual update detail. No production writes, live AI requests, migrations or dependency changes were needed. Regulatory facts/accepted events across Exploration/Context remain A08, not part of this move.
+
 ### A01. Replace scope modes with company selection and reset
 
 **Covers:** UX-01, UX-02, UX-07, UX-08, UX-09, UX-15. **Depends on:** none.
@@ -675,7 +698,7 @@ Local-browser checks verified document/result totals across Statements, Evidence
 - **Change:** compose existing regulator management into a Dataset Regulators tab; retain Files, Companies, Sources and Personas. Remove the rail item, update internal/onboarding links and redirect old regulator deep links with their filters. Use compact mobile navigation and accessible tab/selection primitives.
 - **End state/function:** all input/source management is in Dataset. Users can still configure regulators, inspect cadence, capture/upload material and triage updates without a top-level regulatory silo.
 - **Done when:** old update links land on the same update in the new tab; management/history/cadence are preserved. At 320/390/768px no final content is obscured, and keyboard navigation works through the Dataset tabs and scope controls. No existing scan schedule is reset by this move.
-- **Start at:** [Dataset page](../app/(rail)/dataset/page.tsx), [dataset view helpers](../lib/dataset-view.ts), [Regulators page](../app/(rail)/regulators/page.tsx), [regulator links](../lib/regulators-view.ts), [rail shell](../components/rail/rail-shell.tsx), [shared interactions](../components/rail/interactive.tsx).
+- **Start at:** [Dataset page](../app/(rail)/dataset/page.tsx), [dataset view helpers](../lib/dataset-view.ts), [Regulators workspace](../app/(rail)/dataset/regulators-tab.tsx), [legacy redirect](../app/(rail)/regulators/route.ts), [regulator links](../lib/regulators-view.ts), [rail shell](../components/rail/rail-shell.tsx), [shared interactions](../components/rail/interactive.tsx).
 
 ### A04. Remove aggregate market-dossier export
 
@@ -720,7 +743,7 @@ Local-browser checks verified document/result totals across Statements, Evidence
 - **Change:** trace regulator evidence through extraction into Statements/Evidence/Signals and event proposals; remove category exclusions that prevent the requested visibility. Link regulator updates to their downstream objects and back. Present accepted regulatory dates in the market-context lane, with separate include/hide control and no invented company applicability.
 - **End state/function:** the same regulatory material can inform a cited answer and a reviewed Timeline date without a user revisiting a separate analytics silo.
 - **Done when:** one regulatory fixture flows Dataset -> captured evidence -> Statements -> chat candidate -> accepted Context event with stable provenance. Also test new/unassessed vs assessed updates, publication vs effective dates, company subset with market context on/off, archive and duplicate capture. No triage status automatically accepts an event.
-- **Start at:** [Regulators data/view](../app/(rail)/regulators/page.tsx), [Exploration loaders](../app/(rail)/exploration/page.tsx), [Context data](../lib/competitive-intelligence/context-data.ts), [market event classification](../lib/competitive-intelligence/events.ts).
+- **Start at:** [Regulators data/view](../app/(rail)/dataset/regulators-tab.tsx), [Exploration loaders](../app/(rail)/exploration/page.tsx), [Context data](../lib/competitive-intelligence/context-data.ts), [market event classification](../lib/competitive-intelligence/events.ts).
 
 ### A09. Connect readiness, review and recovery actions
 

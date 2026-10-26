@@ -24,13 +24,14 @@ import { logFailure } from "../../../lib/monitoring";
 import { scopedCompanyIds, toScopeCompany, type ScopeCompany } from "../../../lib/scope";
 import { pageOffset, paramsHref } from "../../../lib/result-page";
 import { ResultPagination } from "../../../components/rail/result-pagination";
+import { RegulatorsTab } from "./regulators-tab";
 
 export const metadata: Metadata = { title: "Dataset" };
 export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const tabLabels: Record<DatasetTab, string> = { files: "Files", companies: "Companies", sources: "Sources", personas: "Personas" };
+const tabLabels: Record<DatasetTab, string> = { files: "Files", companies: "Companies", sources: "Sources", personas: "Personas", regulators: "Regulators" };
 
 const importantCategories: Record<CiOrganisationCategory, CiTaxonomySlug[]> = {
   competitor: ["product", "pricing", "partnership"],
@@ -83,7 +84,7 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
       <OnboardingChecklistCard status={onboarding} />
       <PageHeader
         title="Dataset"
-        description="Files, companies, sources and buyer personas in one place."
+        description="Files, companies, sources, buyer personas and regulators in one place."
         actions={fileAttention ? (
           <Link href={datasetHref({ tab: "files", attention: true, scope })} className="inline-flex items-center gap-2 rounded-full bg-warning-tint px-3 py-1.5 text-sm font-medium text-warning">
             {fileAttention} file{fileAttention === 1 ? "" : "s"} need{fileAttention === 1 ? "s" : ""} attention
@@ -100,6 +101,7 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
         {tab === "companies" ? <CompaniesTab category={category} showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} /> : null}
         {tab === "sources" ? <SourcesTab showArchived={showArchived} scope={scope} scopeCompanies={scopeCompanies} view={sourcesView} /> : null}
         {tab === "personas" ? <PersonasTab /> : null}
+        {tab === "regulators" ? <RegulatorsTab params={params} /> : null}
       </div>
     </>
   );
@@ -271,7 +273,7 @@ async function SourcesTab({ showArchived, scope, scopeCompanies, view }: { showA
               : <ApiActionButton className={buttonClass("outlined")} endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/scan`} pendingLabel="Capturing…" success="Source check completed.">Capture</ApiActionButton>}
         />
       </Card>
-      <p className="text-xs text-ink-muted">Capture runs when you trigger it. The one exception is regulators with a Background scan set in Regulators: a daily job (05:00 UTC) checks those that are due. Nothing else is checked on its own.</p>
+      <p className="text-xs text-ink-muted">Capture runs when you trigger it. The one exception is regulators with a Background scan set in <Link href={datasetHref({ tab: "regulators", scope })} className="text-brand-ink hover:underline">Dataset → Regulators</Link>: a daily job (05:00 UTC) checks those that are due. Nothing else is checked on its own.</p>
     </>
   );
 }

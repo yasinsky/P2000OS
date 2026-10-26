@@ -1,13 +1,14 @@
 "use client";
 
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { WorkingContextLink as Link } from "./working-context-link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { SCAN_CADENCES, SCAN_CADENCE_HINT, SCAN_CADENCE_LABEL, type ScanCadence } from "../../lib/regulator-schedule";
 import { sendArchiveAction } from "./archive-controls";
 import { Modal, SegmentedControl } from "./interactive";
 import { CreateCompanyForm } from "../competitive-intelligence-actions";
 import { Button } from "./primitives";
+import { regulatorsHref } from "../../lib/regulators-view";
 
 export type RegulatorSettingsData = {
   id: string;
@@ -28,6 +29,7 @@ const field = "mt-1 w-full rounded-md border border-line-strong bg-surface px-2 
 
 export function RegulatorSettingsButton({ data }: { data: RegulatorSettingsData }) {
   const router = useRouter();
+  const scope = useSearchParams().get("scope") ?? undefined;
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(data);
   const [confirming, setConfirming] = useState(false);
@@ -70,7 +72,7 @@ export function RegulatorSettingsButton({ data }: { data: RegulatorSettingsData 
     setPending(false);
     if (failure) return setError(failure);
     setOpen(false);
-    router.replace("/regulators");
+    router.replace(regulatorsHref({ scope }));
     router.refresh();
   }
 

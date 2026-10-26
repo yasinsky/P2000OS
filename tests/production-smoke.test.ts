@@ -6,12 +6,12 @@ test("production smoke requires real detail records and covers all affected rout
   assert.throws(() => smokeRoutes({}), /SMOKE_COMPANY_ID/);
   const records = { SMOKE_COMPANY_ID: "company", SMOKE_EVIDENCE_ID: "evidence" };
   const routes = smokeRoutes({ ...records, SMOKE_COOKIE: "session" });
-  assert.equal(routes.length, 22);
+  assert.equal(routes.length, 23);
   assert.ok(!routes.some(([path]) => path.startsWith("/email-intake/")), "the separate email sign-in and detail pages are gone");
   assert.ok(routes.some(([path, marker]) => path === "/dataset?tab=files" && marker === "Import captured emails"));
   // The persona-backed routes went dark in production behind a missing schema
   // while smoke still passed; they stay covered here.
-  for (const path of ["/personas", "/personas/sources", "/customer-journey", "/competitive-intelligence/personas", "/context", "/dataset", "/regulators", "/dashboards", "/exploration?tab=evidence"]) {
+  for (const path of ["/personas", "/personas/sources", "/customer-journey", "/competitive-intelligence/personas", "/context", "/dataset", "/regulators", "/dataset?tab=regulators", "/dashboards", "/exploration?tab=evidence"]) {
     assert.ok(routes.some(([route]) => route === path), `${path} must be smoke-covered`);
   }
 });
@@ -40,7 +40,7 @@ test("production smoke validates the home redirect and the destination page", as
     assert.equal(options.headers, headers);
     return calls.length === 1
       ? new Response(null, { status: 307, headers: { location: "/dataset" } })
-      : new Response("Files, companies, sources and buyer personas in one place.", { headers: { "content-type": "text/html" } });
+      : new Response("Files, companies, sources, buyer personas and regulators in one place.", { headers: { "content-type": "text/html" } });
   }, "https://app.pmm.zone/", marker, headers, expectedRedirect);
   assert.deepEqual(calls, ["https://app.pmm.zone/", "https://app.pmm.zone/dataset"]);
 });

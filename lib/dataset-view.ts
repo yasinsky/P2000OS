@@ -1,6 +1,6 @@
 import { SCOPE_PARAM, parseScope, scopeIds, type ScopeCompany } from "./scope";
 
-export const DATASET_TABS = ["files", "companies", "sources", "personas"] as const;
+export const DATASET_TABS = ["files", "companies", "sources", "personas", "regulators"] as const;
 export type DatasetTab = (typeof DATASET_TABS)[number];
 
 export type DatasetQuery = {

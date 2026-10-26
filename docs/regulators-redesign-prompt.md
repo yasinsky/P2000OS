@@ -33,7 +33,7 @@ For `category === "industry_governance"` only (competitors keep current behaviou
 - Chat history: in-component state is enough for v1 (matches Exploration); no new table.
 - Tests: extend `tests/statements-chat.test.ts` (company scope, empty scope → permission request without model call, citations restricted to supplied statements, date-window filtering).
 
-### 5. Regulators page (`app/(rail)/regulators/page.tsx`, `lib/regulators-view.ts`)
+### 5. Regulators workspace (`app/(rail)/dataset/regulators-tab.tsx`, `lib/regulators-view.ts`)
 Make it consistent with the main app and the design-system example:
 - Regulator cards use `Card` (or a shared `RegulatorCard`) with `CompanyLogo`, name, jurisdiction, "n new" Pill, data-source chips and scan status; guard `new URL(websiteUrl)` (line ≈94). Show a clear state for failed/unscanned regulators with the "Retry scan" action from workstream 1.
 - Filters: use the rail `Select` (`components/rail/interactive.tsx`) / consistent chip groups like Exploration & Context instead of ad-hoc link pills; labelled rows as in the reference. Keep URL-param state and `regulatorsHref` tests passing.
