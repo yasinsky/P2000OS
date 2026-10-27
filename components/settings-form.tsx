@@ -29,7 +29,7 @@ export function SettingsForm({ budget, exchangeRate, quotas }: { budget: Budget 
         {budget?.thresholds.length ? (
           <div className="flex flex-wrap gap-2">{budget.thresholds.map((value) => <Pill key={value}>{value}%</Pill>)}</div>
         ) : (
-          <p className="text-sm text-ink-muted">No active budget thresholds. Create an active budget record before budget warnings are shown.</p>
+          <p className="text-sm text-ink-muted">No budget alerts are active, so no budget warnings will appear. Budgets cannot be set from this screen yet; until they can, use the AI task quotas below to cap spend per task, and watch spend in Dashboards.</p>
         )}
       </Card>
       {quotas !== null ? <AiTaskQuotaSettings scopes={quotas} /> : <Card title="AI task quotas"><p role="status" className="text-sm text-warning">Quota settings are unavailable. Existing limits have not been removed or reset.</p><SettingsRetry /></Card>}

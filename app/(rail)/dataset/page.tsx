@@ -92,7 +92,7 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
             {fileAttention} file{fileAttention === 1 ? "" : "s"} need{fileAttention === 1 ? "s" : ""} attention
           </Link>
         ) : openIssues ? (
-          <Link href="/competitive-intelligence/issues" className="inline-flex items-center gap-2 rounded-full bg-subtle px-3 py-1.5 text-sm text-ink-muted hover:text-ink">
+          <Link href="/competitive-intelligence/issues" title="Open faults and blocked sources for active companies. Operations awaiting your review are counted separately in the header." className="inline-flex items-center gap-2 rounded-full bg-subtle px-3 py-1.5 text-sm text-ink-muted hover:text-ink">
             {openIssues} open issue{openIssues === 1 ? "" : "s"} · Issue Center
           </Link>
         ) : undefined}
