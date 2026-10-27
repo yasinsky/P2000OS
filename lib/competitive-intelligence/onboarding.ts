@@ -61,6 +61,8 @@ export interface OnboardingCheck {
   detail: string;
   /** True when the check cannot be evaluated in this deployment yet (timeline not shipped). */
   pending?: boolean;
+  /** Optional checks are shown but never block completion (an empty Timeline is a valid outcome). */
+  optional?: boolean;
 }
 
 export interface OnboardingStatus {
@@ -392,19 +394,21 @@ export class OnboardingService {
         ? {
           id: "contextualize",
           label: "Timeline has at least one event",
+          optional: true,
           met: counts.timelineEvents > 0,
           detail: counts.timelineEvents ? `${counts.timelineEvents} accepted event${counts.timelineEvents === 1 ? "" : "s"}` : "No accepted events yet",
         }
         : {
           id: "contextualize",
           label: "Timeline has at least one event",
+          optional: true,
           met: false,
           pending: true,
           detail: "The event timeline is not available in this deployment yet. This check passes once it ships and an event is accepted.",
         },
     ];
-    const allMet = checks.every((check) => check.met);
-    const firstUnmet = checks.findIndex((check) => !check.met);
+    const allMet = checks.every((check) => check.optional || check.met);
+    const firstUnmet = checks.findIndex((check) => !check.optional && !check.met);
     const resumeStep = firstUnmet === -1 ? ONBOARDING_STEPS.length : firstUnmet + 1;
     const steps = Object.fromEntries(checks.map((check) => [check.id, check.met]));
     let completedAt = state?.completedAt ?? null;

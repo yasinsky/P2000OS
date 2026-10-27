@@ -46,7 +46,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: S
       <PageHeader
         title="Set up your market view"
         description="Your company first, then its sources and competitors, then the first view of your market. Every suggestion waits for your confirmation."
-        actions={status.allMet ? <Pill tone="success">Setup complete</Pill> : <Pill tone="info">{status.checks.filter((check) => check.met).length} of {status.checks.length} done</Pill>}
+        actions={status.allMet ? <Pill tone="success">Setup complete</Pill> : <Pill tone="info">{status.checks.filter((check) => !check.optional && check.met).length} of {status.checks.filter((check) => !check.optional).length} done</Pill>}
       />
       <OnboardingStepper status={status} step={step}>
         {step === 1 ? <OwnCompanyStepPanel status={status} /> : null}

@@ -152,7 +152,7 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
           <ResultPagination page={data.insightPage} href={paramsHref("/context", params)} pageKey="insightPage" label="Insights" />
           <p className="text-xs text-ink-muted">Thinking points and campaign hooks use the loaded insight page; persona ranking applies within that page. The comparison matrix and reviewed Timeline have their own data.</p>
           <div className="grid gap-4 lg:grid-cols-3">
-            <ThinkingPoints data={data} lens={lens} />
+            <ThinkingPoints data={data} lens={lens} evidenceTotal={funnels.reduce((sum, funnel) => sum + funnel.coverage.total, 0)} />
             <Card title="Positioning map">
               {data.mapAvailable ? <PositioningWorkspace
                 key={`${data.mapKey}|${data.matrix.columns.map((company) => company.id).join(",")}|${suggestionKey(positioning)}`}
@@ -179,7 +179,7 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
 
 type Lens = { id: string; title: string; terms: string[] } | null;
 
-function ThinkingPoints({ data, lens }: { data: ContextData; lens: Lens }) {
+function ThinkingPoints({ data, lens, evidenceTotal }: { data: ContextData; lens: Lens; evidenceTotal: number }) {
   // With a persona lens, insights that mention the persona's priorities gain up to
   // 15 ranking points. The stored score is untouched; this only changes the order shown.
   const ranked = data.insights
@@ -210,7 +210,16 @@ function ThinkingPoints({ data, lens }: { data: ContextData; lens: Lens }) {
             </li>
           ))}
         </ul>
-        {!data.thinkingPoints.length && !ranked.length ? <p className="py-6 text-center text-sm text-ink-muted">No thinking points yet. Insights appear as evidence is analysed; add your own with + Add.</p> : null}
+        {!data.thinkingPoints.length && !ranked.length ? (
+          <div className="py-6 text-center text-sm text-ink-muted">
+            <p>No thinking points yet. Insights come from AI analysis of captured evidence{evidenceTotal ? `, and ${evidenceTotal} evidence item${evidenceTotal === 1 ? " is" : "s are"} captured in this scope` : ""}; nothing is generated automatically.</p>
+            <p className="mt-2">
+              {evidenceTotal
+                ? <><Link href="/exploration?tab=evidence" className="text-brand-ink underline">Open an evidence item</Link> and choose Run AI analysis, or add your own note with + Add.</>
+                : <><Link href="/dataset?tab=files" className="text-brand-ink underline">Add material in Dataset</Link> first, or add your own note with + Add.</>}
+            </p>
+          </div>
+        ) : null}
         <p className="mt-3 text-xs text-ink-muted">Insights are ranked by rule, not by AI.{lens ? ` Re-weighted for ${lens.title}.` : ""}</p>
       </div>
     </section>
@@ -376,6 +385,7 @@ function BriefsSection({ data, archivedBriefs: archived }: { data: ContextData; 
  */
 function StageCoverageCard({ funnels }: { funnels: { id: string; name: string; isSelf: boolean; coverage: FunnelCoverage }[] }) {
   const shown = funnels.filter((funnel) => funnel.coverage.total > 0);
+  const unstaged = funnels.reduce((sum, funnel) => ({ total: sum.total + funnel.coverage.total, unclassified: sum.unclassified + funnel.coverage.unclassified }), { total: 0, unclassified: 0 });
   return (
     <Card title="Content targeting stage coverage">
       <p className="mb-3 text-xs text-ink-muted">Evidence classified by the buying stage it addresses, not persona committee contributions. <Link href="/customer-journey" className="text-brand-ink underline">Compare the journey/content crosswalk</Link>.</p>
@@ -409,6 +419,11 @@ function StageCoverageCard({ funnels }: { funnels: { id: string; name: string; i
           </table>
         </div>
       ) : <p className="py-6 text-center text-sm text-ink-muted">No evidence in this scope yet, so there is no stage distribution to compare.</p>}
+      {unstaged.total > 0 && unstaged.unclassified / unstaged.total >= 0.5 ? (
+        <p role="status" className="mt-3 rounded-lg bg-subtle px-3 py-2 text-xs text-ink">
+          {unstaged.unclassified} of {unstaged.total} evidence items have no stage yet, so this grid mostly shows &quot;No stage&quot;. It is not a finding about the content. Open an evidence item and choose Run AI analysis, or set its stage yourself, to classify it. <Link href="/exploration?tab=evidence" className="text-brand-ink underline">Open evidence</Link>
+        </p>
+      ) : null}
       <p className="mt-3 text-[11px] text-ink-muted">Evidence items per stage. Shade is the share of that company&apos;s evidence (under 10%, under 25%, more); it states where content sits, not how well it works. Stages come from page-address rules and AI analysis.</p>
     </Card>
   );
