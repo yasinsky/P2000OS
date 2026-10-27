@@ -405,7 +405,7 @@ test("a populated workspace resumes at the first unmet check and re-running dupl
     assert.equal(status.timelineAvailable, true);
     await service.status();
     assert.equal(Number((await db.prepare("SELECT COUNT(*) AS n FROM ci_onboarding_state").first<{ n: number }>())?.n), 1);
-    assert.equal((await workspace.store.getOnboardingState())?.completedAt, null);
+    assert.equal((await workspace.store.getOnboardingState())?.completedAt, now.toISOString(), "the four required checks complete setup; the Timeline check is optional");
 
     // Discovery on a workspace that already tracks the companies it finds: linked, not suggested twice.
     const search: CiCompetitorDiscoveryDependencies["search"] = {
@@ -424,7 +424,12 @@ test("a populated workspace resumes at the first unmet check and re-running dupl
     const rows = await db.prepare("SELECT normalized_domain AS domain, state, company_id AS companyId FROM ci_competitor_candidates ORDER BY normalized_domain").all();
     same(rows.results, [{ domain: "contoso.com", state: "suggested", companyId: null }, { domain: "ledgerly.io", state: "added", companyId: "ledgerly" }]);
 
-    // Once an event is accepted on the timeline (migration 0030), onboarding completes and stays complete.
+    // The Timeline check is optional: the four required checks complete setup without any accepted event.
+    const withoutEvent = await service.status();
+    assert.equal(withoutEvent.allMet, true);
+    assert.equal(withoutEvent.checks.find((check) => check.id === "contextualize")?.met, false);
+    assert.equal(withoutEvent.completedAt, now.toISOString());
+    // An accepted event (migration 0030) meets the optional check; completion stays remembered.
     await db.prepare(`INSERT INTO ci_events (id, company_id, event_date, event_type, description, state, origin, manual_note, created_at)
       VALUES ('e1', 'ledgerly', '2026-09-01', 'release', 'Shipped v2', 'accepted', 'manual', 'Changelog', 't')`).run();
     const complete = await service.status();

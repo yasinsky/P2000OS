@@ -9,12 +9,13 @@ import { buttonClass } from "../primitives";
  */
 export function OnboardingChecklistCard({ status }: { status: OnboardingStatus | null }) {
   if (!status || status.completedAt || status.allMet) return null;
-  const done = status.checks.filter((check) => check.met).length;
+  const required = status.checks.filter((check) => !check.optional);
+  const done = required.filter((check) => check.met).length;
   return (
     <section aria-label="Onboarding checklist" className="mb-6 rounded-xl bg-brand-tint/60 p-4 ring-1 ring-line">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm font-medium text-ink">Set up your market view · {done} of {status.checks.length}</h2>
+          <h2 className="text-sm font-medium text-ink">Set up your market view · {done} of {required.length}</h2>
           <p className="text-xs text-ink-muted">Your company first, then its sources and competitors, then the first view of your market.</p>
         </div>
         <Link href={`/onboarding?step=${status.resumeStep}`} className={buttonClass("filled")}>{done ? "Continue setup" : "Start setup"}</Link>
@@ -25,7 +26,7 @@ export function OnboardingChecklistCard({ status }: { status: OnboardingStatus |
             <Link href={`/onboarding?step=${index + 1}`} className="flex items-start gap-2 rounded-lg bg-surface px-3 py-2 text-xs hover:ring-1 hover:ring-line-strong" title={check.detail}>
               <span aria-hidden="true" className={check.met ? "text-success" : "text-ink-muted"}>{check.met ? "✓" : "○"}</span>
               <span className="min-w-0">
-                <span className={`block ${check.met ? "text-ink-muted line-through" : "text-ink"}`}>{check.label}</span>
+                <span className={`block ${check.met ? "text-ink-muted line-through" : "text-ink"}`}>{check.label}{check.optional ? " (optional)" : ""}</span>
                 {!check.met ? <span className="block text-ink-muted">{check.pending ? "Pending: timeline not available yet" : check.detail}</span> : null}
               </span>
               <span className="sr-only">{check.met ? "done" : "not done"}</span>

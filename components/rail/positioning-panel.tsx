@@ -139,6 +139,7 @@ export function PositioningPanel({ state, mutation }: { state: PositioningState;
       {unscored.length ? (
         <p className="text-xs text-ink-muted">
           Not enough evidence: {unscored.map((company) => `${company.name} (${company.axes.find((axis) => !axis.scorable)?.reason ?? "too few signals"})`).join("; ")}
+          {" "}To unlock suggestions, accept more Signals for these companies. <a href="/exploration?tab=signals" className="text-brand-ink underline">Open Signals</a>
         </p>
       ) : null}
       <p className="text-[11px] text-ink-muted">Suggestions use accepted signals only: what a company says about itself and what others report. Nothing is placed until you accept or save an adjustment.</p>
