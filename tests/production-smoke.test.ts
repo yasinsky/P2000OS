@@ -8,7 +8,7 @@ test("production smoke requires real detail records and covers all affected rout
   const routes = smokeRoutes({ ...records, SMOKE_COOKIE: "session" });
   assert.equal(routes.length, 23);
   assert.ok(!routes.some(([path]) => path.startsWith("/email-intake/")), "the separate email sign-in and detail pages are gone");
-  assert.ok(routes.some(([path, marker]) => path === "/dataset?tab=files" && marker === "Import captured emails"));
+  assert.ok(routes.some(([path, marker]) => path === "/dataset?tab=files" && marker === "Refresh received emails"));
   // The persona-backed routes went dark in production behind a missing schema
   // while smoke still passed; they stay covered here.
   for (const path of ["/personas", "/personas/sources", "/customer-journey", "/competitive-intelligence/personas", "/context", "/dataset", "/regulators", "/dataset?tab=regulators", "/dashboards", "/exploration?tab=evidence"]) {
