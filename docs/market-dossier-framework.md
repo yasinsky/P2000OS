@@ -1,5 +1,7 @@
 # Market Dossier framework
 
+**Current implementation pointer (26 October 2026):** this document preserves design vocabulary/decisions, not a current navigation or release inventory. The [A01-A14 summary](ui-ux-implementation-summary-2026-10-26.md) supersedes separate Regulators navigation and aggregate market-dossier export; regulatory context is distributed from Dataset. Journey/content stages remain distinct with an inspectable crosswalk, and positioning uses confirmed reset rather than axis-pair history.
+
 Refined from the working draft "Market dossier questions" (Google Doc, 2026-10). This version resolves the inline `(to AI …)` instructions, aligns terms with the existing Competitive Intelligence module, and flags decisions that need a human call. Decisions are numbered `D1…D9` and collected at the end.
 
 ## Why this exists (PMM framing)

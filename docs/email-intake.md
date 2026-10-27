@@ -1,8 +1,10 @@
 # Email Intake
 
-Email Intake is the source-first competitive email evidence module in PMM OS. The authenticated application reads the same owner-scoped Supabase records written by the live Postmark pipeline. Forwarded source is preserved as immutable raw MIME in private Storage. An explicitly triggered AI layer turns that evidence into factual extraction, confidence-scored business interpretation, reusable competitive evidence, company narrative changes, graph relationships, and section-specific semantic indexes.
+Email Intake is an optional capture channel into **Dataset -> Files**. Settings -> Email capture configures the capture address, verified senders and recipient-specific guide delivery. Preserved arrivals are inspected and explicitly imported; manual preparation/review is deterministic, and optional AI title assistance is a separate disclosed action.
 
-## Product boundary
+**Documentation status (26 October 2026):** the [Files pipeline and single sign-in](#files-pipeline-and-single-sign-in-current) section is the current application contract. Phase 1-4 product/UI descriptions below are retained architecture history, not available Inbox/Search/Review/Detail/chat features. The [delivery summary](ui-ux-implementation-summary-2026-10-26.md) reconciles A01-A14; current production deployment is not asserted.
+
+## Historical Phase 1-4 product boundary
 
 The released module owns:
 
@@ -15,21 +17,9 @@ The released module owns:
 
 The deployed Phase 2/3/4 backend owns Postmark preservation, Supabase Auth/PostgreSQL/private Storage, RLS, personalized capture-handle resolution, verified-sender quarantine, immediate `pg_net` parse/preview dispatch, stalled-job recovery, MIME decoding, attachment type allowlisting and blocked-file audit metadata, parser candidates, exact-duplicate links, versioned sanitized HTML, and exact 1200 × 1600 PNG artifacts through an isolated renderer. The analysis pipeline adds append-only evidence-object, graph-node, graph-edge, and pgvector semantic-segment records. Analysis and embeddings both use the confidential-data approval boundary. Organization dashboards, cross-portfolio graph exploration, and hybrid retrieval UI remain follow-on product surfaces.
 
-## Single-user identity decision
+## Historical single-user identity decision (superseded)
 
-Cloudflare Access verifies requests at the application boundary. Email Intake
-continues to use its existing Supabase Auth cookie session for interactive
-ownership: server components and route handlers call `auth.getUser()`, and
-PostgreSQL and private Storage authorization remain enforced by RLS through
-`auth.uid()`. No service-role client replaces ordinary owner reads or writes.
-
-The implemented Cloudflare Access-to-Supabase identity bridge, migration,
-reviewed subject mapping, and tests are retained but dormant.
-`EMAIL_INTAKE_ACCESS_BRIDGE_ENABLED` remains `false`; there is no bridge
-rollout or module-auth removal in single-user mode. The bridge must be
-activated and accepted before a second interactive Email Intake user is
-onboarded. See the
-[identity-bridge beta-readiness gate](email-intake-identity-bridge-beta-readiness.md).
+The original August decision retained a Supabase cookie session and deferred the bridge. Current code instead requires the Access-to-Supabase bridge for capture reads/settings, preserving `auth.uid()` RLS with a short-lived mapped-owner token; it has no separate Supabase sign-in or cookie fallback. Disabled, unenrolled or unavailable bridge states are explicit, not empty account defaults. This is a source contract, not evidence that any environment is enrolled/configured or a multi-user rollout is accepted. See the [historical readiness gate and current-source notice](email-intake-identity-bridge-beta-readiness.md).
 
 ## Repository tree
 
@@ -305,12 +295,20 @@ See [Email Intake release notes](email-intake-release-notes.md) for implemented 
 
 > The sections above describe the original Phase 1-4 design. The Inbox, Review, search, triage, corrections, AI analysis/chat UI and the manual-capture API (`/api/v1/email-intake/captures`) are retired and their app-side code is removed. Only the settings pages, the capture-address and verification routes, and the read-only Supabase repository above remain. Supabase tables and migrations for analyses, chat and sender patterns are untouched.
 
-- Dataset → Files is the one pipeline. **Import captured emails** reads each preserved raw email from Supabase, converts it with the deterministic forwarded-email parser (no AI) and stores it through `capturePlainText`. Evidence ids derive from (company, email id), so re-running never duplicates.
+- Dataset -> Files is the one pipeline. **Import captured emails** first previews counts/candidates without writes, then explicitly confirms import of eligible items. Deterministic parsing uses `capturePlainText`; evidence IDs derive from company/email, preserving idempotency. Unmatched/duplicate items enter an inspectable review/dismiss queue rather than becoming accepted evidence silently.
 - The capture address and Postmark inbound remain as an optional way in; triage, confidence/review UI and AI reading of forwarded emails were retired.
 - Sign-in is Cloudflare Access only. `lib/supabase/server.ts#getSupabaseSession` mints a short-lived Supabase JWT per request from the Access identity (`EMAIL_INTAKE_ACCESS_BRIDGE_ENABLED=true`, `SUPABASE_BRIDGE_JWT_TTL_SECONDS`). There is no Supabase sign-in page, callback or session cookie. Requires the bridge migration and `SUPABASE_BRIDGE_SIGNING_JWK` / `SUPABASE_BRIDGE_SECRET_KEY` secrets in the Worker.
 
 ### Review queue, dismiss and archive (Files)
 
-- Import returns emails it cannot place (no company, or a likely duplicate) as drafts instead of storing them. A triage dialog offers **Review manually** or **Dismiss** per item (duplicates default to Dismiss); the manual queue shows progress ("3 of 17") and four-word titles generated from the Markdown by the `economy` routing tier (`ci-file-titles`, falls back to the subject).
+- Import returns unmatched/likely-duplicate emails as drafts. **Review manually** and conversion do not call AI. Queue progress and preparation status are inspectable; optional **AI title assistance** discloses its input/provider/tier/ceiling, then requires application of the proposed title. Failure/rejection preserves the current title/source; original filenames/assets remain distinct from the document title. Text ready does not imply completed intelligence.
 - **Dismiss = archive.** `ci_evidence_archive` (migration `0023_evidence_archive.sql`) records it, so evidence rows stay immutable. Archived evidence is excluded from lists, counts, statements, insights, regulators, analysis and persona attachment. Archive view: restore, or delete permanently (only possible from the archive; blocked when other versions or company-profile facts depend on the file). Dismissed captured emails that never became evidence are remembered in `ci_dismissed_imports`.
 - Evidence-side API for reuse by other entities: `archiveEvidence`, `restoreEvidence`, `deleteArchivedEvidence` on the CI repository; `POST /files/{id}/archive {action}` and `DELETE /files/{id}`.
+
+### Recoverable capture settings and guides (A12)
+
+Alias, sender and guide-history reads fail independently into visible unavailable/retry sections. Missing data does not unlock duplicate setup. Verification resends announce destination/expiry/next steps, or correctly explain automatic verification without a send.
+
+Guide delivery uses the recipient-specific `ei_guide_deliveries` ledger, atomic service-role reservations and attempt-guarded finalization. Confirmed failures are retryable; accepted recipients are skipped and newly verified recipients remain eligible. **Submitted** means provider accepted, not inbox-delivered. Unknown/abandoned outcomes and conservative legacy claims require operator reconciliation before resending. First-upload/review-ratio nudges are unchanged.
+
+Migration `20261026210000_email_intake_guide_delivery.sql` is a rollout prerequisite. The user reported successful SQL execution; its environment/application was not independently verified. See [operator recovery and migration coordination](../README.md#settings-and-guide-delivery-recovery) and [A12 evidence](ui-ux-audit-2026-10-26.md#a12-validation-and-behavior). No new email was sent during the audit implementation.

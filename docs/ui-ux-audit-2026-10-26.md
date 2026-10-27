@@ -603,7 +603,7 @@ This is an implementation backlog, not a statement that changes have shipped. Ea
 
 ### Implementation progress
 
-**2026-10-26: A01-A12 implemented locally on `audit/ui-ux-app-flows`; not deployed. A13-A14 remain pending. D1 migrations 0035 (A09), 0036 (A10) and Supabase migration 20261026210000 (A12) are required before deploying these changes. A11 adds no migration.**
+**2026-10-26: A01-A14 implemented locally on `audit/ui-ux-app-flows`; production deployment not verified. D1 migrations 0035 (A09), 0036 (A10) and Supabase migration 20261026210000 (A12) are prerequisites. The user reported successful A12 SQL execution; its remote target/application was not independently verified. A11, A13 and A14 add no migration.** See the [complete change summary and documentation inventory](ui-ux-implementation-summary-2026-10-26.md). The [Notion-ready update](notion-ui-ux-update-2026-10-26.md) is prepared for the user's manual publication, not published.
 
 #### A01 validation and behavior
 
@@ -891,6 +891,52 @@ npm run db:lint
 An isolated PGlite PostgreSQL execution applied the actual old lifecycle and new delivery migrations and verified conservative legacy backfill, reservation uniqueness, failed retry, accepted/unknown no-resend, attempt-ID compare-and-set, newly added recipients, tenant RLS, authenticated/anonymous mutation/RPC denial, blocked obsolete guide claims and unchanged first-upload one-time behavior. The validator was installed only in the session workspace after the package was unavailable; repository dependencies are unchanged. Provider/API tests use synthetic transports, not live Postmark. Changed-file ESLint and `git diff --check` passed.
 
 Browser validation used the local app for disconnected capture and reload, plus an isolated local harness rendering the actual settings components with runtime session/router boundaries stubbed. The harness verified each alias/sender/guide/quota failure -> reload recovery without setup controls, confirmed guide rejection -> successful retry -> disabled submitted action, announced verification resend, and unknown-outcome resend blocking/status reload. New notices, recipient lists and controls fit 320px without document overflow. Provider endpoints were intercepted; no real email was sent. This is not a claim of live inbox delivery, production-backend migration testing or a full physical keyboard-only walkthrough. No production mutation, deployment or commit.
+
+#### A13 validation and behavior
+
+- Constrained Files tracks/cards with `min-width: 0` and a single zero-minimum mobile track; wide file columns stay inside a named, keyboard-focusable local scroll region. Bulk controls wrap and the label selector is width-bounded even when an option contains a long unbroken label. Screen-reader-only column labels and captions are positioned relative to their local scroll container so they cannot create document-level overflow. Preview titles, original filenames, Markdown URLs and metadata wrap/scroll locally without clipping the only readable copy.
+- The native filename button was already present at implementation time; it now exposes selection/destination, visible focus and a real preview handoff. Enter/Space moves focus into the named preview region; **Back to file list** restores the originating filename, including cached/reselected previews, or falls back to the persistent list region when filters remove that row. Filename activation stops propagation to prevent a second row-level open/fetch. Pointer row selection uses the same destination. Existing Source/Markdown/Metadata pressed buttons retain native Tab/Enter/Space semantics. Markdown has a focusable scroll region; loading is announced and failed preview reads expose a retry with stable preview focus.
+- ColumnChart retains its visual series and adds a native disclosure with a captioned, row/column-headed table. Every point appears once, including zero days and sub-cent spend. Full ISO UTC dates preserve year context; tooltip and table use identical amount formatting. A scrollable, keyboard-focusable region bounds long periods. Dashboards names USD/UTC; no aggregation, pricing, period, source-privacy, capture, import or label-mutation policies changed.
+
+Validation:
+
+```sh
+npx tsx --test tests/accessible-inspection.test.ts tests/dataset-files.test.ts tests/dataset-files-review.test.ts tests/dataset-files-import.test.ts tests/dashboard-format.test.ts tests/cost-periods.test.ts tests/working-context.test.ts tests/scope.test.ts tests/regulators-navigation.test.ts tests/regulators-view.test.ts
+# Passed: 72/72.
+npm run build:vinext
+# Passed.
+npm exec tsc -- --noEmit
+# Only the six known baseline diagnostics in production-smoke/signals-stage tests.
+```
+
+Changed-file ESLint and `git diff --check` passed. Component/server tests exercise real rendering, every long-period table row, zero/sub-cent values, cross-year UTC dates and unchanged spend amounts, native preview controls, shrinkable cards and the persistent empty-filter focus destination. Existing A05 capture/preparation and A03/scope/navigation regressions passed.
+
+Local browser checks used the real app for final Dataset/More navigation and an isolated harness with the actual FilesWorkbench, chart, rail shell and built CSS for synthetic stress data (backend/provider requests intercepted). With long unbroken filenames, multiple labels, a long label option, captured subject, bulk selection, original assets, long URLs/senders/categories and each Source/Markdown/Metadata view, both body and document scroll widths equalled viewport width at **320/390/768px**; Files was additionally checked at 1280px. Table scrolling remained local (865px content within 256/326/608px regions). Native Tab/Enter/Space activation, preview view switching, return focus for all three fixture files and the filtered-origin fallback succeeded. Browser focus emulation was required for the shared invisible page; this is not a physical assistive-technology audit. Failed preview -> retry success made exactly two read requests, not duplicate row/button requests. A 90-day chart disclosure opened by keyboard, exposed 90 dated amounts including `$0.0004`, and transferred focus to its scrollable data region without overflow at 320/390/768px. Final real-app mobile navigation retained Dataset/Exploration/Context and More (Dashboards/Settings), with Regulators only in Dataset; both body/document widths matched the viewport.
+
+No production mutation, deployment, commit, dependency or schema change, real email send or live/paid provider request. Earlier migration/deployment prerequisites remain separate.
+
+#### A14 validation and behavior
+
+- Added human-readable actions for dossier, Signal/event extraction, trend and positioning workflows; fallback labels strip UUID run suffixes. Spend links dossiers and operation-backed runs to existing companies, retaining profile/evidence/proposal links. Rows show company/action/full UTC record time, or explicit unlinked-company/first-usage-in-period context; missing records never invent a company. Repeated company labels use distinct workflow keys, and IDs are expandable technical details.
+- Spend and routing retain selected UTC period bounds. Workflow lists disclose top-10 coverage. Renamed successful unit cost to **Cost per successful usage event**; amounts/denominator are unchanged. Current rolling-window quotas are not presented as historical selected-period state.
+- Operations explicitly declares workspace/all-date coverage: current work up to 200 by state priority, history newest 50 by creation time, issues latest 50 by last seen. A dedicated history query excludes current active-company work **before** limiting, so current rows cannot starve the history. Counts are the loaded sample, not lifetime totals. Requested and actual started timestamps are distinct, fully shown and UTC-labelled. Exact A09 action links/archived read-only behavior remain.
+- Policy review declares its latest-5,000 all-date decision sample and loaded date bounds, retaining coverage in its Markdown. The CLI's distinct local/up-to-20,000 sample is no longer described as the same list; proposals stay read-only.
+- Reconciled current README/CI/Personas/email contracts, archive/reliability guidance and both in-app release-note pages. Original plans/identity snapshots are labelled historical/superseded rather than rewritten as delivered features. The consolidated summary inventories updated and retained docs; Notion publication is explicitly manual/unverified.
+
+Validation:
+
+```sh
+npx tsx --test tests/dashboard-truth.test.ts tests/cost-lab-clarity.test.ts tests/accessible-inspection.test.ts tests/readiness-recovery.test.ts tests/cost-periods.test.ts tests/dashboard-format.test.ts tests/dataset-files.test.ts tests/dataset-files-review.test.ts tests/dataset-files-import.test.ts tests/scope.test.ts tests/working-context.test.ts tests/regulators-navigation.test.ts tests/regulators-view.test.ts
+# Passed: 86/86.
+npm run build:vinext
+# Passed.
+npm exec tsc -- --noEmit
+# Failed only on six known baseline diagnostics in production-smoke/signals-stage tests; no new diagnostics.
+```
+
+Actual repository/spend SQL tests use isolated SQLite, preserve sums and successful-event costs, exclude out-of-period usage, distinguish repeated company runs/time, handle orphan references and find history behind 60 current operations. Server-rendered tests verify all four coverage contracts. Local browser checks of all four actual dashboard views at 320/768/1280px confirmed correct period/all-date descriptions, date controls only on Spend/Routing and matching body/document/viewport widths. The local fixture has no spend usage, so populated cost identity is verified by real-SQL/rendered-component tests, not claimed as a populated browser drill.
+
+Final changed-file ESLint and `git diff --check` passed. A balanced-link scan checked 239 relative file links across all 18 changed/new Markdown docs with no missing targets (not an external-URL/every-fragment audit). Both updated in-app release-note pages support native keyboard history disclosure without page overflow at 320px, with no console errors after hydration. The delivery summary inventories updated versus retained historical docs. No production mutation, new deployment/commit, paid AI request, real email send, new dependency or A14 schema change. External Notion contents and remote migration application remain unverified.
 
 ### A01. Replace scope modes with company selection and reset
 

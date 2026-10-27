@@ -26,7 +26,21 @@ const releaseReadiness = [
 export default function EmailIntakeReleaseNotesPage() {
   return (
     <div className="page-stack email-intake-page">
-      <PageHeader eyebrow="Email Intake · Release 0.2" title="Source-first review intelligence" description="Updated 24 September 2026 · Preserved email, visible link evidence, reliable company matching, and approval-gated competitive intelligence in one owner-scoped workflow." />
+      <PageHeader eyebrow="Email capture · Release notes" title="Preserved capture, inspectable Files" description="Updated 26 October 2026 · Current source workflow and historical Email Intake releases. Local implementation is not production deployment acceptance." />
+      <div className="email-release-banner"><Badge tone="info">Current source workflow</Badge><strong>Settings → preserved capture → Dataset Files → reviewed import</strong></div>
+      <Section title="Implemented locally · Capture preparation and settings recovery (A05/A12)" description="Explicit preparation and independent recovery without false setup or delivery claims">
+        <ul className="email-release-list">
+          <li><strong>What changed:</strong> Dataset Files previews captured arrivals/import counts, then requires confirmation. Unmatched/duplicate items remain inspectable review/dismiss drafts. Manual review/conversion is deterministic; optional title assistance is disclosed and applied explicitly. Original source and document title remain distinct.</li>
+          <li><strong>Recoverable settings:</strong> alias, senders and guide history fail independently into unavailable/retry sections. Missing data does not unlock duplicate setup. Verification resends announce destination/expiry/next steps, or correctly explain automatic verification without a send.</li>
+          <li><strong>Guide state:</strong> per-recipient atomic reservation skips accepted recipients on retry. Confirmed failures can retry; unknown outcomes require administrator reconciliation. Submitted means provider accepted, not delivered. Newly verified recipients remain eligible.</li>
+          <li><strong>Why and goal:</strong> make arrival-to-review and failure recovery inspectable without hidden AI, lost capture configuration or blind duplicate email submissions.</li>
+          <li><strong>Current boundary:</strong> the standalone Inbox/Search/Review/Detail/chat app is retired; retained Supabase backend records are not current UI features. Capture settings/Files require the Access-to-Supabase mapped-owner bridge and RLS, not a separate Supabase sign-in.</li>
+          <li><strong>Rollout:</strong> A12 requires Supabase migration <code className="[overflow-wrap:anywhere]">20261026210000_email_intake_guide_delivery.sql</code>. The user reported SQL success; target/application was not independently verified. These changes do not assert a deployment, a real email send, broader tenant acceptance or Notion publication.</li>
+        </ul>
+      </Section>
+      <details>
+      <summary className="cursor-pointer">Historical Email Intake releases and original roadmap</summary>
+      <p>The entries below describe their original release dates and now-retired email UI. The roadmap is historical, not the current Files backlog. Backend/deployment evidence is preserved without upgrading it to current application acceptance.</p>
       <div className="email-release-banner"><Badge tone="positive">Available now</Badge><strong>Postmark capture → preservation → deterministic parse → review → destination checks → evidence capture</strong></div>
       <Section title="Merged 24 September 2026 · Optional AI task tracing" description="Per-attempt reasoning observability without changing routing behavior">
         <ul className="email-release-list"><li><strong>What changed:</strong> every task sent through the shared AI Reasoning Router can now produce one Langfuse trace covering model selection, provider attempts, repair, validation, usage, app-computed cost, and task feedback.</li><li><strong>Why it was done:</strong> aggregate cost records could not explain an individual task’s fallback, validation failure, or repair path.</li><li><strong>Goal and user value:</strong> operators can diagnose why an Email Intake analysis or grounded question succeeded, failed, or cost what it did without changing the deterministic routing plan.</li><li><strong>Boundary:</strong> tracing is opt-in and remains a no-op unless its server-side credentials are configured. When enabled it sends full task prompts and outputs to the configured Langfuse project, including confidential Email Intake task content; credentials are masked, and enablement therefore requires the same deliberate private-data approval as the underlying AI workflow. Deployment and enablement are not asserted here.</li></ul>
@@ -67,6 +81,7 @@ export default function EmailIntakeReleaseNotesPage() {
       <Section title="Acceptance evidence in this release" description="What can be verified today">
         <div className="email-acceptance-grid"><div><strong>Source preservation</strong><span>Submitted source, bytes, checksum, ingestion ID, and authorized download.</span></div><div><strong>Transparent parsing</strong><span>Candidate values, confidence, source labels, warnings, and missing values.</span></div><div><strong>Recoverable link review</strong><span>Fail-soft loading, raw and resolved destinations, category, campaign context, and captured content.</span></div><div><strong>Retrieval separation</strong><span>Original email and user-note matches remain visibly distinct.</span></div></div>
       </Section>
+      </details>
     </div>
   );
 }

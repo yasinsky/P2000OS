@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { SUGGESTED_LABELS, findDuplicate, contentKey, type DatasetFileRow, type FileDraft } from "../../lib/dataset-files";
 import type { ImportableEmail, ImportResult } from "../../lib/dataset-files-import";
 import { Label, Modal, Select, Tabs } from "./interactive";
@@ -49,7 +49,7 @@ function FileTile({ id, name, type, pages, asset }: { id: string; name: string; 
         {kind.label}
       </span>
       <div className="min-w-0 flex-1">
-        <p className="line-clamp-2 break-words text-sm font-medium" title={name}>{name}</p>
+        <p className="line-clamp-2 text-sm font-medium [overflow-wrap:anywhere]" title={name}>{name}</p>
         <p className="mt-0.5 text-xs text-ink-muted">
           {kind.label}{asset ? ` · ${formatBytes(asset.size)}` : ""}{type === "pdf" || type === "pptx" ? ` · ${pages} ${pages === 1 ? "page" : "pages"}` : ""}
         </p>
@@ -113,7 +113,7 @@ function LabelAdder({ options, onAdd }: { options: string[]; onAdd: (label: stri
         if (event.target.value === "__custom") setCustom(true);
         else if (event.target.value) onAdd(event.target.value);
       }}
-      className="rounded border border-dashed border-line-strong bg-transparent px-1.5 py-0.5 text-xs text-ink-muted"
+      className="min-w-0 max-w-full rounded border border-dashed border-line-strong bg-transparent px-1.5 py-0.5 text-xs text-ink-muted"
     >
       <option value="">+ Label</option>
       {options.map((option) => <option key={option} value={option}>{option}</option>)}
@@ -426,6 +426,11 @@ function FormatChip({ emoji, tone = "brand", children }: { emoji: string; tone?:
 export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOnly }: { rows: DatasetFileRow[]; archivedRows?: DatasetFileRow[]; companies: Company[]; attentionOnly: boolean }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
+  const previewId = useId();
+  const previewRegion = useRef<HTMLDivElement>(null);
+  const filesRegion = useRef<HTMLDivElement>(null);
+  const previewTrigger = useRef<HTMLButtonElement | null>(null);
+  const focusPreview = useRef(false);
   const [type, setType] = useState("All");
   const [attention, setAttention] = useState(attentionOnly);
   const [selected, setSelected] = useState<string[]>([]);
@@ -471,6 +476,13 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const preview = active ? previews[active] : undefined;
   const hasSource = typeof preview === "object" && Boolean(preview.sourceHtml || preview.originalUrl || preview.asset);
   const tab: PreviewTab = chosenTab ?? (hasSource ? "Source" : "Markdown");
+
+  useEffect(() => {
+    if (focusPreview.current) {
+      previewRegion.current?.focus();
+      focusPreview.current = false;
+    }
+  }, [active]);
 
   async function ingest(list: File[]) {
     if (!list.length) return;
@@ -657,7 +669,12 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
     }
   }
 
-  async function open(id: string) {
+  async function open(id: string, trigger?: HTMLButtonElement) {
+    if (trigger) {
+      previewTrigger.current = trigger;
+      if (active === id) previewRegion.current?.focus();
+      else focusPreview.current = true;
+    }
     setActive(id);
     setTab(null);
     if (previews[id] && previews[id] !== "error") return;
@@ -711,7 +728,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const companyOf = (id: string) => companies.find((company) => company.id === id);
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       <Card
         title={(
           <>
@@ -773,7 +790,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
             </p>
             <ul className="max-h-64 divide-y divide-line overflow-auto">
               {inventory.map((email) => <li key={email.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                <div className="min-w-0 flex-1"><p className="break-words">{email.subject}</p><p className="text-xs text-ink-muted">{email.receivedAt.slice(0, 10)} · {email.status.replaceAll("_", " ")}</p></div>
+                <div className="min-w-0 flex-1"><p className="[overflow-wrap:anywhere]">{email.subject}</p><p className="text-xs text-ink-muted">{email.receivedAt.slice(0, 10)} · {email.status.replaceAll("_", " ")}</p></div>
                 {email.evidenceId ? <a href={`/competitive-intelligence/evidence/${encodeURIComponent(email.evidenceId)}`} className="text-brand-ink underline">Open imported evidence</a>
                   : email.status !== "dismissed" ? <Button variant="outlined" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured(email.id)}>Review email</Button> : null}
               </li>)}
@@ -795,12 +812,12 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
       ) : null}
       {triage && drafts.length === 0 ? <TriageDialog drafts={triage} onContinue={continueTriage} onCancel={() => setTriage(null)} /> : null}
 
-      <div className="grid gap-4 lg:grid-cols-5">
+      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-5">
         <Card
-          className="lg:col-span-3"
+          className="min-w-0 lg:col-span-3"
           title={`Files (${shown.length})`}
           actions={
-            <div className="flex items-end gap-3">
+            <div className="flex flex-wrap items-end gap-3">
               <button
                 type="button"
                 aria-pressed={attention}
@@ -814,8 +831,9 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
             </div>
           }
         >
+          <div ref={filesRegion} tabIndex={-1} role="region" aria-label="File list" className="min-w-0 rounded focus-visible:outline-2 focus-visible:outline-brand">
           {selected.length > 0 ? (
-            <div className="mb-3 flex items-center gap-3 rounded-lg bg-brand-tint px-3 py-2 text-sm">
+            <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg bg-brand-tint px-3 py-2 text-sm">
               <span className="font-medium text-brand-ink">{selected.length} selected</span>
               <LabelAdder options={allLabels} onAdd={bulkAdd} />
               <Button variant="outlined" onClick={() => void archiveFiles(selected)}>Dismiss selected</Button>
@@ -823,17 +841,18 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
             </div>
           ) : null}
           {shown.length ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+            <div role="region" aria-label="Dataset files, scroll horizontally for all columns" tabIndex={0} className="relative max-w-full overflow-x-auto rounded focus-visible:outline-2 focus-visible:outline-brand">
+              <table className="w-full min-w-[40rem] text-sm">
+                <caption className="sr-only">Dataset files. Activate a filename to inspect its preview.</caption>
                 <thead className="text-left text-xs text-ink-muted">
-                  <tr><th className="w-6" /><th className="py-2">Name</th><th>Company</th><th>Status</th><th>Labels</th><th className="w-20" /></tr>
+                  <tr><th scope="col" className="w-6"><span className="sr-only">Select</span></th><th scope="col" className="py-2">Name</th><th scope="col">Company</th><th scope="col">Status</th><th scope="col">Labels</th><th scope="col" className="w-20"><span className="sr-only">Actions</span></th></tr>
                 </thead>
                 <tbody>
                   {shown.map((row) => {
                     const labels = labelsOf(row);
                     const company = companyOf(row.companyId);
                     return (
-                      <tr key={row.id} onClick={() => void open(row.id)} className={`cursor-pointer border-t border-line ${active === row.id ? "bg-brand-tint/60" : "hover:bg-subtle"}`}>
+                      <tr key={row.id} onClick={(event) => void open(row.id, event.currentTarget.querySelector<HTMLButtonElement>("button[aria-controls]") ?? undefined)} className={`cursor-pointer border-t border-line ${active === row.id ? "bg-brand-tint/60" : "hover:bg-subtle"}`}>
                         <td onClick={(event) => event.stopPropagation()}>
                           <input
                             type="checkbox"
@@ -844,7 +863,14 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
                         </td>
                         <td className="max-w-64 py-2">
                           <span className="mr-2 rounded bg-subtle px-1 font-mono text-[10px] uppercase">{row.type}</span>
-                          <button type="button" className="align-middle text-left text-brand-ink hover:underline" onClick={() => void open(row.id)}>{row.name}</button>
+                          <button
+                            type="button"
+                            aria-label={`Preview ${row.name}`}
+                            aria-controls={previewId}
+                            aria-pressed={active === row.id}
+                            className="max-w-full rounded align-middle text-left text-brand-ink [overflow-wrap:anywhere] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                            onClick={(event) => { event.stopPropagation(); void open(row.id, event.currentTarget); }}
+                          >{row.name}</button>
                           {row.duplicateOf ? (
                             <p className="mt-0.5 text-xs text-warning" title={`Matches “${row.duplicateOf.title}”`}>
                               Possible duplicate of “{row.duplicateOf.title}”. Dismiss suggested.
@@ -876,20 +902,26 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
               ) : null}
             </p>
           )}
+          </div>
         </Card>
 
-        <Card className="lg:col-span-2" title="Preview">
+        <Card className="min-w-0 lg:col-span-2" title="Preview">
+          <div id={previewId} ref={previewRegion} role="region" aria-label={current ? `Preview ${current.name}` : "File preview"} tabIndex={-1} className="min-w-0 rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
           {current ? (
-            <div className="space-y-3">
-              <h3 className="break-words font-medium">{current.name}</h3>
+            <div className="min-w-0 space-y-3">
+              <Button variant="text" onClick={() => {
+                if (previewTrigger.current?.isConnected) previewTrigger.current.focus();
+                else filesRegion.current?.focus();
+              }}>Back to file list</Button>
+              <h3 className="font-medium [overflow-wrap:anywhere]">{current.name}</h3>
               <a href={`/competitive-intelligence/evidence/${encodeURIComponent(current.id)}`} className="text-sm text-brand-ink underline">Open evidence and processing details</a>
               <FileTile id={current.id} name={current.originalName ?? current.name} type={String(preview && typeof preview === "object" ? preview.metadata.type ?? current.type : current.type)} pages={Number(preview && typeof preview === "object" ? preview.metadata.pages ?? 1 : 1)} asset={preview && typeof preview === "object" ? preview.asset : null} />
               <Tabs label="Preview" tabs={(["Source", "Markdown", "Metadata"] as const).map((id) => ({ id, label: id }))} value={tab} onChange={setTab} />
-              {preview === "loading" || !preview ? <p className="text-sm text-ink-muted">Loading…</p> : null}
-              {preview === "error" ? <p role="alert" className="text-sm text-danger">The preview could not be loaded.</p> : null}
+              {preview === "loading" || !preview ? <p role="status" className="text-sm text-ink-muted">Loading preview…</p> : null}
+              {preview === "error" ? <div><p role="alert" className="text-sm text-danger">The preview could not be loaded.</p><Button variant="outlined" onClick={() => { previewRegion.current?.focus(); void open(current.id); }}>Retry preview</Button></div> : null}
               {preview && typeof preview === "object" ? (
                 <>
-                  {tab === "Markdown" ? <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap font-mono text-xs leading-relaxed text-ink">{preview.markdown}</pre> : null}
+                  {tab === "Markdown" ? <pre tabIndex={0} role="region" aria-label="File Markdown" className="max-h-[32rem] max-w-full overflow-auto whitespace-pre-wrap rounded font-mono text-xs leading-relaxed text-ink [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-brand">{preview.markdown}</pre> : null}
                   {tab === "Source" ? (
                     preview.sourceHtml ? <SourceFrame html={preview.sourceHtml} /> : (
                       <p className="text-sm text-ink-muted">
@@ -902,7 +934,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
                     )
                   ) : null}
                   {tab === "Metadata" ? (
-                    <dl className="grid grid-cols-2 gap-y-2 text-sm">
+                    <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm [overflow-wrap:anywhere]">
                       {([
                         ["Company", current.companyName],
                         ["Document title", current.name],
@@ -925,6 +957,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
           ) : (
             <p className="text-sm text-ink-muted">Select a file to preview it.</p>
           )}
+          </div>
         </Card>
       </div>
 

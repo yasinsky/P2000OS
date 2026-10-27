@@ -46,7 +46,11 @@ export default async function DashboardsPage({ searchParams }: { searchParams: S
     <>
       <PageHeader
         title="Dashboards"
-        description={`How PMM OS uses AI and what it costs, ${selection.current.label}. Prompts and responses are not stored, so none appear here.`}
+        description={view === "operations"
+          ? "Workspace operations across all dates: current work (up to 200), latest 50 history records by creation time, and latest 50 open issues. Company selection and spend date ranges do not filter this view."
+          : view === "policy"
+            ? "Read-only policy review from the latest 5,000 recorded decisions across all dates. Company selection and spend date ranges do not filter this view; proposals are not applied here."
+            : `How PMM OS uses AI and what it costs, ${selection.current.label} (UTC). ${view === "routing" ? "Task and attempt metrics use this period; quota state uses its own rolling window. " : ""}Prompts and responses are not stored in usage telemetry.`}
         actions={view !== "operations" && view !== "policy" ? ranges.map((item) => (
           <ButtonLink key={item.id} href={href(view, item.id, scope)} variant={item.id === range ? "filled" : "outlined"}>{item.label}</ButtonLink>
         )) : undefined}
@@ -75,14 +79,15 @@ async function SpendView({ period }: { period: { start: Date; endExclusive: Date
         <StatTile label="Unpriced events" value={String(summary.unresolvedEvents)} hint={summary.unresolvedEvents ? "No matching rate yet" : "Every event has a rate"} />
       </div>
       <Card title="Estimated spend per day (USD)">
-        {summary.totalEvents ? <ColumnChart label="Estimated spend per day" points={overview.dailySpend} format={formatUsd} /> : <p className="text-sm text-ink-muted">No usage recorded in this period.</p>}
+        {summary.totalEvents ? <ColumnChart label="Estimated spend per day (USD, UTC)" points={overview.dailySpend} format={formatUsd} /> : <p className="text-sm text-ink-muted">No usage recorded in this period.</p>}
       </Card>
       <div className="grid gap-6 lg:grid-cols-2">
-        <Card title="Spend by workflow">
+        <Card title="Spend by workflow · top 10 in period">
           {overview.workflowSpend.length ? <BarList rows={overview.workflowSpend} format={formatUsd} /> : <p className="text-sm text-ink-muted">No priced usage in this period.</p>}
         </Card>
-        <Card title="Cost per successful operation">
-          {overview.costPerSuccessfulOperation.length ? <BarList rows={overview.costPerSuccessfulOperation} format={formatUsd} /> : <p className="text-sm text-ink-muted">No successful priced operations in this period.</p>}
+        <Card title="Cost per successful usage event · top 10 workflows">
+          <p className="mb-3 text-xs text-ink-muted">Estimated spend divided by successful priced usage events, not completed operations.</p>
+          {overview.costPerSuccessfulOperation.length ? <BarList rows={overview.costPerSuccessfulOperation} format={formatUsd} /> : <p className="text-sm text-ink-muted">No successful priced usage events in this period.</p>}
         </Card>
       </div>
     </>
@@ -124,6 +129,7 @@ async function RoutingView({ period }: { period: { start: Date; endExclusive: Da
         </Card>
       </div>
       <Card title="AI task quotas" actions={<ButtonLink href="/settings" variant="text">Edit in Settings</ButtonLink>}>
+        <p className="mb-3 text-xs text-ink-muted">Current quota state uses each scope&apos;s rolling window, not the selected reporting period.</p>
         {quotas === null ? <Unavailable what="Quota data" /> : (
           <DataTable
             columns={["Scope", "State", "Quota"]}
@@ -144,33 +150,34 @@ const stateTone: Record<string, PillTone> = {
 async function OperationsView() {
   const repository = getCiRepository();
   const [operations, active, issues] = await Promise.all([
-    safe("operations", () => repository.listOperations({ limit: 50 })),
+    safe("operations", () => repository.listOperations({ history: true, limit: 50 })),
     safe("active_operations", () => repository.listOperations({ active: true, limit: 200 })),
     safe("issues", () => repository.listOperationalIssues({ limit: 50 })),
   ]);
-  const history = operations?.filter((operation) => operation.companyStatus === "archived" || !["queued", "running", "awaiting_review"].includes(operation.state)) ?? [];
+  const history = operations ?? [];
   const counts = new Map<string, number>();
   for (const operation of history) counts.set(operation.state, (counts.get(operation.state) ?? 0) + 1);
   return (
     <>
       <div id="active-operations" className="scroll-mt-24">
         <Card title="Current work" actions={<ButtonLink href="/competitive-intelligence/issues?category=review" variant="text">Review queue</ButtonLink>}>
-          <p className="mb-3 text-xs text-ink-muted">Running, queued and awaiting-review operations for active companies (up to 200). Counts are operations, not individual proposals. Empty extraction results are valid outcomes.</p>
+          <p className="mb-3 text-xs text-ink-muted">Up to 200 active-company or workspace operations, ordered running, queued, then awaiting review; newest first within each state. Counts are operations, not individual proposals. Empty extraction results are valid outcomes.</p>
           {active === null ? <Unavailable what="Current operations" /> : <OperationTable operations={active} issues={issues ?? []} />}
         </Card>
       </div>
       <Card title="Operation history">
+        <p className="mb-3 text-xs text-ink-muted">Latest 50 non-current (including blocked/unresolved) or archived-company records by creation time, across all dates. State counts describe only the loaded history, not lifetime totals. Archived records are read-only.</p>
         {operations === null ? <Unavailable what="Operations" /> : operations.length === 0 ? <p className="text-sm text-ink-muted">No operations recorded yet.</p> : (
           <>
             <div className="mb-4 flex flex-wrap gap-2">
               {[...counts].map(([state, count]) => <Pill key={state} tone={stateTone[state] ?? "neutral"}>{count} {state.replaceAll("_", " ")}</Pill>)}
             </div>
-            <p className="mb-3 text-xs text-ink-muted">Recent completed/failed work and archived-company operations. Archived records are read-only, not current review work.</p>
             <OperationTable operations={history} issues={issues ?? []} />
           </>
         )}
       </Card>
       <Card title="Open issues" actions={<ButtonLink href="/competitive-intelligence/issues" variant="text">Open Issue Center</ButtonLink>}>
+        <p className="mb-3 text-xs text-ink-muted">Latest 50 open issue records for active companies, ordered by last seen across all dates. Seen counts are recorded occurrences per issue, not totals for the spend period.</p>
         {issues === null ? <Unavailable what="Issues" /> : (
           <DataTable
             columns={["Issue", "Company", "Stage", "Seen", "Next action"]}
@@ -184,11 +191,11 @@ async function OperationsView() {
 }
 
 function OperationTable({ operations, issues }: { operations: CiOperation[]; issues: CiOperationalIssue[] }) {
-  return <DataTable columns={["Operation / outcome", "Company", "State", "Started", "Next action"]} empty="No operations in this group." rows={operations.map((operation) => [
+  return <DataTable columns={["Operation / outcome", "Company", "State", "Requested (UTC)", "Next action"]} empty="No operations in this group." rows={operations.map((operation) => [
     <div key={operation.id}><p>{operation.operationType.replaceAll("_", " ")}</p><p className="text-xs text-ink-muted">{operation.message}</p><details className="text-xs"><summary>Technical details</summary>{operation.id}{operation.safeErrorCode ? ` · ${operation.safeErrorCode}` : ""}</details></div>,
     operation.companyId ? <Link key="company" className="text-brand-ink underline" href={`/competitive-intelligence/companies/${encodeURIComponent(operation.companyId)}`}>{operation.companyName ?? "Company"}{operation.companyStatus === "archived" ? " · Archived / read-only" : ""}</Link> : "Workspace",
     operation.state.replaceAll("_", " "),
-    operation.createdAt.slice(0, 16).replace("T", " "),
+    <div key="time"><time dateTime={operation.createdAt}>{operation.createdAt.replace("T", " ").replace(/Z$/, " UTC")}</time>{operation.startedAt ? <p className="text-xs text-ink-muted">Started: <time dateTime={operation.startedAt}>{operation.startedAt.replace("T", " ").replace(/Z$/, " UTC")}</time></p> : <p className="text-xs text-ink-muted">Not started</p>}</div>,
     <Link key="action" className="text-brand-ink underline" href={operationHref({ ...operation, resultRoute: operation.companyStatus === "archived" ? operation.resultRoute : issues.find((issue) => issue.lastOperationId === operation.id)?.primaryActionRoute ?? operation.resultRoute })}>{operation.companyStatus === "archived" ? "Inspect history" : operation.state === "awaiting_review" ? "Review" : ["failed", "blocked", "unresolved", "stale", "partially_succeeded"].includes(operation.state) ? "Resolve / inspect" : "Open result / progress"}</Link>,
   ])} />;
 }
@@ -198,11 +205,11 @@ async function PolicyReviewView() {
   const records = await safe("policy_feedback", () => getCiRepository().signals.listFeedbackEvents({ limit: 5_000 }));
   if (!records) return <Unavailable what="Feedback decisions" />;
   const report = aggregateFeedback(records);
-  const markdown = renderFeedbackReportMarkdown(report);
+  const markdown = `${renderFeedbackReportMarkdown(report)}\n\nCoverage: latest 5,000 recorded decisions maximum, across all dates. This is a bounded sample, not a complete lifetime report. Company selection and spend date ranges do not filter it.\n`;
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-3">
-        <StatTile label="Recorded decisions" value={String(report.totalDecisions)} hint={report.firstDecisionAt ? `Since ${report.firstDecisionAt.slice(0, 10)}` : "None yet"} />
+        <StatTile label="Decisions in loaded sample" value={String(report.totalDecisions)} hint={report.firstDecisionAt ? `Latest 5,000 maximum; ${report.firstDecisionAt.slice(0, 10)} to ${report.lastDecisionAt?.slice(0, 10)} (UTC)` : "No recorded decisions"} />
         <StatTile label="Proposed changes" value={String(report.proposals.length)} hint="Read-only; nothing is applied from here" />
         <StatTile label="Latest decision" value={report.lastDecisionAt ? report.lastDecisionAt.slice(0, 10) : "–"} hint={`Under ranking policy ${(report.policyVersions.ranking ?? ["unknown"]).join(", ")}`} />
       </div>
@@ -225,7 +232,7 @@ async function PolicyReviewView() {
               : "No decisions recorded yet. Accepting, rejecting or correcting signals and stages feeds this view."}
           </p>
         )}
-        <p className="mt-4 text-xs text-ink-muted">Applying a proposal is a code change with a new policy version. Run <code>npm run db:ci:feedback-report</code> for the same list as a Markdown file.</p>
+        <p className="mt-4 text-xs text-ink-muted">Applying a proposal is a code change with a new policy version. <code>npm run db:ci:feedback-report</code> produces a separate report from the local database by default, using up to 20,000 decisions; it can differ from this sample.</p>
       </Card>
       <Card title="Report as Markdown">
         <details>

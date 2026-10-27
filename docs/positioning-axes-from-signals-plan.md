@@ -1,5 +1,7 @@
 # Positioning axes from signals — functional description and implementation scenario
 
+For current delivery/rollout status across the app, see the [A01-A14 summary](ui-ux-implementation-summary-2026-10-26.md). Original "Today" and scenario sections below describe the design baseline; the A10 update takes precedence where they differ.
+
 **A10 implementation update (2026-10-26):** map meaning now uses confirmed workspace-wide reset, not retained axis-pair snapshots. Changing axes atomically clears placements and invalidates pending suggestions; returning to an old pair does not restore them. Manual labels disable rubric scoring. Assessment, topic candidates, generation and review follow displayed company scope, while axis selection remains workspace-wide. Numeric controls support pointer-free placement/adjustment and failed saves retain the persisted view. Migration `0036_positioning_revision.sql` adds revision guards against late writes; exact pending IDs and current Signal/rubric fingerprints protect review. See [A10 validation](./ui-ux-audit-2026-10-26.md#a10-validation-and-behavior).
 
 Status: implemented on `claude/multi-company-timeline-context-825a21` (decisions recorded in section 5). Source: framework D3, `docs/market-dossier-framework.md`; deferral recorded in `docs/market-dossier-implementation-plan.md` (sections 1 and 9). Readiness declaration `AXIS_CANDIDATE_READINESS` already exists in `lib/competitive-intelligence/readiness.ts`.

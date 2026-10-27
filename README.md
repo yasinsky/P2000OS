@@ -1,12 +1,10 @@
 # PMM OS
 
-PMM OS is a modular product marketing operating system. The current workspace includes three available modules:
+PMM OS is a product marketing workspace: **Dataset** collects and prepares sources, **Exploration** supports cited reading and explicit gap filling, and **Context** turns reviewed knowledge into comparisons, Timeline events and briefs. The root opens Dataset. Companies, Personas and Regulators share this flow; Email Intake is an optional capture channel rather than a separate inbox/review application.
 
-- **Competitive Intelligence** — capture immutable public competitor evidence, detect changes, generate evidence-backed insights, and produce versioned competitive briefs.
-- **AI Cost Lab** — track the usage, cost, rates, reliability, and routing of AI-powered product experiences.
-- **Email Intake** — preserve forwarded email source, separate user commentary, review uncertain parsing, and retrieve traceable email evidence.
+**Dashboards** contains AI cost, routing and operational visibility; AI Cost Lab is not a separate module or navigation destination. D1 stores workspace intelligence, while preserved email and capture settings remain owner-scoped in Supabase. AI workflows use the server-side AI Reasoning Router.
 
-The modules share the application shell and Cloudflare D1 while keeping their workflows and data boundaries explicit. AI workflows additionally use the server-side AI Reasoning Router.
+See the [A01-A14 implementation summary and documentation inventory](docs/ui-ux-implementation-summary-2026-10-26.md) for the completed audit changes, validation and rollout boundaries. A [Notion-ready update](docs/notion-ui-ux-update-2026-10-26.md) is prepared for manual publication; publication and production deployment are not verified.
 
 ## Navigation and views
 
@@ -28,19 +26,9 @@ Migrations `0020_self_company.sql` (the Self company) and `0021_regulator_review
 
 ## Email Intake
 
-Email Intake is available at `/email-intake`. Release 0.2 includes:
+Email capture is configured in Settings -> Email capture (`/settings?tab=intake`). Preserved arrivals are inspected and explicitly imported from Dataset -> Files. The old Inbox, email Search/Review/Detail and email-specific AI/chat application are retired; retained Supabase tables and historical release notes do not imply those UI features are current.
 
-- source-first manual capture inside the private PMM OS boundary;
-- SHA-256 source preservation, size/checksum traceability, and protected `.eml` download;
-- deterministic forwarded-boundary/header parsing with candidates, confidence, and warnings;
-- separate original email, user note, participants, duplicate link, processing ledger, and immutable corrections;
-- Inbox, Evidence search, Issues, Detail, Settings, and in-product Release Notes;
-- keyword retrieval that identifies subject, original-email, and user-note matches;
-- versioned competitive-intelligence extraction with factual raw fields, confidence-scored business interpretation, verbatim-cited evidence objects, company narrative comparison, knowledge-graph relationships, and section-specific semantic segments;
-- a deployed and live-verified Supabase/Postmark preservation, structured-parsing, and Phase 4 safe-preview backend;
-- an explicit enablement plan for confidential analysis plus follow-on hybrid retrieval, organization views, and portfolio-wide grounded questions.
-
-Postmark preservation, Supabase Auth/PostgreSQL/private Storage/RLS, structured parsing, attachment preservation, recovery, and the Phase 4 preview pipeline are deployed in the linked non-production backend. The current application reads those owner-scoped Supabase records and preserves raw MIME as immutable evidence. Competitive analysis remains explicitly user-triggered and confidential-provider approval gated; if no approved analysis or embedding model is configured, it records an unresolved attempt without transmitting email content. See [Email Intake architecture](docs/email-intake.md) and [release notes](docs/email-intake-release-notes.md).
+Postmark preserves immutable raw MIME with checksums and owner-scoped access. Existing backend parsing, attachments, safe previews and recovery remain separate from the current deterministic Files import/review flow. Current single sign-in uses the Cloudflare Access-to-Supabase bridge with RLS; there is no cookie-session fallback when the bridge is unavailable. Optional title assistance and cited reading retain explicit provider/approval boundaries. See [current Email Intake architecture](docs/email-intake.md#files-pipeline-and-single-sign-in-current) and [historical release notes and A12 update](docs/email-intake-release-notes.md).
 
 ### Settings and guide delivery recovery
 
@@ -61,6 +49,20 @@ Every captured email requires manual review, even when a company is confidently 
 Manual review and conversion do not call AI. Optional **AI title assistance** discloses its input (up to 1,200 Markdown characters), configured confidential provider routing, economy tier and $0.01 task ceiling before requesting a suggestion. Compare the current/proposed title, then apply or reject it; failure or rejection changes neither the source nor the review. The title changes only on explicit application; original filenames, assets and text are retained independently. This is title preparation, not automatic full-text cleanup, analysis or Timeline-event creation.
 
 Files, Exploration source lists and evidence details use the same document title. File states distinguish **Source stored**, **Text ready**, **Needs review**, **Processing**, **Unresolved** and **Failed**; Text ready describes readable text, not completed intelligence. PDF/deck conversion with no extracted body text remains source-only and needs attention unless usable text is supplied manually. Source previews distinguish retained binary assets, sanitized email HTML, remote source links and missing assets; raw captured email is not copied into Dataset.
+
+### Responsive and accessible inspection
+
+Dataset -> Files keeps wide file columns in a named, keyboard-focusable horizontal scroll region rather than widening the page. Filenames are native preview buttons with visible focus and selected state. Activate one with Enter or Space to move focus to its preview, use Tab to reach Source/Markdown/Metadata and activate the desired view, then use **Back to file list** to return to that filename. If filters have removed the originating row, focus returns to the file-list region instead. Pointer row selection remains supported. Preview loading and errors are explicit; **Retry preview** retries only that read. Markdown is a focusable scroll region; long filenames, labels, URLs and metadata stay within their own card/scroll region. Review, import, labels, dismissal and source privacy behavior are unchanged.
+
+Dashboards -> Spend & usage -> Estimated spend per day provides **View all values as a table** below the visual chart. The native disclosure works with Enter/Space and exposes every UTC date (including year and zero-spend days) and its formatted USD amount, using exactly the same values/formatting as the pointer tooltips. The table has column/row headers and a caption, with a keyboard-focusable vertical scroll region for long periods. It represents estimated spend, not confirmed billing, and does not change date windows or cost calculations.
+
+### Dashboard identity and coverage
+
+Spend and routing task/attempt metrics apply the selected UTC period. Spend lists show the top 10 positive-cost workflows, with company (when linked), action and full UTC record time; unlinked workflows disclose **Company not linked** and use their first usage time in the selected period. Repeated company actions keep distinct workflow keys, and IDs are available only in expandable technical details. **Cost per successful usage event** averages priced successful events, not completed operations or runs; amounts and denominators are unchanged.
+
+Operations is workspace-wide across all dates, not the spend date range or company selection. Current work loads up to 200 operations (running, queued, awaiting review, newest first within each state); history loads the newest 50 non-current or archived-company records by creation time, filtering before the limit. State counts describe that loaded history. Open issues show the latest 50 active-company records by last-seen time. Requested and actual started times are distinct and UTC-labelled; exact review/recovery links and archived read-only behavior remain.
+
+Policy review uses the latest 5,000 recorded decisions across all dates and labels its sample/date bounds; it does not claim complete lifetime coverage or apply proposed changes. Routing quotas show current configuration/calibration over each scope's rolling window, not historical state for the selected reporting period.
 
 ### Explicit gap search and cited reading
 

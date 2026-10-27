@@ -20,7 +20,7 @@ Provide runner secrets through environment variables, never command arguments or
 
 ## PR review rule
 
-Every new external I/O dependency in an existing page or shared layout needs a local fallback and a regression test. Put both service construction and `await` inside the boundary. Catch only the optional operation; preserve failures of authentication, authorization, and essential page data. Unavailable advice must disappear, never become a fabricated zero-cost estimate. The checklist is in `.github/pull_request_template.md`.
+Every new external I/O dependency in an existing page or shared layout needs a local failure boundary and a regression test. Put both service construction and `await` inside the boundary. Catch only the optional operation; preserve failures of authentication, authorization, and essential page data. Unavailable advice must not become a fabricated zero-cost estimate. In Settings, a quota failure retains an explicit unavailable/retry section rather than hiding limits; capture alias/sender/guide failures are independently recoverable and never unlock first-run setup. See [settings recovery](../README.md#settings-and-guide-delivery-recovery). The checklist is in `.github/pull_request_template.md`.
 
 The quota regression tests execute all five actual page functions with failing advisor initialization, rejected queries, and a real Miniflare D1 binding missing the new schema. They also render the actual cost-hint and Settings components with null data. Healthy advice remains covered.
 

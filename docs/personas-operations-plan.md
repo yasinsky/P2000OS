@@ -1,5 +1,7 @@
 # Operations with Personas: audit and implementation plan
 
+**Historical design plan; current-source reconciliation (26 October):** the [Personas contract](personas.md) and [A11 evidence](ui-ux-audit-2026-10-26.md#a11-validation-and-behavior) now cover correction, archive/restore, separate decision/validation work and lens effects. Buyer-committee and content-targeting vocabularies remain distinct with a related-filter crosswalk, not one merged vocabulary. Do not treat every proposed wizard, grading or extraction feature below as delivered. See the [A01-A14 summary](ui-ux-implementation-summary-2026-10-26.md).
+
 Status: plan, 2026-10-19. Applies the Market Dossier framework (source grades D1, readiness gates, corroboration, feedback loop) to the Personas module, and connects persona knowledge to the competitive analysis. Companion to `market-dossier-implementation-plan.md`; it depends on that plan's foundation branch.
 
 ## 1. What the module holds today (audit of migration 0019 and the code)

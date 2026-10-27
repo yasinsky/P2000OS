@@ -3013,6 +3013,7 @@ export class D1CompetitiveIntelligenceRepository {
 
   async listOperations(options: {
     active?: boolean;
+    history?: boolean;
     companyId?: string;
     limit?: number;
   } = {}) {
@@ -3021,6 +3022,9 @@ export class D1CompetitiveIntelligenceRepository {
     if (options.active) {
       where.push("o.state IN ('queued','running','awaiting_review')");
       where.push("(o.company_id IS NULL OR c.status = 'active')");
+    }
+    if (options.history) {
+      where.push("(o.state NOT IN ('queued','running','awaiting_review') OR c.status = 'archived')");
     }
     if (options.companyId) {
       where.push("o.company_id = ?");
@@ -3031,9 +3035,8 @@ export class D1CompetitiveIntelligenceRepository {
       ${operationSelect}
       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
       ORDER BY
-        CASE o.state WHEN 'running' THEN 0 WHEN 'queued' THEN 1
-          WHEN 'awaiting_review' THEN 2 ELSE 3 END,
-        o.created_at DESC
+        ${options.history ? "" : "CASE o.state WHEN 'running' THEN 0 WHEN 'queued' THEN 1 WHEN 'awaiting_review' THEN 2 ELSE 3 END,"}
+        o.created_at DESC, o.id DESC
       LIMIT ?
     `).bind(...values).all<Row>();
     return result.results.map(mapOperation);

@@ -16,7 +16,15 @@ It does not own CRM, sales pipelines, roadmap planning, campaign execution, gene
 
 ## Routes
 
-User routes:
+### Current user journey
+
+The root opens Dataset, not a module picker. Dataset contains Files, Companies, Sources, Personas and Regulators. Exploration supports evidence/Statements, explicit public gap search and cited reading; optional chat-extracted dates remain reviewed Timeline candidates. Context contains reviewed Timeline events, insights, comparisons, positioning and company/stakeholder outputs. Dashboards operates the workspace; Settings configures capture and budgets.
+
+Company selection uses All/subset/**Reset to all**, with no Competitors-only mode. Regulatory management is in Dataset; independently labelled regulatory market context connects the same sources, Statements, accepted Signals and Timeline events without copying them into each competitor. Aggregate market-dossier export is removed; individual company dossiers and stakeholder Markdown remain. Preparation, search, reading and acceptance are explicit separate actions. See the [A01-A14 summary](ui-ux-implementation-summary-2026-10-26.md) and [README](../README.md) for the current contracts, coverage and rollout boundaries.
+
+### Retained details, redirects and operational routes
+
+These are compatibility/detail paths, not the primary navigation:
 
 - `/competitive-intelligence`
 - `/competitive-intelligence/companies`

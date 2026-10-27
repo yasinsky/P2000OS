@@ -574,27 +574,29 @@ function workflowDate(value: unknown) {
   return new Intl.DateTimeFormat("en-GB", {
     day: "numeric",
     month: "short",
+    year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    second: "2-digit",
     hour12: false,
     timeZone: "UTC",
-  }).format(date);
+  }).format(date) + " UTC";
 }
 
 function mapWorkflowBreakdown(row: WorkflowBreakdownRow, countLabel: "usage event" | "successful event"): Breakdown {
   const workflow = String(row.workflow ?? row.label ?? "Unknown workflow");
   const companyName = row.companyName == null ? null : String(row.companyName);
   const action = workflowActionLabel(workflow);
-  const date = workflowDate(row.operationAt);
+  const date = workflowDate(row.operationAt ?? row.firstUsageAt);
   const count = number(row.eventCount);
   const context = [
-    companyName ? action : workflow === "public-source-collection" ? "Rendered webpage retrieval" : "AI workflow",
-    date,
+    companyName ? action : workflow === "public-source-collection" ? "Rendered webpage retrieval" : "Company not linked",
+    date ? `${row.operationAt ? "Record time" : "First usage in period"} ${date}` : "Time unavailable",
     count ? `${count} ${countLabel}${count === 1 ? "" : "s"}` : null,
   ].filter(Boolean).join(" · ");
   return {
     id: workflow,
-    label: companyName ?? (workflow === "public-source-collection" ? "Public sources" : action),
+    label: companyName ? `${companyName} · ${action}` : workflow === "public-source-collection" ? "Public sources" : action,
     detail: context,
     value: money(row.valueMicros) ?? 0,
   };
@@ -611,6 +613,15 @@ function workflowContextJoins() {
     LEFT JOIN ci_profile_proposal_runs proposal
       ON u.workflow = 'ci-evidence-profile-proposal-' || proposal.id
     LEFT JOIN ci_companies proposal_company ON proposal_company.id = proposal.company_id
+    LEFT JOIN ci_dossiers dossier ON u.workflow = 'ci-dossier-' || dossier.id
+    LEFT JOIN ci_companies dossier_company ON dossier_company.id = dossier.company_id
+    LEFT JOIN ci_operations workflow_operation ON workflow_operation.id = CASE
+      WHEN u.workflow GLOB 'ci-signals-*' THEN substr(u.workflow, length('ci-signals-') + 1)
+      WHEN u.workflow GLOB 'ci-event-extraction-*' THEN substr(u.workflow, length('ci-event-extraction-') + 1)
+      WHEN u.workflow GLOB 'ci-trend-synthesis-*' THEN substr(u.workflow, length('ci-trend-synthesis-') + 1)
+      WHEN u.workflow GLOB 'ci-positioning-*' THEN substr(u.workflow, length('ci-positioning-') + 1)
+    END
+    LEFT JOIN ci_companies operation_company ON operation_company.id = workflow_operation.company_id
   `;
 }
 
@@ -629,8 +640,9 @@ async function getCostWorkflowBreakdown(
     SELECT u.workflow,
       ${valueExpression} AS valueMicros,
       COUNT(*) AS eventCount,
-      COALESCE(scan_company.name, evidence_company.name, proposal_company.name) AS companyName,
-      COALESCE(scan.started_at, evidence.retrieved_at, proposal.created_at) AS operationAt
+      COALESCE(scan_company.name, evidence_company.name, proposal_company.name, dossier_company.name, operation_company.name) AS companyName,
+      COALESCE(scan.started_at, evidence.retrieved_at, proposal.created_at, dossier.composed_at, workflow_operation.started_at, workflow_operation.created_at) AS operationAt,
+      MIN(u.timestamp) AS firstUsageAt
     FROM usage_events u
     ${workflowContextJoins()}
     WHERE u.timestamp >= ? AND u.timestamp < ?
@@ -1034,6 +1046,7 @@ export async function getCostLabCostOverview(input: Date | CostPeriod = new Date
     const date = new Date(firstDay.getTime() + index * 86_400_000);
     const key = date.toISOString().slice(0, 10);
     return {
+      date: key,
       label: new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(date),
       value: dailyByDate.get(key) ?? 0,
     };

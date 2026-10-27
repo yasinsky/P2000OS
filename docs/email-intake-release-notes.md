@@ -2,6 +2,8 @@
 
 Updated 24 September 2026. The source-first foundation was first released on 3 August 2026.
 
+**Current-source notice (26 October 2026):** the standalone Inbox/Search/Review/Detail/chat application described by historical entries is retired. Capture settings and Dataset Files import/review are current; A12 settings/guide recovery is documented below. See [current architecture](email-intake.md#files-pipeline-and-single-sign-in-current), [A01-A14 summary](ui-ux-implementation-summary-2026-10-26.md) and [Notion-ready draft](notion-ui-ux-update-2026-10-26.md). This notice does not establish a new deployment.
+
 Backend Phase 2 reliable ingestion, Phase 3 structured parsing, the candidate nullability hotfix, and the owner-scoped Supabase UI cutover were deployed or locally accepted on 4 August 2026. The local authenticated application now shows the records written by the live Postmark pipeline.
 
 ## Release-note rule
@@ -31,7 +33,7 @@ Failed reads previously looked like an unconfigured account, and a failed guide 
 
 Users can recover known failures without recreating capture settings or duplicating email submissions, while seeing which recipient still needs attention.
 
-Requires Supabase migration `20261026210000_email_intake_guide_delivery.sql` before deployment. No linked-backend migration or real email send was performed. See [operator recovery](../README.md#settings-and-guide-delivery-recovery) and [A12 validation](./ui-ux-audit-2026-10-26.md#a12-validation-and-behavior). First-upload/review-ratio nudges are unchanged.
+Requires Supabase migration `20261026210000_email_intake_guide_delivery.sql` before deployment. The user subsequently reported successful SQL execution; its target/application was not independently verified. No linked-backend migration was performed by the assistant and no real email was sent. See [operator recovery](../README.md#settings-and-guide-delivery-recovery) and [A12 validation](./ui-ux-audit-2026-10-26.md#a12-validation-and-behavior). First-upload/review-ratio nudges are unchanged.
 
 ## Prepared 24 September 2026 · A ranked triage queue with explained order, bulk actions and linked copies
 

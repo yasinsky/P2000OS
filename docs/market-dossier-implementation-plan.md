@@ -1,6 +1,8 @@
 # Market dossier: technical implementation plan
 
-Status: plan, 2026-10-19. Turns the four PRD-prompts and `market-dossier-framework.md` into one coherent build across the existing rail shell. Nothing here is implemented yet.
+Status: original plan, 2026-10-19. Turns the four PRD-prompts and `market-dossier-framework.md` into one coherent build across the existing rail shell. The "existing/planned" distinctions below are a snapshot of that date, not today's delivery status.
+
+**Superseding implementation decisions (26 October):** see the [A01-A14 delivery summary](ui-ux-implementation-summary-2026-10-26.md). Regulators now belongs in Dataset; aggregate market-dossier export is removed, not renamed. Source-backed events require review; positioning includes scoped suggestions and confirmed workspace-wide reset. The original plan below remains design history, not an instruction to reintroduce retired surfaces.
 
 Inputs:
 

@@ -2,7 +2,9 @@
 
 Decision recorded 30 August 2026.
 
-## Current operating mode
+**Historical decision, superseded in current source (26 October):** `getSupabaseSession()` now requires the Cloudflare Access-to-Supabase mapped-owner bridge and returns explicit disabled/unenrolled/unavailable states; the app has no Supabase sign-in/cookie fallback. The old "must remain false" direction below applies to the August decision only, not current runtime configuration. Current contract: [Email Intake](email-intake.md#files-pipeline-and-single-sign-in-current). This update does not verify signing/mapping deployment, gate acceptance or a multi-user rollout; retained acceptance checks still require environment-specific evidence.
+
+## Operating mode at the decision date
 
 Email Intake remains a single-user workspace. Cloudflare Access continues to
 verify the interactive user at the application boundary, but Email Intake

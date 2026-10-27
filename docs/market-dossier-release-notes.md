@@ -1,3 +1,23 @@
+## Dashboard truth and complete audit summary (UI/UX audit A14)
+
+**Status:** implemented locally on `audit/ui-ux-app-flows`; deployment not verified. A14 adds no migration or dependency. The [A01-A14 summary](ui-ux-implementation-summary-2026-10-26.md) includes the documentation reconciliation inventory; the [Notion-ready update](notion-ui-ux-update-2026-10-26.md) awaits manual publication.
+
+- **What changed:** workflow spend identifies linked company/action/full UTC record time, with IDs in technical details and explicit unlinked-company/first-usage fallback. Cost per successful usage event is named for its actual denominator. Spend/routing apply their reporting period; quotas are current rolling-window state. Operations declares all-date bounded coverage, filters history before its newest-50 limit and distinguishes requested/started time. Policy review declares its latest-5,000 decision sample/date bounds.
+- **Why:** UUID-heavy labels hid the work's identity, active rows could starve history after a shared limit, and generic recent-period copy misrepresented all-date data.
+- **Goal and user value:** distinguish repeated company runs and inspect the right operation/result without inferring exhaustive or recent-period coverage.
+
+Validation: 86 connected tests, actual isolated SQLite joins/history queries, production build and baseline-only TypeScript diagnostics. All four local dashboard views showed correct descriptions/date-control visibility and no document overflow at 320/768/1280px. Exact final lint/documentation checks and limitations are in the [audit](ui-ux-audit-2026-10-26.md#a14-validation-and-behavior). No production mutation, new deployment, live email or paid AI call.
+
+## Responsive and accessible inspection (UI/UX audit A13)
+
+**Status:** implemented locally on `audit/ui-ux-app-flows`; not deployed. A13 adds no migration or dependency.
+
+- Files grid/card sizing and the bulk-label selector now constrain intrinsic widths. Wide file tables scroll locally, including with very long names and labels; preview Markdown, metadata and original filenames wrap or scroll within their cards.
+- Native filename preview buttons expose their destination/selection, move focus into the preview and offer **Back to file list** with origin-focus restoration. A filtered-out origin falls back to the persistent file-list region. Pointer row opening remains available without duplicate filename-click fetches. Preview errors have an explicit retry action.
+- Daily spend retains its visual chart and adds a native **View all values as a table** disclosure. Every full UTC date and formatted USD amount is available without hover, including zero and sub-cent values. Calculations and reporting periods are unchanged.
+
+Validation: 72 connected tests; production build; changed-file ESLint and diff checks; TypeScript has only the six known baseline test diagnostics. Browser validation covered long-name/multi-label Files, bulk selection and all preview views at 320/390/768px and desktop, keyboard activation/view switching/return, failed-read retry, 90-day chart disclosure and final Dataset/More navigation. See the [audit](./ui-ux-audit-2026-10-26.md#a13-validation-and-behavior) for boundaries. No production write, deployment, commit or live provider call.
+
 ## Recoverable settings and guide delivery (UI/UX audit A12)
 
 **Status:** implemented locally on `audit/ui-ux-app-flows`; not deployed. Apply the Supabase migration `20261026210000_email_intake_guide_delivery.sql` before deployment, in addition to the earlier A09/A10 D1 prerequisites.

@@ -2,6 +2,8 @@
 
 Recorded 30 August 2026 before Milestone 0 implementation.
 
+**Historical snapshot, not current runtime guidance.** Current source uses Dataset Files, Settings and the Access-to-Supabase bridge, not the cookie-session/email-inbox UI below. See [current Email Intake](email-intake.md#files-pipeline-and-single-sign-in-current) and the [A01-A14 summary](ui-ux-implementation-summary-2026-10-26.md). Original observations and gate decisions are retained without implying present deployment acceptance.
+
 ## Decision update: single-user mode
 
 The identity work described below is no longer an active Milestone 0 cutover.
