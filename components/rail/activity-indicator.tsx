@@ -58,7 +58,7 @@ export function ActivityIndicator() {
   return (
     <div role="status" className="flex flex-wrap items-center gap-2 text-xs">
       {running ? <Link href="/dashboards?view=operations#active-operations" title="Current operations, up to 200; not individual proposals" className="rounded-full bg-brand-tint px-3 py-1 font-medium text-brand-ink">{running} running</Link> : null}
-      {review ? <Link href="/competitive-intelligence/issues?category=review" title="Operations awaiting review, up to 200; not individual proposals" className="rounded-full bg-brand-tint px-3 py-1 font-medium text-brand-ink">{review} to review</Link> : null}
+      {review ? <Link href="/competitive-intelligence/issues?category=review" title="Operations awaiting review, up to 200; not individual proposals" className="rounded-full bg-brand-tint px-3 py-1 font-medium text-brand-ink">{review} awaiting review</Link> : null}
       {error ? <span className="text-warning">{operations.length ? "Activity stale · last known state" : "Activity unavailable"} · {error} <button type="button" className="underline" onClick={() => setRetry((value) => value + 1)}>Retry activity</button> · <Link href="/dashboards?view=operations" className="underline">Details</Link></span> : null}
     </div>
   );

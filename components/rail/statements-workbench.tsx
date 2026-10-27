@@ -286,6 +286,16 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
           <div className="min-w-0">
             <p className="text-xs font-medium text-ink">Use current filters</p>
             <p className="text-xs text-ink-muted">{chatCoverageText(plan.coverage)}</p>
+            {plan.coverage.eligible > plan.coverage.included && readingIds === null ? (
+              <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-ink">
+                Only {plan.coverage.included} of {plan.coverage.eligible} will be read. Focus the answer on one company:
+                {plan.coverage.companies.map((company) => (
+                  <button key={company.id} type="button" disabled={busy} className="rounded-full bg-subtle px-2 py-0.5 text-brand-ink underline" onClick={() => setReadingIds(pool.filter((statement) => statement.companyId === company.id).slice(0, MAX_CHAT_STATEMENTS).map((statement) => statement.id))}>
+                    {company.name} ({Math.min(company.eligible, MAX_CHAT_STATEMENTS)}{company.eligible > MAX_CHAT_STATEMENTS ? ` of ${company.eligible}` : ""})
+                  </button>
+                ))}
+              </p>
+            ) : null}
             <p className="text-xs text-ink-muted">{narrow ? "Current filters and display order." : "All statements on this page; local filters ignored, source order retained."} {pool.length > MAX_CHAT_STATEMENTS ? `Only the first ${MAX_CHAT_STATEMENTS} will be read. Narrow filters to focus the answer; this is not exhaustive.` : ""}</p>
           </div>
           <Switch checked={narrow} onChange={setNarrow} label="Use current filters" />

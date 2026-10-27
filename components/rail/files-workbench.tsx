@@ -825,7 +825,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
                 onClick={() => setAttention(!attention)}
                 className={`mb-0.5 rounded-full px-3 py-1 text-xs font-medium ${attention ? "bg-warning-tint text-warning" : "bg-subtle text-ink-muted hover:text-ink disabled:opacity-50"}`}
               >
-                Needs attention · {attentionCount}
+                Files needing attention · {attentionCount}
               </button>
               <Select label="Type" value={type} onChange={setType} options={typeOptions} />
             </div>
