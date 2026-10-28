@@ -485,6 +485,28 @@ export function CompanyProfileScanAction({
   );
 }
 
+export function FindOfficialSourcesAction({ companyId, disabled = false }: { companyId: string; disabled?: boolean }) {
+  const { act, pending, message, tone } = useApiAction();
+  return (
+    <div className="ci-inline-action">
+      <button
+        type="button"
+        className="button secondary"
+        disabled={pending || disabled}
+        title="Reads the company's own site politely (robots-aware, spaced requests). Confirmed own-domain sources are added; the rest are proposed."
+        onClick={() => void act(
+          `/api/v1/competitive-intelligence/companies/${companyId}/source-discovery`,
+          {},
+          { success: "Official source search finished. New sources appear in the register." },
+        )}
+      >
+        {pending ? "Finding sources…" : "Find official sources"}
+      </button>
+      <StatusMessage message={message} tone={tone} />
+    </div>
+  );
+}
+
 export function CompanyFactDiscoveryForm({
   companyId,
   disabled = false,
