@@ -9,6 +9,7 @@ import {
   CompanyLogoForm,
   CompanyFactDiscoveryForm,
   CompanyProfileScanAction,
+  FindOfficialSourcesAction,
 } from "../../../../../components/competitive-intelligence-actions";
 import { CompanyProfileReviewQueue } from "../../../../../components/rail/review-queue";
 import { CompanyLogo } from "../../../../../components/company-logo";
@@ -451,6 +452,7 @@ async function SourcesTab({ companyId, active, category }: { companyId: string; 
       <Section
         title="Source register"
         description="Every configured source and every source a scan discovered but does not monitor, with its grade, monitoring state, last check, the evidence it produced and why it matters."
+        action={active ? <FindOfficialSourcesAction companyId={companyId} /> : undefined}
       >
         {register ? (
           <SourceRegisterTable

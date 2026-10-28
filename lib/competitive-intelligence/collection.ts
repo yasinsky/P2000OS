@@ -5,6 +5,8 @@ import {
   sha256,
 } from "./content";
 import type { UsageEventTelemetry } from "../ai-telemetry/d1-usage-telemetry";
+import { parseFeed } from "./feed-adapter";
+import { createHostThrottle, robotsCrawlDelayMs } from "./host-throttle";
 import { CiValidationError } from "./types";
 import { normalizePublicUrl } from "./validation";
 
@@ -19,6 +21,14 @@ export const CI_FETCH_LIMITS = {
 
 export const CI_FETCH_USER_AGENT =
   "PMMOSCompetitiveIntelligence/1.0 (+https://pmm-os.local/competitive-intelligence)";
+
+// Real network fetches share one throttle so no site sees bursts from this app.
+// Injected fetchers (tests, fixtures) skip it.
+const hostThrottle = createHostThrottle();
+
+async function politeWait(fetcher: FetchLike, url: URL) {
+  if (fetcher === (fetch as FetchLike)) await hostThrottle.wait(url.hostname);
+}
 
 export type FetchLike = (
   input: RequestInfo | URL,
@@ -468,6 +478,7 @@ async function assertRobotsAllowed(fetcher: FetchLike, target: URL) {
   ) {
     let response: Response;
     try {
+      await politeWait(fetcher, robotsUrl);
       response = await fetcher(robotsUrl, {
         headers: { "user-agent": CI_FETCH_USER_AGENT, accept: "text/plain" },
         redirect: "manual",
@@ -500,6 +511,8 @@ async function assertRobotsAllowed(fetcher: FetchLike, target: URL) {
       return response.status >= 400 && response.status < 500;
     }
     const text = await readBoundedText(response, CI_FETCH_LIMITS.maxRobotsBytes);
+    const crawlDelay = robotsCrawlDelayMs(text, CI_FETCH_USER_AGENT);
+    if (crawlDelay) hostThrottle.setInterval(target.hostname, crawlDelay);
     if (!robotsAllowsPath(text, target.pathname)) {
       throw new SourceAcquisitionError(
         "The source is disallowed by the site’s robots policy.",
@@ -560,7 +573,7 @@ function assertCollectableResponse(response: Response) {
   const contentType = response.headers.get("content-type");
   const supported =
     contentType == null ||
-    /^(text\/html|text\/plain|application\/xhtml\+xml)(?:;|$)/i.test(contentType);
+    /^(text\/html|text\/plain|application\/xhtml\+xml|application\/(?:rss|atom)\+xml|application\/xml|text\/xml)(?:;|$)/i.test(contentType);
   if (!supported) {
     throw new SourceAcquisitionError(
       "This evidence format is not supported in v1.",
@@ -645,13 +658,14 @@ export async function resolveRedirectChain(
       // is configured, the renderer branch above is the primary page transport.
       try {
         const headers = new Headers({
-          accept: "text/html,application/xhtml+xml,text/plain;q=0.9",
+          accept: "text/html,application/xhtml+xml,application/rss+xml,application/atom+xml,application/xml;q=0.8,text/plain;q=0.9",
           "user-agent": CI_FETCH_USER_AGENT,
         });
         if (options.etag) headers.set("if-none-match", options.etag);
         if (options.lastModified) {
           headers.set("if-modified-since", options.lastModified);
         }
+        await politeWait(fetcher, new URL(currentUrl));
         response = await fetcher(currentUrl, {
           headers,
           redirect: "manual",
@@ -744,6 +758,18 @@ export async function resolveRedirectChain(
   );
 }
 
+/** A feed or sitemap becomes dated evidence lines: "2025-10-14 · Title · URL". */
+function feedDocument(xml: string, feed: NonNullable<ReturnType<typeof parseFeed>>, finalUrl: string) {
+  const channelTitle = xml.match(/<(?:channel|feed)\b[^>]*>[\s\S]*?<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1];
+  const title = channelTitle
+    ? normalizeEvidenceText(channelTitle.replace(/<!\[CDATA\[|\]\]>/g, "")).slice(0, 160)
+    : new URL(finalUrl).hostname;
+  const text = feed.entries
+    .map((entry) => [entry.publishedAt?.slice(0, 10), entry.title, entry.url].filter(Boolean).join(" · "))
+    .join("\n");
+  return { title, language: null, text: normalizeEvidenceText(text) };
+}
+
 export async function acquirePublicDocument(
   inputUrl: string,
   options: {
@@ -784,7 +810,19 @@ export async function acquirePublicDocument(
   );
   const isHtml =
     contentType == null || /html|xhtml/i.test(contentType);
-  const extracted = isHtml
+  const feed = !isHtml || /^\s*<\?xml/i.test(originalContent)
+    ? parseFeed(originalContent, finalUrl)
+    : null;
+  if (!isHtml && !feed && /xml/i.test(contentType ?? "")) {
+    throw new SourceAcquisitionError(
+      "This evidence format is not supported in v1.",
+      "UNSUPPORTED_CONTENT_TYPE",
+      response.status,
+    );
+  }
+  const extracted = feed
+    ? feedDocument(originalContent, feed, finalUrl)
+    : isHtml
     ? extractHtmlDocument(originalContent)
     : {
         title: new URL(finalUrl).hostname,
