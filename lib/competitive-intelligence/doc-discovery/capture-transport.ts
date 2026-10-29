@@ -125,13 +125,13 @@ export interface BrowserlessOptions {
   token: string;
   baseUrl?: string;
   fetcher?: typeof fetch;
-  /** Names of the stealth/proxy launch parameters; they must be verified against Browserless's Launch Parameters page. */
-  stealthParams?: Record<string, string>;
-  proxyParams?: Record<string, string>;
 }
 
 const DEFAULT_BROWSERLESS = "https://production-sfo.browserless.io";
 
+// Verified against docs.browserless.io (2026-10-29): /map and /smart-scrape take `proxy` ("datacenter" |
+// "residential") in the JSON body; /unblock takes `proxy=residential` as a query parameter; `stealth=true`
+// is a launch query parameter. /map is available on Cloud plans only.
 export function createBrowserlessCaptureTransport(options: BrowserlessOptions): CaptureTransport {
   const fetcher = options.fetcher ?? fetch;
   const base = (options.baseUrl ?? DEFAULT_BROWSERLESS).replace(/\/$/, "");
@@ -142,58 +142,52 @@ export function createBrowserlessCaptureTransport(options: BrowserlessOptions): 
     for (const [key, value] of Object.entries(extra)) url.searchParams.set(key, value);
     return url.toString();
   };
-  const levelParams = (level: EscalationLevel) => ({
-    ...(level >= 2 ? options.stealthParams ?? { stealth: "true" } : {}),
-    ...(level >= 3 ? options.proxyParams ?? { proxy: "residential" } : {}),
-  });
-  const call = async (path: string, level: EscalationLevel, payload: Record<string, unknown>) => {
+  const launch = (level: EscalationLevel): Record<string, string> => (level >= 2 ? { stealth: "true" } : {});
+  const proxyFor = (level: EscalationLevel) => (level >= 2 ? "residential" : "datacenter");
+  const fail = (message: string): never => {
+    throw new DocDiscoveryError(redactSecrets(message, [options.token]), "CAPTURE_PROVIDER_FAILED", 502);
+  };
+  const call = async (path: string, query: Record<string, string>, payload: Record<string, unknown>) => {
     let response: Response;
     try {
-      response = await fetcher(endpoint(path, levelParams(level)), {
-        method: "POST",
-        headers: { "content-type": "application/json", accept: "application/json, text/html, text/plain" },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(30_000),
+      response = await fetcher(endpoint(path, query), {
+        method: "POST", headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify(payload), signal: AbortSignal.timeout(45_000),
       });
     } catch (error) {
-      throw new DocDiscoveryError(
-        redactSecrets(`Browserless request failed${error instanceof Error ? `: ${error.message}` : ""}`, [options.token]),
-        "CAPTURE_PROVIDER_FAILED",
-        502,
-      );
+      return fail(`Browserless request failed${error instanceof Error ? `: ${error.message}` : ""}`);
     }
+    // 401/402/403/404 on the provider call itself are credential, plan or endpoint problems, never a target block.
+    if ([401, 402, 403, 404].includes(response.status)) fail(`Browserless rejected the ${path} request (HTTP ${response.status}); check the token and plan.`);
     const retryAfter = Number(response.headers.get("retry-after"));
     return { response, retryAfterMs: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : null };
   };
   return {
     provider: "browserless",
     async mapStructure(rootUrl, { level, limit }) {
-      const { response, retryAfterMs } = await call("/map", level, { url: rootUrl, limit });
-      if (!response.ok) {
-        return { entries: [], structureSource: "navigation", transport: "browserless", httpStatus: response.status, body: "", retryAfterMs };
-      }
-      const data = (await response.json().catch(() => ({}))) as { links?: Array<string | MappedEntry>; urls?: Array<string | MappedEntry> };
-      const raw = data.links ?? data.urls ?? [];
-      const entries = raw.map((item) => (typeof item === "string" ? { url: item } : item));
-      return { entries, structureSource: "navigation", transport: "browserless", httpStatus: 200, body: "", retryAfterMs };
+      const { response, retryAfterMs } = await call("/map", launch(level), {
+        url: rootUrl, limit: Math.min(Math.max(limit, 1), 5000), sitemap: "include", includeSubdomains: true, ignoreQueryParameters: true, proxy: proxyFor(level),
+      });
+      if (!response.ok) return { entries: [], structureSource: "navigation", transport: "browserless", httpStatus: response.status, body: "", retryAfterMs };
+      const data = (await response.json().catch(() => ({}))) as { success?: boolean; links?: Array<string | MappedEntry> };
+      if (data.success === false) return { entries: [], structureSource: "navigation", transport: "browserless", httpStatus: 502, body: "", retryAfterMs };
+      const entries = (data.links ?? []).map((item) => (typeof item === "string" ? { url: item } : item));
+      return { entries, structureSource: "sitemap", transport: "browserless", httpStatus: 200, body: "", retryAfterMs };
     },
     async fetchPage(url, { level }) {
-      // /unblock only at the top of the ladder; /smart-scrape has its own fallbacks.
-      const path = level >= 3 ? "/unblock" : level === 0 ? "/content" : "/smart-scrape";
-      const { response, retryAfterMs } = await call(path, level, level >= 3 ? { url, content: true, cookies: false, screenshot: false, browserWSEndpoint: false } : { url, formats: ["html", "markdown"] });
-      const text = await response.text();
-      let body = text;
-      if (path !== "/content") {
-        try {
-          const parsed = JSON.parse(text) as { content?: string; html?: string; markdown?: string };
-          body = parsed.html ?? parsed.content ?? parsed.markdown ?? "";
-        } catch { /* plain body */ }
+      if (level >= 3) {
+        // Challenge/bot-detection bypass. The response carries no target status: content present means success.
+        const { response, retryAfterMs } = await call("/unblock", { ...launch(level), proxy: "residential" }, { url, content: true, cookies: false, screenshot: false, browserWSEndpoint: false });
+        const data = (await response.json().catch(() => ({}))) as { content?: string | null };
+        const content = typeof data.content === "string" ? data.content : "";
+        return { httpStatus: response.ok && content ? 200 : response.ok ? 403 : response.status, finalUrl: url, contentType: "text/html; charset=utf-8", body: content, transport: "browserless", credits: null, retryAfterMs };
       }
-      return {
-        httpStatus: response.status, finalUrl: url,
-        contentType: response.headers.get("content-type") ?? "text/html; charset=utf-8",
-        body, transport: "browserless", credits: null, retryAfterMs,
-      };
+      const { response, retryAfterMs } = await call("/smart-scrape", launch(level), { url, formats: ["html"], proxy: proxyFor(level) });
+      const data = (await response.json().catch(() => ({}))) as { ok?: boolean; statusCode?: number | null; content?: unknown; contentType?: string | null };
+      const content = typeof data.content === "string" ? data.content : data.content ? JSON.stringify(data.content) : "";
+      // statusCode is the target site's status; the provider's own HTTP status only matters when the call failed.
+      const httpStatus = typeof data.statusCode === "number" ? data.statusCode : response.ok ? (data.ok === false ? 502 : 200) : response.status;
+      return { httpStatus, finalUrl: url, contentType: data.contentType ?? "text/html; charset=utf-8", body: content, transport: "browserless", credits: null, retryAfterMs };
     },
   };
 }

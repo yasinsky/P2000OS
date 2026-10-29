@@ -216,12 +216,28 @@ test("the Browserless token is never present in errors, and failures are reporte
   await assert.rejects(transport.mapStructure(ROOT, { level: 0, limit: 10 }), (error: Error) => !error.message.includes("TOKEN-SECRET-123") && /redacted/.test(error.message));
 });
 
-test("Browserless uses /unblock only at L3 and the stealth/proxy parameters only at L2+", async () => {
-  const urls: string[] = [];
-  const transport = createBrowserlessCaptureTransport({ token: "tok-123456", fetcher: async (input) => { urls.push(String(input)); return new Response("<html/>", { status: 200 }); } });
+test("Browserless uses the documented endpoints, proxy fields and stealth flag by level", async () => {
+  const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const transport = createBrowserlessCaptureTransport({ token: "tok-123456", fetcher: async (input, init) => {
+    calls.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+    return String(input).includes("/unblock") ? new Response(JSON.stringify({ content: "<html>ok</html>" }), { status: 200 }) : new Response(JSON.stringify({ ok: true, statusCode: 200, content: "<html/>" }), { status: 200 });
+  } });
   for (const level of [0, 1, 2, 3] as const) await transport.fetchPage(ROOT, { level });
-  assert.match(urls[0], /\/content/); assert.match(urls[1], /\/smart-scrape/); assert.match(urls[2], /stealth=true/); assert.match(urls[3], /\/unblock/);
-  assert.doesNotMatch(urls[0], /stealth|proxy/); assert.doesNotMatch(urls[1], /stealth|proxy/); assert.doesNotMatch(urls[2], /proxy=/); assert.match(urls[3], /proxy=/);
+  assert.match(calls[0].url, /\/smart-scrape/); assert.doesNotMatch(calls[0].url, /stealth/); assert.equal(calls[0].body.proxy, "datacenter");
+  assert.equal(calls[1].body.proxy, "datacenter"); assert.match(calls[2].url, /stealth=true/); assert.equal(calls[2].body.proxy, "residential");
+  assert.match(calls[3].url, /\/unblock\?/); assert.match(calls[3].url, /proxy=residential/); assert.equal(calls[3].body.cookies, false); assert.equal(calls[3].body.browserWSEndpoint, false);
+});
+
+test("Browserless /map sends the documented body and reads success/links; target status comes from smart-scrape", async () => {
+  let mapBody: Record<string, unknown> = {};
+  const map = createBrowserlessCaptureTransport({ token: "tok-123456", fetcher: async (_input, init) => { mapBody = JSON.parse(String(init?.body)); return new Response(JSON.stringify({ success: true, links: [{ url: "https://a.com/x", title: "X" }] }), { status: 200 }); } });
+  const mapped = await map.mapStructure(ROOT, { level: 0, limit: 9999 });
+  assert.equal(mapBody.limit, 5000); assert.equal(mapBody.sitemap, "include"); assert.equal(mapBody.proxy, "datacenter");
+  assert.deepEqual(mapped.entries, [{ url: "https://a.com/x", title: "X" }]);
+  const blocked = createBrowserlessCaptureTransport({ token: "tok-123456", fetcher: async () => new Response(JSON.stringify({ ok: false, statusCode: 403, content: null }), { status: 200 }) });
+  assert.equal((await blocked.fetchPage(ROOT, { level: 0 })).httpStatus, 403, "a target 403 reaches the ladder as a block");
+  const noPlan = createBrowserlessCaptureTransport({ token: "tok-123456", fetcher: async () => new Response("{}", { status: 403 }) });
+  await assert.rejects(noPlan.mapStructure(ROOT, { level: 0, limit: 5 }), (e: { code: string }) => e.code === "CAPTURE_PROVIDER_FAILED");
 });
 
 test("Firecrawl maps provider statuses to block signals instead of throwing", async () => {
