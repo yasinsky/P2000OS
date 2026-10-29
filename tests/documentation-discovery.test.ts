@@ -10,6 +10,7 @@ import { DOC_LIMITS, DocDiscoveryError, redactSecrets, registrableDomain, relate
 import {
   DocDiscoveryLoop, type DocDiscoveryStore, type HypothesisPage, type HypothesisRecord, type OperationLedger, type VerdictRecord,
 } from "../lib/competitive-intelligence/doc-discovery/loop";
+import { assertRobotsAllowed, robotsTextFromProviderBody } from "../lib/competitive-intelligence/collection";
 import { parseManifest, planReleaseNoteImport } from "../lib/competitive-intelligence/doc-discovery/release-notes-import";
 import { validateHypotheses, validateMapping, validateVerdict } from "../lib/competitive-intelligence/doc-discovery/reasoning";
 import { assessCompleteness, buildStructureNodes, diffSnapshots, scoreCandidates } from "../lib/competitive-intelligence/doc-discovery/structure";
@@ -35,8 +36,9 @@ class MemoryStore implements DocDiscoveryStore {
   declared: string[] = [];
   evidence = new Map<string, { title: string; text: string }>();
   mappings = 0;
-  async latestSnapshot(companyId: string, rootUrl: string) {
-    return [...this.snapshots].reverse().find((s) => s.snapshot.companyId === companyId && s.snapshot.rootUrl === rootUrl) ?? null;
+  async latestSnapshot(companyId: string, rootUrl: string, usableOnly = false) {
+    return [...this.snapshots].reverse().find((s) => s.snapshot.companyId === companyId && s.snapshot.rootUrl === rootUrl
+      && (!usableOnly || ["complete", "truncated"].includes(s.snapshot.completeness))) ?? null;
   }
   async getSnapshot(id: string) { return this.snapshots.find((s) => s.snapshot.id === id) ?? null; }
   async saveSnapshot(snapshot: StructureSnapshot, nodes: StructureNode[]) { this.snapshots.push({ snapshot, nodes }); }
@@ -503,4 +505,71 @@ test("release-notes import dedups by content_hash, reports malformed files and r
   const refresh = planReleaseNoteImport([noteFile("a", "h1"), noteFile("b", "h2b", "2026-10-20"), noteFile("d", "h4")], { existingHashes: new Set(), baseline: manifest.ok ? manifest.baseline : undefined });
   assert.deepEqual(refresh.newVersions.map((e) => e.id), ["b"]); assert.deepEqual(refresh.create.map((e) => e.id), ["d"]); assert.deepEqual(refresh.duplicates.map((e) => e.id), ["a"]);
   assert.equal(parseManifest("nope").ok, false);
+});
+
+// --- robots.txt through the capture tool -------------------------------------------------------
+
+const forbiddenRobots = async () => new Response("denied", { status: 403 });
+
+test("a 403 on robots.txt is read through the capture tool and its rules are obeyed", async () => {
+  const allow = await assertRobotsAllowed(forbiddenRobots, new URL("https://www.acme.com/solutions"), async () => "User-agent: *\nDisallow: /admin\n");
+  assert.equal(allow, true);
+  await assert.rejects(assertRobotsAllowed(forbiddenRobots, new URL("https://www.acme.com/admin/x"), async () => "User-agent: *\nDisallow: /admin\n"),
+    (e: { code: string; message: string }) => e.code === "ROBOTS_BLOCKED" && /disallowed/.test(e.message));
+});
+
+test("an unreadable provider robots.txt, a throwing provider or no fallback still blocks", async () => {
+  for (const fallback of [async () => null, async () => { throw new Error("provider down"); }, undefined]) {
+    await assert.rejects(assertRobotsAllowed(forbiddenRobots, new URL("https://www.acme.com/"), fallback), (e: { code: string }) => e.code === "ROBOTS_BLOCKED");
+  }
+});
+
+test("the fallback is not consulted when the plain robots.txt request succeeds", async () => {
+  let called = false;
+  const ok = await assertRobotsAllowed(async () => new Response("User-agent: *\nAllow: /", { status: 200 }), new URL("https://www.acme.com/"), async () => { called = true; return null; });
+  assert.equal(ok, true); assert.equal(called, false);
+});
+
+test("provider-wrapped robots.txt is reduced to plain text and non-robots bodies are rejected", () => {
+  assert.equal(robotsTextFromProviderBody("<html><body><pre>User-agent: *\nDisallow: /admin&amp;x</pre></body></html>"), "User-agent: *\nDisallow: /admin&x");
+  assert.equal(robotsTextFromProviderBody("User-agent: *\nAllow: /"), "User-agent: *\nAllow: /");
+  assert.equal(robotsTextFromProviderBody("<html><title>Just a moment...</title></html>"), null);
+  assert.equal(robotsTextFromProviderBody(""), null);
+});
+
+test("blocked and insufficient snapshots do not hold the 24-hour window or become the diff baseline", async () => {
+  const h = harness({ router: routerFor({}), outcomes: [{ entries: goodEntries.slice(0, 2) }, {}] });
+  const bad = await h.loop.startSnapshot(company);
+  assert.equal(bad.snapshot.completeness, "insufficient");
+  const retry = await h.loop.startSnapshot(company); // no force needed
+  assert.equal(retry.snapshot.completeness, "complete");
+  assert.equal(retry.snapshot.parentSnapshotId, null, "an unusable map is never the parent for diffing");
+  await assert.rejects(h.loop.startSnapshot(company), (e: { code: string }) => e.code === "SNAPSHOT_TOO_RECENT");
+});
+
+test("the raised limits apply", () => {
+  assert.equal(DOC_LIMITS.maxNodes, 1000); assert.equal(DOC_LIMITS.maxCandidatesPerLoop, 30); assert.equal(DOC_LIMITS.hostDailyCeiling, 200);
+  assert.equal(DOC_LIMITS.maxHypotheses, 8); assert.equal(DOC_LIMITS.maxCandidatesPerHypothesis, 5);
+});
+
+test("rejecting a hypothesis closes its collected pages and a refuted set cannot register", async () => {
+  const ref = { nodes: [] as StructureNode[] }; const closed: string[][] = [];
+  const h = harness({ router: routerFor(aiHandlers(ref)) });
+  (h.loop as unknown as { deps: { hooks: Record<string, unknown> } }).deps.hooks.closePages = async (input: { evidenceIds: string[] }) => { closed.push(input.evidenceIds); };
+  const { read } = await h.loop.run(company); const id = read!.hypotheses[0].hypothesis.id;
+  await h.loop.approve({ hypothesisId: id, by: "pmm" }); await h.loop.collect(id);
+  await h.loop.review({ hypothesisId: id, decision: "reject", by: "pmm", reason: "not relevant" });
+  assert.equal(closed.length, 1); assert.equal(closed[0].length, 1);
+});
+
+test("accepting passes the collected evidence to the knowledge proposal hook and marks it assessed", async () => {
+  const ref = { nodes: [] as StructureNode[] }; const seen: { assessed: string[]; proposed: string[] } = { assessed: [], proposed: [] };
+  const h = harness({ router: routerFor(aiHandlers(ref)) });
+  const hooks = (h.loop as unknown as { deps: { hooks: Record<string, unknown> } }).deps.hooks;
+  hooks.markEvidenceAssessed = async (ids: string[]) => { seen.assessed.push(...ids); };
+  hooks.proposeKnowledge = async (input: { evidenceIds: string[]; limit: number }) => { seen.proposed.push(...input.evidenceIds); assert.equal(input.limit, 12); };
+  const { read } = await h.loop.run(company); const id = read!.hypotheses[0].hypothesis.id;
+  await h.loop.approve({ hypothesisId: id, by: "pmm" }); await h.loop.collect(id); await h.loop.test(id);
+  await h.loop.review({ hypothesisId: id, decision: "accept", by: "pmm" });
+  assert.deepEqual(seen.assessed, seen.proposed); assert.equal(seen.assessed.length, 1);
 });

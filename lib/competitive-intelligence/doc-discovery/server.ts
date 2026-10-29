@@ -1,9 +1,11 @@
 import { env } from "cloudflare:workers";
 import { Firecrawl } from "firecrawl";
 import { D1UsageEventTelemetry } from "../../ai-telemetry/d1-usage-telemetry";
-import { assertRobotsAllowed, SourceAcquisitionError } from "../collection";
+import { assertRobotsAllowed, robotsTextFromProviderBody, SourceAcquisitionError, type RobotsFallback } from "../collection";
 import { extractHtmlDocument, sha256 } from "../content";
+import { recordDecision } from "../feedback";
 import { getCiRepository } from "../repository";
+import { getCompetitiveIntelligenceService } from "../service";
 import { AccessPolicy, captureWithLadder } from "./access-policy";
 import {
   createBrowserlessCaptureTransport, createFirecrawlCaptureTransport, resolveJobTransport,
@@ -99,15 +101,24 @@ function d1Collector(policy: AccessPolicy, captureSettings: D1CaptureSettings, t
     const url = normalizeNodeUrl(rawUrl);
     const transport = await resolveJobTransport(captureSettings, tools);
     const assertRobots = async () => {
-      if (!(await assertRobotsAllowed(fetch, new URL(url)))) throw new SourceAcquisitionError("The site’s robots policy could not be retrieved.", "ROBOTS_UNAVAILABLE");
+      if (!(await assertRobotsAllowed(fetch, new URL(url), buildRobotsFallback(policy, captureSettings, tools)))) throw new SourceAcquisitionError("The site’s robots policy could not be retrieved.", "ROBOTS_UNAVAILABLE");
     };
     const { result, level } = await captureWithLadder({ host: hostOf(url), policy, assertRobots, attempt: (lvl) => transport.fetchPage(url, { level: lvl }) });
     if (result.httpStatus >= 400) throw new SourceAcquisitionError(`The page returned HTTP ${result.httpStatus}.`, "SOURCE_HTTP_ERROR", result.httpStatus);
     const extracted = /html/i.test(result.contentType) ? extractHtmlDocument(result.body) : { title: new URL(url).hostname, language: null, text: result.body.trim() };
     if (!extracted.text) throw new SourceAcquisitionError("No readable evidence text could be extracted.", "EMPTY_EXTRACTED_CONTENT", result.httpStatus);
+    // Link the evidence to a register source (reused when the URL is already registered). Evidence is
+    // immutable, so the source must exist before the row is written; it starts as "collect once".
+    const service = getCompetitiveIntelligenceService();
+    const existing = (await repository.listSources(meta.companyId)).find((source) => source.canonicalUrl === url);
+    const source = existing ?? await service.createSource(meta.companyId, { url, label: (extracted.title || new URL(url).hostname).slice(0, 160), sourceType: "product_documentation" });
+    if (!existing) await service.updateSourceRegister(source.id, { monitoringState: "collect_once", registerNote: meta.whySelected.slice(0, 500) });
+    await env.DB.prepare("UPDATE ci_sources SET discovered_via = 'documentation_discovery', hypothesis_id = ?, why_selected = ?, last_snapshot_id = ? WHERE id = ?")
+      .bind(meta.hypothesisId, meta.whySelected, meta.snapshotId, source.id).run();
+    const latest = await env.DB.prepare("SELECT id, version_number FROM ci_evidence WHERE source_id = ? ORDER BY version_number DESC LIMIT 1").bind(source.id).first<{ id: string; version_number: number }>();
     const evidenceId = crypto.randomUUID();
     await repository.insertEvidence({
-      id: evidenceId, companyId: meta.companyId, sourceId: null, versionNumber: 1, previousEvidenceId: null, duplicateOfId: null,
+      id: evidenceId, companyId: meta.companyId, sourceId: source.id, versionNumber: (latest?.version_number ?? 0) + 1, previousEvidenceId: latest?.id ?? null, duplicateOfId: null,
       originalUrl: url, canonicalUrl: url, title: extracted.title || new URL(url).hostname, author: null, language: extracted.language,
       mediaType: "text/html", publishedAt: null, retrievedAt: new Date().toISOString(), originalContent: result.body, normalizedContent: extracted.text,
       originalHash: await sha256(result.body), normalizedHash: await sha256(extracted.text),
@@ -116,6 +127,80 @@ function d1Collector(policy: AccessPolicy, captureSettings: D1CaptureSettings, t
     // The hypothesis page row is the manifest for this collection; ci_scan_manifest needs a profile scan run.
     return { evidenceId, manifestId: `page:${meta.hypothesisId}:${evidenceId}`, transport: result.transport };
   };
+}
+
+/**
+ * robots.txt through the workspace-selected capture tool, escalating (stealth, then proxy) only
+ * after a recorded block. robots.txt itself is exempt from the robots check; the rules it contains
+ * are then enforced by the caller. No cross-provider fallback: an unconfigured tool yields null.
+ */
+function buildRobotsFallback(policy: AccessPolicy, captureSettings: D1CaptureSettings, tools: CaptureToolRegistry): RobotsFallback {
+  return async (robotsUrl) => {
+    try {
+      const transport = await resolveJobTransport(captureSettings, tools);
+      const { result } = await captureWithLadder({
+        host: hostOf(robotsUrl), policy, assertRobots: async () => {},
+        attempt: (level) => transport.fetchPage(robotsUrl, { level }),
+      });
+      return result.httpStatus >= 200 && result.httpStatus < 300 ? robotsTextFromProviderBody(result.body) : null;
+    } catch {
+      return null;
+    }
+  };
+}
+
+export function getServerRobotsFallback(): RobotsFallback {
+  const db = env.DB;
+  const ledger = new D1HostLedger(db);
+  const policy = new AccessPolicy({ ledger, onEscalation: (event) => ledger.logEscalation({ host: event.host, from: event.from, to: event.to, reason: event.reason, at: event.at }) });
+  return buildRobotsFallback(policy, new D1CaptureSettings(db), configuredCaptureTools());
+}
+
+async function sourceIdOf(evidenceId: string) {
+  const row = await env.DB.prepare("SELECT source_id FROM ci_evidence WHERE id = ?").bind(evidenceId).first<{ source_id: string | null }>();
+  return row?.source_id ?? null;
+}
+
+/** Accept/reject effects on the existing register, review queue and feedback ledger. */
+function docHooks(): NonNullable<ConstructorParameters<typeof DocDiscoveryLoop>[0]["hooks"]> {
+  const repository = getCiRepository();
+  return {
+    async registerSource(input) {
+      const sourceId = await sourceIdOf(input.evidenceId);
+      if (!sourceId) return;
+      await getCompetitiveIntelligenceService().updateSourceRegister(sourceId, {
+        monitoringState: input.mode === "monitored" ? "monitor" : "collect_once",
+        registerNote: (input.note?.trim() || input.whySelected).slice(0, 500),
+      });
+    },
+    async markEvidenceAssessed(evidenceIds, at) {
+      for (const evidenceId of evidenceIds) await repository.setEvidenceReviewState({ evidenceId, reviewStatus: "assessed", now: at });
+    },
+    async proposeKnowledge({ evidenceIds, hypothesis, limit }) {
+      // Up to `limit` candidates overall: each proposal run is bounded and lands in the existing review queue.
+      for (const evidenceId of evidenceIds.slice(0, Math.max(1, Math.min(limit, 5)))) {
+        try {
+          await getCompetitiveIntelligenceService().proposeProfileUpdate(evidenceId, { context: `Documentation hypothesis: ${hypothesis.statement}` });
+        } catch (error) {
+          console.error(JSON.stringify({ component: "doc_discovery", code: "KNOWLEDGE_PROPOSAL_FAILED", message: error instanceof Error ? error.message : "unknown" }));
+        }
+      }
+    },
+    async closePages({ evidenceIds }) {
+      for (const evidenceId of evidenceIds) {
+        const sourceId = await sourceIdOf(evidenceId);
+        if (sourceId) await getCompetitiveIntelligenceService().updateSourceRegister(sourceId, { monitoringState: "ignore" }).catch(() => undefined);
+      }
+    },
+    async recordFeedback({ hypothesisId, decision, reason }) {
+      await recordDecision(repository, { entityType: "documentation_hypothesis", entityId: hypothesisId, decision, reason, comment: `Documentation hypothesis ${decision === "accept" ? "accepted" : "rejected"}.` }, { id: () => crypto.randomUUID(), now: () => new Date() });
+    },
+  };
+}
+
+/** Daily cron: expires hypotheses unreviewed for 30 days. */
+export async function expireStaleHypotheses() {
+  return getDocDiscoveryServices().loop.expireStale();
 }
 
 let loop: DocDiscoveryLoop | undefined;
@@ -131,7 +216,7 @@ export function getDocDiscoveryServices() {
   loop ??= new DocDiscoveryLoop({
     store, operations: d1Operations(), captureSettings, captureTools: tools, policy, acknowledgement,
     assertRobots: async (url) => {
-      if (!(await assertRobotsAllowed(fetch, new URL(url)))) throw new SourceAcquisitionError("The site’s robots policy could not be retrieved.", "ROBOTS_UNAVAILABLE");
+      if (!(await assertRobotsAllowed(fetch, new URL(url), buildRobotsFallback(policy, captureSettings, tools)))) throw new SourceAcquisitionError("The site’s robots policy could not be retrieved.", "ROBOTS_UNAVAILABLE");
     },
     collector: d1Collector(policy, captureSettings, tools),
     loadReadingInputs: async (companyId) => {
@@ -145,7 +230,7 @@ export function getDocDiscoveryServices() {
         taxonomy: company ? [company.name] : [],
       };
     },
-    now: () => new Date(), id: () => crypto.randomUUID(), hooks: {},
+    now: () => new Date(), id: () => crypto.randomUUID(), hooks: docHooks(),
   });
   return { loop, store, policy, captureSettings, acknowledgement, ledger, tools, availability: (provider: CaptureProvider) => provider };
 }

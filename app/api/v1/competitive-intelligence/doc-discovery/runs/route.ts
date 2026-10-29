@@ -6,6 +6,16 @@ import { getCiRepository } from "@/lib/competitive-intelligence/repository";
 
 export const dynamic = "force-dynamic";
 
+export async function GET(request: Request) {
+  try {
+    const companyId = new URL(request.url).searchParams.get("companyId") ?? "";
+    if (!companyId) throw new DocDiscoveryError("companyId is required.", "COMPANY_REQUIRED");
+    return NextResponse.json(await getDocDiscoveryServices().store.listForCompany(companyId));
+  } catch (error) {
+    return ciErrorResponse(error);
+  }
+}
+
 /** One loop iteration (map + read) or, with `refresh: true`, a snapshot diff refresh. */
 export async function POST(request: Request) {
   try {

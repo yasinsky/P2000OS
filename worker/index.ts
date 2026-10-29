@@ -64,6 +64,12 @@ const worker = {
         (error) => console.error("regulator_scan_cron failed", error instanceof Error ? error.message : error),
       ),
     );
+    ctx.waitUntil(
+      import("../lib/competitive-intelligence/doc-discovery/server").then((module) => module.expireStaleHypotheses()).then(
+        (result) => console.log(JSON.stringify({ event: "doc_hypothesis_expiry_cron", ...result })),
+        (error) => console.error("doc_hypothesis_expiry_cron failed", error instanceof Error ? error.message : error),
+      ),
+    );
   },
 };
 

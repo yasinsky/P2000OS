@@ -348,7 +348,7 @@ Flow: seed a documentation root -> capture a **structure snapshot** (titles, hie
 snippets; no article bodies) -> deterministic completeness verdict (`complete | truncated |
 insufficient | blocked`) -> one AI reading/mapping task over the whole tree and the
 own-company/vendor context -> up to 8 falsifiable hypotheses with at most 5 candidate pages
-each (15 per loop) -> **explicit PMM approval** -> collection of approved pages only
+each (30 per loop) -> **explicit PMM approval** -> collection of approved pages only
 (each tagged `why_selected`) -> per-hypothesis verdict (`strong | weak | refuted | inconclusive`)
 with exact-substring quotes -> PMM review (accept / edit / reject) and source-register entry.
 An `insufficient` or `blocked` map never reaches AI reading; the manual link feed
@@ -365,10 +365,24 @@ launch-parameter names are provisional and must be verified against Browserless'
 Access policy (per host): escalation ladder L0 standard -> L1 provider fallback -> L2 stealth ->
 L3 proxy + challenge solving, remembered per host for 7 days and logged (`ci_host_escalations`);
 <=2 concurrent requests per job, >=1 s between requests per host (Crawl-delay/Retry-After honoured
-as back-off), circuit breaker after 3 consecutive 403/429/5xx (host blocked 24 h), 100 provider
+as back-off), circuit breaker after 3 consecutive 403/429/5xx (host blocked 24 h), 200 provider
 requests per host per day, per-host `do not scan`, and a one-time reviewer acknowledgement before
 the first scan. Hosts on the company's registrable domain are accepted; other domains need a
 retained reviewer declaration (`ci_declared_hosts`).
+
+A site that answers `robots.txt` with 401/403 (bot protection on the policy file itself) no longer
+ends the scan outright: the file is retrieved through the workspace-selected capture tool,
+escalating to stealth/proxy only after the block, and its rules are enforced exactly as for a
+directly fetched file. If it still cannot be read, or a rule disallows the path, the call stays
+blocked. This applies to every collection path, including source discovery.
+
+Accepting a hypothesis sets the collected pages' register entries to collect-once or monitored,
+marks the evidence assessed, and sends up to five pages through the existing profile-proposal
+review queue (knowledge candidates stay review-first). Collected pages are linked to a register
+source when collected (state collect-once); rejecting a set marks them ignored. Blocked or
+insufficient snapshots do not hold the 24-hour window and are never the diff baseline. The UI
+is the company page's Documentation tab; release-notes import is on Dataset → Files; the daily
+cron also expires stale hypotheses.
 
 Hypotheses not reviewed within 30 days become `expired` and stay visible. Refresh takes a new
 snapshot (never mutating the old one), diffs it, makes no AI call on an empty diff, and reads only
