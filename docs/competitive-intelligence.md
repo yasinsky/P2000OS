@@ -387,6 +387,11 @@ insufficient snapshots do not hold the 24-hour window and are never the diff bas
 is the company page's Documentation tab; release-notes import is on Dataset → Files; the daily
 cron also expires stale hypotheses.
 
+`ci_hypothesis_pages` is the manifest for documentation collection (origin, hypothesis, why selected,
+transport, status, evidence). It deliberately does not write `ci_scan_manifest`, whose rows must belong
+to a profile scan run that onboarding, the portfolio and the Sources register read; the unused
+`origin`, `hypothesis_id` and `why_selected` columns on that table are reserved and stay empty.
+
 Hypotheses not reviewed within 30 days become `expired` and stay visible. Refresh takes a new
 snapshot (never mutating the old one), diffs it, makes no AI call on an empty diff, and reads only
 added/retitled/moved nodes; vanished branches are proposed for review. Captured release-notes
