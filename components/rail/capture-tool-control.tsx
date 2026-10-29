@@ -1,0 +1,56 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+interface Option { provider: "firecrawl" | "browserless"; available: boolean; reason: string | null }
+interface Settings { selected: "firecrawl" | "browserless"; options: Option[]; policyAcknowledged: boolean }
+
+const LABELS = { firecrawl: "Firecrawl", browserless: "Browserless" } as const;
+const ENDPOINT = "/api/v1/competitive-intelligence/doc-discovery/settings";
+
+// Workspace-level capture tool for documentation scans. Applies to jobs started after the change.
+export function CaptureToolControl() {
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    fetch(ENDPOINT).then((r) => r.json()).then(setSettings).catch(() => setError("Capture settings could not be loaded."));
+  }, []);
+
+  async function update(body: Record<string, unknown>) {
+    setPending(true); setError(null);
+    try {
+      const response = await fetch(ENDPOINT, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error ?? "The change could not be saved.");
+      setSettings(data);
+    } catch (e) { setError(e instanceof Error ? e.message : "The change could not be saved."); } finally { setPending(false); }
+  }
+
+  if (!settings) return error ? <p role="alert" className="mb-3 text-sm text-danger">{error}</p> : null;
+  return (
+    <div className="mb-4 rounded border border-line bg-surface p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2" htmlFor="capture-tool">Capture tool
+          <select id="capture-tool" className="rounded border border-line bg-surface p-2" value={settings.selected} disabled={pending}
+            onChange={(event) => update({ tool: event.target.value })}>
+            {settings.options.map((option) => (
+              <option key={option.provider} value={option.provider} disabled={!option.available}>
+                {LABELS[option.provider]}{option.available ? "" : ` — unavailable: ${option.reason}`}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="text-ink-muted">Applies to documentation scans started after you change it; a running scan keeps its tool.</span>
+      </div>
+      {!settings.policyAcknowledged ? (
+        <p className="mt-2 text-ink-muted">
+          Documentation scans collect public pages only, at low volume, for internal analysis. Some sites’ terms restrict automated access; this is not legal advice.{" "}
+          <button type="button" className="text-brand-ink underline" disabled={pending} onClick={() => update({ acknowledgePolicy: true })}>Acknowledge before the first scan</button>
+        </p>
+      ) : null}
+      {error ? <p role="alert" className="mt-2 text-danger">{error}</p> : null}
+    </div>
+  );
+}
