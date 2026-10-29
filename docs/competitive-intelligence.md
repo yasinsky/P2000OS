@@ -359,8 +359,11 @@ Capture tool: one workspace-level choice (Firecrawl or Browserless, `GET/PUT ...
 an unconfigured tool cannot be selected, there is no automatic cross-provider fallback, the choice
 applies to jobs started afterwards, and every snapshot/evidence record stores the transport used.
 Browserless needs `BROWSERLESS_API_TOKEN` (optional `COMPETITIVE_INTELLIGENCE_BROWSERLESS_BASE_URL`);
-the token is redacted from errors, logs and Cost Lab. Its `/map` request body and the stealth/proxy
-launch-parameter names are provisional and must be verified against Browserless's documentation.
+the token is redacted from errors, logs and Cost Lab. Request shapes follow docs.browserless.io
+(verified 2026-10-29): `/map` (Cloud plans only) and `/smart-scrape` take `proxy` in the body
+(datacenter at L0-L1, residential from L2), `stealth=true` is added from L2, and L3 uses `/unblock`
+with `proxy=residential`. The target site's status is read from `/smart-scrape`'s `statusCode`.
+Not yet exercised against a live account.
 
 Access policy (per host): escalation ladder L0 standard -> L1 provider fallback -> L2 stealth ->
 L3 proxy + challenge solving, remembered per host for 7 days and logged (`ci_host_escalations`);
@@ -383,6 +386,11 @@ source when collected (state collect-once); rejecting a set marks them ignored. 
 insufficient snapshots do not hold the 24-hour window and are never the diff baseline. The UI
 is the company page's Documentation tab; release-notes import is on Dataset → Files; the daily
 cron also expires stale hypotheses.
+
+`ci_hypothesis_pages` is the manifest for documentation collection (origin, hypothesis, why selected,
+transport, status, evidence). It deliberately does not write `ci_scan_manifest`, whose rows must belong
+to a profile scan run that onboarding, the portfolio and the Sources register read; the unused
+`origin`, `hypothesis_id` and `why_selected` columns on that table are reserved and stay empty.
 
 Hypotheses not reviewed within 30 days become `expired` and stay visible. Refresh takes a new
 snapshot (never mutating the old one), diffs it, makes no AI call on an empty diff, and reads only
