@@ -98,6 +98,24 @@ export interface FirecrawlScrapeClient {
   ): Promise<FirecrawlScrapeDocument>;
 }
 
+/**
+ * Retrieves robots.txt through the selected capture tool when the site answers the plain
+ * request with 401/403 (some sites bot-protect robots.txt itself). Returns the policy text,
+ * or null when it still cannot be read. The rules found are obeyed exactly like a directly
+ * fetched file: a Disallow stays terminal and an unreadable policy still blocks the call.
+ */
+export type RobotsFallback = (robotsUrl: string) => Promise<string | null>;
+
+/** Provider output for a text file may arrive wrapped in HTML; reduce it to plain robots text or null. */
+export function robotsTextFromProviderBody(body: string): string | null {
+  let text = body.trim();
+  if (/<[a-z!][^>]*>/i.test(text)) {
+    text = text.replace(/<(script|style)[\s\S]*?<\/\1>/gi, "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "")
+      .replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&").replaceAll("&quot;", '"').replaceAll("&#39;", "'");
+  }
+  return /^\s*(user-agent|sitemap|disallow|allow|crawl-delay)\s*:/im.test(text) ? text.slice(0, CI_FETCH_LIMITS.maxRobotsBytes) : null;
+}
+
 export class SourceAcquisitionError extends CiValidationError {
   constructor(
     message: string,
@@ -288,6 +306,14 @@ async function configuredRenderer(fetcherWasInjected: boolean) {
   );
 }
 
+// A fetch-injected call (tests) never reaches a provider. Otherwise the selected capture
+// tool (Firecrawl or Browserless) is used, and only when one is configured server-side.
+async function configuredRobotsFallback(fetcherWasInjected: boolean): Promise<RobotsFallback | undefined> {
+  if (fetcherWasInjected) return undefined;
+  if (!process.env.FIRECRAWL_API_KEY?.trim() && !process.env.BROWSERLESS_API_TOKEN?.trim()) return undefined;
+  return import("./doc-discovery/server").then((module) => module.getServerRobotsFallback()).catch(() => undefined);
+}
+
 const CAMPAIGN_PARAMETER_PATTERN = /^utm_(source|medium|campaign|content|term)$/i;
 const OPAQUE_CLICK_PARAMETERS = new Set(["_hsenc", "_hsmi", "hsctatracking"]);
 
@@ -469,7 +495,7 @@ export function robotsAllowsPath(
 
 const AUTH_REDIRECT_PATTERN = /(?:^|\/)(?:sign[-_]?in|log[-_]?in|oauth|auth|sso)(?:\/|$)/i;
 
-export async function assertRobotsAllowed(fetcher: FetchLike, target: URL) {
+export async function assertRobotsAllowed(fetcher: FetchLike, target: URL, fallback?: RobotsFallback) {
   let robotsUrl = new URL("/robots.txt", target.origin);
   for (
     let redirectCount = 0;
@@ -488,6 +514,22 @@ export async function assertRobotsAllowed(fetcher: FetchLike, target: URL) {
       return false;
     }
     if (response.status === 401 || response.status === 403) {
+      let provided: string | null = null;
+      try {
+        provided = fallback ? await fallback(robotsUrl.toString()) : null;
+      } catch {
+        provided = null;
+      }
+      if (provided !== null) {
+        if (!robotsAllowsPath(provided, target.pathname)) {
+          throw new SourceAcquisitionError(
+            "The source is disallowed by the site’s robots policy.",
+            "ROBOTS_BLOCKED",
+            response.status,
+          );
+        }
+        return true;
+      }
       throw new SourceAcquisitionError(
         "The site blocks automated source access.",
         "ROBOTS_BLOCKED",
@@ -531,6 +573,7 @@ async function renderAllowedPage(
   targetUrl: string,
   policyVerified: boolean,
   request: RenderedPageRequest = {},
+  robotsFallback?: RobotsFallback,
 ) {
   if (!policyVerified) {
     throw new SourceAcquisitionError(
@@ -544,6 +587,7 @@ async function renderAllowedPage(
     const finalPolicyVerified = await assertRobotsAllowed(
       policyFetcher,
       new URL(finalUrl),
+      robotsFallback,
     );
     if (!finalPolicyVerified) {
       throw new SourceAcquisitionError(
@@ -611,16 +655,20 @@ export async function resolveRedirectChain(
     lastModified?: string | null;
     preserveCampaignParameters?: boolean;
     acceptRedirectTarget?: (url: string) => boolean;
+    robotsFallback?: RobotsFallback | null;
   } = {},
 ): Promise<ResolvedRedirectChain> {
   const fetcher = options.fetcher ?? fetch;
+  const robotsFallback = options.robotsFallback === null
+    ? undefined
+    : options.robotsFallback ?? await configuredRobotsFallback(Boolean(options.fetcher));
   const renderer =
     options.renderer === null
       ? undefined
       : options.renderer ?? await configuredRenderer(Boolean(options.fetcher));
   const requestedUrl = normalizePublicFetchUrl(inputUrl, options.preserveCampaignParameters);
   let currentUrl = requestedUrl;
-  let policyVerified = await assertRobotsAllowed(fetcher, new URL(currentUrl));
+  let policyVerified = await assertRobotsAllowed(fetcher, new URL(currentUrl), robotsFallback);
 
   for (let redirectCount = 0; redirectCount <= CI_FETCH_LIMITS.maxRedirects; redirectCount += 1) {
     let response: Response;
@@ -635,6 +683,7 @@ export async function resolveRedirectChain(
           currentUrl,
           policyVerified,
           { etag: options.etag, lastModified: options.lastModified },
+          robotsFallback,
         );
       } catch (error) {
         // A renderer outage or rejection must not sink the source: the robots
@@ -716,7 +765,7 @@ export async function resolveRedirectChain(
           providerCredits,
         };
       }
-      policyVerified = await assertRobotsAllowed(fetcher, new URL(currentUrl));
+      policyVerified = await assertRobotsAllowed(fetcher, new URL(currentUrl), robotsFallback);
       continue;
     }
 
@@ -745,7 +794,7 @@ export async function resolveRedirectChain(
           providerCredits,
         };
       }
-      policyVerified = await assertRobotsAllowed(fetcher, new URL(currentUrl));
+      policyVerified = await assertRobotsAllowed(fetcher, new URL(currentUrl), robotsFallback);
       continue;
     }
 
@@ -777,6 +826,7 @@ export async function acquirePublicDocument(
     renderer?: PublicPageRenderer | null;
     etag?: string | null;
     lastModified?: string | null;
+    robotsFallback?: RobotsFallback | null;
   } = {},
 ): Promise<AcquiredDocument> {
   const { requestedUrl, finalUrl, response, transport, providerCredits } =

@@ -49,8 +49,8 @@ const chunk = <T>(items: T[], size: number) => Array.from({ length: Math.ceil(it
 export class D1DocDiscoveryStore implements DocDiscoveryStore {
   constructor(private readonly db: D1Database) {}
 
-  async latestSnapshot(companyId: string, rootUrl: string) {
-    const row = await this.db.prepare("SELECT * FROM ci_structure_snapshots WHERE company_id = ? AND root_url = ? ORDER BY created_at DESC LIMIT 1").bind(companyId, rootUrl).first<Row>();
+  async latestSnapshot(companyId: string, rootUrl: string, usableOnly = false) {
+    const row = await this.db.prepare(`SELECT * FROM ci_structure_snapshots WHERE company_id = ? AND root_url = ?${usableOnly ? " AND completeness IN ('complete','truncated')" : ""} ORDER BY created_at DESC LIMIT 1`).bind(companyId, rootUrl).first<Row>();
     return row ? this.withNodes(snapshotFrom(row)) : null;
   }
 
@@ -91,6 +91,37 @@ export class D1DocDiscoveryStore implements DocDiscoveryStore {
       { kind: "coverage", reason: mapping.coverage, payload: { gaps: mapping.gaps } },
     ];
     for (const group of chunk(rows, 50)) await this.db.batch(group.map((row) => insert(row, crypto.randomUUID())));
+  }
+
+  /** Read model for the Documentation tab: recent snapshots, hypotheses with pages and latest verdict, gap lists. */
+  async listForCompany(companyId: string) {
+    const snapshots = (await this.db.prepare("SELECT * FROM ci_structure_snapshots WHERE company_id = ? ORDER BY created_at DESC LIMIT 5").bind(companyId).all<Row>()).results.map(snapshotFrom);
+    const hypothesisRows = (await this.db.prepare("SELECT * FROM ci_hypotheses WHERE company_id = ? ORDER BY created_at DESC LIMIT 60").bind(companyId).all<Row>()).results;
+    const hypotheses = [];
+    for (const row of hypothesisRows) {
+      const hypothesis = hypothesisFrom(row);
+      const pages = (await this.db.prepare("SELECT * FROM ci_hypothesis_pages WHERE hypothesis_id = ? ORDER BY rowid").bind(hypothesis.id).all<Row>()).results.map(pageFrom);
+      const verdictRow = await this.db.prepare("SELECT * FROM ci_hypothesis_verdicts WHERE hypothesis_id = ? ORDER BY created_at DESC LIMIT 1").bind(hypothesis.id).first<Row>();
+      hypotheses.push({
+        hypothesis, pages,
+        verdict: verdictRow ? {
+          verdict: String(verdictRow.verdict), statedVerdict: String(verdictRow.stated_verdict), confidence: num(verdictRow.confidence),
+          quotes: json<{ confirm: unknown[]; refute: unknown[] }>(verdictRow.quotes_json, { confirm: [], refute: [] }), rationale: String(verdictRow.rationale ?? ""),
+          rejections: json<unknown[]>(verdictRow.rejections_json, []),
+        } : null,
+      });
+    }
+    const latestUsable = snapshots.find((snapshot) => snapshot.completeness === "complete" || snapshot.completeness === "truncated");
+    const gapRows = latestUsable
+      ? (await this.db.prepare("SELECT m.row_kind, m.reason, m.branch_key, n.title FROM ci_node_mappings m LEFT JOIN ci_structure_nodes n ON n.id = m.node_id WHERE m.snapshot_id = ? AND m.row_kind IN ('documented_not_marketed','marketed_not_documented','unmapped','coverage') LIMIT 400").bind(latestUsable.id).all<Row>()).results
+      : [];
+    const gaps = {
+      coverage: gapRows.find((row) => row.row_kind === "coverage")?.reason ?? null,
+      documentedNotMarketed: gapRows.filter((row) => row.row_kind === "documented_not_marketed").map((row) => ({ title: String(row.title ?? ""), reason: String(row.reason ?? "") })),
+      marketedNotDocumented: gapRows.filter((row) => row.row_kind === "marketed_not_documented").map((row) => ({ offeringId: String(row.branch_key ?? ""), reason: String(row.reason ?? "") })),
+      unmappedCount: gapRows.filter((row) => row.row_kind === "unmapped").length,
+    };
+    return { snapshots, hypotheses, gaps };
   }
 
   async declaredHosts(companyId: string) {

@@ -22,6 +22,7 @@ import {
 import { Badge, Section } from "../../../../../components/ui";
 import { DataSourcesEditor } from "../../../../../components/rail/data-sources-editor";
 import { RegulatorHighlights } from "../../../../../components/rail/regulator-highlights";
+import { DocDiscoveryPanel } from "../../../../../components/rail/doc-discovery-panel";
 import { DetailHeader, Pill, TabLinks, Unavailable } from "../../../../../components/rail/primitives";
 import { CompanyDossier } from "../../../../../components/rail/company-dossier";
 import { FunnelCoverageBar } from "../../../../../components/rail/funnel-coverage";
@@ -37,7 +38,7 @@ import type { DossierSummary, StoredDossier } from "../../../../../lib/competiti
 import { logFailure } from "../../../../../lib/monitoring";
 import { assessBriefReadiness } from "../../../../../lib/competitive-intelligence/brief-readiness";
 
-const COMPANY_TABS = [["profile", "Profile"], ["sources", "Sources"], ["dossier", "Dossier"]] as const;
+const COMPANY_TABS = [["profile", "Profile"], ["sources", "Sources"], ["documentation", "Documentation"], ["dossier", "Dossier"]] as const;
 type CompanyTab = (typeof COMPANY_TABS)[number][0];
 
 function resolveCompanyTab(value: string | undefined): CompanyTab {
@@ -136,6 +137,7 @@ export default async function CompanyPage({
         tabs={COMPANY_TABS.map(([id, label]) => ({ href: `/competitive-intelligence/companies/${company.id}${id === "profile" ? "" : `?tab=${id}`}`, label, active: id === tab }))}
       />
       {tab === "sources" ? <SourcesTab companyId={company.id} active={company.status === "active"} category={company.category} /> : null}
+      {tab === "documentation" ? <DocDiscoveryPanel companyId={company.id} defaultRoot={company.websiteUrl ?? ""} active={company.status === "active"} /> : null}
       {tab === "dossier" ? <DossierTab companyId={company.id} companyStatus={company.status} version={query.version} /> : null}
       {tab === "profile" ? (
         <>

@@ -109,7 +109,8 @@ export interface OperationLedger {
 }
 
 export interface DocDiscoveryStore {
-  latestSnapshot(companyId: string, rootUrl: string): Promise<{ snapshot: StructureSnapshot; nodes: StructureNode[] } | null>;
+  /** `usableOnly` skips blocked and insufficient maps (they neither hold the 24h window nor serve as the diff baseline). */
+  latestSnapshot(companyId: string, rootUrl: string, usableOnly?: boolean): Promise<{ snapshot: StructureSnapshot; nodes: StructureNode[] } | null>;
   getSnapshot(snapshotId: string): Promise<{ snapshot: StructureSnapshot; nodes: StructureNode[] } | null>;
   saveSnapshot(snapshot: StructureSnapshot, nodes: StructureNode[]): Promise<void>;
   saveMapping(snapshotId: string, mapping: ValidatedMapping, meta: { taskId: string | null; providerId: string | null; modelId: string | null }): Promise<void>;
@@ -128,7 +129,7 @@ export interface DocDiscoveryStore {
 
 export type PageCollector = (
   url: string,
-  meta: { hypothesisId: string; whySelected: string; origin: PageOrigin; companyId: string },
+  meta: { hypothesisId: string; whySelected: string; origin: PageOrigin; companyId: string; snapshotId: string | null },
 ) => Promise<{ evidenceId: string; manifestId: string; transport: TransportUsed }>;
 
 export interface ReadingInputs { ownFeatures: NamedRef[]; vendorOfferings: NamedRef[]; taxonomy: string[] }
@@ -150,8 +151,11 @@ export interface DocDiscoveryDeps {
   /** Hooks into the existing review/register machinery; absent hooks are skipped. */
   hooks?: {
     registerSource?: (input: { companyId: string; url: string; evidenceId: string; mode: "collect_once" | "monitored"; hypothesisId: string; whySelected: string; snapshotId: string | null; note: string | null }) => Promise<void>;
-    markEvidenceProcessed?: (evidenceIds: string[], at: string) => Promise<void>;
-    proposeKnowledge?: (input: { companyId: string; hypothesis: HypothesisRecord; limit: number }) => Promise<void>;
+    /** Marks the collected evidence as reviewed ("assessed"); D7 processing with a product happens when a proposal is applied. */
+    markEvidenceAssessed?: (evidenceIds: string[], at: string) => Promise<void>;
+    proposeKnowledge?: (input: { companyId: string; hypothesis: HypothesisRecord; evidenceIds: string[]; limit: number }) => Promise<void>;
+    /** Closes a rejected or refuted page set: collected sources are set to ignored. */
+    closePages?: (input: { evidenceIds: string[]; hypothesisId: string; reason: string }) => Promise<void>;
     recordFeedback?: (input: { hypothesisId: string; decision: "accept" | "reject"; reason: string | null }) => Promise<void>;
     proposeTimelineCandidates?: (input: { companyId: string; removed: StructureNode[]; snapshotId: string }) => Promise<void>;
   };
@@ -218,7 +222,7 @@ export class DocDiscoveryLoop {
     const rootUrl = normalizeNodeUrl(input.rootUrl);
     await this.assertRelated(input.companyId, input.companyDomain, rootUrl);
 
-    const previous = await this.deps.store.latestSnapshot(input.companyId, rootUrl);
+    const previous = await this.deps.store.latestSnapshot(input.companyId, rootUrl, true);
     if (previous && !input.force && this.deps.now().getTime() - Date.parse(previous.snapshot.createdAt) < DOC_LIMITS.snapshotIntervalMs) {
       throw new DocDiscoveryError("A snapshot of this root was taken in the last 24 hours. Force a new one to override.", "SNAPSHOT_TOO_RECENT", 409);
     }
@@ -436,7 +440,7 @@ export class DocDiscoveryLoop {
     for (let index = 0; index < pages.length; index += DOC_LIMITS.maxConcurrent) {
       await Promise.all(pages.slice(index, index + DOC_LIMITS.maxConcurrent).map(async (page) => {
         try {
-          const collected = await this.deps.collector(page.url, { hypothesisId, whySelected: page.whySelected, origin: page.origin, companyId: loaded.hypothesis.companyId });
+          const collected = await this.deps.collector(page.url, { hypothesisId, whySelected: page.whySelected, origin: page.origin, companyId: loaded.hypothesis.companyId, snapshotId: loaded.hypothesis.snapshotId });
           await this.deps.store.updatePage(page.id, { collectionStatus: "collected", evidenceId: collected.evidenceId, manifestId: collected.manifestId, transport: collected.transport, safeErrorCode: null });
           results.push({ pageId: page.id, ok: true });
         } catch (error) {
@@ -495,6 +499,7 @@ export class DocDiscoveryLoop {
     if (input.decision === "reject") {
       if (!input.reason?.trim()) throw new DocDiscoveryError("A reason is required to reject.", "REASON_REQUIRED");
       await this.deps.store.updateHypothesis(hypothesis.id, { state: "rejected", review: { decision: "reject", reason: input.reason.trim(), note: input.note ?? null, at: this.now, by: input.by }, updatedAt: this.now });
+      await this.deps.hooks?.closePages?.({ evidenceIds: pages.filter((page) => page.evidenceId).map((page) => page.evidenceId!), hypothesisId: hypothesis.id, reason: input.reason.trim() });
       await this.deps.hooks?.recordFeedback?.({ hypothesisId: hypothesis.id, decision: "reject", reason: input.reason.trim() });
       return { state: "rejected" as const, registered: 0 };
     }
@@ -507,8 +512,8 @@ export class DocDiscoveryLoop {
     for (const page of collected) {
       await this.deps.hooks?.registerSource?.({ companyId: hypothesis.companyId, url: page.url, evidenceId: page.evidenceId!, mode, hypothesisId: hypothesis.id, whySelected: page.whySelected, snapshotId: hypothesis.snapshotId, note: input.note ?? null });
     }
-    await this.deps.hooks?.markEvidenceProcessed?.(collected.map((page) => page.evidenceId!), this.now);
-    await this.deps.hooks?.proposeKnowledge?.({ companyId: hypothesis.companyId, hypothesis, limit: DOC_LIMITS.maxKnowledgeCandidates });
+    await this.deps.hooks?.markEvidenceAssessed?.(collected.map((page) => page.evidenceId!), this.now);
+    await this.deps.hooks?.proposeKnowledge?.({ companyId: hypothesis.companyId, hypothesis, evidenceIds: collected.map((page) => page.evidenceId!), limit: DOC_LIMITS.maxKnowledgeCandidates });
     await this.deps.store.updateHypothesis(hypothesis.id, { state: "accepted", review: { decision: "accept", reason: null, note: input.note ?? null, at: this.now, by: input.by }, updatedAt: this.now });
     await this.deps.hooks?.recordFeedback?.({ hypothesisId: hypothesis.id, decision: "accept", reason: null });
     return { state: "accepted" as const, registered: collected.length };
