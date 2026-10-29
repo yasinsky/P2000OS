@@ -459,7 +459,7 @@ export function robotsAllowsPath(
 
 const AUTH_REDIRECT_PATTERN = /(?:^|\/)(?:sign[-_]?in|log[-_]?in|oauth|auth|sso)(?:\/|$)/i;
 
-async function assertRobotsAllowed(fetcher: FetchLike, target: URL) {
+export async function assertRobotsAllowed(fetcher: FetchLike, target: URL) {
   let robotsUrl = new URL("/robots.txt", target.origin);
   for (
     let redirectCount = 0;

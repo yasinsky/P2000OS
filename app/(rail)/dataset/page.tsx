@@ -6,6 +6,7 @@ import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { ArchiveSection, DismissButton } from "../../../components/rail/archive-controls";
 import { DatasetActions } from "../../../components/rail/dataset-actions";
 import { FilesWorkbench } from "../../../components/rail/files-workbench";
+import { CaptureToolControl } from "../../../components/rail/capture-tool-control";
 import { SourceRegisterTable } from "../../../components/rail/source-register-table";
 import { CoverageGrid } from "../../../components/rail/coverage-grid";
 import { OnboardingChecklistCard } from "../../../components/rail/onboarding/checklist-card";
@@ -271,6 +272,7 @@ async function SourcesTab({ showArchived, scope, scopeCompanies, view, params }:
         <Link href={datasetHref({ tab: "sources", showArchived: !showArchived, scope })} className={buttonClass("outlined")}>{showArchived ? "Hide archived" : "Show archived"}</Link>
       </div>
       <Card title="Source register">
+        <CaptureToolControl />
         <form action="/dataset" className="mb-4 flex flex-wrap items-end gap-3 text-sm">
           <input type="hidden" name="tab" value="sources" />
           {scope ? <input type="hidden" name="scope" value={scope} /> : null}

@@ -56,6 +56,7 @@ const columnProbes = {
   "0034_positioning.sql": ["ci_positioning_axes", "x_axis_slug"],
   "0035_brief_readiness.sql": ["ci_briefs", "readiness_json"],
   "0036_positioning_revision.sql": ["ci_positioning_axes", "revision"],
+  "0037_documentation_discovery.sql": ["ci_sources", "last_snapshot_id"],
 };
 
 for (const file of files) {

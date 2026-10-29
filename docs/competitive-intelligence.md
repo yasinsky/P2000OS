@@ -198,9 +198,14 @@ Firecrawl is the primary page transport when the server-only
 with at most one retry for a provider-originated 5xx response. Without a
 Firecrawl key, the direct body-fetch implementation remains the fallback.
 
-This transport is not a general anti-bot bypass. A missing/unretrievable robots
-policy blocks the provider call, robots denials remain terminal, final URLs are
-revalidated, and target authentication/access failures remain explicit.
+Capture is capable but proportionate. The documentation-discovery loop (below) may
+use stealth browser profiles, residential proxies and automatic challenge solving
+through the selected provider, for **public, unauthenticated pages only**, and only
+after a concrete block (403, a 429 that survives back-off, a detected challenge page).
+A missing/unretrievable robots policy blocks the provider call, robots denials remain
+terminal at every level (including `/unblock`), final URLs are revalidated, and
+target authentication/access failures remain explicit. Logins, cookies or sessions of
+a person, form submission, paywalled areas and personal-data pages are never used.
 Unsupported/private destinations and sources classified for manual/adapted
 access are still rejected. Firecrawl proxy selection defaults to `auto` and can
 be changed with `COMPETITIVE_INTELLIGENCE_FIRECRAWL_PROXY` (`basic`, `stealth`,
@@ -332,3 +337,41 @@ Unit tests use injected fetch responses, clocks, and IDs; they do not make live 
 - Exact normalized hashing is implemented; semantic near-duplicate detection remains an extension.
 - Application-owned roles are not implemented; the deployed site relies on private Sites access.
 - AI analysis requires an eligible configured server-side provider/model profile.
+
+
+## Documentation discovery (structure mapping and hypothesis loop)
+
+PRD: `docs/documentation-discovery-prd-prompt.md`. Code: `lib/competitive-intelligence/doc-discovery/`,
+migration `0037_documentation_discovery.sql`, routes under `/api/v1/competitive-intelligence/doc-discovery/`.
+
+Flow: seed a documentation root -> capture a **structure snapshot** (titles, hierarchy,
+snippets; no article bodies) -> deterministic completeness verdict (`complete | truncated |
+insufficient | blocked`) -> one AI reading/mapping task over the whole tree and the
+own-company/vendor context -> up to 8 falsifiable hypotheses with at most 5 candidate pages
+each (15 per loop) -> **explicit PMM approval** -> collection of approved pages only
+(each tagged `why_selected`) -> per-hypothesis verdict (`strong | weak | refuted | inconclusive`)
+with exact-substring quotes -> PMM review (accept / edit / reject) and source-register entry.
+An `insufficient` or `blocked` map never reaches AI reading; the manual link feed
+(single page or structure root, up to 25 links, same boundary as automatic collection) is
+offered instead and works with no model configured.
+
+Capture tool: one workspace-level choice (Firecrawl or Browserless, `GET/PUT .../doc-discovery/settings`);
+an unconfigured tool cannot be selected, there is no automatic cross-provider fallback, the choice
+applies to jobs started afterwards, and every snapshot/evidence record stores the transport used.
+Browserless needs `BROWSERLESS_API_TOKEN` (optional `COMPETITIVE_INTELLIGENCE_BROWSERLESS_BASE_URL`);
+the token is redacted from errors, logs and Cost Lab. Its `/map` request body and the stealth/proxy
+launch-parameter names are provisional and must be verified against Browserless's documentation.
+
+Access policy (per host): escalation ladder L0 standard -> L1 provider fallback -> L2 stealth ->
+L3 proxy + challenge solving, remembered per host for 7 days and logged (`ci_host_escalations`);
+<=2 concurrent requests per job, >=1 s between requests per host (Crawl-delay/Retry-After honoured
+as back-off), circuit breaker after 3 consecutive 403/429/5xx (host blocked 24 h), 100 provider
+requests per host per day, per-host `do not scan`, and a one-time reviewer acknowledgement before
+the first scan. Hosts on the company's registrable domain are accepted; other domains need a
+retained reviewer declaration (`ci_declared_hosts`).
+
+Hypotheses not reviewed within 30 days become `expired` and stay visible. Refresh takes a new
+snapshot (never mutating the old one), diffs it, makes no AI call on an empty diff, and reads only
+added/retitled/moved nodes; vanished branches are proposed for review. Captured release-notes
+Markdown files (frontmatter + `manifest.json`) import as `release notes` evidence deduplicated by
+`content_hash` (`.../doc-discovery/release-notes`).
