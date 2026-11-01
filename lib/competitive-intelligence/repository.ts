@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { ANSWER_ENTITY_TYPE, type UnsureItem } from "./assistant-questions";
+import { AUTO_FILE_MIN_CONFIDENCE } from "./auto-filing";
 import { sourceClassOf } from "./grades";
 import { regulatorUpdateTitle } from "./regulator-chat";
 import type {
@@ -2230,13 +2231,13 @@ export class D1CompetitiveIntelligenceRepository {
     const result = await this.db.prepare(`
       SELECT 'signal' AS kind, s.id, s.company_id AS companyId, c.name AS companyName, s.statement AS text, s.confidence
       FROM ci_signals s JOIN ci_companies c ON c.id = s.company_id AND c.status = 'active'
-      WHERE s.state = 'proposed'
+      WHERE s.state = 'proposed' AND s.confidence < ?1
       UNION ALL
       SELECT 'event' AS kind, e.id, e.company_id AS companyId, c.name AS companyName, e.description AS text, COALESCE(e.confidence, 0) AS confidence
       FROM ci_events e JOIN ci_companies c ON c.id = e.company_id AND c.status = 'active'
-      WHERE e.state = 'proposed'
-      ORDER BY confidence LIMIT ?
-    `).bind(limit).all<Row>();
+      WHERE e.state = 'proposed' AND COALESCE(e.confidence, 0) < ?1
+      ORDER BY confidence LIMIT ?2
+    `).bind(AUTO_FILE_MIN_CONFIDENCE, limit).all<Row>();
     return result.results.map((row) => ({
       kind: row.kind === "event" ? "event" : "signal",
       id: String(row.id),

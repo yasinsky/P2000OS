@@ -1,3 +1,4 @@
+import { AUTO_FILE_MIN_CONFIDENCE } from "./auto-filing";
 import type { CompanyGap } from "./gap-check";
 
 /**
@@ -33,7 +34,8 @@ export function questionCompanyId(key: string) {
 }
 
 export function buildQuestions(input: { unsure: UnsureItem[]; gaps: CompanyGap[]; answered: ReadonlySet<string> }): AssistantQuestion[] {
-  const unsure = [...input.unsure].sort((left, right) => left.confidence - right.confidence).map((item): AssistantQuestion => ({
+  // Older proposals can be confident: those belong to the review queue, not here.
+  const unsure = input.unsure.filter((item) => item.confidence < AUTO_FILE_MIN_CONFIDENCE).sort((left, right) => left.confidence - right.confidence).map((item): AssistantQuestion => ({
     key: `${item.companyId}|${item.kind}|${item.id}`,
     companyId: item.companyId,
     companyName: item.companyName,
