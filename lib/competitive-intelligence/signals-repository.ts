@@ -299,9 +299,12 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
         ORDER BY reviewed_at DESC LIMIT 12
       `).bind(companyId).all<Row>(),
       this.db.prepare(`
-        SELECT a.body FROM ci_annotations a JOIN ci_evidence e ON a.entity_type = 'evidence' AND a.entity_id = e.id
-        WHERE e.company_id = ? ORDER BY a.created_at DESC LIMIT 8
-      `).bind(companyId).all<Row>(),
+        SELECT a.body, a.created_at FROM ci_annotations a JOIN ci_evidence e ON a.entity_type = 'evidence' AND a.entity_id = e.id
+        WHERE e.company_id = ?
+        UNION ALL
+        SELECT body, created_at FROM ci_annotations WHERE entity_type = 'assistant_question' AND entity_id LIKE ? || '|%'
+        ORDER BY created_at DESC LIMIT 8
+      `).bind(companyId, companyId).all<Row>(),
     ]);
     return {
       rejected: signals.results.filter((row) => row.state === "rejected").map((row) => String(row.statement)),

@@ -6,7 +6,6 @@ import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { ArchiveSection } from "../../../components/rail/archive-controls";
 import { CompanyProfileScanAction } from "../../../components/competitive-intelligence-actions";
 import { AddRegulatorButton, ArchivedRegulatorsStrip, RegulatorSettingsButton, UploadUpdateButton } from "../../../components/rail/regulator-controls";
-import { RegulatorsChat } from "../../../components/rail/regulators-chat";
 import { RegulatoryKnowledgeLinks } from "../../../components/rail/regulatory-knowledge-links";
 import { loadRegulatoryConnections, type RegulatoryConnections } from "../../../lib/competitive-intelligence/regulatory-connections";
 import { getEventRepository } from "../../../lib/competitive-intelligence/events-repository";
@@ -208,7 +207,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
           </div>
           <div className="space-y-6 lg:col-span-2">
             <UpdateDetail item={selected} connections={connections} scope={single(params.scope)} />
-            {regulators.length ? <RegulatorsChat key={filters.regulator ?? selected?.companyId ?? "all"} regulators={regulators.map((regulator) => ({ id: regulator.id, name: regulator.name }))} initialId={filters.regulator ?? selected?.companyId} /> : null}
+            {regulators.length ? <ButtonLink href="/exploration?tab=statements&view=regulators">Ask about regulators</ButtonLink> : null}
           </div>
         </div>
         {filters.update && !selected ? <p role="status" className="text-sm text-warning">The selected update is unavailable or hidden by these filters.{canRevealUpdate ? <> <Link href={regulatorsHref({ update: filters.update, showArchived: true })} className="underline">Show it without update filters</Link>.</> : null}</p> : null}

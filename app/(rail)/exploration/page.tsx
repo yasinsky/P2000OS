@@ -14,7 +14,7 @@ import { CI_SIGNAL_CLAIM_TYPES, CI_SIGNAL_RELATION_LABELS, CI_SIGNAL_RELATION_TY
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import { CI_EVIDENCE_LIBRARY_TAXONOMY } from "../../../lib/competitive-intelligence/types";
 import { resolveView } from "../../../lib/dashboard-format";
-import { EXPLORATION_TABS, explorationHref, groupByCompany, parseSignalFilters, type ExplorationTab } from "../../../lib/exploration-view";
+import { ASSISTANT_VIEWS, EXPLORATION_TABS, explorationHref, groupByCompany, parseSignalFilters, type ExplorationTab } from "../../../lib/exploration-view";
 import { logFailure } from "../../../lib/monitoring";
 import { personaTerms } from "../../../lib/personas/lens";
 import { getPersonaRepository } from "../../../lib/personas/server";
@@ -23,6 +23,14 @@ import { includesMarketContext, knowledgeCompanyIds, SCOPE_PARAM, toScopeCompany
 import { parseStatementFilters } from "../../../lib/statement-filters";
 import { pageOffset, paramsHref } from "../../../lib/result-page";
 import { ResultPagination } from "../../../components/rail/result-pagination";
+import { AssistantPanel } from "../../../components/rail/assistant-panel";
+import { AssistantQuestionsPanel } from "../../../components/rail/assistant-questions-panel";
+import { FrameworksPanel } from "../../../components/rail/frameworks-panel";
+import { GapCheckPanel } from "../../../components/rail/gap-check-panel";
+import { RegulatorsChat } from "../../../components/rail/regulators-chat";
+import { buildQuestions } from "../../../lib/competitive-intelligence/assistant-questions";
+import { GAP_WINDOW_MONTHS, runGapCheck } from "../../../lib/competitive-intelligence/gap-check";
+import { getOnboardingService } from "../../../lib/competitive-intelligence/onboarding-server";
 import { MarketContextControl } from "../../../components/rail/market-context-control";
 
 export const metadata: Metadata = { title: "Exploration" };
@@ -99,7 +107,23 @@ async function StatementsTab({ params, scope, lens }: { params: Record<string, s
     if (item !== undefined) query.set(key, item);
   }
   const initialFilters = parseStatementFilters(query);
-  return (
+  const now = new Date();
+  const since = new Date(now);
+  since.setUTCMonth(since.getUTCMonth() - GAP_WINDOW_MONTHS);
+  const [coverage, gapRows, unsure, answered] = await Promise.all([
+    safe("gap_coverage", () => getOnboardingService().coverage()),
+    safe("gap_evidence", () => repository.listGapEvidence(since.toISOString())),
+    safe("unsure_items", () => repository.listUnsureItems()),
+    safe("answered_questions", () => repository.listAnsweredQuestionKeys()),
+  ]);
+  const active = companies.filter((company) => company.status === "active");
+  const tracked = active.filter((company) => company.category === "competitor");
+  const check = coverage && gapRows ? runGapCheck({ companies: tracked, coverage, rows: gapRows, now }) : null;
+  const inScope = new Set(knowledgeCompanyIds(scope, scopeCompanies, true));
+  const scopedCheck = check ? { ...check, companies: check.companies.filter((company) => inScope.has(company.companyId)) } : null;
+  const questions = buildQuestions({ unsure: unsure ?? [], gaps: check?.companies.flatMap((company) => company.gaps) ?? [], answered: answered ?? new Set() });
+  const regulators = active.filter((company) => company.category === "industry_governance");
+  const chat = (
     <>
       <ResultPagination page={sourcePage} href={paramsHref("/exploration", params)} label="Statement sources" />
       <p className="text-xs text-ink-muted">Filters and chat use this page plus any reviewed gap-search sources loaded in this session. The source picker lists only documents with eligible, non-dismissed statements. Statements are derived from up to the first 30,000 characters and 60 eligible sentences per source; they are not an exhaustive reading of each document.</p>
@@ -116,6 +140,20 @@ async function StatementsTab({ params, scope, lens }: { params: Record<string, s
       />
       <ArchiveSection entity="statement" items={archivedStatements ?? []} title="Archived statements" />
     </>
+  );
+  const requested = ASSISTANT_VIEWS.find((view) => view === single(params.view));
+  return (
+    <AssistantPanel
+      initialView={requested ?? "chat"}
+      questionCount={questions.length}
+      views={{
+        chat,
+        regulators: regulators.length ? <RegulatorsChat regulators={regulators.map((regulator) => ({ id: regulator.id, name: regulator.name }))} /> : <Card><p className="text-sm text-ink-muted">No regulators are tracked yet.</p></Card>,
+        gaps: scopedCheck ? <GapCheckPanel check={scopedCheck} /> : <Unavailable what="The gap check" />,
+        questions: <AssistantQuestionsPanel questions={questions} />,
+        frameworks: <FrameworksPanel companies={tracked.map((company) => ({ id: company.id, name: company.name, isSelf: company.isSelf }))} />,
+      }}
+    />
   );
 }
 

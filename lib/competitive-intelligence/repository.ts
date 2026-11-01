@@ -1,4 +1,6 @@
 import { env } from "cloudflare:workers";
+import { ANSWER_ENTITY_TYPE, type UnsureItem } from "./assistant-questions";
+import { sourceClassOf } from "./grades";
 import { regulatorUpdateTitle } from "./regulator-chat";
 import type {
   CiGovernanceUpdate,
@@ -2199,6 +2201,55 @@ export class D1CompetitiveIntelligenceRepository {
       input.body,
       input.createdAt,
     ).run();
+  }
+
+  /** Evidence per competitor for the gap check: current versions only, within the window. */
+  async listGapEvidence(since: string) {
+    const result = await this.db.prepare(`
+      SELECT e.company_id AS companyId, s.source_type AS sourceType, s.url AS sourceUrl, e.published_at AS publishedAt,
+        (SELECT GROUP_CONCAT(t.label, '||') FROM ci_evidence_classifications ec
+          JOIN ci_taxonomy_terms t ON t.id = ec.term_id AND t.dimension = 'topic'
+          WHERE ec.evidence_id = e.id) AS categories
+      FROM ci_evidence e
+      JOIN ci_companies c ON c.id = e.company_id AND c.status = 'active' AND c.category = 'competitor'
+      LEFT JOIN ci_sources s ON s.id = e.source_id
+      WHERE e.duplicate_of_id IS NULL AND COALESCE(e.published_at, e.retrieved_at) >= ?
+        AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
+      LIMIT 5000
+    `).bind(since).all<Row>();
+    return result.results.map((row) => ({
+      companyId: String(row.companyId),
+      sourceClass: row.sourceType ? sourceClassOf({ sourceType: String(row.sourceType), url: String(row.sourceUrl) }) : null,
+      categories: categories(row.categories),
+      publishedAt: text(row.publishedAt),
+    }));
+  }
+
+  /** What extraction proposed but wasn't sure enough to file, least sure first. */
+  async listUnsureItems(limit = 12): Promise<UnsureItem[]> {
+    const result = await this.db.prepare(`
+      SELECT 'signal' AS kind, s.id, s.company_id AS companyId, c.name AS companyName, s.statement AS text, s.confidence
+      FROM ci_signals s JOIN ci_companies c ON c.id = s.company_id AND c.status = 'active'
+      WHERE s.state = 'proposed'
+      UNION ALL
+      SELECT 'event' AS kind, e.id, e.company_id AS companyId, c.name AS companyName, e.description AS text, COALESCE(e.confidence, 0) AS confidence
+      FROM ci_events e JOIN ci_companies c ON c.id = e.company_id AND c.status = 'active'
+      WHERE e.state = 'proposed'
+      ORDER BY confidence LIMIT ?
+    `).bind(limit).all<Row>();
+    return result.results.map((row) => ({
+      kind: row.kind === "event" ? "event" : "signal",
+      id: String(row.id),
+      companyId: String(row.companyId),
+      companyName: String(row.companyName),
+      text: String(row.text),
+      confidence: Number(row.confidence),
+    }));
+  }
+
+  async listAnsweredQuestionKeys() {
+    const result = await this.db.prepare("SELECT entity_id AS key FROM ci_annotations WHERE entity_type = ?").bind(ANSWER_ENTITY_TYPE).all<Row>();
+    return new Set(result.results.map((row) => String(row.key)));
   }
 
   async listAnnotations(entityType: string, entityId: string) {
