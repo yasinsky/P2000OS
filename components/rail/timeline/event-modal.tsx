@@ -1,5 +1,7 @@
 "use client";
 
+import { isAutoFiled } from "../../../lib/competitive-intelligence/auto-filing";
+import { AutoFiledControls } from "../auto-filed-controls";
 import { useEffect, useState } from "react";
 import { CI_EVENT_TYPE_LABELS, formatEventDate, type CiEvent } from "../../../lib/competitive-intelligence/events";
 import { StatusMessage, useApiAction } from "../../competitive-intelligence-actions";
@@ -67,6 +69,7 @@ function EventDetail({ event, readOnly }: { event: CiEvent; readOnly: boolean })
       </dl>
       {event.context ? <p className="text-ink">{event.context}</p> : null}
 
+      {isAutoFiled(event) ? <AutoFiledControls entity="event" id={event.id} /> : null}
       <section>
         <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-muted">Evidence</h3>
         {event.citations.length ? (

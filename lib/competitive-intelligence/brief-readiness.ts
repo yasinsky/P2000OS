@@ -28,6 +28,7 @@ export const BRIEF_READINESS = declareReadiness({
 
 export function assessBriefReadiness(
   evidence: Array<Pick<ReadinessEvidence, "normalizedHash" | "publishedAt" | "retrievedAt"> & { isOfficialSource?: boolean }>,
+  /** Insights and Signals both count: either is an evidence-backed finding. */
   insights: Array<Pick<CiInsight, "id">>,
   now: Date,
   category: CiOrganisationCategory = "competitor",

@@ -8,7 +8,7 @@ const now = new Date("2026-11-15T10:00:00Z");
 function fakeDb(capMicros: number | null, spentMicros: number) {
   return {
     prepare: (sql: string) => ({
-      bind: (..._args: unknown[]) => ({
+      bind: () => ({
         first: async () => sql.includes("FROM budgets")
           ? (capMicros == null ? null : { amountMicros: capMicros })
           : { micros: spentMicros },

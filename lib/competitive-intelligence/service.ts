@@ -1,3 +1,4 @@
+import { isAutoFiled } from "./auto-filing";
 import type { ArchiveAction, ArchiveEntity } from "./archive";
 import { isScanCadence, isScanDue } from "../regulator-schedule";
 import { classifyEvidenceText, normalizeEvidenceText, sha256 } from "./content";
@@ -2297,13 +2298,14 @@ export class CompetitiveIntelligenceService {
     if (!company) {
       throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
     }
-    const [insights, evidence] = await Promise.all([
+    const [insights, evidence, signals] = await Promise.all([
       this.repository.listInsights({ companyId, limit: 12 }),
       this.repository.listEvidence({ companyId, limit: 20 }),
+      this.repository.signals?.listSignals({ companyId, limit: 5 }).catch(() => []) ?? [],
     ]);
     const generatedAt = this.now().toISOString();
     const governance = company.category === "industry_governance";
-    const readiness = assessBriefReadiness(evidence, insights, this.now(), company.category);
+    const readiness = assessBriefReadiness(evidence, [...insights, ...signals], this.now(), company.category);
     const sources = evidence
       .filter((item) => item.originalUrl)
       .map((item) =>
@@ -2329,8 +2331,11 @@ export class CompetitiveIntelligenceService {
       "",
       "## What changed",
       "",
-      ...(topInsights.length
-        ? topInsights.map((insight) => `- **${insight.title}** — ${insight.summary}`)
+      ...(topInsights.length || signals.length
+        ? [
+            ...topInsights.map((insight) => `- **${insight.title}** — ${insight.summary}`),
+            ...signals.map((signal) => `- ${signal.statement}${isAutoFiled(signal) ? " (AI, unreviewed)" : ""}`),
+          ]
         : ["- No completed, evidence-backed AI insights are available yet."]),
       "",
       "## Why it matters",

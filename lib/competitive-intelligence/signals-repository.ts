@@ -288,6 +288,20 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
     return result;
   }
 
+  /** AI filing: accepted without a reviewer, so `reviewed_at` stays empty until someone decides. */
+  async fileAutomatically(id: string) {
+    const result = await this.db.prepare("UPDATE ci_signals SET state = 'accepted' WHERE id = ? AND state = 'proposed'").bind(id).run();
+    return Number(result.meta?.changes ?? 0) > 0;
+  }
+
+  async decideAutoFiled(id: string, decision: "confirm" | "reject", reviewedAt: string) {
+    const result = await this.db.prepare(`
+      UPDATE ci_signals SET state = ?, rejection_reason = ?, reviewed_at = ?
+      WHERE id = ? AND state = 'accepted' AND reviewed_at IS NULL
+    `).bind(decision === "confirm" ? "accepted" : "rejected", decision === "confirm" ? null : "auto_filed_rejected", reviewedAt, id).run();
+    return Number(result.meta?.changes ?? 0) > 0;
+  }
+
   async decideSignal(input: Parameters<SignalStore["decideSignal"]>[0]) {
     const statements = [this.db.prepare(`
       UPDATE ci_signals SET state = ?,

@@ -90,6 +90,8 @@ export interface DossierSignalRow {
   statement: string;
   claimType: CiClaimType;
   confidence: number | null;
+  /** Filed by AI and not yet confirmed: the label must travel with the text. */
+  unreviewed?: boolean;
   evidence: DossierEvidenceRef[];
 }
 
@@ -406,7 +408,7 @@ function signalItem(signal: DossierSignalRow): DossierItem {
   return {
     refs: [`signal:${signal.id}`, ...evidenceRefs(signal.evidence)],
     text: signal.statement,
-    label: `Claim type ${signal.claimType} · ${claimLabel(signal.claimType)}`,
+    label: `Claim type ${signal.claimType} · ${claimLabel(signal.claimType)}${signal.unreviewed ? " · AI, unreviewed" : ""}`,
   };
 }
 

@@ -256,7 +256,7 @@ export class D1DossierRepository {
     if (!await this.tableExists("ci_signals")) return { available: false, reason: null, rows: [] };
     try {
       const rows = await this.db.prepare(`
-        SELECT id, statement, claim_type AS claimType, confidence
+        SELECT id, statement, claim_type AS claimType, confidence, reviewed_at AS reviewedAt
         FROM ci_signals WHERE company_id = ? AND state IN ('accepted','edited')
         ORDER BY created_at DESC LIMIT 300
       `).bind(companyId).all<Row>();
@@ -272,7 +272,7 @@ export class D1DossierRepository {
           const refs = evidence.get(String(row.id)) ?? [];
           // A signal without a live evidence span cannot be cited.
           if (!refs.length) return [];
-          return [{ id: String(row.id), statement: String(row.statement), claimType: claimType as CiClaimType, confidence: row.confidence == null ? null : number(row.confidence), evidence: refs }];
+          return [{ id: String(row.id), statement: String(row.statement), claimType: claimType as CiClaimType, confidence: row.confidence == null ? null : number(row.confidence), unreviewed: row.reviewedAt == null, evidence: refs }];
         }),
       };
     } catch (error) {

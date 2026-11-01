@@ -1,3 +1,4 @@
+import type { StoredSignal } from "./signals-repository";
 import { deriveCampaignHooks, normaliseAxes, positioningMapKey, type Axes, type CampaignHook, type Placement, type ThinkingPoint } from "../context-manual";
 import { logFailure } from "../monitoring";
 import { buildMatrix, type Matrix } from "../context-view";
@@ -9,6 +10,7 @@ import { CI_EVIDENCE_LIBRARY_TAXONOMY, type CiBrief, type CiInsight } from "./ty
 export type ContextData = {
   scopeCompanies: ScopeCompany[];
   insights: CiInsight[];
+  signals: StoredSignal[];
   insightPage: ResultPage<CiInsight>;
   matrix: Matrix;
   briefs: CiBrief[];
@@ -66,6 +68,7 @@ export async function loadContextData(options: { scope?: string; query?: string;
     hooks: deriveCampaignHooks(scopedInsights),
     scopeCompanies,
     insights: scopedInsights,
+    signals: await (repository.signals?.listSignals({ companyIds, limit: 12 }).catch(() => []) ?? []),
     insightPage,
     matrix,
     briefs: briefs.filter((brief) => companyIds.includes(brief.companyId)),

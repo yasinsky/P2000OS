@@ -2,9 +2,9 @@ import { ArchiveSection, DismissButton } from "../../../components/rail/archive-
 import type { Metadata } from "next";
 import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
-import { AddThinkingPoint, ManualPoint, PositioningWorkspace } from "../../../components/rail/context-panels";
-import { getPositioningService } from "../../../lib/competitive-intelligence/positioning-server";
-import type { PositioningState } from "../../../lib/competitive-intelligence/positioning-service";
+import { AutoFiledControls } from "../../../components/rail/auto-filed-controls";
+import { isAutoFiled } from "../../../lib/competitive-intelligence/auto-filing";
+import { AddThinkingPoint, ManualPoint } from "../../../components/rail/context-panels";
 import { OnboardingChecklistCard } from "../../../components/rail/onboarding/checklist-card";
 import { PersonaSelect } from "../../../components/rail/persona-select";
 import { ButtonLink, Card, CompanyChip, PageHeader, Pill, TabLinks, Unavailable } from "../../../components/rail/primitives";
@@ -115,17 +115,6 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
     }));
     funnels = settled.flatMap((item) => item ? [item] : []);
   }
-  // Axis choice and suggestions need migration 0034 and signals; without them the map stays manual.
-  let positioning: PositioningState | null = null;
-  if (data && tab === "overview") {
-    try {
-      positioning = await getPositioningService().state(data.matrix.columns.map((company) => company.id));
-      if (positioning.mapKey !== data.mapKey) throw new Error("Positioning axes changed while loading. Reload the map.");
-    } catch (error) {
-      positioning = null;
-      logFailure("page", "context.positioning", error);
-    }
-  }
   let onboarding: OnboardingStatus | null = null;
   try {
     onboarding = await getOnboardingService().status();
@@ -137,7 +126,7 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
       {params.embedded === "1" ? null : <OnboardingChecklistCard status={onboarding} />}
       <PageHeader
         title="Context"
-        description="Thinking points, positioning, themes and campaign hooks, with the evidence behind each. Ranking and counts are rule-based."
+        description="Thinking points, themes and campaign hooks, with the evidence behind each. Ranking and counts are rule-based."
         actions={<><PersonaSelect personas={personas} selectedId={single(params.persona)} /><ButtonLink href="/dataset?tab=personas" variant="text">Persona library</ButtonLink></>}
       />
       {tabs}
@@ -153,18 +142,6 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
           <p className="text-xs text-ink-muted">Thinking points and campaign hooks use the loaded insight page; persona ranking applies within that page. The comparison matrix and reviewed Timeline have their own data.</p>
           <div className="grid gap-4 lg:grid-cols-3">
             <ThinkingPoints data={data} lens={lens} evidenceTotal={funnels.reduce((sum, funnel) => sum + funnel.coverage.total, 0)} />
-            <Card title="Positioning map">
-              {data.mapAvailable ? <PositioningWorkspace
-                key={`${data.mapKey}|${data.matrix.columns.map((company) => company.id).join(",")}|${suggestionKey(positioning)}`}
-                companies={data.matrix.columns}
-                placements={data.placements}
-                axes={data.axes}
-                mapKey={data.mapKey}
-                rubricAxes={data.rubricAxes}
-                suggestions={pendingSuggestions(positioning)}
-                positioning={positioning}
-              /> : <Unavailable what="Positioning map; reload before editing" />}
-            </Card>
             <MatrixCard data={data} />
           </div>
           <StageCoverageCard funnels={funnels} />
@@ -209,8 +186,17 @@ function ThinkingPoints({ data, lens, evidenceTotal }: { data: ContextData; lens
               <DismissButton entity="insight" id={insight.id} />
             </li>
           ))}
+          {data.signals.map((signal) => (
+            <li key={signal.id} className="rounded-lg border border-line p-3">
+              <p className="text-sm text-ink">{signal.statement}</p>
+              <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                <Link href={`/exploration?tab=signals&signal=${encodeURIComponent(signal.id)}`} className="hover:underline">{signal.companyName} · {formatCiDate(signal.createdAt)}</Link>
+                {isAutoFiled(signal) ? <AutoFiledControls entity="signal" id={signal.id} /> : null}
+              </p>
+            </li>
+          ))}
         </ul>
-        {!data.thinkingPoints.length && !ranked.length ? (
+        {!data.thinkingPoints.length && !ranked.length && !data.signals.length ? (
           <div className="py-6 text-center text-sm text-ink-muted">
             <p>No thinking points yet. Insights come from AI analysis of captured evidence{evidenceTotal ? `, and ${evidenceTotal} evidence item${evidenceTotal === 1 ? " is" : "s are"} captured in this scope` : ""}; nothing is generated automatically.</p>
             <p className="mt-2">
@@ -428,18 +414,3 @@ function StageCoverageCard({ funnels }: { funnels: { id: string; name: string; i
     </Card>
   );
 }
-
-/** Pending suggestions that cover both selected axes can be drawn as one dashed dot per company. */
-function pendingSuggestions(state: PositioningState | null) {
-  if (!state?.selection.x || !state.selection.y) return [];
-  const xSlug = state.selection.x.slug;
-  const ySlug = state.selection.y.slug;
-  return state.companies.flatMap((company) => {
-    const x = company.proposals.find((proposal) => proposal.axisSlug === xSlug && proposal.state === "proposed" && !proposal.stale);
-    const y = company.proposals.find((proposal) => proposal.axisSlug === ySlug && proposal.state === "proposed" && !proposal.stale);
-    return x && y ? [{ companyId: company.id, x: x.score, y: y.score, proposalIds: [x.id, y.id] }] : [];
-  });
-}
-
-const suggestionKey = (state: PositioningState | null) =>
-  state ? `${state.selection.x?.slug}|${state.selection.y?.slug}|${state.companies.flatMap((company) => company.proposals.map((proposal) => `${proposal.id}:${proposal.state}`)).join(",")}` : "none";
