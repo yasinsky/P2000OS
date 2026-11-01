@@ -1,3 +1,4 @@
+import { withMonthlyCap } from "../monthly-cap";
 import { env, waitUntil } from "cloudflare:workers";
 import { AnthropicProviderAdapter } from "../ai-providers/anthropic-provider";
 import { DeterministicMockProvider } from "../ai-providers/mock-provider";
@@ -116,7 +117,7 @@ export function getServerAiRouter() {
     providerHealth: healthMonitor.values,
     providerHealthMonitor: healthMonitor,
     concurrency,
-    quotaAdvisor: getServerAiQuotaAdvisor(),
+    quotaAdvisor: withMonthlyCap(env.DB, getServerAiQuotaAdvisor()),
   });
   serverComponents = {
     modelCount: profiles.length,
