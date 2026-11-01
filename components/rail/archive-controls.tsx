@@ -76,7 +76,7 @@ export function ArchiveSection({ entity, items, title }: { entity: ArchiveEntity
   return (
     <Card title={`${title ?? "Archive"} · ${items.length}`}>
       <p className="mb-3 text-sm text-ink-muted">
-        Archived {label}s are left out of analysis, statements, search, the dossier and briefs. Restore one to bring it back, or delete it permanently.
+        Archived {label === "company" ? "companies" : `${label}s`} are left out of analysis, statements, search, the dossier and briefs. Restore one to bring it back, or delete it permanently.
       </p>
       <ul className="divide-y divide-line">
         {items.map((item) => (

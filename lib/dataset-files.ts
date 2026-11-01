@@ -1,7 +1,7 @@
 // Shared, dependency-free parts of the Dataset "files" pipeline: a file becomes
 // Markdown + Source + Metadata, then a person confirms company and labels.
 
-export const FILE_TYPES = ["eml", "pdf", "pptx"] as const;
+export const FILE_TYPES = ["eml", "pdf", "pptx", "md"] as const;
 export type FileType = (typeof FILE_TYPES)[number];
 
 export const MAX_FILE_BYTES = 8 * 1024 * 1024;

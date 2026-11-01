@@ -21,12 +21,14 @@ const typeOptions = [
   { value: "eml", label: "EML" },
   { value: "pdf", label: "PDF" },
   { value: "pptx", label: "PPTX" },
+  { value: "md", label: "MD" },
   { value: "web", label: "Web" },
 ];
 
 const fileKinds: Record<string, { label: string; tone: string }> = {
   pdf: { label: "PDF", tone: "bg-danger-tint text-danger" },
   pptx: { label: "PPTX", tone: "bg-warning-tint text-warning" },
+  md: { label: "MD", tone: "bg-brand/10 text-brand-ink" },
   eml: { label: "EML", tone: "bg-brand/10 text-brand-ink" },
   web: { label: "WEB", tone: "bg-subtle text-ink-muted" },
 };
@@ -737,6 +739,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
               <FormatChip emoji="📧" tone="muted">.eml</FormatChip>
               <FormatChip emoji="📄" tone="muted">.pdf</FormatChip>
               <FormatChip emoji="📊" tone="muted">.pptx</FormatChip>
+              <FormatChip emoji="📝" tone="muted">.md</FormatChip>
               <span aria-hidden="true" className="px-0.5 text-ink-muted">→</span>
               <FormatChip emoji="📝">Markdown</FormatChip>
               <FormatChip emoji="📦">Source</FormatChip>
@@ -755,7 +758,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
             ref={input}
             type="file"
             multiple
-            accept=".eml,.pdf,.pptx"
+            accept=".eml,.pdf,.pptx,.md"
             className="hidden"
             onChange={(event) => { void ingest(Array.from(event.target.files ?? [])); event.target.value = ""; }}
           />
@@ -896,7 +899,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
             </div>
           ) : (
             <p className="py-8 text-center text-sm text-ink-muted">
-              {rows.length ? "No files match these filters." : "No files yet. Drop an .eml, .pdf or .pptx above to start the dataset."}
+              {rows.length ? "No files match these filters." : "No files yet. Drop an .eml, .pdf, .pptx or .md above to start the dataset."}
               {rows.length && (attention || type !== "All") ? (
                 <> <button type="button" onClick={() => { setAttention(false); setType("All"); }} className="text-brand-ink hover:underline">Clear filters</button></>
               ) : null}

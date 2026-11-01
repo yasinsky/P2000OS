@@ -106,17 +106,39 @@ async function convertPptx(bytes: ArrayBuffer, name: string, companies: CompanyC
   };
 }
 
+function convertMarkdown(bytes: ArrayBuffer, name: string, companies: CompanyCandidate[], modifiedAt: number): FileDraft {
+  const markdown = new TextDecoder().decode(bytes).replace(/^---\n[\s\S]*?\n---\n/, "").trim();
+  if (!markdown) throw new FileConvertError("This Markdown file is empty.");
+  const title = markdown.match(/^#\s+(.+)$/m)?.[1]?.trim() || name.replace(/\.[^.]+$/, "");
+  const guess = guessCompany(companies, { senderEmail: null, fileName: name, subject: title, text: markdown });
+  return {
+    name,
+    type: "md",
+    textReady: true,
+    date: new Date(modifiedAt || Date.now()).toISOString().slice(0, 10),
+    pages: 1,
+    title,
+    markdown,
+    sourceHtml: null,
+    sender: null,
+    companyId: guess.companyId,
+    confidence: guess.confidence,
+    labels: suggestLabels(`${title}\n${markdown}`),
+  };
+}
+
 export async function convertFile(file: { name: string; size: number; lastModified?: number; arrayBuffer(): Promise<ArrayBuffer> }, companies: CompanyCandidate[]): Promise<FileDraft> {
   const type = fileTypeOf(file.name);
   if (!type) {
     throw new FileConvertError(/\.ppt$/i.test(file.name)
       ? "Older .ppt files are not supported. Save the deck as .pptx in PowerPoint and upload that."
-      : "Only .eml, .pdf and .pptx files are supported for now.");
+      : "Only .eml, .pdf, .pptx and .md files are supported for now.");
   }
   if (file.size > MAX_FILE_BYTES) throw new FileConvertError("File is larger than 8 MB.", 413);
   const bytes = await file.arrayBuffer();
   try {
     if (type === "eml") return await convertEml(bytes, file.name, companies);
+    if (type === "md") return convertMarkdown(bytes, file.name, companies, file.lastModified ?? 0);
     if (type === "pdf") return await convertPdf(bytes, file.name, companies, file.lastModified ?? 0);
     return await convertPptx(bytes, file.name, companies, file.lastModified ?? 0);
   } catch (error) {

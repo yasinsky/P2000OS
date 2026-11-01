@@ -41,6 +41,17 @@ export function validateRegulatorOutput(value: unknown, allowedIds: Set<string>)
   return { answer: candidate.answer.trim(), citations: [...new Set(candidate.citations as string[])], sufficient: candidate.sufficient };
 }
 
+const SEARCH_TITLE_PREFIX = "Official-channel search: ";
+
+/** Update lists read better by what was found than by the question that found it. Evidence stays unchanged. */
+export function regulatorUpdateTitle(title: string, opening: string | null | undefined): string {
+  if (!title.startsWith(SEARCH_TITLE_PREFIX)) return title;
+  const line = (opening ?? "").split("\n").map((item) => item.replace(/^[#>*\s-]+/, "").replace(/\*\*/g, "").trim()).find(Boolean);
+  if (!line) return title.slice(SEARCH_TITLE_PREFIX.length);
+  const sentence = line.split(/(?<=[.!?])\s/)[0];
+  return sentence.length > 120 ? `${sentence.slice(0, 117).trimEnd()}…` : sentence;
+}
+
 /** Official channels only: the regulator's website, its data sources and its recognised update locations. */
 export function allowedSearchDomains(company: Pick<CiCompany, "websiteUrl" | "dataSources" | "updateSources">): string[] {
   const urls = [company.websiteUrl, ...company.dataSources.map((source) => source.url), ...company.updateSources.map((source) => source.url)];
@@ -189,7 +200,7 @@ export async function searchOfficialChannels(
     duplicateOfId: null,
     originalUrl: null,
     canonicalUrl: null,
-    title: `Official-channel search: ${question.slice(0, 120)}`,
+    title: `${SEARCH_TITLE_PREFIX}${question.slice(0, 120)}`,
     author: null,
     language: null,
     mediaType: "application/vnd.pmm-os.search-grounded+text",
