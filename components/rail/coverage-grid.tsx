@@ -89,6 +89,7 @@ export function CoverageGrid({ coverage, emptyMessage = "No companies yet. Add y
           <span key={state}><span aria-hidden="true">{stateMarks[state]}</span> {CI_COVERAGE_STATE_LABELS[state]}</span>
         ))}
         <span>Decisions under each mark: what you chose, or the scanner&apos;s default until you choose.</span>
+        <span>LinkedIn comes from up to 8 recent search snippets, so older posts need uploading by hand.</span>
       </p>
     </div>
   );

@@ -35,6 +35,7 @@ export const CI_CHECKLIST_SOURCE_CLASSES: readonly CiSourceClass[] = [
   "youtube",
   "public_newsletter",
   "event_website",
+  "careers",
 ];
 
 export const CI_SOURCE_CLASS_LABELS: Record<CiSourceClass, string> = {
@@ -51,6 +52,7 @@ export const CI_SOURCE_CLASS_LABELS: Record<CiSourceClass, string> = {
   web_archive: "Web archive",
   public_newsletter: "Public newsletter",
   event_website: "Events & webinars",
+  careers: "Careers & hiring",
   review_site: "Review sites",
   support_site: "Support site",
 };

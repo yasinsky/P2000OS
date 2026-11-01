@@ -1,3 +1,6 @@
+import { selectBackfillEntries } from "./backfill";
+import { parseFeed, type FeedEntry } from "./feed-adapter";
+import { detectFeedLinks } from "./source-discovery";
 import { isAutoFiled } from "./auto-filing";
 import type { ArchiveAction, ArchiveEntity } from "./archive";
 import { isScanCadence, isScanDue } from "../regulator-schedule";
@@ -1939,6 +1942,7 @@ export class CompetitiveIntelligenceService {
             fetcher: this.fetcher,
             etag: source.etag,
             lastModified: source.lastModified,
+            robotsOverride: await this.repository.hostOverrideActive(new URL(source.canonicalUrl).hostname, this.now().getTime()),
           });
       const latest = await this.repository.latestEvidenceForSource(source.id);
       if (
@@ -2117,11 +2121,12 @@ export class CompetitiveIntelligenceService {
     return results;
   }
 
-  async scanDueSources(limit = 10) {
+  async scanDueSources(limit = 10, options: { competitorsOnly?: boolean } = {}) {
     const safeLimit = Math.min(25, Math.max(1, limit));
     const sources = await this.repository.listDueSources(
       this.now().toISOString(),
       safeLimit,
+      options,
     );
     const results = [];
     for (const source of sources) {
@@ -2137,6 +2142,80 @@ export class CompetitiveIntelligenceService {
       }
     }
     return results;
+  }
+
+  /** Dated pages a source's feed or sitemap lists; robots and fetch limits apply as for any capture. */
+  private async backfillEntries(source: CiSource) {
+    const options = { fetcher: this.fetcher };
+    const page = await acquirePublicDocument(source.canonicalUrl, options);
+    const feeds = detectFeedLinks(page.originalContent, page.finalUrl).slice(0, 2);
+    const entries: FeedEntry[] = [];
+    for (const url of [...feeds, new URL("/sitemap.xml", source.canonicalUrl).toString()]) {
+      const parsed = await acquirePublicDocument(url, options).then((document) => parseFeed(document.originalContent, url)).catch(() => null);
+      if (parsed?.kind === "sitemap_index") {
+        for (const child of parsed.entries.slice(0, 3)) {
+          const nested = await acquirePublicDocument(child.url, options).then((document) => parseFeed(document.originalContent, child.url)).catch(() => null);
+          entries.push(...nested?.entries ?? []);
+        }
+      } else if (parsed) entries.push(...parsed.entries);
+      if (entries.length) break;
+    }
+    return selectBackfillEntries(entries, {
+      sourceUrl: source.canonicalUrl,
+      storedUrls: await this.repository.storedEvidenceUrls(source.companyId),
+      now: this.now(),
+    });
+  }
+
+  private async backfillSourceOf(sourceId: string) {
+    const source = await this.repository.getSource(sourceId);
+    if (!source) throw new CiValidationError("Source not found.", "SOURCE_NOT_FOUND", 404);
+    if (source.companyStatus === "archived") throw new CiValidationError("Archived-company sources are read-only.", "ARCHIVED_SOURCE_SUSPENDED", 409);
+    return source;
+  }
+
+  async previewBackfill(sourceId: string) {
+    const { total, pages } = await this.backfillEntries(await this.backfillSourceOf(sourceId));
+    return { total, batch: pages.length };
+  }
+
+  /** Publication dates come from the feed or sitemap; a page's retrieval date never stands in for one. */
+  async runBackfill(sourceId: string) {
+    const source = await this.backfillSourceOf(sourceId);
+    const { total, pages } = await this.backfillEntries(source);
+    let captured = 0;
+    let failed = 0;
+    for (const entry of pages) {
+      try {
+        const acquired = await acquirePublicDocument(entry.url, { fetcher: this.fetcher });
+        await this.persistAndProcessEvidence({
+          id: this.id(),
+          companyId: source.companyId,
+          sourceId: null,
+          versionNumber: 1,
+          previousEvidenceId: null,
+          duplicateOfId: await this.repository.findEvidenceByHash(source.companyId, acquired.normalizedHash, source.id),
+          originalUrl: acquired.requestedUrl,
+          canonicalUrl: acquired.finalUrl,
+          title: acquired.title,
+          author: null,
+          language: acquired.language,
+          mediaType: acquired.contentType?.split(";")[0] ?? "text/html",
+          publishedAt: entry.publishedAt,
+          retrievedAt: this.now().toISOString(),
+          originalContent: acquired.originalContent,
+          normalizedContent: acquired.normalizedContent,
+          originalHash: acquired.originalHash,
+          normalizedHash: acquired.normalizedHash,
+          isOfficialSource: source.isOfficialSource,
+          metadata: { acquisition: "backfill", backfill_source_id: source.id, transport: acquired.transport, provider_credits: acquired.providerCredits },
+        });
+        captured += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    return { total, captured, failed };
   }
 
   async analyzeEvidence(evidenceId: string) {

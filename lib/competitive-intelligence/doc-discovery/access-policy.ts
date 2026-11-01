@@ -15,6 +15,8 @@ export interface HostState {
   dayKey: string;
   dayCount: number;
   doNotScan: boolean;
+  /** Until when a person approved capturing this host without the robots check. */
+  overrideUntil: number | null;
 }
 
 export interface HostLedger {
@@ -24,7 +26,7 @@ export interface HostLedger {
 
 export const freshHostState = (): HostState => ({
   level: 0, levelExpiresAt: null, consecutiveFailures: 0, blockedUntil: null,
-  lastRequestAt: null, dayKey: "", dayCount: 0, doNotScan: false,
+  lastRequestAt: null, dayKey: "", dayCount: 0, doNotScan: false, overrideUntil: null,
 });
 
 export class MemoryHostLedger implements HostLedger {
@@ -61,6 +63,17 @@ export class AccessPolicy {
   async setDoNotScan(host: string, value: boolean) {
     const state = await this.deps.ledger.get(host);
     await this.deps.ledger.put(host, { ...state, doNotScan: value });
+  }
+
+  /** Always logged. Never called for regulators: their sources are public and need no override. */
+  async setOverride(host: string, until: number | null) {
+    const state = await this.deps.ledger.get(host);
+    await this.deps.ledger.put(host, { ...state, overrideUntil: until });
+    await this.escalated(host, state.level, state.level, until ? `override_approved_until_${new Date(until).toISOString()}` : "override_removed");
+  }
+
+  async hasOverride(host: string) {
+    return ((await this.deps.ledger.get(host)).overrideUntil ?? 0) > this.now();
   }
 
   /** Throws when the host may not be contacted; otherwise waits out the politeness gap and counts the request. */
@@ -147,7 +160,8 @@ const MAX_BACKOFF_MS = 10_000;
  * Runs one provider call with the ladder. Escalates only after a recorded concrete block
  * (403, a 429 that survives one back-off, or a detected challenge page), never
  * preemptively. 5xx counts toward the breaker but does not escalate. Robots is
- * evaluated before every attempt, at every level; a denial is terminal.
+ * evaluated before every attempt, at every level; a denial is terminal unless a person
+ * approved an override for this host.
  */
 export async function captureWithLadder<T extends CaptureAttemptResult>(input: {
   host: string;
@@ -161,7 +175,7 @@ export async function captureWithLadder<T extends CaptureAttemptResult>(input: {
   let level = await policy.startingLevel(host);
   let retriedRateLimit = false;
   for (;;) {
-    await input.assertRobots();
+    if (!await policy.hasOverride(host)) await input.assertRobots();
     await policy.admit(host, { crawlDelayMs: input.crawlDelayMs });
     const result = await input.attempt(level);
     const kind = classifyAttempt(result);

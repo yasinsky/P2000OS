@@ -574,6 +574,7 @@ async function renderAllowedPage(
   policyVerified: boolean,
   request: RenderedPageRequest = {},
   robotsFallback?: RobotsFallback,
+  robotsOverride = false,
 ) {
   if (!policyVerified) {
     throw new SourceAcquisitionError(
@@ -583,7 +584,7 @@ async function renderAllowedPage(
   }
   const rendered = await renderer(targetUrl, request);
   const finalUrl = normalizePublicFetchUrl(rendered.finalUrl);
-  if (finalUrl !== targetUrl) {
+  if (finalUrl !== targetUrl && !robotsOverride) {
     const finalPolicyVerified = await assertRobotsAllowed(
       policyFetcher,
       new URL(finalUrl),
@@ -656,6 +657,8 @@ export async function resolveRedirectChain(
     preserveCampaignParameters?: boolean;
     acceptRedirectTarget?: (url: string) => boolean;
     robotsFallback?: RobotsFallback | null;
+    /** A person's approval for this host (ci_host_access); never set by default. */
+    robotsOverride?: boolean;
   } = {},
 ): Promise<ResolvedRedirectChain> {
   const fetcher = options.fetcher ?? fetch;
@@ -668,7 +671,8 @@ export async function resolveRedirectChain(
       : options.renderer ?? await configuredRenderer(Boolean(options.fetcher));
   const requestedUrl = normalizePublicFetchUrl(inputUrl, options.preserveCampaignParameters);
   let currentUrl = requestedUrl;
-  let policyVerified = await assertRobotsAllowed(fetcher, new URL(currentUrl), robotsFallback);
+  const checkRobots = async (url: string) => options.robotsOverride || await assertRobotsAllowed(fetcher, new URL(url), robotsFallback);
+  let policyVerified = await checkRobots(currentUrl);
 
   for (let redirectCount = 0; redirectCount <= CI_FETCH_LIMITS.maxRedirects; redirectCount += 1) {
     let response: Response;
@@ -684,6 +688,7 @@ export async function resolveRedirectChain(
           policyVerified,
           { etag: options.etag, lastModified: options.lastModified },
           robotsFallback,
+          options.robotsOverride,
         );
       } catch (error) {
         // A renderer outage or rejection must not sink the source: the robots
@@ -765,7 +770,7 @@ export async function resolveRedirectChain(
           providerCredits,
         };
       }
-      policyVerified = await assertRobotsAllowed(fetcher, new URL(currentUrl), robotsFallback);
+      policyVerified = await checkRobots(currentUrl);
       continue;
     }
 
@@ -794,7 +799,7 @@ export async function resolveRedirectChain(
           providerCredits,
         };
       }
-      policyVerified = await assertRobotsAllowed(fetcher, new URL(currentUrl), robotsFallback);
+      policyVerified = await checkRobots(currentUrl);
       continue;
     }
 
@@ -827,6 +832,7 @@ export async function acquirePublicDocument(
     etag?: string | null;
     lastModified?: string | null;
     robotsFallback?: RobotsFallback | null;
+    robotsOverride?: boolean;
   } = {},
 ): Promise<AcquiredDocument> {
   const { requestedUrl, finalUrl, response, transport, providerCredits } =
