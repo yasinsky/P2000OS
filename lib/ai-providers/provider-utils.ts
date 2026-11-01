@@ -3,6 +3,9 @@ import type {
   ModelInvocationResult,
 } from "./adapter";
 
+/** The native fetch must not be called as a method: on Workers that throws outside a page request. */
+export const unboundFetch: typeof fetch = (input, init) => fetch(input, init);
+
 export type ProviderFetch = typeof fetch;
 
 export function buildTaskPrompt(request: ModelInvocationRequest) {

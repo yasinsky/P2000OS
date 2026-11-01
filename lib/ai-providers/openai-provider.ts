@@ -14,6 +14,7 @@ import {
   providerSchemaPreflight,
   readJsonSafely,
   type ProviderFetch,
+  unboundFetch,
 } from "./provider-utils";
 
 type OpenAiResponse = {
@@ -75,7 +76,7 @@ export class OpenAiProviderAdapter implements ModelProviderAdapter {
   constructor(private readonly options: OpenAiProviderOptions) {
     if (!options.apiKey.trim()) throw new Error("OpenAI API key is required");
     this.baseUrl = (options.baseUrl ?? "https://api.openai.com/v1").replace(/\/+$/, "");
-    this.fetcher = options.fetch ?? fetch;
+    this.fetcher = options.fetch ?? unboundFetch;
   }
 
   private headers(idempotencyKey?: string) {

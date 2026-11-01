@@ -27,7 +27,8 @@ export function pickRecurringSources(rows: SourceRegisterRow[]): AdoptableSource
     if (row.kind !== "candidate" || row.ownership !== "official" || row.companyStatus !== "active") continue;
     if (!RECURRING_SOURCE_CLASSES.includes(row.sourceClass)) continue;
     if (row.monitoringState === "ignore" || row.monitoringState === "blocked") continue;
-    if (row.accessMode !== "collectable" && !isLinkedInCompanyUrl(row.url)) continue;
+    // Most history comes from search citations, stored as indexed_only: readable, just not collected yet.
+    if (row.accessMode !== "collectable" && row.accessMode !== "indexed_only" && !isLinkedInCompanyUrl(row.url)) continue;
     const key = `${row.companyId}|${row.sourceClass}`;
     if (covered.has(key)) continue;
     const current = best.get(key);
