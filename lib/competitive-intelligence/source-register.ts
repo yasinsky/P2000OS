@@ -1,3 +1,4 @@
+import { candidateOwnership, THIRD_PARTY_BY_NATURE, type CandidateOwnership } from "./candidate-identity";
 import { defaultGrade, effectiveGrade, explainGrade, formatGrade, type CiEffectiveGrade } from "./grades";
 import type { CiScanManifestEntry, CiSource, CiSourceClass, CiSourceMonitoringState } from "./types";
 
@@ -30,6 +31,8 @@ export interface SourceRegisterRow {
   lastSuccessAt: string | null;
   note: string | null;
   evidenceCount: number;
+  /** Candidates only: third-party pages may be about a different organisation with the same name. */
+  ownership: CandidateOwnership;
 }
 
 export interface RegisterCandidate {
@@ -44,6 +47,8 @@ export interface RegisterCandidate {
   decision: CiScanManifestEntry["decision"];
   evidenceId: string | null;
   createdAt: string;
+  /** The company's own declared URLs. Absent means there is nothing to check identity against. */
+  officialUrls?: Array<string | null>;
 }
 
 export const REGISTER_STATE_LABELS: Record<SourceRegisterState, string> = {
@@ -72,6 +77,7 @@ function candidateState(candidate: RegisterCandidate): SourceRegisterState {
 
 /** Candidates whose access the system cannot handle: they surface in the dossier's open gaps. */
 export function registerNeedsAttention(row: SourceRegisterRow) {
+  if (row.ownership === "third_party" && !THIRD_PARTY_BY_NATURE.includes(row.sourceClass)) return false;
   return row.monitoringState === "needs_manual_access" ||
     row.monitoringState === "blocked" ||
     row.accessMode === "adapter_required" ||
@@ -104,11 +110,13 @@ export function buildSourceRegister(input: {
       lastSuccessAt: input.lastSuccess?.get(source.id) ?? null,
       note: source.registerNote,
       evidenceCount: input.evidenceCounts?.get(source.id) ?? 0,
+      ownership: "official",
     };
   });
   const configured = new Set(input.sources.flatMap((source) => [`${source.companyId}|${urlKey(source.canonicalUrl)}`, `${source.companyId}|${urlKey(source.url)}`]));
   const seen = new Map<string, RegisterCandidate>();
   const counts = new Map<string, number>();
+  const configuredUrls = (companyId: string) => input.sources.filter((source) => source.companyId === companyId).flatMap((source) => [source.url, source.canonicalUrl]);
   // Newest manifest entry per company and URL wins; every entry that collected evidence counts.
   for (const candidate of [...(input.candidates ?? [])].sort((left, right) => right.createdAt.localeCompare(left.createdAt))) {
     const key = `${candidate.companyId}|${urlKey(candidate.finalUrl ?? candidate.requestedUrl)}`;
@@ -137,6 +145,9 @@ export function buildSourceRegister(input: {
       lastSuccessAt: candidate.evidenceId ? candidate.createdAt : null,
       note: null,
       evidenceCount: counts.get(key) ?? 0,
+      ownership: candidate.officialUrls
+        ? candidateOwnership(candidate.finalUrl ?? candidate.requestedUrl, [...candidate.officialUrls, ...configuredUrls(candidate.companyId)])
+        : "official",
     });
   }
   return rows.sort((left, right) =>

@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { regulatorUpdateTitle } from "./regulator-chat";
 import type {
   CiGovernanceUpdate,
   CiAnalysisOutput,
@@ -869,7 +870,7 @@ export class D1CompetitiveIntelligenceRepository {
     const rows: DatasetFileRow[] = [];
     for (const row of page.items) {
       const metadata = json<{ acquisition?: string; emailId?: string; file?: { name?: string; type?: string; textReady?: boolean } }>(row.metadataJson, {});
-      const type = metadata.file?.type === "pdf" || metadata.file?.type === "pptx" ? metadata.file.type : metadata.file?.type === "eml" || metadata.emailId || metadata.acquisition === "email_intelligence_extraction" ? "eml" : "web";
+      const type = metadata.file?.type === "pdf" || metadata.file?.type === "pptx" || metadata.file?.type === "md" ? metadata.file.type : metadata.file?.type === "eml" || metadata.emailId || metadata.acquisition === "email_intelligence_extraction" ? "eml" : "web";
       const processing = text(row.processingStatus);
       const status = filePreparationStatus(processing, Boolean(row.hasText) && metadata.file?.textReady !== false);
       rows.push({
@@ -3791,7 +3792,8 @@ export class D1CompetitiveIntelligenceRepository {
   async listGovernanceUpdates(options: { limit?: number } = {}): Promise<CiGovernanceUpdate[]> {
     const result = await this.db.prepare(`
       SELECT e.id AS evidenceId, e.company_id AS companyId, c.name AS companyName,
-        e.title, e.published_at AS publishedAt, e.retrieved_at AS retrievedAt,
+        e.title, substr(e.normalized_content, 1, 300) AS opening,
+        e.published_at AS publishedAt, e.retrieved_at AS retrievedAt,
         e.original_url AS originalUrl, s.label AS sourceLabel,
         e.is_official_source AS isOfficialSource,
         COALESCE(ws.review_status, 'new') AS reviewStatus, ws.impact,
@@ -3822,7 +3824,7 @@ export class D1CompetitiveIntelligenceRepository {
       evidenceId: String(row.evidenceId),
       companyId: String(row.companyId),
       companyName: String(row.companyName),
-      title: String(row.title),
+      title: regulatorUpdateTitle(String(row.title), text(row.opening)),
       publishedAt: text(row.publishedAt),
       retrievedAt: String(row.retrievedAt),
       originalUrl: text(row.originalUrl),

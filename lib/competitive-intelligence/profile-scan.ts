@@ -1,3 +1,4 @@
+import { allowedSearchDomains } from "./regulator-chat";
 import type { AiReasoningRouter } from "../ai-routing/router";
 import { CI_PROFILE_SCAN_QUOTA_SCOPE } from "../ai-routing/quota-advisor";
 import {
@@ -405,6 +406,10 @@ function candidateScore(url: URL) {
 /** Structured third-party review sites (framework grade B3). */
 const REVIEW_SITE_HOSTS = ["g2.com", "trustpilot.com", "capterra.com", "sourceforge.net"];
 
+const PRESS_WIRE_HOSTS = ["prnewswire.com", "businesswire.com", "globenewswire.com"];
+
+const NEWS_PATH = /(?:^|\/)(?:news|newsroom|press|press-news|company-news|media-centre|media-center)(?:\/|$|\?)|press-release|news-release/;
+
 export function classifyDiscoverySource(url: string): {
   sourceClass: CiSourceClass;
   accessMode: CiScanManifestEntry["accessMode"];
@@ -421,6 +426,9 @@ export function classifyDiscoverySource(url: string): {
   if (REVIEW_SITE_HOSTS.some((site) => host === site || host.endsWith(`.${site}`))) {
     return { sourceClass: "review_site", accessMode: "collectable" };
   }
+  if (PRESS_WIRE_HOSTS.some((site) => host === site || host.endsWith(`.${site}`))) {
+    return { sourceClass: "press_release_service", accessMode: "collectable" };
+  }
   if (/^(support|help)\./.test(host) || /^\/(support|help)(\/|$)/.test(parsed.pathname.toLowerCase())) {
     return { sourceClass: "support_site", accessMode: "collectable" };
   }
@@ -430,14 +438,15 @@ export function classifyDiscoverySource(url: string): {
   if (/archive|wayback/.test(host)) {
     return { sourceClass: "web_archive", accessMode: "collectable" };
   }
+  // Before release notes: "/news-releases/" is press, not a product changelog.
+  if (NEWS_PATH.test(path)) {
+    return { sourceClass: "newsroom", accessMode: "collectable" };
+  }
   if (/release-notes|releases|changelog/.test(path)) {
     return { sourceClass: "release_notes", accessMode: "collectable" };
   }
   if (/docs|documentation|developer/.test(path)) {
     return { sourceClass: "product_documentation", accessMode: "collectable" };
-  }
-  if (/newsroom|press-release|press\//.test(path)) {
-    return { sourceClass: "newsroom", accessMode: "collectable" };
   }
   if (/blog|articles|resources/.test(path)) {
     return { sourceClass: "blog", accessMode: "collectable" };
@@ -2392,6 +2401,7 @@ export async function runCompanyProfileScan(
           companyName: company.name,
           websiteUrl: company.websiteUrl,
           topics: researchTopics,
+          allowedDomains: company.category === "industry_governance" ? allowedSearchDomains(company) : undefined,
           telemetryContext: {
             scanId,
             traceId: scanId,
@@ -2468,6 +2478,7 @@ export async function runCompanyProfileScan(
         companyName: company.name,
         websiteUrl: company.websiteUrl,
         topics: researchTopics,
+        allowedDomains: company.category === "industry_governance" ? allowedSearchDomains(company) : undefined,
         telemetryContext: {
           scanId,
           traceId: scanId,

@@ -164,7 +164,7 @@ export function RailShell({ companies, scopeAvailable = true, children }: { comp
     <div className="rail-app min-h-screen pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0 md:pl-20">
       <Suspense fallback={null}><RailNav /></Suspense>
       <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface/90 px-4 py-3 backdrop-blur md:px-6">
-        <p className="text-lg font-medium text-ink">Market dossier{current ? ` · ${current.label}` : ""}</p>
+        <p className="text-lg font-medium text-ink">{current?.label ?? "PMM OS"}</p>
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
           <ActivityIndicator />
           <Suspense fallback={null}><ScopeControl companies={companies} available={scopeAvailable} /></Suspense>

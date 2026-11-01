@@ -1,3 +1,4 @@
+import { candidateOwnership, refinedSourceClass, THIRD_PARTY_BY_NATURE } from "./candidate-identity";
 import {
   discoverCompetitors,
   CI_COMPETITOR_DISCOVERY_VERSION,
@@ -141,7 +142,17 @@ export class OnboardingService {
     ]);
     return projectCoverage({
       companies: companies.map((company) => ({ id: company.id, name: company.name, isSelf: company.isSelf, scanned: company.scanState !== "unscanned" })),
-      manifest,
+      manifest: manifest.flatMap((row) => {
+        const url = row.finalUrl ?? row.requestedUrl;
+        const sourceClass = refinedSourceClass(row.sourceClass, url);
+        const company = companies.find((item) => item.id === row.companyId);
+        const declared = company?.websiteUrl
+          ? [company.websiteUrl, ...company.productUrls, ...company.socialUrls, ...sources.filter((source) => source.companyId === company.id).map((source) => source.canonicalUrl)]
+          : null;
+        // A third-party page must not mark a company's own class as found: it may be another organisation.
+        if (declared && !THIRD_PARTY_BY_NATURE.includes(sourceClass) && candidateOwnership(url, declared) === "third_party") return [];
+        return [{ ...row, sourceClass }];
+      }),
       sources,
     });
   }

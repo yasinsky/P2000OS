@@ -20,7 +20,22 @@ const stateTone: Record<SourceRegisterRow["monitoringState"], PillTone> = {
  * company Sources tab and dossier section 7. Configured sources can be edited inline
  * unless their company is archived; discovered URLs require an explicit decision.
  */
-export function SourceRegisterTable({ rows, showCompany = false, editable = true, empty, action }: {
+export function SourceRegisterTable({ rows, ...props }: Parameters<typeof RegisterTable>[0]) {
+  const thirdParty = rows.filter((row) => row.ownership === "third_party");
+  return (
+    <>
+      <RegisterTable rows={rows.filter((row) => row.ownership !== "third_party")} {...props} />
+      {thirdParty.length ? (
+        <details className="mt-4 text-sm">
+          <summary className="cursor-pointer text-ink-muted">Third-party pages · {thirdParty.length} · not on the organisation&apos;s own domain, so they may be about someone else with the same name</summary>
+          <div className="mt-2"><RegisterTable rows={thirdParty} {...props} /></div>
+        </details>
+      ) : null}
+    </>
+  );
+}
+
+function RegisterTable({ rows, showCompany = false, editable = true, empty, action }: {
   rows: SourceRegisterRow[];
   showCompany?: boolean;
   editable?: boolean;

@@ -26,7 +26,9 @@ export const MAX_STATEMENTS_PER_SOURCE = 60;
 
 const METADATA_LINE = /^(\*\*)?(from|to|cc|date|sent|subject|reply-to)(:\*\*|:)/i;
 
-const BOILERPLATE = /\b(view (this )?(email )?(in|as) (a |your )?(web ?page|browser)|unsubscribe|click here|privacy policy|all rights reserved|manage (your )?(email )?preferences|forward(ed)? to a friend|if you can't see this)\b/i;
+const BOILERPLATE = /\b(view (this )?(email )?(in|as) (a |your )?(web ?page|browser)|unsubscribe|click here|privacy policy|all rights reserved|manage (your )?(email )?preferences|forward(ed)? to a friend|if you can't see this|there are no suggestions because)\b/i;
+// Page furniture that reads like a sentence: contents lines, breadcrumbs, cut-off teasers.
+const PAGE_FURNITURE = /\.{4,}|^[^.!?]{0,80}\s>\s|(?:\.{3}|…)$/;
 const BULLET = /^[\s]*(?:[-*•–]|>|\d+[.)])\s+/;
 
 // Emails and PDFs wrap lines mid-sentence, so lines are first joined into
@@ -61,7 +63,7 @@ export function splitStatements(content: string): string[] {
       const text = piece.trim().replace(LEADING_PAGE_MARKER, "");
       const words = text.split(/\s+/).length;
       if (text.length < MIN_STATEMENT_CHARS || text.length > MAX_STATEMENT_CHARS || words < 6) continue;
-      if (/^\p{Ll}/u.test(text) || BOILERPLATE.test(text)) continue;
+      if (/^\p{Ll}/u.test(text) || BOILERPLATE.test(text) || PAGE_FURNITURE.test(text)) continue;
       const key = text.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
@@ -83,6 +85,8 @@ export function textHash(text: string): string {
 }
 
 export function deriveStatements(sources: StatementSource[]): Statement[] {
+  // Site navigation repeats on every captured page: keep a company's sentence once.
+  const seen = new Set<string>();
   return sources.flatMap((source) =>
     splitStatements(source.content).map((text, index) => ({
       id: `${source.id}#${index}`,
@@ -93,7 +97,12 @@ export function deriveStatements(sources: StatementSource[]): Statement[] {
       sourceTitle: source.title,
       text,
       themes: classifyEvidenceText(text).map((item) => item.slug),
-    })),
+    })).filter((statement) => {
+      const key = `${statement.companyId}|${statement.text.toLowerCase()}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }),
   );
 }
 

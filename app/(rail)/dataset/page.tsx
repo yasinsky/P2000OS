@@ -288,7 +288,7 @@ async function SourcesTab({ showArchived, scope, scopeCompanies, view, params }:
           <button type="submit" className={buttonClass("outlined")}>Apply source filters</button>
           <Link href={datasetHref({ tab: "sources", scope, showArchived })} className="text-brand-ink underline">Clear source filters</Link>
         </form>
-        <p className="mb-3 text-sm text-ink-muted">{configured} configured source{configured === 1 ? "" : "s"} and {rows.length - configured} discovered candidate{rows.length - configured === 1 ? "" : "s"}. Each has a grade, monitoring state, last check, evidence count and a note on why it matters. Public HTML and plain text are supported; authenticated, binary, social API and oversized sources are recorded as explicit review states.</p>
+        <p className="mb-3 text-sm text-ink-muted">{configured} configured source{configured === 1 ? "" : "s"} and {rows.filter((row) => row.kind === "candidate" && row.ownership === "official").length} on organisations' own domains, plus {rows.filter((row) => row.ownership === "third_party").length} third-party. Each has a grade, monitoring state, last check, evidence count and a note on why it matters. Public HTML and plain text are supported; authenticated, binary, social API and oversized sources are recorded as explicit review states.</p>
         <SourceRegisterTable
           rows={rows}
           showCompany
