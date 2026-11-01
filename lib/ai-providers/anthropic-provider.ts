@@ -14,6 +14,7 @@ import {
   providerSchemaPreflight,
   readJsonSafely,
   type ProviderFetch,
+  unboundFetch,
 } from "./provider-utils";
 
 type AnthropicResponse = {
@@ -84,7 +85,7 @@ export class AnthropicProviderAdapter implements ModelProviderAdapter {
   constructor(private readonly options: AnthropicProviderOptions) {
     if (!options.apiKey.trim()) throw new Error("Anthropic API key is required");
     this.baseUrl = (options.baseUrl ?? "https://api.anthropic.com/v1").replace(/\/+$/, "");
-    this.fetcher = options.fetch ?? fetch;
+    this.fetcher = options.fetch ?? unboundFetch;
   }
 
   private headers() {

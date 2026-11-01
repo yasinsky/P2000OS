@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { unboundFetch } from "../lib/ai-providers/provider-utils";
 import { backfillCutoff, BACKFILL_PAGES_PER_RUN, selectBackfillEntries } from "../lib/competitive-intelligence/backfill";
 import { AccessPolicy, captureWithLadder, MemoryHostLedger } from "../lib/competitive-intelligence/doc-discovery/access-policy";
 import { classifyDiscoverySource } from "../lib/competitive-intelligence/profile-scan";
@@ -20,11 +21,13 @@ test("adopts the section root per class, on own domains, and respects decisions"
     row({ url: "https://other.com/news", ownership: "third_party" }),
     row({ url: "https://acme.com/blog", sourceClass: "blog", monitoringState: "ignore" }),
     row({ url: "https://acme.com/about", sourceClass: "corporate_website" }),
+    row({ url: "https://acme.com/events", sourceClass: "event_website", accessMode: "indexed_only" }),
+    row({ url: "https://acme.com/careers", sourceClass: "careers", accessMode: "adapter_required" }),
     row({ url: "https://acme.com/changelog", sourceClass: "release_notes" }),
     row({ kind: "source", url: "https://acme.com/releases", sourceClass: "release_notes" }),
     row({ url: "https://www.linkedin.com/company/acme", sourceClass: "linkedin", accessMode: "manual_required" }),
   ]);
-  assert.deepEqual(picks.map((pick) => pick.url).sort(), ["https://acme.com/news", "https://www.linkedin.com/company/acme"]);
+  assert.deepEqual(picks.map((pick) => pick.url).sort(), ["https://acme.com/events", "https://acme.com/news", "https://www.linkedin.com/company/acme"]);
 });
 
 test("refresh needs a cap and scans competitors only through the given path", async () => {
@@ -68,4 +71,19 @@ test("the robots check is skipped only while a logged override is active", async
   assert.equal(events.length, 1);
   clock = 3_000;
   await assert.rejects(capture(), /ROBOTS_BLOCKED/, "an expired approval no longer applies");
+});
+
+test("provider adapters call fetch unbound, as the cron has no patched fetch to hide it", async () => {
+  const native = globalThis.fetch;
+  let receiver: unknown = "unset";
+  globalThis.fetch = function (this: unknown) { receiver = this; return Promise.resolve(new Response("{}")); } as typeof fetch;
+  try {
+    await unboundFetch("https://example.com");
+    assert.equal(receiver, undefined);
+    const adapter = { fetcher: unboundFetch };
+    await adapter.fetcher("https://example.com");
+    assert.equal(receiver, undefined);
+  } finally {
+    globalThis.fetch = native;
+  }
 });
