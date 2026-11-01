@@ -1,3 +1,4 @@
+import { ANSWER_ENTITY_TYPE, questionCompanyId } from "./assistant-questions";
 import { selectBackfillEntries } from "./backfill";
 import { parseFeed, type FeedEntry } from "./feed-adapter";
 import { detectFeedLinks } from "./source-discovery";
@@ -2590,6 +2591,23 @@ export class CompetitiveIntelligenceService {
         agreement: before?.agreement ?? null,
       },
     }, { id: this.id, now: this.now });
+  }
+
+  /** Saved as an annotation under the question's key, so extraction reads it and it isn't asked again. */
+  async answerQuestion(key: string, question: string, answer: string) {
+    const companyId = questionCompanyId(key);
+    if (!companyId || !(await this.repository.getCompany(companyId))) {
+      throw new CiValidationError("This question is no longer available.", "RECORD_NOT_FOUND", 404);
+    }
+    const asked = boundedText(question, "Question", { required: true, max: 600 });
+    const value = boundedText(answer, "Answer", { required: true, max: 1_200 });
+    await this.repository.addAnnotation({
+      id: this.id(),
+      entityType: ANSWER_ENTITY_TYPE,
+      entityId: key,
+      body: `Asked: ${asked} Answer from the user: ${value}`,
+      createdAt: this.now().toISOString(),
+    });
   }
 
   async addAnnotation(

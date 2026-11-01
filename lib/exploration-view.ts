@@ -72,3 +72,6 @@ export function parseSignalFilters(params: Record<string, string | undefined>) {
     relationValue: rest.join(":").trim() || undefined,
   };
 }
+
+export const ASSISTANT_VIEWS = ["chat", "regulators", "gaps", "questions", "frameworks"] as const;
+export type AssistantView = (typeof ASSISTANT_VIEWS)[number];

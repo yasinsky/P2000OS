@@ -3,6 +3,9 @@ import { TimelineCanvas } from "../../../components/rail/timeline/timeline-canva
 import type { TrendCompany } from "../../../components/rail/timeline/trends-panel";
 import { Card, EmptyState, Unavailable } from "../../../components/rail/primitives";
 import { CI_EVENT_TYPES, CI_EVENT_TYPE_LABELS, type CiEvent } from "../../../lib/competitive-intelligence/events";
+import { NarrativeCard } from "../../../components/rail/timeline/narrative-card";
+import { isAutoFiled } from "../../../lib/competitive-intelligence/auto-filing";
+import { buildNarrative } from "../../../lib/competitive-intelligence/narrative";
 import { getEventRepository, type CiTrend } from "../../../lib/competitive-intelligence/events-repository";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import {
@@ -30,6 +33,20 @@ const chip = (on: boolean) => `rounded-full px-3 py-1 text-xs ${on ? "bg-brand-t
  * market band with regulators' events and market-type events, filters in the URL.
  * Events are read from stored rows only; no model is called to render this page.
  */
+/** Up to 200 recent filed Signals; missing tables only lose the card, not the timeline. */
+async function repositoryNarrative(companyIds: string[], events: CiEvent[]) {
+  try {
+    const signals = await getCiRepository().signals.listSignals({ companyIds, limit: 200 });
+    return buildNarrative({
+      signals: signals.map((signal) => ({ ...signal, unreviewed: isAutoFiled(signal) })),
+      events: events.filter((event) => event.state === "accepted" && !event.supersededById),
+    });
+  } catch (error) {
+    logFailure("page", "context.timeline.narrative", error);
+    return null;
+  }
+}
+
 export async function TimelineTab({ params }: { params: Params }) {
   const filters = parseTimelineFilters(params);
   const scope = single(params.scope) ?? null;
@@ -84,6 +101,7 @@ export async function TimelineTab({ params }: { params: Params }) {
       acceptedEvents: loaded.events.filter((event) => event.companyId === company.id && event.state === "accepted" && !event.supersededById).length,
     }))
     .sort((left, right) => right.acceptedEvents - left.acceptedEvents || left.name.localeCompare(right.name));
+  const narrative = await repositoryNarrative(loaded.companies.map((company) => company.id), loaded.events);
   const proposedCount = loaded.events.filter((event) => event.state === "proposed").length;
   const anyEvents = loaded.events.some((event) => event.state === "accepted") || (filters.state === "all" && proposedCount > 0);
   return (
@@ -123,6 +141,7 @@ export async function TimelineTab({ params }: { params: Params }) {
           {proposedCount ? <Link href={href({ state: "all" })} className="text-sm font-medium text-brand-ink hover:underline">Include proposed</Link> : null}
         </EmptyState>
       ) : null}
+      {narrative ? <NarrativeCard narrative={narrative} /> : null}
       <TimelineCanvas key={`${scope ?? "all"}:${filters.marketContext}:${requestedEventId ?? "timeline"}`} layout={layout} events={loaded.events} trends={loaded.trends} trendCompanies={trendCompanies} readOnlyCompanyIds={readOnly} initialEventId={focusedEvent?.id} />
       <p className="text-xs text-ink-muted">
         Positions come from stored event dates; nothing on this view is scored by AI. Rejected and corrected events are kept in each company&apos;s event history.
