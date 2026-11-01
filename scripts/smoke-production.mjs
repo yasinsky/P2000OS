@@ -27,7 +27,7 @@ export function smokeRoutes(env) {
     ["/context", "Content targeting stage coverage"],
     ["/context?tab=dossiers", "Stakeholder briefings"],
     ["/context?tab=timeline", "Show stage shifts"],
-    ["/context?showArchived=1", "Positioning map"],
+    ["/context?showArchived=1", "Thinking points"],
     ["/competitive-intelligence/personas", "Give every signal buyer context"],
     ["/personas", "Know the people behind the decision"],
     ["/personas/sources", "The research behind the roles"],
