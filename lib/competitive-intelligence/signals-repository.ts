@@ -291,6 +291,25 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
     return result;
   }
 
+  async listSignalCorrections(companyId: string) {
+    const [signals, notes] = await Promise.all([
+      this.db.prepare(`
+        SELECT statement, original_statement AS originalStatement, state FROM ci_signals
+        WHERE company_id = ? AND ((state = 'rejected' AND merged_into_id IS NULL) OR state = 'edited')
+        ORDER BY reviewed_at DESC LIMIT 12
+      `).bind(companyId).all<Row>(),
+      this.db.prepare(`
+        SELECT a.body FROM ci_annotations a JOIN ci_evidence e ON a.entity_type = 'evidence' AND a.entity_id = e.id
+        WHERE e.company_id = ? ORDER BY a.created_at DESC LIMIT 8
+      `).bind(companyId).all<Row>(),
+    ]);
+    return {
+      rejected: signals.results.filter((row) => row.state === "rejected").map((row) => String(row.statement)),
+      edited: signals.results.filter((row) => row.state === "edited" && row.originalStatement).map((row) => ({ from: String(row.originalStatement), to: String(row.statement) })),
+      notes: notes.results.map((row) => String(row.body)),
+    };
+  }
+
   /** AI filing: accepted without a reviewer, so `reviewed_at` stays empty until someone decides. */
   async fileAutomatically(id: string) {
     const result = await this.db.prepare("UPDATE ci_signals SET state = 'accepted' WHERE id = ? AND state = 'proposed'").bind(id).run();

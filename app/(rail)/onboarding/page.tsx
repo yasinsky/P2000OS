@@ -1,3 +1,5 @@
+import { RegulationCandidates } from "../../../components/rail/regulation-candidates";
+import { regulationCandidates, topRelationValues } from "../../../lib/competitive-intelligence/regulation-candidates";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CoverageGrid } from "../../../components/rail/coverage-grid";
@@ -152,6 +154,26 @@ async function ValidateStepPanel({ status }: { status: OnboardingStatus }) {
   );
 }
 
+/** What the baseline says your market depends on, from accepted Signals. */
+async function MarketDependencies() {
+  const repository = getCiRepository();
+  const [signals, regulations] = await Promise.all([
+    repository.signals.listSignals({ limit: 200 }).catch(() => []),
+    repository.listRegulations().catch(() => []),
+  ]);
+  const groups: [string, string[]][] = [
+    ["Personas", topRelationValues(signals, "persona").map((item) => `${item.value} (${item.count})`)],
+    ["Regions", topRelationValues(signals, "geography").map((item) => `${item.value} (${item.count})`)],
+  ];
+  return (
+    <div className="mb-4 space-y-3 rounded-xl border border-line p-3 text-sm">
+      <h2 className="font-medium text-ink">Market dependencies</h2>
+      {groups.map(([label, values]) => <p key={label}><span className="text-ink-muted">{label}:</span> {values.join(", ") || "None linked yet"}</p>)}
+      <RegulationCandidates candidates={regulationCandidates(signals, new Set(regulations.map((item) => item.slug)))} tracked={regulations.filter((item) => item.state === "tracked").map((item) => item.name)} />
+    </div>
+  );
+}
+
 function ContextualizeStepPanel({ status }: { status: OnboardingStatus }) {
   const check = status.checks.find((item) => item.id === "contextualize");
   return (
@@ -160,12 +182,12 @@ function ContextualizeStepPanel({ status }: { status: OnboardingStatus }) {
         <p>Your first view of the market. {status.timelineAvailable
           ? "The evolution timeline shows reviewed accepted dates per organisation and regulatory market context. Trends are optional and need at least three accepted events for an organisation."
           : "The event timeline is not available in this deployment yet, so this shows the Context overview: positioning, the cross-competitor matrix and the latest evidence."}</p>
-        <p>The positioning map stays a placeholder until you set axes and place companies on it.</p>
         <p>Dataset collects and prepares material. Exploration derives exact source Statements and answers cited questions. Optional AI can propose Signals and dated events, but those remain proposals until reviewed. Context presents reviewed events and understanding; accepting a Signal does not automatically create an Insight or event.</p>
         <p><Link href="/dataset?tab=files" className="text-brand-ink underline">Add / review material</Link> → <Link href="/exploration?tab=statements" className="text-brand-ink underline">Read Statements / ask a cited question</Link> → <Link href="/competitive-intelligence/issues?category=review" className="text-brand-ink underline">Review saved proposals</Link> → <Link href="/context?tab=timeline" className="text-brand-ink underline">Use accepted dates on Timeline</Link>.</p>
         <p>No dated event, Signal or generated report is required to finish setup. An empty result can be correct.</p>
         {check?.pending ? <p className="rounded-lg bg-subtle px-3 py-2 text-xs">Check pending: {check.detail}</p> : null}
       </div>
+      <MarketDependencies />
       <div className="rounded-xl border border-line p-3 md:p-4">
         <ContextPage searchParams={Promise.resolve(status.timelineAvailable ? { tab: "timeline", embedded: "1" } : { embedded: "1" })} />
       </div>

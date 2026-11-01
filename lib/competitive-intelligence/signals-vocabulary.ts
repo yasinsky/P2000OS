@@ -45,7 +45,7 @@ export function claimTypeLabel(type: number) {
 
 export const CI_SIGNAL_EXTRACTION_VERSION = "1.0.0";
 export const CI_SIGNAL_SCHEMA_VERSION = "1.0.0";
-export const CI_SIGNAL_INSTRUCTION_VERSION = "1.0.0";
+export const CI_SIGNAL_INSTRUCTION_VERSION = "1.1.0";
 export const CI_SIGNAL_OPERATION_TYPE = "signal_extraction";
 
 /** Lowercased, punctuation-free, single-spaced form used for the exact-normalized match. */

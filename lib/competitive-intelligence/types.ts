@@ -387,6 +387,9 @@ export interface CiCompanyKnowledgeItem {
   originCandidateId: string;
   createdAt: string;
   updatedAt: string;
+  /** Your call on a competitor's item: direct, background or noise. */
+  relevance: string | null;
+  relevanceSource: string | null;
   sources: CiCompanyKnowledgeSource[];
 }
 
@@ -738,6 +741,8 @@ export interface CiGovernanceUpdate {
   jurisdiction: string | null;
   applicability: string | null;
   complianceType: CiComplianceType | null;
+  /** What should change in practice, from the analysis. */
+  implications: string[];
   categories: string[];
 }
 

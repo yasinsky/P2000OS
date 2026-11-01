@@ -31,7 +31,7 @@ function update(overrides: Partial<CiGovernanceUpdate> & { evidenceId: string })
   return {
     companyId: "eda", companyName: "EDA", title: overrides.evidenceId, publishedAt: "2026-09-01T00:00:00Z", retrievedAt: "2026-09-02T00:00:00Z",
     originalUrl: null, sourceLabel: null, isOfficialSource: true, reviewStatus: "new", impact: null, insightId: null, summary: null,
-    effectiveDate: null, jurisdiction: null, applicability: null, complianceType: null, categories: [], ...overrides,
+    effectiveDate: null, jurisdiction: null, applicability: null, complianceType: null, implications: [], categories: [], ...overrides,
   };
 }
 

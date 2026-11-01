@@ -1,4 +1,5 @@
 export const TOPICS = {
+  socio_economic: "Socio-economic summary", business_priorities: "Business priorities", jobs_to_be_done: "Jobs to be done (as a user)",
   business_profile: "Business profile", professional_context: "Professional context",
   everyday_priorities: "Priorities", challenges: "Challenges", media_consumption: "Trusted channels",
   solution_triggers: "Buying triggers", objections: "Objections", messaging_angles: "Messaging",
