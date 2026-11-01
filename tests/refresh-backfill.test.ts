@@ -75,14 +75,15 @@ test("the robots check is skipped only while a logged override is active", async
 
 test("provider adapters call fetch unbound, as the cron has no patched fetch to hide it", async () => {
   const native = globalThis.fetch;
-  let receiver: unknown = "unset";
-  globalThis.fetch = function (this: unknown) { receiver = this; return Promise.resolve(new Response("{}")); } as typeof fetch;
+  let unbound = false;
+  globalThis.fetch = function (this: unknown) { unbound = this === undefined; return Promise.resolve(new Response("{}")); } as typeof fetch;
   try {
     await unboundFetch("https://example.com");
-    assert.equal(receiver, undefined);
+    assert.equal(unbound, true);
+    unbound = false;
     const adapter = { fetcher: unboundFetch };
     await adapter.fetcher("https://example.com");
-    assert.equal(receiver, undefined);
+    assert.equal(unbound, true);
   } finally {
     globalThis.fetch = native;
   }
