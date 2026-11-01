@@ -4,15 +4,14 @@ import { WorkingContextLink as Link } from "./working-context-link";
 import { useEffect, useRef, useState } from "react";
 import { CI_TAXONOMY } from "../../lib/competitive-intelligence/types";
 import { lensMatches } from "../../lib/personas/lens";
-import { MAX_SENTIMENT_STATEMENTS, SENTIMENTS, SENTIMENT_BATCH_SIZE, SENTIMENT_MAX_COST_PER_BATCH_USD, type Sentiment, type SentimentRecord } from "../../lib/statement-sentiment";
 import type { Statement, StatementSource } from "../../lib/statements";
 import type { ReadingTask } from "../../lib/competitive-intelligence/evidence-chat";
 import { knowledgeCompanyIds, type ScopeCompany } from "../../lib/scope";
 import { selectedSourceIds, statementReturnHref, type StatementFilters } from "../../lib/statement-filters";
 import { MAX_CHAT_STATEMENTS, chatCoverageText, planChatInput, type ChatCoverage } from "../../lib/chat-coverage";
 import { DismissButton } from "./archive-controls";
-import { Modal, Select, Switch } from "./interactive";
-import { Button, Card, CompanyChip, Pill, type PillTone } from "./primitives";
+import { Select, Switch } from "./interactive";
+import { Button, Card, CompanyChip, Pill } from "./primitives";
 import { EvidenceGapSearch } from "./evidence-gap-search";
 import { ChatTimelineCandidates } from "./chat-timeline-candidates";
 
@@ -23,18 +22,14 @@ type Message =
   | { role: "ai"; text: string; citations?: string[]; unresolved?: boolean; coverage?: ChatCoverage; references?: Statement[]; originHref?: string; question?: string; task?: ReadingTask; timelineInput?: { statements: Statement[]; scope?: string; marketContext: boolean; autoStart: boolean } };
 
 const themeLabel = new Map<string, string>(CI_TAXONOMY.map(([slug, label]) => [slug, label]));
-const sentimentTone: Record<Sentiment, PillTone> = { positive: "success", neutral: "neutral", negative: "danger", mixed: "warning" };
-const sentimentName = (label: Sentiment) => label.charAt(0).toUpperCase() + label.slice(1);
 const INTRO = "Ask a question about the statements in scope. Add your own context to make future answers more precise.";
 const EXAMPLES = ["How does pricing differ?", "What security claims are made?"];
 
-export function StatementsWorkbench({ sources: initialSources, statements: initialStatements, companies, lens, sentiments, initialFilters, returnHref, scope, marketContext = true }: {
+export function StatementsWorkbench({ sources: initialSources, statements: initialStatements, companies, lens, initialFilters, returnHref, scope, marketContext = true }: {
   sources: Source[];
   statements: Statement[];
   companies: Company[];
   lens: { title: string; terms: string[] } | null;
-  /** Stored sentiment labels by statement key. */
-  sentiments: Record<string, SentimentRecord>;
   initialFilters: StatementFilters;
   returnHref: string;
   scope?: string;
@@ -61,29 +56,18 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
   const [q, setQ] = useState(initialFilters.q);
   const [theme, setTheme] = useState(initialFilters.theme);
   const [narrow, setNarrow] = useState(true);
-  const [sentimentFilter, setSentimentFilter] = useState(initialFilters.sentiment);
-  const [overrides, setOverrides] = useState<Record<string, SentimentRecord | null>>({});
-  const [analyse, setAnalyse] = useState<{ stage: "closed" | "counting" | "confirm" | "running"; pending: number; batches: number } >({ stage: "closed", pending: 0, batches: 0 });
-  const [analyseNote, setAnalyseNote] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([{ role: "ai", text: INTRO }]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const log = useRef<HTMLDivElement>(null);
-  const currentHref = statementReturnHref(returnHref, { q, theme, sentiment: sentimentFilter, sources: selection });
+  const currentHref = statementReturnHref(returnHref, { q, theme, sentiment: "All", sources: selection });
 
   const companyOf = (id: string) => companies.find((company) => company.id === id);
   const themes = [...new Set(statements.flatMap((statement) => statement.themes))].sort();
-  const sentimentOf = (statement: Statement): SentimentRecord | null =>
-    statement.key in overrides ? overrides[statement.key] : sentiments[statement.key] ?? null;
   const filtered = statements
     .filter((statement) => enabled.includes(statement.evidenceId))
     .filter((statement) => theme === "All" || statement.themes.includes(theme))
-    .filter((statement) => !q.trim() || statement.text.toLowerCase().includes(q.trim().toLowerCase()))
-    .filter((statement) => {
-      if (sentimentFilter === "All") return true;
-      const label = sentimentOf(statement)?.label;
-      return sentimentFilter === "none" ? !label : label === sentimentFilter;
-    });
+    .filter((statement) => !q.trim() || statement.text.toLowerCase().includes(q.trim().toLowerCase()));
   const rows = filtered
     .map((statement) => ({ statement, matches: lens ? lensMatches(lens.terms, statement.text) : [] }))
     .sort((left, right) => right.matches.length - left.matches.length);
@@ -129,72 +113,7 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
     setCapturedSources((current) => [...current, ...newSources]);
     setCapturedStatements((current) => [...current, ...newStatements]);
     setSelection(newSources.map((source) => source.id));
-    setReadingIds(null); setQ(""); setTheme("All"); setSentimentFilter("All"); setNarrow(true);
-  }
-
-  const unlabelledInView = rows.filter((row) => !sentimentOf(row.statement)).length;
-
-  async function openAnalyse() {
-    setAnalyseNote(null);
-    setAnalyse({ stage: "counting", pending: 0, batches: 0 });
-    try {
-      const response = await fetch("/api/v1/competitive-intelligence/statements/sentiment", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ statementIds: rows.map((row) => row.statement.id), dryRun: true }),
-      });
-      if (!response.ok) throw new Error("count failed");
-      const body = (await response.json()) as { pending: number; batches: number };
-      setAnalyse({ stage: body.pending ? "confirm" : "closed", pending: body.pending, batches: body.batches });
-      if (!body.pending) setAnalyseNote("Every statement in view already has a sentiment.");
-    } catch {
-      setAnalyse({ stage: "closed", pending: 0, batches: 0 });
-      setAnalyseNote("Could not prepare the analysis. Try again shortly.");
-    }
-  }
-
-  async function runAnalyse() {
-    setAnalyse((state) => ({ ...state, stage: "running" }));
-    try {
-      const response = await fetch("/api/v1/competitive-intelligence/statements/sentiment", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ statementIds: rows.map((row) => row.statement.id) }),
-      });
-      const body = (await response.json()) as { labels?: Record<string, SentimentRecord>; labelled?: number; unresolved?: number; reason?: string | null; error?: string };
-      if (!response.ok) throw new Error(body.error ?? "The analysis failed.");
-      const byId = new Map(statements.map((statement) => [statement.id, statement]));
-      setOverrides((current) => {
-        const next = { ...current };
-        for (const [id, record] of Object.entries(body.labels ?? {})) {
-          const statement = byId.get(id);
-          if (statement && !(current[statement.key]?.source === "user")) next[statement.key] = record;
-        }
-        return next;
-      });
-      setAnalyseNote(`Labelled ${body.labelled ?? 0} statement${body.labelled === 1 ? "" : "s"}.${body.unresolved ? ` ${body.unresolved} could not be labelled${body.reason ? `: ${body.reason}` : "."}` : ""} Labels are AI suggestions; correct any that look wrong.`);
-    } catch (caught) {
-      setAnalyseNote(caught instanceof Error ? caught.message : "The analysis failed.");
-    } finally {
-      setAnalyse({ stage: "closed", pending: 0, batches: 0 });
-    }
-  }
-
-  async function correct(statement: Statement, value: string) {
-    const previous = statement.key in overrides ? overrides[statement.key] : sentiments[statement.key] ?? null;
-    const next = value ? ({ label: value as Sentiment, source: "user", confidence: null } as SentimentRecord) : null;
-    setOverrides((current) => ({ ...current, [statement.key]: next }));
-    try {
-      const response = await fetch("/api/v1/competitive-intelligence/statements/sentiment", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ statementId: statement.id, label: value || null }),
-      });
-      if (!response.ok) throw new Error("save failed");
-    } catch {
-      setOverrides((current) => ({ ...current, [statement.key]: previous }));
-      setAnalyseNote("That sentiment could not be saved.");
-    }
+    setReadingIds(null); setQ(""); setTheme("All"); setNarrow(true);
   }
 
   return (
@@ -227,7 +146,9 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
         ) : <p className="text-sm text-ink-muted">No sources yet. Add files in Dataset to start.</p>}
       </Card>
 
-      <Card className="lg:col-span-5" title={`Statement repository (${rows.length})`}>
+      <Card className="lg:col-span-5" title="Excerpts">
+        <details open={readingIds !== null || q !== "" || undefined}>
+        <summary className="mb-3 cursor-pointer text-sm text-ink-muted">Browse {rows.length} excerpts to choose what to read</summary>
         <div className="mb-3 flex flex-wrap items-end gap-3">
           <input
             value={q}
@@ -237,13 +158,6 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
             className="h-9 min-w-40 flex-1 rounded-md border border-line-strong bg-surface px-2 text-sm text-ink placeholder:text-ink-muted"
           />
           <Select label="Theme" value={theme} onChange={setTheme} options={[{ value: "All", label: "All" }, ...themes.map((slug) => ({ value: slug, label: themeLabel.get(slug) ?? slug }))]} />
-          <Select label="Sentiment" value={sentimentFilter} onChange={setSentimentFilter} options={[{ value: "All", label: "All" }, ...SENTIMENTS.map((label) => ({ value: label, label: sentimentName(label) })), { value: "none", label: "Not analysed" }]} />
-        </div>
-        <div className="mb-3 flex flex-wrap items-center gap-3">
-          <Button variant="outlined" disabled={!unlabelledInView || analyse.stage !== "closed"} onClick={() => void openAnalyse()}>
-            {analyse.stage === "counting" ? "Preparing…" : `Analyse sentiment · ${unlabelledInView}`}
-          </Button>
-          {analyseNote ? <p role="status" className="text-xs text-ink-muted">{analyseNote}</p> : null}
         </div>
         {lens ? <p className="mb-3 text-xs text-brand-ink">Persona lens: {lens.title}. Statements that mention their priorities come first.</p> : null}
         {rows.length ? (
@@ -257,7 +171,6 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
                   <CompanyChip id={statement.companyId} name={statement.companyName} self={companyOf(statement.companyId)?.self} />
                   {statement.themes.slice(0, 3).map((slug) => <Pill key={slug}>{themeLabel.get(slug) ?? slug}</Pill>)}
                   <Link href={`/competitive-intelligence/evidence/${statement.evidenceId}`} currentHref={currentHref} className="hover:underline">Source</Link>
-                  <SentimentControl record={sentimentOf(statement)} onChange={(value) => void correct(statement, value)} />
                   {matches.length ? <span className="text-brand-ink">Matches: {matches.slice(0, 4).join(", ")}</span> : null}
                   <DismissButton entity="statement" id={statement.id} text={statement.text} />
                 </div>
@@ -267,9 +180,10 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
         ) : (
           <p className="py-8 text-center text-sm text-ink-muted">
             {statements.length ? "No statements match these filters." : "No statements yet. Add files in Dataset to start."}
-            {statements.length ? <> <button type="button" onClick={() => { setTheme("All"); setQ(""); setSentimentFilter("All"); setSelection(null); }} className="text-brand-ink hover:underline">Clear filters</button></> : null}
+            {statements.length ? <> <button type="button" onClick={() => { setTheme("All"); setQ(""); setSelection(null); }} className="text-brand-ink hover:underline">Clear filters</button></> : null}
           </p>
         )}
+        </details>
       </Card>
 
       <Card className="lg:col-span-4" title="Ask about the evidence">
@@ -352,42 +266,6 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
       </Card>
       {findTimeline ? <Card className="lg:col-span-12"><ChatTimelineCandidates key={JSON.stringify([findTimeline.question, findTimeline.scope, findTimeline.marketContext, findTimeline.statements.map((statement) => statement.id)])} {...findTimeline} /></Card> : null}
       {searchQuestion !== null ? <div ref={searchPanel} className="lg:col-span-12"><EvidenceGapSearch key={`${scope}:${marketContext}:${searchQuestion}`} companies={companies.filter((company) => company.status !== "archived" && inScope(company.id))} scope={scope} marketContext={marketContext} initialQuestion={searchQuestion} onCaptured={captured} onClose={() => setSearchQuestion(null)} /></div> : null}
-      <Modal
-        open={analyse.stage === "confirm" || analyse.stage === "running"}
-        onClose={() => { if (analyse.stage !== "running") setAnalyse({ stage: "closed", pending: 0, batches: 0 }); }}
-        title="Analyse sentiment"
-        footer={
-          <>
-            <Button variant="outlined" disabled={analyse.stage === "running"} onClick={() => setAnalyse({ stage: "closed", pending: 0, batches: 0 })}>Cancel</Button>
-            <Button disabled={analyse.stage === "running"} onClick={() => void runAnalyse()}>{analyse.stage === "running" ? "Analysing…" : "Analyse"}</Button>
-          </>
-        }
-      >
-        <p className="text-sm text-ink">
-          An AI model will label {analyse.pending} statement{analyse.pending === 1 ? "" : "s"} as positive, neutral, negative or mixed, judging only their text.
-          {analyse.pending >= MAX_SENTIMENT_STATEMENTS ? ` This run covers the first ${MAX_SENTIMENT_STATEMENTS}; run it again for more.` : ""}
-        </p>
-        <p className="mt-2 text-sm text-ink-muted">
-          It runs in {analyse.batches} batch{analyse.batches === 1 ? "" : "es"} of up to {SENTIMENT_BATCH_SIZE}, costing at most ${SENTIMENT_MAX_COST_PER_BATCH_USD.toFixed(2)} per batch, tracked in Dashboards. Labels are suggestions: you can correct any of them, and your corrections are never overwritten.
-        </p>
-      </Modal>
     </div>
-  );
-}
-
-function SentimentControl({ record, onChange }: { record: SentimentRecord | null; onChange: (value: string) => void }) {
-  return (
-    <span className="inline-flex items-center gap-1" title={record ? (record.source === "user" ? "Set by you" : "AI suggestion") : "Not analysed"}>
-      {record ? <Pill tone={sentimentTone[record.label]}>{sentimentName(record.label)}{record.source === "ai" ? " · AI" : ""}</Pill> : null}
-      <select
-        aria-label="Set sentiment"
-        value={record?.label ?? ""}
-        onChange={(event) => onChange(event.target.value)}
-        className="rounded border border-dashed border-line-strong bg-transparent px-1 py-0.5 text-[11px] text-ink-muted"
-      >
-        <option value="">{record ? "Remove" : "+ Sentiment"}</option>
-        {SENTIMENTS.map((label) => <option key={label} value={label}>{sentimentName(label)}</option>)}
-      </select>
-    </span>
   );
 }

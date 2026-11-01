@@ -1,6 +1,7 @@
 import type { Budget, ExchangeRate } from "../lib/types";
 import type { AiQuotaScopeView } from "../lib/ai-routing/quota-advisor";
 import { AiTaskQuotaSettings } from "./ai-quota-advisor";
+import { MonthlyCapControl } from "./rail/monthly-cap-control";
 import { Card, Pill } from "./rail/primitives";
 import { SettingsRetry } from "./settings-retry";
 
@@ -16,8 +17,9 @@ function ReadOnlyField({ label, value }: { label: string; value: string }) {
 export function SettingsForm({ budget, exchangeRate, quotas }: { budget: Budget | null; exchangeRate: ExchangeRate | null; quotas: AiQuotaScopeView[] | null }) {
   return (
     <>
+      <Card title="Monthly spend cap"><MonthlyCapControl /></Card>
       <Card title="Cost & currency">
-        <p className="mb-4 text-sm text-ink-muted">Current values read from the Cost Lab database. They are read-only here for now.</p>
+        <p className="mb-4 text-sm text-ink-muted">Current values read from the Cost Lab database.</p>
         <dl className="grid gap-4 sm:grid-cols-2">
           <ReadOnlyField label="Primary stored currency" value="USD" />
           <ReadOnlyField label="USD → SEK exchange rate" value={exchangeRate ? String(exchangeRate.rate) : "Not configured"} />
@@ -29,7 +31,7 @@ export function SettingsForm({ budget, exchangeRate, quotas }: { budget: Budget 
         {budget?.thresholds.length ? (
           <div className="flex flex-wrap gap-2">{budget.thresholds.map((value) => <Pill key={value}>{value}%</Pill>)}</div>
         ) : (
-          <p className="text-sm text-ink-muted">No budget alerts are active, so no budget warnings will appear. Budgets cannot be set from this screen yet; until they can, use the AI task quotas below to cap spend per task, and watch spend in Dashboards.</p>
+          <p className="text-sm text-ink-muted">No budget alerts are active. Set a monthly spend cap above to turn them on.</p>
         )}
       </Card>
       {quotas !== null ? <AiTaskQuotaSettings scopes={quotas} /> : <Card title="AI task quotas"><p role="status" className="text-sm text-warning">Quota settings are unavailable. Existing limits have not been removed or reset.</p><SettingsRetry /></Card>}

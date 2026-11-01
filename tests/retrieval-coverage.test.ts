@@ -225,7 +225,7 @@ test("preflight UI exposes 121+ coverage and paged results never advertise compl
   );
   const html = renderToStaticMarkup(createElement(StatementsWorkbench, {
     sources: statements.map((item) => ({ id: item.evidenceId, title: item.sourceTitle, companyId: item.companyId, companyName: item.companyName })),
-    statements, companies: [], sentiments: {}, lens: null,
+    statements, companies: [], lens: null,
     initialFilters: { q: "", theme: "All", sentiment: "All", sources: null }, returnHref: "/exploration",
   }));
   assert.match(html, /Will read 120 of 121/);

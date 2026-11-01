@@ -236,6 +236,20 @@ export class D1EventRepository {
     return Number(results[results.length - 1].meta?.changes ?? 0) > 0;
   }
 
+  /** AI filing: accepted without a reviewer, so `reviewed_at` stays empty until someone decides. */
+  async fileAutomatically(id: string) {
+    const result = await this.db.prepare("UPDATE ci_events SET state = 'accepted' WHERE id = ? AND state = 'proposed'").bind(id).run();
+    return Number(result.meta?.changes ?? 0) > 0;
+  }
+
+  async decideAutoFiled(id: string, decision: "confirm" | "reject", reviewedAt: string) {
+    const result = await this.db.prepare(`
+      UPDATE ci_events SET state = ?, rejection_reason = ?, reviewed_at = ?
+      WHERE id = ? AND state = 'accepted' AND origin = 'extracted' AND reviewed_at IS NULL
+    `).bind(decision === "confirm" ? "accepted" : "rejected", decision === "confirm" ? null : "auto_filed_rejected", reviewedAt, id).run();
+    return Number(result.meta?.changes ?? 0) > 0;
+  }
+
   /** Review decision on a proposed event. Accepted or rejected rows are never changed again. */
   async reviewEvent(id: string, update: { state: "accepted" | "rejected"; rejectionReason?: string | null; reviewedAt: string }) {
     const result = await this.db.prepare(`

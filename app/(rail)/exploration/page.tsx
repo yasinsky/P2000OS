@@ -4,6 +4,8 @@ import { AddEvidenceForm } from "../../../components/competitive-intelligence-ac
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { ArchiveSection, DismissButton } from "../../../components/rail/archive-controls";
 import { PersonaSelect } from "../../../components/rail/persona-select";
+import { AutoFiledControls } from "../../../components/rail/auto-filed-controls";
+import { isAutoFiled } from "../../../lib/competitive-intelligence/auto-filing";
 import { StatementsWorkbench } from "../../../components/rail/statements-workbench";
 import { Button, Card, PageHeader, Pill, TabLinks, Unavailable, type PillTone } from "../../../components/rail/primitives";
 import { StageBadge } from "../../../components/rail/stage-badge";
@@ -28,7 +30,7 @@ export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const tabLabels: Record<ExplorationTab, string> = { statements: "Statements", evidence: "Evidence", signals: "Signals" };
+const tabLabels: Record<ExplorationTab, string> = { statements: "Ask", evidence: "Evidence", signals: "Signals" };
 const inputClass = "h-9 rounded-md border border-line-strong bg-surface px-2 text-sm text-ink placeholder:text-ink-muted";
 
 function single(value: string | string[] | undefined) {
@@ -90,7 +92,6 @@ async function StatementsTab({ params, scope, lens }: { params: Record<string, s
   const dismissed = (await safe("statement_dismissals", () => repository.listDismissedStatementIds(visible.map((source) => source.id)))) ?? new Set<string>();
   const statements = withoutDismissed(deriveStatements(visible), dismissed);
   // Before migration 0024 exists the table is missing; the page must still work, just unlabelled.
-  const sentiments = (await safe("statement_sentiments", () => repository.getStatementSentiments(statements.map((statement) => statement.key)))) ?? {};
   const withStatements = new Set(statements.map((statement) => statement.evidenceId));
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -112,7 +113,6 @@ async function StatementsTab({ params, scope, lens }: { params: Record<string, s
         statements={statements}
         companies={scopeCompanies}
         lens={lens}
-        sentiments={sentiments}
       />
       <ArchiveSection entity="statement" items={archivedStatements ?? []} title="Archived statements" />
     </>
@@ -260,6 +260,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                   {signal.stageAi || signal.stagePrior ? <StageBadge slug={signal.stageAi ?? signal.stagePrior} muted /> : null}
                   <Pill tone={signal.occurrenceCount > 1 ? "success" : "neutral"}>{signal.occurrenceCount} occurrence{signal.occurrenceCount === 1 ? "" : "s"}</Pill>
                   {signal.state === "edited" ? <Pill>Edited by a reviewer</Pill> : null}
+                  {isAutoFiled(signal) ? <AutoFiledControls entity="signal" id={signal.id} /> : null}
                 </div>
                 <p className="mt-3 text-base text-ink">{signal.statement}</p>
                 {signal.relations.length ? (
