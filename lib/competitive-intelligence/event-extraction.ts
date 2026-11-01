@@ -311,12 +311,13 @@ export async function extractEventCandidates(input: {
       outputFormat: "structured",
       outputSchema: ciEventCandidatesOutputSchema,
       qualityTier: "standard",
-      expectedOutputTokens: 2_400,
+      // A reasoning model spends hidden tokens against this cap; too low and the answer is cut off.
+      expectedOutputTokens: 6_000,
       latencyPreference: "background",
       dataSensitivity: input.dataSensitivity ?? "public",
       requiresJsonSchema: true,
       maxCostUsd: 0.08,
-      maxLatencyMs: 120_000,
+      maxLatencyMs: 240_000,
       validation: { schema: ciEventCandidatesOutputSchema, requiredFields: ["events"] },
       metadata: {
         company_id: input.company.id,

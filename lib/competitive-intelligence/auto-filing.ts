@@ -42,7 +42,7 @@ export interface AutoFilingDependencies {
 
 export type AutoFilingResult =
   | { status: "skipped"; reason: "no_cap" | "cap_reached" }
-  | { status: "completed"; companies: number; signalsFiled: number; eventsFiled: number; flagged: number };
+  | { status: "completed"; companies: number; signalsFiled: number; eventsFiled: number; flagged: number; failed: number };
 
 export async function fileNewEvidence(deps: AutoFilingDependencies, now = new Date()): Promise<AutoFilingResult> {
   const cap = await readMonthlyCap(deps.db, now);
@@ -52,22 +52,28 @@ export async function fileNewEvidence(deps: AutoFilingDependencies, now = new Da
   let signalsFiled = 0;
   let eventsFiled = 0;
   let flagged = 0;
+  let failed = 0;
+  // Signals and events fail independently, and one company never stops the next.
   for (const companyId of companies) {
-    const signals = await deps.extractSignals(companyId);
-    for (const candidate of await deps.listProposedSignals(companyId, signals.operationId)) {
-      if (!shouldFileSignal(candidate)) { flagged += 1; continue; }
-      if (!await deps.fileSignal(candidate.id)) continue;
-      await deps.markSignalProcessed(candidate.evidence.map((ref) => ref.evidenceId), candidate.id);
-      signalsFiled += 1;
-    }
-    if (signals.status !== "unresolved" && await deps.countProposedSignals(signals.operationId) === 0) {
-      await deps.completeOperation(signals.operationId, `Signals filed automatically, using ${signals.correctionsUsed ?? 0} past corrections.`);
-    }
-    const events = await deps.extractEvents(companyId);
-    for (const event of await deps.listProposedEvents(companyId, events.operationId)) {
-      if (!shouldFileEvent(event)) { flagged += 1; continue; }
-      if (await deps.fileEvent(event.id)) eventsFiled += 1;
-    }
+    try {
+      const signals = await deps.extractSignals(companyId);
+      for (const candidate of await deps.listProposedSignals(companyId, signals.operationId)) {
+        if (!shouldFileSignal(candidate)) { flagged += 1; continue; }
+        if (!await deps.fileSignal(candidate.id)) continue;
+        await deps.markSignalProcessed(candidate.evidence.map((ref) => ref.evidenceId), candidate.id);
+        signalsFiled += 1;
+      }
+      if (signals.status !== "unresolved" && await deps.countProposedSignals(signals.operationId) === 0) {
+        await deps.completeOperation(signals.operationId, `Signals filed automatically, using ${signals.correctionsUsed ?? 0} past corrections.`);
+      }
+    } catch { failed += 1; }
+    try {
+      const events = await deps.extractEvents(companyId);
+      for (const event of await deps.listProposedEvents(companyId, events.operationId)) {
+        if (!shouldFileEvent(event)) { flagged += 1; continue; }
+        if (await deps.fileEvent(event.id)) eventsFiled += 1;
+      }
+    } catch { failed += 1; }
   }
-  return { status: "completed", companies: companies.length, signalsFiled, eventsFiled, flagged };
+  return { status: "completed", companies: companies.length, signalsFiled, eventsFiled, flagged, failed };
 }
