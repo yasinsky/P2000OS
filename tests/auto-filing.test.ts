@@ -46,9 +46,17 @@ test("nothing runs without a cap or past it", async () => {
 
 test("confident results are filed; the rest stay flagged for review", async () => {
   const run = deps(db(10_000_000));
-  assert.deepEqual(await fileNewEvidence(run.value, now), { status: "completed", companies: 1, signalsFiled: 1, eventsFiled: 1, flagged: 3 });
+  assert.deepEqual(await fileNewEvidence(run.value, now), { status: "completed", companies: 1, signalsFiled: 1, eventsFiled: 1, flagged: 3, failed: 0 });
   assert.deepEqual(run.filed, ["strong", "event"]);
   assert.deepEqual(run.completed, [], "the set stays awaiting review while items remain");
+});
+
+test("a failed Signal step still runs events, and the next company", async () => {
+  const run = deps(db(10_000_000));
+  const companies = ["c1", "c2"];
+  const result = await fileNewEvidence({ ...run.value, listCompaniesWithNewEvidence: async () => companies, extractSignals: async (id) => { if (id === "c1") throw new Error("boom"); return { operationId: "op", status: "proposed" }; } }, now);
+  assert.equal(result.status === "completed" && result.failed, 1);
+  assert.equal(result.status === "completed" && result.eventsFiled, 2);
 });
 
 test("filing rules and the unreviewed label", () => {

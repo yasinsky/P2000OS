@@ -4,7 +4,7 @@ import { unboundFetch } from "../lib/ai-providers/provider-utils";
 import { backfillCutoff, BACKFILL_PAGES_PER_RUN, selectBackfillEntries } from "../lib/competitive-intelligence/backfill";
 import { AccessPolicy, captureWithLadder, MemoryHostLedger } from "../lib/competitive-intelligence/doc-discovery/access-policy";
 import { classifyDiscoverySource } from "../lib/competitive-intelligence/profile-scan";
-import { pickRecurringSources, refreshCompetitorSources } from "../lib/competitive-intelligence/refresh";
+import { pickRecurringSources, refreshCompetitorSources, sectionRootOf } from "../lib/competitive-intelligence/refresh";
 import type { SourceRegisterRow } from "../lib/competitive-intelligence/source-register";
 
 const now = new Date("2026-11-15T10:00:00Z");
@@ -14,27 +14,44 @@ const row = (overrides: Partial<SourceRegisterRow>) => ({
   accessMode: "collectable", monitoringState: "collect_once", url: "https://acme.com/news/post", ...overrides,
 }) as SourceRegisterRow;
 
-test("adopts the section root per class, on own domains, and respects decisions", () => {
+test("adopts section roots for competitors only, and respects decisions", () => {
   const picks = pickRecurringSources([
     row({}),
-    row({ url: "https://acme.com/news" }),
+    row({ url: "https://acme.com/news/tag/annual" }),
     row({ url: "https://other.com/news", ownership: "third_party" }),
     row({ url: "https://acme.com/blog", sourceClass: "blog", monitoringState: "ignore" }),
     row({ url: "https://acme.com/about", sourceClass: "corporate_website" }),
-    row({ url: "https://acme.com/events", sourceClass: "event_website", accessMode: "indexed_only" }),
-    row({ url: "https://acme.com/careers", sourceClass: "careers", accessMode: "adapter_required" }),
     row({ url: "https://acme.com/changelog", sourceClass: "release_notes" }),
     row({ kind: "source", url: "https://acme.com/releases", sourceClass: "release_notes" }),
+    row({ url: "https://acme.com/events/summit", sourceClass: "event_website", accessMode: "indexed_only" }),
+    row({ url: "https://acme.com/careers", sourceClass: "careers", accessMode: "adapter_required" }),
     row({ url: "https://www.linkedin.com/company/acme", sourceClass: "linkedin", accessMode: "manual_required" }),
-  ]);
+    row({ companyId: "regulator", url: "https://esma.eu/press-news" }),
+  ], new Set(["c"]));
   assert.deepEqual(picks.map((pick) => pick.url).sort(), ["https://acme.com/events", "https://acme.com/news", "https://www.linkedin.com/company/acme"]);
+});
+
+test("an ignored source no longer blocks a better one in its class", () => {
+  const picks = pickRecurringSources([
+    row({ kind: "source", url: "https://acme.com/news/one-story", monitoringState: "ignore" }),
+    row({ url: "https://acme.com/news/two" }),
+  ], new Set(["c"]));
+  assert.deepEqual(picks.map((pick) => pick.url), ["https://acme.com/news"]);
+});
+
+test("section roots come from the path, and single articles yield none", () => {
+  assert.equal(sectionRootOf("https://vicosight.com/news/tag/annual-report", "newsroom"), "https://vicosight.com/news");
+  assert.equal(sectionRootOf("https://www.lucanet.com/en/insights/company-news", "newsroom"), "https://www.lucanet.com/en/insights/company-news");
+  assert.equal(sectionRootOf("https://support.workiva.com/hc/en-us/articles/4936-Release-Notes-May-11", "release_notes"), null);
+  assert.equal(sectionRootOf("https://newsroom.acme.com/", "newsroom"), "https://newsroom.acme.com/");
+  assert.equal(sectionRootOf("https://acme.com/blog", "linkedin"), null);
 });
 
 test("refresh needs a cap and scans competitors only through the given path", async () => {
   const db = (cap: number | null) => ({ prepare: (sql: string) => ({ bind: () => ({
     first: async () => sql.includes("FROM budgets") ? (cap == null ? null : { amountMicros: cap }) : { micros: 0 },
   }) }) }) as unknown as D1Database;
-  const deps = { loadRegister: async () => [row({})], adoptSource: async () => null, scanDueSources: async () => [{ status: "captured" }, { status: "unchanged" }] };
+  const deps = { listCompetitorIds: async () => ["c"], loadRegister: async () => [row({})], adoptSource: async () => null, scanDueSources: async () => [{ status: "captured" }, { status: "unchanged" }] };
   assert.deepEqual(await refreshCompetitorSources({ ...deps, db: db(null) }, now), { status: "skipped", reason: "no_cap" });
   assert.deepEqual(await refreshCompetitorSources({ ...deps, db: db(10_000_000) }, now), { status: "completed", adopted: 1, checked: 2, captured: 1 });
 });
@@ -87,4 +104,14 @@ test("provider adapters call fetch unbound, as the cron has no patched fetch to 
   } finally {
     globalThis.fetch = native;
   }
+});
+
+test("one failed adoption does not stop the scan", async () => {
+  const db = { prepare: (sql: string) => ({ bind: () => ({ first: async () => sql.includes("FROM budgets") ? { amountMicros: 10_000_000 } : { micros: 0 } }) }) } as unknown as D1Database;
+  const result = await refreshCompetitorSources({
+    db, listCompetitorIds: async () => ["c"], loadRegister: async () => [row({ url: "https://acme.com/news" }), row({ url: "https://acme.com/blog", sourceClass: "blog" })],
+    adoptSource: async (source) => { if (source.sourceClass === "blog") throw new Error("bad url"); },
+    scanDueSources: async () => [{ status: "captured" }],
+  }, now);
+  assert.deepEqual(result, { status: "completed", adopted: 1, checked: 1, captured: 1 });
 });

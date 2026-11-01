@@ -52,6 +52,7 @@ export async function runWeeklyRefresh() {
   return refreshCompetitorSources({
     db: env.DB,
     loadRegister: () => getDossierRepository().loadRegister(),
+    listCompetitorIds: async () => (await getCiRepository().listCompanies({ category: "competitor" })).map((company) => company.id),
     adoptSource: ({ companyId, url, sourceClass }) => service.createSource(companyId, { url, sourceType: sourceClass, label: CI_SOURCE_CLASS_LABELS[sourceClass] }),
     scanDueSources: (limit) => service.scanDueSources(limit, { competitorsOnly: true }),
   });
@@ -85,8 +86,9 @@ export async function runEnrichment() {
 
 /** Refresh first, so what it captures can be filed in the same run. */
 export async function runDailyWork() {
-  const refresh = await runWeeklyRefresh();
-  const filing = await runAutoFiling();
-  const enrichment = await runEnrichment();
+  const step = <T,>(run: () => Promise<T>) => run().catch((error: unknown) => ({ status: "failed" as const, reason: error instanceof Error ? error.message : "Unknown error" }));
+  const refresh = await step(runWeeklyRefresh);
+  const filing = await step(runAutoFiling);
+  const enrichment = await step(runEnrichment);
   return { refresh, filing, enrichment };
 }
