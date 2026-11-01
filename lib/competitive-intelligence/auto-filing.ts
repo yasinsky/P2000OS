@@ -29,7 +29,7 @@ export interface AutoFilingDependencies {
   db: D1Database;
   /** Companies whose evidence is newer than their last extraction, oldest wait first. */
   listCompaniesWithNewEvidence(limit: number): Promise<string[]>;
-  extractSignals(companyId: string): Promise<{ operationId: string; status: string }>;
+  extractSignals(companyId: string): Promise<{ operationId: string; status: string; correctionsUsed?: number }>;
   listProposedSignals(companyId: string, operationId: string): Promise<StoredSignalCandidate[]>;
   fileSignal(id: string): Promise<boolean>;
   markSignalProcessed(evidenceIds: string[], signalId: string): Promise<unknown>;
@@ -61,7 +61,7 @@ export async function fileNewEvidence(deps: AutoFilingDependencies, now = new Da
       signalsFiled += 1;
     }
     if (signals.status !== "unresolved" && await deps.countProposedSignals(signals.operationId) === 0) {
-      await deps.completeOperation(signals.operationId, "Signals filed automatically.");
+      await deps.completeOperation(signals.operationId, `Signals filed automatically, using ${signals.correctionsUsed ?? 0} past corrections.`);
     }
     const events = await deps.extractEvents(companyId);
     for (const event of await deps.listProposedEvents(companyId, events.operationId)) {

@@ -1,3 +1,5 @@
+import { RegulationCandidates } from "../../../components/rail/regulation-candidates";
+import { regulationCandidates } from "../../../lib/competitive-intelligence/regulation-candidates";
 import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
 import { CompanyLogo } from "../../../components/company-logo";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
@@ -52,6 +54,7 @@ async function load<T>(name: string, read: () => Promise<T>): Promise<T | null> 
 }
 
 export async function RegulatorsTab({ params }: { params: Record<string, string | string[] | undefined> }) {
+  const regulationScope = await loadRegulationScope();
   const filters: RegulatorFilters = {
     status: pick(CI_REVIEW_STATUSES, single(params.status)),
     impact: single(params.impact) === "unset" ? "unset" : pick(CI_IMPACTS, single(params.impact)),
@@ -103,6 +106,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
         {!settings ? <Unavailable what="Regulator settings and scan cadence" /> : null}
         {!updateDates ? <Unavailable what="Regulator scheduling dates" /> : null}
         {!sources ? <Unavailable what="Regulator source channels" /> : null}
+        {regulationScope ? <Card title="Regulations companies mention"><RegulationCandidates {...regulationScope} /></Card> : null}
         <section aria-label="Regulators" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {regulators.length ? regulators.map((regulator) => {
             const active = filters.regulator === regulator.id;
@@ -215,6 +219,19 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
   );
 }
 
+async function loadRegulationScope() {
+  try {
+    const repository = getCiRepository();
+    const [signals, regulations] = await Promise.all([repository.signals.listSignals({ limit: 200 }), repository.listRegulations()]);
+    return {
+      candidates: regulationCandidates(signals, new Set(regulations.map((item) => item.slug))),
+      tracked: regulations.filter((item) => item.state === "tracked").map((item) => item.name),
+    };
+  } catch {
+    return null;
+  }
+}
+
 function UpdateDetail({ item, connections, scope }: { item: CiGovernanceUpdate | null; connections: RegulatoryConnections | null; scope?: string }) {
   if (!item) return <Card title="Update detail"><p className="py-6 text-center text-sm text-ink-muted">Select an update to read it and set its impact and status.</p></Card>;
   const rows: [string, string | null][] = [
@@ -223,6 +240,7 @@ function UpdateDetail({ item, connections, scope }: { item: CiGovernanceUpdate |
     ["Effective", item.effectiveDate ? formatCiDate(item.effectiveDate) : null],
     ["Jurisdiction", item.jurisdiction],
     ["Applies to", item.applicability],
+    ["What should change", item.implications.join(" ") || null],
     ["Type", item.complianceType ? complianceLabel[item.complianceType] : null],
     ["Source", item.sourceLabel ? `${item.sourceLabel}${item.isOfficialSource ? " (official)" : ""}` : item.isOfficialSource ? "Official source" : null],
   ];

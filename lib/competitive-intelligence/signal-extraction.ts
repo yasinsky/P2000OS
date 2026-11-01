@@ -117,6 +117,7 @@ export interface SignalStore extends FeedbackSink, EvidenceProductStore {
   updateOperation(operationId: string, update: OperationUpdate): Promise<unknown>;
   listAcceptedSignalsForMatching(companyId: string): Promise<AcceptedSignalSummary[]>;
   listPersonaTitles(): Promise<Array<{ id: string; title: string }>>;
+  listSignalCorrections?(companyId: string): Promise<SignalCorrections>;
   /** null when the timeline tables do not exist, so no event relation can be verified. */
   listEventIds(companyId: string): Promise<Set<string> | null>;
   insertSignalCandidates(rows: SignalInsert[]): Promise<void>;
@@ -185,6 +186,7 @@ export const ciSignalOutputSchema = {
 } as const;
 
 export const CI_SIGNAL_INSTRUCTIONS = [
+  "pastCorrections holds this team's earlier decisions: do not propose statements like the rejected ones, follow the wording of the edited ones, and treat notes as context about the company.",
   "Also return up to twelve signalCandidates: concise declarative market statements that become meaningful through their context.",
   "A signal is a claim tied to who it addresses or when it applies. Return a signal only when the evidence links the claim to at least one of: a role, a persona, a market segment, a geography, a time period, a buying stage, a topic, or an event. A statement with no such link is plain text, not a signal.",
   "claimType: 1 a verifiable fact (dates, versions, published prices, legal entities), 2 the company's own self-description or promise, 3 a third party's experience (a review or testimonial), 4 opinion or speculation.",
@@ -202,6 +204,7 @@ export function signalPromptInput(context: SignalContext) {
     taxonomy: CI_TAXONOMY.map(([slug]) => slug),
     personaTitles: context.personas.map((persona) => persona.title),
     eventIds: context.eventIds ? [...context.eventIds].slice(0, 80) : [],
+    pastCorrections: context.corrections,
   };
 }
 
@@ -211,15 +214,30 @@ export interface SignalContext {
   acceptedSignals: AcceptedSignalSummary[];
   personas: Array<{ id: string; title: string }>;
   eventIds: Set<string> | null;
+  /** What this workspace corrected before, so the same mistakes are not repeated. */
+  corrections: SignalCorrections;
+}
+
+export interface SignalCorrections {
+  rejected: string[];
+  edited: Array<{ from: string; to: string }>;
+  notes: string[];
+}
+
+export const noCorrections = (): SignalCorrections => ({ rejected: [], edited: [], notes: [] });
+
+export function correctionCount(corrections: SignalCorrections) {
+  return corrections.rejected.length + corrections.edited.length + corrections.notes.length;
 }
 
 export async function loadSignalContext(store: SignalStore, companyId: string): Promise<SignalContext> {
-  const [acceptedSignals, personas, eventIds] = await Promise.all([
+  const [acceptedSignals, personas, eventIds, corrections] = await Promise.all([
     store.listAcceptedSignalsForMatching(companyId),
     store.listPersonaTitles().catch(() => []),
     store.listEventIds(companyId).catch(() => null),
+    store.listSignalCorrections?.(companyId).catch(noCorrections) ?? noCorrections(),
   ]);
-  return { acceptedSignals, personas, eventIds };
+  return { acceptedSignals, personas, eventIds, corrections };
 }
 
 export type SignalRejectionCode =
@@ -521,6 +539,8 @@ export async function failSignalOperation(
 }
 
 export interface SignalSettleResult {
+  /** Past corrections this run was given, shown so their effect can be judged. */
+  correctionsUsed?: number;
   operationId: string;
   status: "awaiting_review" | "succeeded" | "unresolved";
   candidateCount: number;
@@ -701,7 +721,7 @@ export async function runSignalExtraction(
     if (result.status !== "completed" && result.status !== "completed_with_warnings") {
       return await unresolved(result.failureCode ?? "SIGNAL_EXTRACTION_UNRESOLVED", result.unresolvedReason ?? "No eligible AI model could complete the signal extraction.");
     }
-    return await settleSignalExtraction(store, {
+    const settled = await settleSignalExtraction(store, {
       operationId,
       company,
       evidence: documents,
@@ -711,6 +731,7 @@ export async function runSignalExtraction(
       now,
       id,
     });
+    return { ...settled, correctionsUsed: correctionCount(context.corrections) };
   } catch (error) {
     if (error instanceof CiValidationError) {
       await failSignalOperation(store, operationId, { code: error.code, reason: error.message, now });

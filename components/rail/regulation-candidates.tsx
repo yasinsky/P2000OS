@@ -1,0 +1,41 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import type { RegulationCandidate } from "../../lib/competitive-intelligence/regulation-candidates";
+
+// Regulations companies bring up. Tracking one puts it in scope; ignoring it hides it for good.
+export function RegulationCandidates({ candidates, tracked }: { candidates: RegulationCandidate[]; tracked: string[] }) {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function decide(name: string, decision: "tracked" | "ignored") {
+    setPending(true); setError(null);
+    try {
+      const response = await fetch("/api/v1/competitive-intelligence/regulations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, decision }) });
+      if (!response.ok) throw new Error("That could not be saved.");
+      router.refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : "That could not be saved."); } finally { setPending(false); }
+  }
+
+  return (
+    <div className="space-y-2 text-sm">
+      {tracked.length ? <p className="text-ink-muted">In scope: {tracked.join(", ")}</p> : null}
+      {candidates.length ? (
+        <ul className="divide-y divide-line">
+          {candidates.map((candidate) => (
+            <li key={candidate.slug} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span><span className="font-medium text-ink">{candidate.name}</span> <span className="text-xs text-ink-muted">· {candidate.mentions} mention{candidate.mentions === 1 ? "" : "s"} · {candidate.companies.join(", ")}</span></span>
+              <span className="flex gap-3 text-xs">
+                <button type="button" disabled={pending} onClick={() => void decide(candidate.name, "tracked")} className="text-brand-ink underline disabled:opacity-50">Track</button>
+                <button type="button" disabled={pending} onClick={() => void decide(candidate.name, "ignored")} className="text-brand-ink underline disabled:opacity-50">Ignore</button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="text-ink-muted">No new regulations mentioned in Signals yet.</p>}
+      {error ? <p role="alert" className="text-danger">{error}</p> : null}
+    </div>
+  );
+}

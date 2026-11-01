@@ -1,5 +1,8 @@
 import { env } from "cloudflare:workers";
+import { getServerAiRouter } from "../ai-routing/service";
+import { readMonthlyCap } from "../monthly-cap";
 import { fileNewEvidence } from "./auto-filing";
+import { suggestRelevance } from "./feature-relevance";
 import { getEventService } from "./event-service-server";
 import { getDossierRepository } from "./dossier-server";
 import { getEventRepository } from "./events-repository";
@@ -11,6 +14,7 @@ import { extractSignalsForCompany } from "./signal-server";
 
 /** Evidence that yields nothing is retried only this long, so history can drain batch by batch without looping forever. */
 const RECENT_EVIDENCE_MS = 14 * 86_400_000;
+const ENRICHMENT_REGULATOR_ITEMS = 3;
 
 export function runAutoFiling() {
   const signals = getCiRepository().signals;
@@ -53,9 +57,36 @@ export async function runWeeklyRefresh() {
   });
 }
 
+/** Regulator analysis fills the attributes; relevance suggestions cover one competitor per run. */
+export async function runEnrichment() {
+  const cap = await readMonthlyCap(env.DB);
+  if (cap.capUsd == null || cap.exceeded) return { status: "skipped" as const };
+  const repository = getCiRepository();
+  const service = getCompetitiveIntelligenceService();
+  const evidenceIds = await repository.listUnanalysedRegulatorEvidence(ENRICHMENT_REGULATOR_ITEMS);
+  for (const id of evidenceIds) await service.analyzeEvidence(id).catch(() => null);
+  const companies = await repository.listCompanies({ category: "competitor" });
+  const active = companies.filter((company) => company.status === "active");
+  const own = active.find((company) => company.isSelf);
+  let suggested = 0;
+  if (own) {
+    const ownProduct = (await repository.listCompanyKnowledgeItems(own.id)).filter((item) => item.topic === "product").map((item) => item.statement);
+    for (const company of active.filter((item) => !item.isSelf)) {
+      const items = (await repository.listCompanyKnowledgeItems(company.id)).filter((item) => item.topic === "product" && !item.relevance);
+      if (!items.length) continue;
+      const results = await suggestRelevance({ router: getServerAiRouter(), competitor: company.name, ownProduct, items });
+      for (const result of results) await repository.setKnowledgeRelevance(result.id, result.relevance, "ai");
+      suggested = results.length;
+      break;
+    }
+  }
+  return { status: "completed" as const, regulatorItems: evidenceIds.length, relevanceSuggested: suggested };
+}
+
 /** Refresh first, so what it captures can be filed in the same run. */
 export async function runDailyWork() {
   const refresh = await runWeeklyRefresh();
   const filing = await runAutoFiling();
-  return { refresh, filing };
+  const enrichment = await runEnrichment();
+  return { refresh, filing, enrichment };
 }

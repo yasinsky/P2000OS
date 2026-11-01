@@ -1,3 +1,4 @@
+import { FeatureRelevanceSelect } from "../../../../../components/rail/feature-relevance-select";
 import type { Metadata } from "next";
 import { WorkingContextLink as Link } from "../../../../../components/rail/working-context-link";
 import { notFound } from "next/navigation";
@@ -344,6 +345,7 @@ export default async function CompanyPage({
                 </Badge>
                 <strong>{item.statement}</strong>
                 <span>{item.confidence}% confidence · {item.sources.length} source{item.sources.length === 1 ? "" : "s"}</span>
+                {item.topic === "product" && !company.isSelf ? <FeatureRelevanceSelect itemId={item.id} relevance={item.relevance} source={item.relevanceSource} /> : null}
               </div>
               <div className="ci-knowledge-sources">
                 {item.sources.map((source) => (

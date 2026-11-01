@@ -403,7 +403,7 @@ export class D1DossierRepository {
     };
     return {
       company: dossierCompany,
-      knowledge: knowledge.flatMap((item) => {
+      knowledge: knowledge.filter((item) => item.relevance !== "noise").flatMap((item) => {
         const sourcesLive = item.sources.filter((source) => !archived.has(source.evidenceId));
         if (!sourcesLive.length) return [];
         return [{

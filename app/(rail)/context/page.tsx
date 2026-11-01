@@ -156,6 +156,9 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
 
 type Lens = { id: string; title: string; terms: string[] } | null;
 
+const forPersona = (signal: ContextData["signals"][number], lens: Lens) =>
+  Boolean(lens) && signal.relations.some((relation) => relation.relationType === "persona" && relation.value === lens?.title);
+
 function ThinkingPoints({ data, lens, evidenceTotal }: { data: ContextData; lens: Lens; evidenceTotal: number }) {
   // With a persona lens, insights that mention the persona's priorities gain up to
   // 15 ranking points. The stored score is untouched; this only changes the order shown.
@@ -186,9 +189,10 @@ function ThinkingPoints({ data, lens, evidenceTotal }: { data: ContextData; lens
               <DismissButton entity="insight" id={insight.id} />
             </li>
           ))}
-          {data.signals.map((signal) => (
+          {[...data.signals].sort((left, right) => Number(forPersona(right, lens)) - Number(forPersona(left, lens))).map((signal) => (
             <li key={signal.id} className="rounded-lg border border-line p-3">
               <p className="text-sm text-ink">{signal.statement}</p>
+              {forPersona(signal, lens) ? <p className="mt-1 text-xs text-brand-ink">Linked to {lens?.title}</p> : null}
               <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
                 <Link href={`/exploration?tab=signals&signal=${encodeURIComponent(signal.id)}`} className="hover:underline">{signal.companyName} · {formatCiDate(signal.createdAt)}</Link>
                 {isAutoFiled(signal) ? <AutoFiledControls entity="signal" id={signal.id} /> : null}

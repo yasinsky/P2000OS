@@ -17,7 +17,7 @@ const update: CiGovernanceUpdate = {
   publishedAt: "2026-09-01", retrievedAt: "2026-09-02", originalUrl: "https://example.org/update",
   sourceLabel: "Official", isOfficialSource: true, reviewStatus: "under_review", impact: "high",
   insightId: "insight-a", summary: "The submission window closes soon.", effectiveDate: "2026-11-30",
-  jurisdiction: "EU", applicability: null, complianceType: "mandatory", categories: [],
+  jurisdiction: "EU", applicability: null, complianceType: "mandatory", implications: [], categories: [],
 };
 
 function workspace(failSettings = false, failConnections = false) {

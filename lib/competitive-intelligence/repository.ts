@@ -1566,12 +1566,46 @@ export class D1CompetitiveIntelligenceRepository {
     )));
   }
 
+  /** A person's choice stands: AI only fills what nobody has set. */
+  async setKnowledgeRelevance(id: string, relevance: string, source: "ai" | "user") {
+    await this.db.prepare(`
+      UPDATE ci_company_knowledge_items SET relevance = ?, relevance_source = ?
+      WHERE id = ? ${source === "ai" ? "AND relevance_source IS NULL" : ""}
+    `).bind(relevance, source, id).run();
+  }
+
+  async decideRegulation(slug: string, name: string, state: "tracked" | "ignored", decidedAt: string) {
+    await this.db.prepare(`
+      INSERT INTO ci_regulations (slug, name, state, decided_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(slug) DO UPDATE SET state = excluded.state, decided_at = excluded.decided_at
+    `).bind(slug, name, state, decidedAt).run();
+  }
+
+  async listRegulations() {
+    const result = await this.db.prepare("SELECT slug, name, state FROM ci_regulations ORDER BY name").all<Row>();
+    return result.results.map((row) => ({ slug: String(row.slug), name: String(row.name), state: String(row.state) as "tracked" | "ignored" }));
+  }
+
+  /** Regulator evidence the daily job has not analysed yet, oldest first. */
+  async listUnanalysedRegulatorEvidence(limit: number) {
+    const result = await this.db.prepare(`
+      SELECT e.id FROM ci_evidence e
+      JOIN ci_companies c ON c.id = e.company_id AND c.category = 'industry_governance' AND c.status = 'active'
+      WHERE e.duplicate_of_id IS NULL AND e.normalized_content <> ''
+        AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
+        AND NOT EXISTS (SELECT 1 FROM ci_analyses a WHERE a.evidence_id = e.id)
+      ORDER BY e.retrieved_at LIMIT ?
+    `).bind(limit).all<Row>();
+    return result.results.map((row) => String(row.id));
+  }
+
   async listCompanyKnowledgeItems(companyId: string) {
     const result = await this.db.prepare(`
       SELECT id, company_id AS companyId, topic, statement, confidence,
         origin_scan_id AS originScanId,
         origin_candidate_id AS originCandidateId,
-        created_at AS createdAt, updated_at AS updatedAt
+        created_at AS createdAt, updated_at AS updatedAt,
+        relevance, relevance_source AS relevanceSource
       FROM ci_company_knowledge_items
       WHERE company_id = ? ORDER BY created_at DESC, id
     `).bind(companyId).all<Row>();
@@ -1593,6 +1627,8 @@ export class D1CompetitiveIntelligenceRepository {
         originCandidateId: String(row.originCandidateId),
         createdAt: String(row.createdAt),
         updatedAt: String(row.updatedAt),
+        relevance: text(row.relevance),
+        relevanceSource: text(row.relevanceSource),
         sources: sources.results.map((source) => ({
           id: String(source.id),
           knowledgeItemId: String(source.knowledgeItemId),
@@ -3798,7 +3834,7 @@ export class D1CompetitiveIntelligenceRepository {
         e.original_url AS originalUrl, s.label AS sourceLabel,
         e.is_official_source AS isOfficialSource,
         COALESCE(ws.review_status, 'new') AS reviewStatus, ws.impact,
-        i.id AS insightId, i.summary, i.effective_date AS effectiveDate,
+        i.id AS insightId, i.summary, i.effective_date AS effectiveDate, i.implications_json AS implicationsJson,
         i.jurisdiction, i.applicability, i.compliance_type AS complianceType,
         (SELECT GROUP_CONCAT(t.label, '||')
           FROM ci_evidence_classifications ec
@@ -3839,6 +3875,7 @@ export class D1CompetitiveIntelligenceRepository {
       jurisdiction: text(row.jurisdiction),
       applicability: text(row.applicability),
       complianceType: text(row.complianceType) as CiGovernanceUpdate["complianceType"],
+      implications: json(row.implicationsJson, []),
       categories: text(row.categories)?.split("||").filter(Boolean) ?? [],
     }));
   }
