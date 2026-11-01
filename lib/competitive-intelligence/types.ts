@@ -36,6 +36,7 @@ export const CI_SOURCE_CLASSES = [
   "event_website",
   "review_site",
   "support_site",
+  "careers",
 ] as const;
 
 export type CiSourceClass = (typeof CI_SOURCE_CLASSES)[number];

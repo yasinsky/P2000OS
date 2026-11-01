@@ -71,7 +71,7 @@ const worker = {
       ),
     );
     ctx.waitUntil(
-      import("../lib/competitive-intelligence/auto-filing-server").then((module) => module.runAutoFiling()).then(
+      import("../lib/competitive-intelligence/auto-filing-server").then((module) => module.runDailyWork()).then(
         (result) => console.log(JSON.stringify({ event: "auto_filing_cron", ...result })),
         (error) => console.error("auto_filing_cron failed", error instanceof Error ? error.message : error),
       ),

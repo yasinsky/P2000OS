@@ -448,6 +448,9 @@ export function classifyDiscoverySource(url: string): {
   if (/docs|documentation|developer/.test(path)) {
     return { sourceClass: "product_documentation", accessMode: "collectable" };
   }
+  if (/(?:^|\/)(?:careers?|jobs|vacancies|join-us)(?:\/|$|\?)/.test(path)) {
+    return { sourceClass: "careers", accessMode: "collectable" };
+  }
   if (/blog|articles|resources/.test(path)) {
     return { sourceClass: "blog", accessMode: "collectable" };
   }

@@ -49,6 +49,7 @@ const DEFAULT_GRADES: Record<CiSourceClass, CiSourceGrade> = {
   event_website: { reliability: "B", claimType: 1 },
   review_site: { reliability: "B", claimType: 3 },
   support_site: { reliability: "C", claimType: 1 },
+  careers: { reliability: "C", claimType: 2 },
 };
 
 /**

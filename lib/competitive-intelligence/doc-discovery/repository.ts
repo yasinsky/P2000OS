@@ -219,13 +219,18 @@ export class D1HostLedger implements HostLedger {
     return {
       level: num(row.level) as HostState["level"], levelExpiresAt: row.level_expires_at == null ? null : num(row.level_expires_at),
       consecutiveFailures: num(row.consecutive_failures), blockedUntil: row.blocked_until == null ? null : num(row.blocked_until),
-      lastRequestAt: row.last_request_at == null ? null : num(row.last_request_at), dayKey: String(row.day_key ?? ""), dayCount: num(row.day_count), doNotScan: num(row.do_not_scan) === 1,
+      lastRequestAt: row.last_request_at == null ? null : num(row.last_request_at), dayKey: String(row.day_key ?? ""), dayCount: num(row.day_count), doNotScan: num(row.do_not_scan) === 1, overrideUntil: row.override_until == null ? null : num(row.override_until),
     };
   }
   async put(host: string, s: HostState) {
-    await this.db.prepare("INSERT INTO ci_host_access (host, level, level_expires_at, consecutive_failures, blocked_until, last_request_at, day_key, day_count, do_not_scan) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(host) DO UPDATE SET level = excluded.level, level_expires_at = excluded.level_expires_at, consecutive_failures = excluded.consecutive_failures, blocked_until = excluded.blocked_until, last_request_at = excluded.last_request_at, day_key = excluded.day_key, day_count = excluded.day_count, do_not_scan = excluded.do_not_scan")
-      .bind(host, s.level, s.levelExpiresAt, s.consecutiveFailures, s.blockedUntil, s.lastRequestAt, s.dayKey, s.dayCount, s.doNotScan ? 1 : 0).run();
+    await this.db.prepare("INSERT INTO ci_host_access (host, level, level_expires_at, consecutive_failures, blocked_until, last_request_at, day_key, day_count, do_not_scan, override_until) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(host) DO UPDATE SET level = excluded.level, level_expires_at = excluded.level_expires_at, consecutive_failures = excluded.consecutive_failures, blocked_until = excluded.blocked_until, last_request_at = excluded.last_request_at, day_key = excluded.day_key, day_count = excluded.day_count, do_not_scan = excluded.do_not_scan, override_until = excluded.override_until")
+      .bind(host, s.level, s.levelExpiresAt, s.consecutiveFailures, s.blockedUntil, s.lastRequestAt, s.dayKey, s.dayCount, s.doNotScan ? 1 : 0, s.overrideUntil).run();
   }
+  async listOverrides(now: number) {
+    const rows = await this.db.prepare("SELECT host, override_until AS until FROM ci_host_access WHERE override_until > ? ORDER BY host").bind(now).all<Row>();
+    return rows.results.map((row) => ({ host: String(row.host), until: num(row.until) }));
+  }
+
   async logEscalation(event: { host: string; from: number; to: number; reason: string; at: string; operationId?: string | null }) {
     await this.db.prepare("INSERT INTO ci_host_escalations (id, host, from_level, to_level, reason, operation_id, created_at) VALUES (?,?,?,?,?,?,?)")
       .bind(crypto.randomUUID(), event.host, event.from, event.to, event.reason, event.operationId ?? null, event.at).run();

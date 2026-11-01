@@ -151,7 +151,10 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
       WHERE e.company_id = ? AND e.duplicate_of_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
         AND e.normalized_content <> ''
-      ORDER BY e.retrieved_at DESC LIMIT ?
+      ORDER BY CASE WHEN EXISTS (
+          SELECT 1 FROM ci_evidence_products p WHERE p.evidence_id = e.id AND p.product_type = 'signal'
+        ) THEN 1 ELSE 0 END,
+        e.retrieved_at DESC LIMIT ?
     `).bind(companyId, Math.min(20, Math.max(1, limit))).all<Row>();
     return result.results.flatMap((row) => row.url ? [{
       id: String(row.id),

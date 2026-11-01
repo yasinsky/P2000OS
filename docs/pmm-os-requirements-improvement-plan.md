@@ -95,7 +95,7 @@ Fixes existing behaviour, with no new features.
 1. Call `scanDueSources` from the weekly cron, alongside regulators. Turn regulator scans on at the same cadence.
 2. Replace "Collect once" vs "Selected" guesswork with defaults by class: profile pages once; release notes, news, blog, LinkedIn, events and careers recurring.
 3. Backfill once per source using the feed and sitemap adapter, limited to 18 months by publication date, with a cost estimate before it runs.
-4. Add one source class (`careers`) and one event type (`hiring`).
+4. Add one source class (`careers`). Hiring events use the existing `other` type: a new type would mean rebuilding `ci_events` for its CHECK constraint.
 5. Keep LinkedIn as snippets. For older posts, use manual upload, and show that limit in Coverage rather than implying full history.
 6. Per-host override: add a stronger-capture toggle to the existing `ci_host_access` ladder. Default off, set per named host, logged, and with an expiry. It must not apply to regulators, who don't need it. Today's ladder re-checks robots at every level, so the override needs an explicit code path and a test.
 

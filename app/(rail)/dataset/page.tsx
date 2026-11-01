@@ -8,6 +8,7 @@ import { DatasetActions } from "../../../components/rail/dataset-actions";
 import { FilesWorkbench } from "../../../components/rail/files-workbench";
 import { ReleaseNotesImport } from "../../../components/rail/release-notes-import";
 import { CaptureToolControl } from "../../../components/rail/capture-tool-control";
+import { BackfillButton } from "../../../components/rail/backfill-button";
 import { SourceRegisterTable } from "../../../components/rail/source-register-table";
 import { CoverageGrid } from "../../../components/rail/coverage-grid";
 import { OnboardingChecklistCard } from "../../../components/rail/onboarding/checklist-card";
@@ -297,7 +298,7 @@ async function SourcesTab({ showArchived, scope, scopeCompanies, view, params }:
             ? null
             : row.companyStatus === "archived"
               ? <Pill>Read-only</Pill>
-              : <ApiActionButton className={buttonClass("outlined")} endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/scan`} pendingLabel="Capturing…" success="Source check completed.">Capture</ApiActionButton>}
+              : <><ApiActionButton className={buttonClass("outlined")} endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/scan`} pendingLabel="Capturing…" success="Source check completed.">Capture</ApiActionButton><BackfillButton sourceId={row.id} /></>}
         />
       </Card>
       <p className="text-xs text-ink-muted">Capture runs when you trigger it. The one exception is regulators with a Background scan set in <Link href={datasetHref({ tab: "regulators", scope })} className="text-brand-ink hover:underline">Dataset → Regulators</Link>: a daily job (05:00 UTC) checks those that are due. Nothing else is checked on its own.</p>

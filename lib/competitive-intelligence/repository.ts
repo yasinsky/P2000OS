@@ -1906,7 +1906,7 @@ export class D1CompetitiveIntelligenceRepository {
       .bind(enabled ? 1 : 0, now, companyId, canonicalUrl).run();
   }
 
-  async listDueSources(now: string, limit: number) {
+  async listDueSources(now: string, limit: number, options: { competitorsOnly?: boolean } = {}) {
     const result = await this.db.prepare(`
       SELECT s.id, s.company_id AS companyId, c.name AS companyName,
         s.source_type AS sourceType, s.label, s.url,
@@ -1923,6 +1923,7 @@ export class D1CompetitiveIntelligenceRepository {
         s.created_at AS createdAt, s.updated_at AS updatedAt
       FROM ci_sources s JOIN ci_companies c ON c.id = s.company_id
       WHERE s.enabled = 1 AND c.status = 'active'
+        ${options.competitorsOnly ? "AND c.category = 'competitor' AND s.monitoring_state = 'monitor'" : ""}
         AND (s.next_due_at IS NULL OR s.next_due_at <= ?)
       ORDER BY COALESCE(s.next_due_at, s.created_at) LIMIT ?
     `).bind(now, limit).all<Row>();
@@ -3840,6 +3841,16 @@ export class D1CompetitiveIntelligenceRepository {
       complianceType: text(row.complianceType) as CiGovernanceUpdate["complianceType"],
       categories: text(row.categories)?.split("||").filter(Boolean) ?? [],
     }));
+  }
+
+  async hostOverrideActive(host: string, now: number) {
+    const row = await this.db.prepare("SELECT override_until AS until FROM ci_host_access WHERE host = ?").bind(host).first<Row>().catch(() => null);
+    return Number(row?.until ?? 0) > now;
+  }
+
+  async storedEvidenceUrls(companyId: string) {
+    const result = await this.db.prepare("SELECT canonical_url AS canonicalUrl, original_url AS originalUrl FROM ci_evidence WHERE company_id = ?").bind(companyId).all<Row>();
+    return new Set(result.results.flatMap((row) => [text(row.canonicalUrl), text(row.originalUrl)]).filter((url): url is string => Boolean(url)));
   }
 
   /** Records a person's triage of a regulatory update. Only the fields passed are changed. */
