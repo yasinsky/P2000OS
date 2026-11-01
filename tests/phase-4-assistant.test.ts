@@ -51,6 +51,7 @@ test("questions ask about the least certain item first and skip what's answered"
   const unsure = [
     { kind: "signal" as const, id: "s1", companyId: "rival", companyName: "Workiva", text: "High", confidence: 60 },
     { kind: "event" as const, id: "e1", companyId: "rival", companyName: "Workiva", text: "Low", confidence: 20 },
+    { kind: "signal" as const, id: "s2", companyId: "rival", companyName: "Workiva", text: "Sure", confidence: 90 },
   ];
   const questions = buildQuestions({ unsure, gaps, answered: new Set(["rival|signal|s1"]) });
   assert.deepEqual(questions.map((question) => question.key), ["rival|event|e1", "rival|gap|source_class:newsroom"]);
