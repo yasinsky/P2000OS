@@ -1,0 +1,66 @@
+// What a review decision will do, in words. Shown live on each card so Accept / Edit / Reject
+// and the "same signal?" question read as one choice, not two unrelated controls.
+
+export type ReviewChoice = "accept" | "edit" | "reject" | undefined;
+
+export type ReviewOutcome = {
+  tone: "idle" | "add" | "link" | "skip" | "blocked";
+  headline: string;
+  detail: string;
+};
+
+export function signalOutcome(input: { decision: ReviewChoice; hasMatch: boolean; match: "same" | "new" | undefined }): ReviewOutcome {
+  const { decision, hasMatch, match } = input;
+  if (!decision) return { tone: "idle", headline: "Not reviewed yet", detail: "Choose Accept, Edit or Reject. Nothing changes until you press Apply review." };
+  if (decision === "reject") return { tone: "skip", headline: "Nothing is added", detail: "This suggestion is dropped and your reason is kept as feedback for ranking." };
+  const wording = decision === "edit" ? "your edited wording" : "this wording";
+  if (!hasMatch) return { tone: "add", headline: "Creates a new signal", detail: `A new signal is saved with ${wording}, linked to the evidence below.` };
+  if (match === "same") return { tone: "link", headline: "Joins the existing signal", detail: "The evidence below is added as another occurrence of the signal you already have. No new signal is created." };
+  if (match === "new") return { tone: "add", headline: "Creates a separate signal", detail: `A new signal is saved with ${wording}. The existing one stays as it is.` };
+  return { tone: "blocked", headline: "One more choice needed", detail: "Say whether this is the same signal as the existing one or a separate signal." };
+}
+
+export function eventOutcome(input: { decision: ReviewChoice; when: string }): ReviewOutcome {
+  const { decision, when } = input;
+  if (!decision) return { tone: "idle", headline: "Not reviewed yet", detail: "Choose Accept, Edit or Reject. Nothing changes until you press Apply review." };
+  if (decision === "reject") return { tone: "skip", headline: "Nothing is added", detail: "This event is dropped and your reason is kept as feedback for ranking." };
+  return { tone: "add", headline: `Adds an event on ${when}`, detail: `It appears on the timeline with ${decision === "edit" ? "your edited wording" : "this wording"}, linked to the evidence below.` };
+}
+
+export type ReviewTally = { accept: number; edit: number; reject: number; open: number };
+
+export function tallyDecisions(ids: string[], decisions: Record<string, ReviewChoice>): ReviewTally {
+  const tally: ReviewTally = { accept: 0, edit: 0, reject: 0, open: 0 };
+  for (const id of ids) {
+    const decision = decisions[id];
+    if (decision) tally[decision] += 1;
+    else tally.open += 1;
+  }
+  return tally;
+}
+
+/** "3 accepted, 1 edited, 1 rejected" for the confirmation message. */
+export function describeTally(tally: ReviewTally): string {
+  const parts = [
+    tally.accept ? `${tally.accept} accepted` : "",
+    tally.edit ? `${tally.edit} edited` : "",
+    tally.reject ? `${tally.reject} rejected` : "",
+  ].filter(Boolean);
+  return parts.join(", ") || "nothing changed";
+}
+
+/** Items that still block Apply: no decision, no rejection reason, or an unanswered match question. */
+export function blockingItems(input: {
+  ids: string[];
+  decisions: Record<string, ReviewChoice>;
+  reasons: Record<string, string | undefined>;
+  needsMatch?: Set<string>;
+  matches?: Record<string, "same" | "new" | undefined>;
+}): string[] {
+  return input.ids.filter((id) => {
+    const decision = input.decisions[id];
+    if (!decision) return true;
+    if (decision === "reject") return !input.reasons[id];
+    return Boolean(input.needsMatch?.has(id)) && !input.matches?.[id];
+  });
+}

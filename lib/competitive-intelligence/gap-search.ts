@@ -9,8 +9,19 @@ export type GapSearchResults = {
   question: string;
   searchedAt: string;
   provider: string;
-  sources: { url: string; title: string }[];
+  sources: GapSearchSource[];
 };
+
+export type GapSearchSource = {
+  url: string;
+  title: string;
+  snippet?: string;
+  /** The result is on the company's own website. */
+  official?: boolean;
+};
+
+const bareHost = (url: string) => new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+const onHost = (host: string, site: string) => host === site || host.endsWith(`.${site}`);
 
 export type ReadingCaptureDraft = {
   companyId: string;
@@ -40,10 +51,15 @@ export async function searchEvidenceGap(
     }
     throw error;
   }
-  const sources = [...new Map(result.citations.map((source) => {
+  const site = bareHost(normalizePublicUrl(company.websiteUrl));
+  const ranked = [...new Map(result.citations.map((source) => {
     const url = normalizePublicUrl(source.url);
-    return [url, { url, title: source.title }];
-  })).values()].slice(0, 12);
+    const entry: GapSearchSource = { url, title: source.title, ...(source.snippet ? { snippet: source.snippet } : {}), ...(onHost(bareHost(url), site) ? { official: true } : {}) };
+    return [url, entry];
+  })).values()].map((source, index) => ({ source, index }));
+  // The company's own pages first, then the provider's relevance order.
+  const sources = ranked.sort((left, right) => Number(Boolean(right.source.official)) - Number(Boolean(left.source.official)) || left.index - right.index)
+    .map(({ source }) => source).slice(0, 12);
   return {
     companyId: company.id, companyName: company.name, question: question.trim(),
     searchedAt: (dependencies.now ?? (() => new Date()))().toISOString(),

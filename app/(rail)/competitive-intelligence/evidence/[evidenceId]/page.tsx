@@ -18,6 +18,7 @@ import { loadRegulatoryConnections, type RegulatoryConnections } from "../../../
 import { getEventRepository } from "../../../../../lib/competitive-intelligence/events-repository";
 import { RegulatoryKnowledgeLinks } from "../../../../../components/rail/regulatory-knowledge-links";
 import { logFailure } from "../../../../../lib/monitoring";
+import { readArrival } from "../../../../../lib/competitive-intelligence/evidence-link";
 
 export const metadata: Metadata = { title: "Evidence detail · Market dossier" };
 export const dynamic = "force-dynamic";
@@ -49,6 +50,13 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
     if (product.type === "dossier") return `/competitive-intelligence/companies/${evidence.companyId}?tab=dossier`;
     return `/competitive-intelligence/companies/${evidence.companyId}`;
   };
+  const arrival = readArrival(query);
+  const passage = arrival?.excerpt && evidence.normalizedContent.includes(arrival.excerpt) ? arrival.excerpt : null;
+  const textParts = passage ? evidence.normalizedContent.split(passage) : null;
+  const producedCounts = products.reduce<Record<string, number>>((counts, product) => ({ ...counts, [product.type]: (counts[product.type] ?? 0) + 1 }), {});
+  const producedSummary = Object.entries(producedCounts).map(([type, count]) => `${count} ${type.replaceAll("_", " ")}${count === 1 ? "" : "s"}`).join(", ");
+  const backHref = arrival?.from === "knowledge" ? `/competitive-intelligence/companies/${evidence.companyId}#company-knowledge`
+    : arrival?.from === "review" ? `/competitive-intelligence/companies/${evidence.companyId}#profile-review` : null;
   const searchGrounded =
     evidence.metadata.acquisition === "search_grounded_discovery";
   const searchCitations = Array.isArray(evidence.metadata.citations)
@@ -90,6 +98,43 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
           {evidence.processingStatus === "unresolved" ? "Retry AI analysis" : "Run AI analysis"}
         </ApiActionButton> : null}
       />
+      {arrival ? (
+        <aside className="ci-arrival" aria-label="Why you are here">
+          <div>
+            <span className="ci-eyebrow">{arrival.from === "knowledge" ? "You came from Company knowledge" : "You came from the review queue"}</span>
+            <p>
+              {arrival.from === "knowledge" ? "This is the stored document behind the fact:" : "This is the stored document behind the suggestion:"}{" "}
+              <strong>{arrival.claim || "the item you opened"}</strong>
+            </p>
+            <p className="ci-form-help">
+              {passage ? "The passage it quotes is highlighted in the text below. Read it in context and decide whether it really supports the claim."
+                : arrival.excerpt ? "The quoted passage was not found word for word in the normalized text; check the original text at the bottom of the page." : "Read the text below and check that it supports the claim."}
+            </p>
+            {arrival.excerpt ? <blockquote className="ci-arrival-quote">“{arrival.excerpt}”</blockquote> : null}
+          </div>
+          {backHref ? <Link prefetch={false} className="button secondary" href={backHref}>← Back to {arrival.from === "knowledge" ? "Company knowledge" : "the review queue"}</Link> : null}
+        </aside>
+      ) : null}
+      <section className="ci-guide" aria-label="Start here">
+        <div>
+          <h2>What this is</h2>
+          <p><strong>{evidence.title}</strong></p>
+          <p>A stored copy of a {searchGrounded ? "search-grounded report" : evidence.originalUrl ? "public page" : "document"} about {evidence.companyName}, retrieved {formatCiDate(evidence.retrievedAt)}. It is never edited; corrections are added next to it.</p>
+        </div>
+        <div>
+          <h2>What it has produced</h2>
+          <p>{producedSummary ? <>{producedSummary}. <a className="text-link" href="#processed">See the list</a></> : "Nothing yet. Run the AI analysis to extract signals, events and statements from it."}</p>
+          <p className="ci-form-help">Status: {evidence.processingStatus.replaceAll("_", " ")}.</p>
+        </div>
+        <div>
+          <h2>What you can do</h2>
+          <ol>
+            <li><a className="text-link" href="#read">Read and verify the text</a></li>
+            <li><a className="text-link" href="#tag">Tag it so the right team finds it</a></li>
+            <li><a className="text-link" href="#use">Use it: update a persona or profile</a></li>
+          </ol>
+        </div>
+      </section>
       <div className="ci-evidence-meta">
         <div><span>Published</span><strong>{formatCiDate(evidence.publishedAt)}</strong></div>
         <div><span>Retrieved</span><strong>{formatCiDate(evidence.retrievedAt)}</strong></div>
@@ -97,17 +142,12 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
         <div><span>Language</span><strong>{evidence.language ?? "Unknown"}</strong></div>
       </div>
       {isGovernance ? <RegulatoryKnowledgeLinks evidenceId={evidence.id} companyId={evidence.companyId} connections={connections} scope={scope} /> : null}
-      <Card className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium text-ink">Connect this evidence to a buyer</p>
-          <p className="mt-0.5 text-xs text-ink-muted">Propose a source-backed update to shared persona knowledge.</p>
-        </div>
-        <ButtonLink href={`/competitive-intelligence/personas?evidence=${encodeURIComponent(evidence.id)}`}>Update a persona ↗</ButtonLink>
-      </Card>
       <div className="ci-two-column ci-two-column--wide">
-        <Section title="Normalized readable text" description="Deterministic derivative used for search and analysis.">
-          <pre className="ci-evidence-text">{evidence.normalizedContent}</pre>
+        <div id="read" className="scroll-mt-20">
+        <Section title="1 · Read the text" description="Readable version used for search and analysis. The untouched original is at the bottom of the page.">
+          <pre className="ci-evidence-text">{textParts ? <>{textParts[0]}<mark id="cited-passage">{passage}</mark>{textParts.slice(1).join(passage ?? "")}</> : evidence.normalizedContent}</pre>
         </Section>
+        </div>
         <Section title="Provenance and integrity">
           {searchGrounded ? (
             <div className="ci-archive-provenance">
@@ -159,14 +199,19 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
           </dl>
         </Section>
       </div>
-      <Section title="Controlled classification" description="Corrections add a new classification state without changing the evidence.">
-        <ClassificationForm evidenceId={evidence.id} selectedLabels={evidence.categories} />
+      <div id="tag" className="scroll-mt-20">
+      <Section title="2 · Tag it" description="Tags decide who finds this evidence and which views it feeds. Pick what it is about; the table shows who it matters to and what it affects.">
+        <ClassificationForm evidenceId={evidence.id} selectedLabels={evidence.categories} showRegulatory={isGovernance} />
       </Section>
+      </div>
       {isGovernance ? null : (
         <Section
-          title="Content targeting stage"
-          description="Which buying stage this content addresses, not a buyer committee journey mapping or persona relation. A deterministic page-address/title rule sets a prior; the AI result is stored next to it. Corrections change the content classification only, never the evidence or persona journey."
+          title="Buying stage (optional)"
+          description="Which stage of a buyer's decision this content speaks to. It shows which stages competitors cover and where gaps are. Not a persona or buyer-committee mapping."
         >
+          <details className="ci-stage-details">
+          <summary>{stage?.currentSlug ? <>Stage used: <StageBadge slug={stage.currentSlug} /> · review or correct</> : "No stage recorded · review or correct"}</summary>
+          <p className="ci-form-help">A page-address rule sets a prior and the AI result is stored next to it. Corrections change the stage classification only, never the evidence.</p>
           <dl className="detail-list ci-detail-single">
             <div>
               <dt>Deterministic prior</dt>
@@ -188,18 +233,21 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
             </div>
           </dl>
           {evidence.companyStatus === "archived" ? null : <StageCorrectionForm evidenceId={evidence.id} currentSlug={stage?.currentSlug ?? null} />}
+          </details>
         </Section>
       )}
       {products.length ? (
-        <Section title="Processed" description="What this evidence has already produced. The evidence itself is unchanged.">
+        <div id="processed" className="scroll-mt-20">
+        <Section title="Already produced from this evidence" description="Open an item to see how it uses this text. The evidence itself is unchanged.">
           <ul className="ci-history-list">
             {products.map((product) => (
               <li key={`${product.type}-${product.id}`}>
-                <Link prefetch={false} className="text-link" href={productHref(product)}>{product.type.replaceAll("_", " ")} {product.id}</Link> · {formatCiDate(product.createdAt)}
+                <Link prefetch={false} className="text-link" href={productHref(product)}>{product.type.replaceAll("_", " ")} · {product.id.slice(0, 8)}</Link> · {formatCiDate(product.createdAt)}
               </li>
             ))}
           </ul>
         </Section>
+        </div>
       ) : null}
       <div className="ci-two-column ci-two-column--wide">
         <Section title="Processing history" description="Each run is independently retryable.">
@@ -219,9 +267,17 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
           <AnnotationForm entityType="evidence" entityId={evidence.id} />
         </Section>
       </div>
+      <div id="use" className="scroll-mt-20">
+      <Card className="mb-4 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p className="text-base font-medium text-ink">3 · Use it: update a buyer persona</p>
+          <p className="mt-1 text-sm text-ink-muted">Propose a source-backed addition to a persona (what the buyer cares about, objections, vocabulary). You review the proposal before any persona changes.</p>
+        </div>
+        <ButtonLink href={`/competitive-intelligence/personas?evidence=${encodeURIComponent(evidence.id)}`}>Update a persona ↗</ButtonLink>
+      </Card>
       <Section
-        title="Propose profile update"
-        description="Explicit, evidence-backed AI proposal. This is separate from passive annotations and always requires human review."
+        title="Or propose a company profile update"
+        description="Ask AI to suggest changes to the company profile from this evidence. It is separate from notes and always needs your review."
         className="ci-capture-panel"
       >
         <div id="profile-proposal">
@@ -232,6 +288,7 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
             : <EvidenceProfileProposalForm evidenceId={evidence.id} annotations={annotations} />}
         </div>
       </Section>
+      </div>
       <Section title="Escaped original" description="Stored original shown as inert text. Scripts and markup are never executed.">
         <details className="raw-details">
           <summary>View original source text</summary>

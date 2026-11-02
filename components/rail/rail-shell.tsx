@@ -11,6 +11,7 @@ import { icons } from "./icons";
 import { ActivityIndicator } from "./activity-indicator";
 import { ThemeToggle } from "./theme-toggle";
 import { Modal } from "./interactive";
+import { ToastProvider, TOAST_SAFE_AREA } from "./toast";
 
 // Sub-pages that live under a rail view keep that view's rail item highlighted.
 // Order matters: the briefing sits under a company URL but belongs to Context.
@@ -161,6 +162,7 @@ export function RailShell({ companies, scopeAvailable = true, children }: { comp
   const pathname = usePathname();
   const current = railSectionFor(pathname);
   return (
+    <ToastProvider>
     <div className="rail-app min-h-screen pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0 md:pl-20">
       <Suspense fallback={null}><RailNav /></Suspense>
       <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface/90 px-4 py-3 backdrop-blur md:px-6">
@@ -170,7 +172,9 @@ export function RailShell({ companies, scopeAvailable = true, children }: { comp
           <Suspense fallback={null}><ScopeControl companies={companies} available={scopeAvailable} /></Suspense>
         </div>
       </header>
-      <main className="min-w-0 p-4 md:p-6">{children}</main>
+      {/* The bottom strip is reserved for the status message (see ToastProvider). */}
+      <main className="min-w-0 p-4 md:p-6" style={{ paddingBottom: `calc(${TOAST_SAFE_AREA} + 1rem)` }}>{children}</main>
     </div>
+    </ToastProvider>
   );
 }

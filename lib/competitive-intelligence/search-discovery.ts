@@ -12,6 +12,8 @@ export const BLOCKED_SEARCH_DOMAINS = [
   "reddit.com",
   "quora.com",
   "wikipedia.org",
+  // Search-provider and data-vendor entity pages describe the vendor's own product, not the company.
+  "tavily.com",
 ] as const;
 
 export interface CompanySearchDiscoveryInput {
@@ -31,6 +33,10 @@ export interface CompanySearchDiscoveryInput {
 export interface CompanySearchCitation {
   url: string;
   title: string;
+  /** Provider's own excerpt for the hit, shown so a reviewer can judge relevance before collecting the page. */
+  snippet?: string;
+  /** Provider relevance score (0-1) when given. */
+  score?: number;
 }
 
 export interface CompanySearchDiscoveryResult {

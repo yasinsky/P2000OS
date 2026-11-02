@@ -13,6 +13,7 @@ import {
   FindOfficialSourcesAction,
 } from "../../../../../components/competitive-intelligence-actions";
 import { CompanyProfileReviewQueue } from "../../../../../components/rail/review-queue";
+import { evidenceHref } from "../../../../../lib/competitive-intelligence/evidence-link";
 import { CompanyLogo } from "../../../../../components/company-logo";
 import { companyProfileReviewQueue } from "../../../../../lib/competitive-intelligence/profile-review-queue";
 import {
@@ -274,7 +275,7 @@ export default async function CompanyPage({
           <div id="profile-scan-review" />
           <Section
             title={`Review queue · ${pendingSuggestions} pending`}
-            description="Accept, edit, or reject profile suggestions, knowledge facts, event and signal candidates. Review every item in a set, then apply that review together."
+            description="Each card shows what is suggested, what it would change in your current picture, and the evidence behind it. Decide on every item in a set, then apply the set together; nothing is saved before that."
           >
             <CompanyProfileReviewQueue company={company} reviews={reviews} />
           </Section>
@@ -332,28 +333,35 @@ export default async function CompanyPage({
       {isRegulator ? (
         <RegulatorHighlights companyId={company.id} regulatorName={company.name} disabled={company.status !== "active"} />
       ) : (
+      <div id="company-knowledge" className="scroll-mt-20">
       <Section
         title={`Company knowledge · ${knowledgeItems.length}`}
-        description="Accepted facts remain connected to immutable evidence and their original public sources."
+        description="Facts you accepted. Each one stays tied to the stored evidence it came from, so you can check it."
       >
         <div className="ci-knowledge-list">
           {knowledgeItems.length ? knowledgeItems.map((item) => (
             <article key={item.id}>
-              <div>
-                <Badge tone={item.confidence >= 80 ? "positive" : "neutral"}>
-                  {item.topic.replaceAll("-", " ")}
-                </Badge>
+              <div className="ci-knowledge-main">
+                <div className="ci-knowledge-head">
+                  <Badge tone={item.confidence >= 80 ? "positive" : "neutral"}>
+                    {item.topic.replaceAll("-", " ")}
+                  </Badge>
+                  <span>{item.confidence}% confidence · {item.sources.length} source{item.sources.length === 1 ? "" : "s"}</span>
+                </div>
                 <strong>{item.statement}</strong>
-                <span>{item.confidence}% confidence · {item.sources.length} source{item.sources.length === 1 ? "" : "s"}</span>
                 {item.topic === "product" && !company.isSelf ? <FeatureRelevanceSelect itemId={item.id} relevance={item.relevance} source={item.relevanceSource} /> : null}
               </div>
               <div className="ci-knowledge-sources">
+                <small>Why we know this</small>
                 {item.sources.map((source) => (
-                  <span key={source.id}>
-                    <Link prefetch={false} href={`/competitive-intelligence/evidence/${source.evidenceId}`}>Evidence</Link>
-                    {" · "}
-                    <a href={source.sourceUrl} target="_blank" rel="noreferrer">Source ↗</a>
-                  </span>
+                  <div key={source.id}>
+                    <blockquote>“{source.excerpt.length > 160 ? `${source.excerpt.slice(0, 160)}…` : source.excerpt}”</blockquote>
+                    <span>
+                      <Link prefetch={false} href={evidenceHref(source, "knowledge")}>Check the stored evidence</Link>
+                      {" · "}
+                      <a href={source.sourceUrl} target="_blank" rel="noreferrer">Original page ↗</a>
+                    </span>
+                  </div>
                 ))}
               </div>
             </article>
@@ -362,6 +370,7 @@ export default async function CompanyPage({
           )}
         </div>
       </Section>
+      </div>
       )}
       <Section title="Recent intelligence" action={<Link prefetch={false} className="text-link" href={`/context?scope=${company.id}`}>All insights →</Link>}>
         <div className="ci-insight-list">
