@@ -102,7 +102,9 @@ export async function fetchFirecrawlBalance(apiKey: string, fetcher: typeof fetc
   if (remaining == null) return null;
   const limit = count(payload?.data?.planCredits);
   const end = payload?.data?.billingPeriodEnd;
-  return { plan: null, limit, remaining, used: limit == null ? null : Math.max(0, limit - remaining), resetsOn: typeof end === "string" ? end.slice(0, 10) : null };
+  // Top-ups and coupons sit outside the plan, so more can be left than the plan holds; then usage is unknown.
+  const used = limit == null || remaining > limit ? null : limit - remaining;
+  return { plan: null, limit, remaining, used, resetsOn: typeof end === "string" ? end.slice(0, 10) : null };
 }
 
 export async function fetchTavilyBalance(apiKey: string, fetcher: typeof fetch = fetch): Promise<LiveBalance | null> {

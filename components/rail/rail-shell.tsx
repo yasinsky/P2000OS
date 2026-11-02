@@ -108,7 +108,7 @@ function ScopeControl({ companies, available }: { companies: ScopeCompany[]; ava
 function RailLink({ href, label, icon, active, scopeParam }: { href: string; label: string; icon: ReactNode; active: boolean; scopeParam: string | null }) {
   const market = useSearchParams().get("market");
   return (
-    <Link
+    <Link prefetch={false}
       href={withScope(href, scopeParam, market)}
       aria-current={active ? "page" : undefined}
       className="flex h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[11px] focus-visible:outline-2 focus-visible:outline-brand md:h-auto md:flex-none md:py-1.5"
@@ -132,7 +132,7 @@ function RailNav() {
       aria-label="Primary navigation"
       className="fixed inset-x-0 bottom-0 z-40 flex border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:inset-y-0 md:right-auto md:w-20 md:flex-col md:items-center md:border-r md:border-t-0 md:pb-0 md:pt-4"
     >
-      <Link href="/" aria-label="PMM OS home" className="mb-4 hidden size-10 items-center justify-center rounded-xl bg-brand font-medium text-on-brand md:flex">D</Link>
+      <Link prefetch={false} href="/" aria-label="PMM OS home" className="mb-4 hidden size-10 items-center justify-center rounded-xl bg-brand font-medium text-on-brand md:flex">D</Link>
       {navigation.map((item) => (
         <RailLink key={item.href} {...item} active={railSectionFor(pathname)?.href === item.href} scopeParam={scopeParam} />
       ))}
@@ -148,8 +148,8 @@ function RailNav() {
     </nav>
     <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title="More navigation">
       <nav aria-label="More destinations" className="flex flex-col gap-2">
-        <Link href={withScope("/dashboards", scopeParam, market)} onClick={() => setMoreOpen(false)} aria-current={railSectionFor(pathname)?.href === "/dashboards" ? "page" : undefined} className="rounded-lg p-3 text-brand-ink hover:bg-subtle">Dashboards</Link>
-        <Link href={withScope("/settings", scopeParam, market)} onClick={() => setMoreOpen(false)} aria-current={railSectionFor(pathname)?.href === "/settings" ? "page" : undefined} className="rounded-lg p-3 text-brand-ink hover:bg-subtle">Settings</Link>
+        <Link prefetch={false} href={withScope("/dashboards", scopeParam, market)} onClick={() => setMoreOpen(false)} aria-current={railSectionFor(pathname)?.href === "/dashboards" ? "page" : undefined} className="rounded-lg p-3 text-brand-ink hover:bg-subtle">Dashboards</Link>
+        <Link prefetch={false} href={withScope("/settings", scopeParam, market)} onClick={() => setMoreOpen(false)} aria-current={railSectionFor(pathname)?.href === "/settings" ? "page" : undefined} className="rounded-lg p-3 text-brand-ink hover:bg-subtle">Settings</Link>
       </nav>
       <ThemeToggle />
     </Modal>

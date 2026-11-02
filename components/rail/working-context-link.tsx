@@ -11,9 +11,9 @@ function ResolvedLink({ href, back, currentHref, ...props }: Props) {
   const pathname = usePathname();
   const params = useSearchParams();
   const current = currentHref ?? `${pathname}${params.size ? `?${params}` : ""}`;
-  return <Link {...props} href={workingContextHref(href, current, back)} />;
+  return <Link prefetch={false} {...props} href={workingContextHref(href, current, back)} />;
 }
 
 export function WorkingContextLink({ back, currentHref, ...props }: Props) {
-  return <Suspense fallback={<Link {...props} />}><ResolvedLink {...props} back={back} currentHref={currentHref} /></Suspense>;
+  return <Suspense fallback={<Link prefetch={false} {...props} />}><ResolvedLink {...props} back={back} currentHref={currentHref} /></Suspense>;
 }

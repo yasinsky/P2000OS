@@ -180,7 +180,7 @@ function ThinkingPoints({ data, lens, evidenceTotal }: { data: ContextData; lens
           {data.thinkingPoints.map((point) => <li key={point.id} className="rounded-lg border border-line p-3"><ManualPoint point={point} /></li>)}
           {ranked.map(({ insight, matches }) => (
             <li key={insight.id} className="flex items-start gap-1 rounded-lg border border-line p-3">
-              <Link href={`/competitive-intelligence/insights/${insight.id}`} className="min-w-0 flex-1 hover:underline">
+              <Link prefetch={false} href={`/competitive-intelligence/insights/${insight.id}`} className="min-w-0 flex-1 hover:underline">
                 <p className="text-sm font-medium text-ink">{insight.title}</p>
                 <p className="text-sm text-ink-muted">{insight.summary}</p>
                 <p className="mt-1 text-xs text-ink-muted">{insight.companyName}{data.scopeCompanies.find((company) => company.id === insight.companyId)?.category === "industry_governance" ? " · Regulatory market context" : ""} · {formatCiDate(insight.generatedAt)} · score {insight.finalScore}/100</p>
@@ -194,7 +194,7 @@ function ThinkingPoints({ data, lens, evidenceTotal }: { data: ContextData; lens
               <p className="text-sm text-ink">{signal.statement}</p>
               {forPersona(signal, lens) ? <p className="mt-1 text-xs text-brand-ink">Linked to {lens?.title}</p> : null}
               <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                <Link href={`/exploration?tab=signals&signal=${encodeURIComponent(signal.id)}`} className="hover:underline">{signal.companyName} · {formatCiDate(signal.createdAt)}</Link>
+                <Link prefetch={false} href={`/exploration?tab=signals&signal=${encodeURIComponent(signal.id)}`} className="hover:underline">{signal.companyName} · {formatCiDate(signal.createdAt)}</Link>
                 {isAutoFiled(signal) ? <AutoFiledControls entity="signal" id={signal.id} /> : null}
               </p>
             </li>
@@ -205,8 +205,8 @@ function ThinkingPoints({ data, lens, evidenceTotal }: { data: ContextData; lens
             <p>No thinking points yet. Insights come from AI analysis of captured evidence{evidenceTotal ? `, and ${evidenceTotal} evidence item${evidenceTotal === 1 ? " is" : "s are"} captured in this scope` : ""}; nothing is generated automatically.</p>
             <p className="mt-2">
               {evidenceTotal
-                ? <><Link href="/exploration?tab=evidence" className="text-brand-ink underline">Open an evidence item</Link> and choose Run AI analysis, or add your own note with + Add.</>
-                : <><Link href="/dataset?tab=files" className="text-brand-ink underline">Add material in Dataset</Link> first, or add your own note with + Add.</>}
+                ? <><Link prefetch={false} href="/exploration?tab=evidence" className="text-brand-ink underline">Open an evidence item</Link> and choose Run AI analysis, or add your own note with + Add.</>
+                : <><Link prefetch={false} href="/dataset?tab=files" className="text-brand-ink underline">Add material in Dataset</Link> first, or add your own note with + Add.</>}
             </p>
           </div>
         ) : null}
@@ -276,7 +276,7 @@ function HooksCard({ data }: { data: ContextData }) {
               <p className="mt-3 font-medium text-ink">&ldquo;{hook.title}&rdquo;</p>
               <p className="text-sm text-ink-muted">{hook.angle}</p>
               <p className="mt-2 text-xs text-ink-muted">Repackaged recommended action, not separately researched advice.</p>
-              <Link href={`/competitive-intelligence/insights/${encodeURIComponent(hook.insightId)}`} className="mt-2 inline-block text-sm text-brand-ink underline">Inspect supporting insight / evidence</Link>
+              <Link prefetch={false} href={`/competitive-intelligence/insights/${encodeURIComponent(hook.insightId)}`} className="mt-2 inline-block text-sm text-brand-ink underline">Inspect supporting insight / evidence</Link>
               <p className="mt-3"><Pill tone="info">{confidenceWord(hook.confidence)} confidence ({hook.confidence}/100)</Pill></p>
             </Card>
           ))}
@@ -299,7 +299,7 @@ function DossiersCard({ data, dossiers, scope, marketContext }: { data: ContextD
         <ul className="divide-y divide-line">
           {scoped.map((dossier) => (
             <li key={dossier.id}>
-              <Link href={`/competitive-intelligence/companies/${dossier.companyId}?tab=dossier`} className="flex flex-wrap items-center justify-between gap-3 py-3 hover:bg-subtle">
+              <Link prefetch={false} href={`/competitive-intelligence/companies/${dossier.companyId}?tab=dossier`} className="flex flex-wrap items-center justify-between gap-3 py-3 hover:bg-subtle">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-ink">{dossier.companyName}</p>
                   <p className="text-xs text-ink-muted">v{dossier.version} · composed {formatCiDate(dossier.composedAt)} · {dossier.readyCount} of {dossier.sectionCount} sections ready · {dossier.staleCount} stale · {dossier.gapCount} open gap{dossier.gapCount === 1 ? "" : "s"}</p>
@@ -317,7 +317,7 @@ function DossiersCard({ data, dossiers, scope, marketContext }: { data: ContextD
       {missing.length ? (
         <p className="mt-3 text-xs text-ink-muted">
           Not composed yet: {missing.map((company, index) => (
-            <span key={company.id}>{index ? ", " : ""}<Link href={`/competitive-intelligence/companies/${company.id}?tab=dossier`} className="text-brand-ink hover:underline">{company.name}</Link></span>
+            <span key={company.id}>{index ? ", " : ""}<Link prefetch={false} href={`/competitive-intelligence/companies/${company.id}?tab=dossier`} className="text-brand-ink hover:underline">{company.name}</Link></span>
           ))}
         </p>
       ) : null}
@@ -336,7 +336,7 @@ function BriefsSection({ data, archivedBriefs: archived }: { data: ContextData; 
           <ul className="divide-y divide-line">
             {[...latest.values()].map((brief) => (
               <li key={brief.companyId}>
-                <Link href={`/competitive-intelligence/companies/${brief.companyId}/briefing`} className="flex items-center justify-between gap-3 py-3 hover:bg-subtle">
+                <Link prefetch={false} href={`/competitive-intelligence/companies/${brief.companyId}/briefing`} className="flex items-center justify-between gap-3 py-3 hover:bg-subtle">
                   <span className="text-sm font-medium text-ink">{brief.companyName}</span>
                   <span className="text-xs text-ink-muted">As of {formatCiDate(brief.generatedAt)} →</span>
                 </Link>
@@ -351,7 +351,7 @@ function BriefsSection({ data, archivedBriefs: archived }: { data: ContextData; 
           <ul className="divide-y divide-line">
             {data.briefs.map((brief) => (
               <li key={brief.id} className="flex items-center gap-2">
-                <Link href={`/competitive-intelligence/briefs/${brief.id}`} className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3 py-3 hover:bg-subtle">
+                <Link prefetch={false} href={`/competitive-intelligence/briefs/${brief.id}`} className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3 py-3 hover:bg-subtle">
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-ink">{brief.title}</p>
                     <p className="text-xs text-ink-muted">{brief.companyName} · v{brief.version} · {brief.evidenceCount} evidence source{brief.evidenceCount === 1 ? "" : "s"} · {formatCiDate(brief.generatedAt)}</p>
@@ -362,7 +362,7 @@ function BriefsSection({ data, archivedBriefs: archived }: { data: ContextData; 
               </li>
             ))}
           </ul>
-        ) : <p className="py-6 text-center text-sm text-ink-muted">No briefs generated. <Link href="/dataset?tab=companies" className="text-brand-ink underline">Open company inputs</Link> to inspect material and compose an evidence-backed brief. A briefing is optional, not a setup requirement.</p>}
+        ) : <p className="py-6 text-center text-sm text-ink-muted">No briefs generated. <Link prefetch={false} href="/dataset?tab=companies" className="text-brand-ink underline">Open company inputs</Link> to inspect material and compose an evidence-backed brief. A briefing is optional, not a setup requirement.</p>}
       </Card>
       <ArchiveSection entity="brief" items={archived} title="Archived briefs" />
     </div>
@@ -378,7 +378,7 @@ function StageCoverageCard({ funnels }: { funnels: { id: string; name: string; i
   const unstaged = funnels.reduce((sum, funnel) => ({ total: sum.total + funnel.coverage.total, unclassified: sum.unclassified + funnel.coverage.unclassified }), { total: 0, unclassified: 0 });
   return (
     <Card title="Content targeting stage coverage">
-      <p className="mb-3 text-xs text-ink-muted">Evidence classified by the buying stage it addresses, not persona committee contributions. <Link href="/customer-journey" className="text-brand-ink underline">Compare the journey/content crosswalk</Link>.</p>
+      <p className="mb-3 text-xs text-ink-muted">Evidence classified by the buying stage it addresses, not persona committee contributions. <Link prefetch={false} href="/customer-journey" className="text-brand-ink underline">Compare the journey/content crosswalk</Link>.</p>
       {shown.length ? (
         <div className="overflow-x-auto">
           <table className="w-full text-center text-xs">
@@ -411,7 +411,7 @@ function StageCoverageCard({ funnels }: { funnels: { id: string; name: string; i
       ) : <p className="py-6 text-center text-sm text-ink-muted">No evidence in this scope yet, so there is no stage distribution to compare.</p>}
       {unstaged.total > 0 && unstaged.unclassified / unstaged.total >= 0.5 ? (
         <p role="status" className="mt-3 rounded-lg bg-subtle px-3 py-2 text-xs text-ink">
-          {unstaged.unclassified} of {unstaged.total} evidence items have no stage yet, so this grid mostly shows &quot;No stage&quot;. It is not a finding about the content. Open an evidence item and choose Run AI analysis, or set its stage yourself, to classify it. <Link href="/exploration?tab=evidence" className="text-brand-ink underline">Open evidence</Link>
+          {unstaged.unclassified} of {unstaged.total} evidence items have no stage yet, so this grid mostly shows &quot;No stage&quot;. It is not a finding about the content. Open an evidence item and choose Run AI analysis, or set its stage yourself, to classify it. <Link prefetch={false} href="/exploration?tab=evidence" className="text-brand-ink underline">Open evidence</Link>
         </p>
       ) : null}
       <p className="mt-3 text-[11px] text-ink-muted">Evidence items per stage. Shade is the share of that company&apos;s evidence (under 10%, under 25%, more); it states where content sits, not how well it works. Stages come from page-address rules and AI analysis.</p>

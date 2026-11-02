@@ -73,7 +73,7 @@ export default async function ExplorationPage({ searchParams }: { searchParams: 
       />
       <TabLinks label="Exploration sources" tabs={EXPLORATION_TABS.map((id) => ({ href: explorationHref({ tab: id, scope, persona: persona?.id, marketContext: includesMarketContext(params.market), evidence: single(params.evidence) }), label: tabLabels[id], active: id === tab }))} />
       <MarketContextControl path="/exploration" params={params} />
-      {single(params.evidence) ? <p className="text-sm text-ink-muted">Filtered to one captured source. <Link href={`/competitive-intelligence/evidence/${encodeURIComponent(single(params.evidence)!)}`} className="text-brand-ink underline">Open source</Link> · <Link href={explorationHref({ tab, scope, marketContext: includesMarketContext(params.market) })} className="text-brand-ink underline">Clear source filter</Link>. Archived/duplicate sources have no eligible Statements; regulatory context must be included to read regulator text.</p> : null}
+      {single(params.evidence) ? <p className="text-sm text-ink-muted">Filtered to one captured source. <Link prefetch={false} href={`/competitive-intelligence/evidence/${encodeURIComponent(single(params.evidence)!)}`} className="text-brand-ink underline">Open source</Link> · <Link prefetch={false} href={explorationHref({ tab, scope, marketContext: includesMarketContext(params.market) })} className="text-brand-ink underline">Clear source filter</Link>. Archived/duplicate sources have no eligible Statements; regulatory context must be included to read regulator text.</p> : null}
       <div className="mt-6 space-y-6">
         {tab === "statements" ? <StatementsTab params={params} scope={scope} lens={persona ? { title: persona.title, terms: personaTerms(persona) } : null} /> : null}
         {tab === "evidence" ? <EvidenceTab params={params} scope={scope} /> : null}
@@ -192,7 +192,7 @@ async function EvidenceTab({ params, scope }: { params: Record<string, string | 
         </form>
         <nav aria-label="Evidence category" className="mt-3 flex flex-wrap gap-1.5">
           {[["", "All"], ...CI_EVIDENCE_LIBRARY_TAXONOMY].map(([slug, label]) => (
-            <Link
+            <Link prefetch={false}
               key={slug || "all"}
               href={explorationHref({ ...base, category: slug || undefined })}
               aria-current={(category ?? "") === slug ? "true" : undefined}
@@ -209,7 +209,7 @@ async function EvidenceTab({ params, scope }: { params: Record<string, string | 
           <ul className="divide-y divide-line">
             {group.rows.map((item) => (
               <li key={item.id} className="flex items-start gap-2">
-                <Link href={`/competitive-intelligence/evidence/${item.id}`} className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-3 py-3 hover:bg-subtle">
+                <Link prefetch={false} href={`/competitive-intelligence/evidence/${item.id}`} className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-3 py-3 hover:bg-subtle">
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-ink">{item.title}</p>
                     <p className="text-xs text-ink-muted">Version {item.versionNumber} · {formatCiDate(item.publishedAt ?? item.retrievedAt)}{item.duplicateOfId ? " · exact duplicate linked" : ""}</p>
@@ -283,7 +283,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
             </select>
           </label>
           <Button type="submit" variant="outlined">Apply</Button>
-          <Link href={explorationHref({ tab: "signals", scope, marketContext: includesMarketContext(params.market) })} className="text-sm text-brand-ink hover:underline">Clear</Link>
+          <Link prefetch={false} href={explorationHref({ tab: "signals", scope, marketContext: includesMarketContext(params.market) })} className="text-sm text-brand-ink hover:underline">Clear</Link>
         </form>
       </Card>
       {visible.length ? (
@@ -304,7 +304,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                 {signal.relations.length ? (
                   <p className="mt-2 flex flex-wrap gap-1.5">
                     {signal.relations.map((item) => (
-                      <Link
+                      <Link prefetch={false}
                         key={`${item.relationType}-${item.value}`}
                         href={explorationHref({ tab: "signals", scope, marketContext: includesMarketContext(params.market), evidence: single(params.evidence), relation: `${item.relationType}:${item.value}` })}
                         className="rounded-full bg-subtle px-2.5 py-0.5 text-xs text-ink-muted hover:bg-brand-tint"
@@ -319,7 +319,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                   <ul className="mt-2 space-y-2">
                     {signal.evidence.map((span) => (
                       <li key={`${span.evidenceId}-${span.spanId}`} className="text-sm text-ink-muted">
-                        <Link className="text-link" href={`/competitive-intelligence/evidence/${span.evidenceId}`}>{span.evidenceTitle || span.evidenceId}</Link>
+                        <Link prefetch={false} className="text-link" href={`/competitive-intelligence/evidence/${span.evidenceId}`}>{span.evidenceTitle || span.evidenceId}</Link>
                         {span.isOccurrence ? <> · <span>occurrence</span></> : null}
                         <blockquote className="mt-1 border-l-2 border-line-strong pl-3">“{span.excerpt}”</blockquote>
                       </li>

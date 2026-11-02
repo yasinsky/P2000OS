@@ -30,7 +30,7 @@ export default async function BriefDetailPage({ params }: { params: Promise<{ br
       />
       {brief.status !== "active" || isBriefNotReady(brief) ? <section role="status" className="rounded-lg border border-line p-4">
         <p>{brief.status !== "active" ? "Historical version, not a current briefing. " : ""}{briefReadiness(brief).missing.join(" ")}</p>
-        <Link href={`/competitive-intelligence/companies/${brief.companyId}`} className="text-brand-ink underline">Inspect inputs and compose a current briefing</Link>
+        <Link prefetch={false} href={`/competitive-intelligence/companies/${brief.companyId}`} className="text-brand-ink underline">Inspect inputs and compose a current briefing</Link>
       </section> : null}
       <BriefContent markdown={brief.contentMarkdown} />
     </div>

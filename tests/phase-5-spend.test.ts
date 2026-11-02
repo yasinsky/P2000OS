@@ -113,6 +113,9 @@ test("credits come live where the provider reports them, else from records again
   const tavily = await fetchTavilyBalance("k", async () => Response.json({ account: { current_plan: "Researcher", plan_usage: 250, plan_limit: 1_000 } }));
   assert.deepEqual(tavily, { plan: "Researcher", limit: 1_000, used: 250, remaining: 750, resetsOn: null });
   assert.equal(await fetchTavilyBalance("k", async () => new Response("nope", { status: 401 })), null);
+  const toppedUp = await fetchFirecrawlBalance("k", async () => Response.json({ data: { remainingCredits: 1_234, planCredits: 1_000 } }));
+  assert.equal(toppedUp?.used, null);
+  assert.equal(toppedUp?.remaining, 1_234);
   assert.equal(creditRow("browserless", { monthlyCredits: 1_000, monthlyPriceUsd: 0 }, null, 40).remaining, 960);
   assert.equal(creditRow("tavily", null, tavily, 3).source, "live");
   assert.equal(captureCredits("browserless", null, 65_000), 3);

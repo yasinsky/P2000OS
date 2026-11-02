@@ -133,7 +133,7 @@ export function SourceChecklistStep({
                       );
                     })}
                     {cell.decision === "needs_manual_access" ? (
-                      <Link href={`/competitive-intelligence/companies/${company.id}?tab=sources#add-source`} className="ml-1 text-xs text-brand-ink hover:underline">How to add it manually</Link>
+                      <Link prefetch={false} href={`/competitive-intelligence/companies/${company.id}?tab=sources#add-source`} className="ml-1 text-xs text-brand-ink hover:underline">How to add it manually</Link>
                     ) : null}
                   </div>
                 ) : (

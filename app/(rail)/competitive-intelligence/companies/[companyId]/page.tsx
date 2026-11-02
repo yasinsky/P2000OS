@@ -149,22 +149,22 @@ export default async function CompanyPage({
       <div className="ci-profile-strip">
         <div><span>Website</span>{company.websiteUrl ? <a href={company.websiteUrl} target="_blank" rel="noreferrer">{new URL(company.websiteUrl).hostname} ↗</a> : <strong>Not configured</strong>}</div>
         <div><span>Latest profile scan</span><strong>{latestScan?.status.replaceAll("_", " ") ?? "Not scanned"}</strong></div>
-        <div><span>Pending decisions</span>{eventSets === null || signalSets === null ? <strong>Review count unavailable</strong> : <Link href="#profile-review" className="text-link">{pendingSuggestions} · open review queue</Link>}</div>
+        <div><span>Pending decisions</span>{eventSets === null || signalSets === null ? <strong>Review count unavailable</strong> : <Link prefetch={false} href="#profile-review" className="text-link">{pendingSuggestions} · open review queue</Link>}</div>
         <div><span>Profile revisions</span><strong>{revisions.length}</strong></div>
       </div>
       {eventSets === null || signalSets === null ? <Unavailable what="Some proposal reviews; known profile reviews remain below" /> : null}
       <Section title="Readiness & next steps" description="Material, decisions and accepted understanding are separate. AI, dated events and reports are optional.">
         <ul className="space-y-2 text-sm">
-          <li><Link className="text-link" href={`/exploration?tab=evidence&scope=${encodeURIComponent(company.id)}`}>Material: {briefEvidence.length} recent evidence records in the briefing input window (up to 20)</Link>.</li>
-          <li><Link className="text-link" href="#profile-review">Review: {eventSets === null || signalSets === null ? "count unavailable; inspect known proposals" : `${pendingSuggestions} pending decisions`}</Link>.</li>
-          <li>Accepted understanding: {knowledgeItems.length} profile knowledge items; {acceptedSignals === null ? "Signal count unavailable" : `${acceptedSignals.length} accepted Signals for active companies`}; {eventHistory === null ? "event count unavailable" : `${eventHistory.filter((event) => event.state === "accepted").length} accepted events`}. <Link className="text-link" href={`/exploration?tab=signals&scope=${encodeURIComponent(company.id)}`}>Inspect Signals</Link> · <Link className="text-link" href={`/context?tab=timeline&scope=${encodeURIComponent(company.id)}${company.status === "archived" ? "&showArchived=1" : ""}`}>Inspect Timeline</Link></li>
+          <li><Link prefetch={false} className="text-link" href={`/exploration?tab=evidence&scope=${encodeURIComponent(company.id)}`}>Material: {briefEvidence.length} recent evidence records in the briefing input window (up to 20)</Link>.</li>
+          <li><Link prefetch={false} className="text-link" href="#profile-review">Review: {eventSets === null || signalSets === null ? "count unavailable; inspect known proposals" : `${pendingSuggestions} pending decisions`}</Link>.</li>
+          <li>Accepted understanding: {knowledgeItems.length} profile knowledge items; {acceptedSignals === null ? "Signal count unavailable" : `${acceptedSignals.length} accepted Signals for active companies`}; {eventHistory === null ? "event count unavailable" : `${eventHistory.filter((event) => event.state === "accepted").length} accepted events`}. <Link prefetch={false} className="text-link" href={`/exploration?tab=signals&scope=${encodeURIComponent(company.id)}`}>Inspect Signals</Link> · <Link prefetch={false} className="text-link" href={`/context?tab=timeline&scope=${encodeURIComponent(company.id)}${company.status === "archived" ? "&showArchived=1" : ""}`}>Inspect Timeline</Link></li>
           <li><strong>{company.status === "archived" ? "Archived: restore before composing new outputs." : inputReadiness.status === "ready" ? "An evidence-backed briefing can be composed now." : "Briefing prerequisites are not met yet."}</strong> This is a deterministic check over the same 20-evidence / 12-insight window used by composition, not an AI request.</li>
         </ul>
         {inputReadiness.missing.length ? <ul className="mt-2 list-disc pl-5 text-sm">{inputReadiness.missing.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
         <div className="mt-3 flex flex-wrap gap-3 text-sm">
-          <Link className="text-link" href={`/competitive-intelligence/companies/${company.id}?tab=sources#add-source`}>Add / capture current source material</Link>
-          <Link className="text-link" href={`/exploration?tab=evidence&scope=${encodeURIComponent(company.id)}`}>Inspect evidence / complete analysis</Link>
-          <Link className="text-link" href={`/context?tab=dossiers&scope=${encodeURIComponent(company.id)}#briefs`}>Inspect current outputs and saved history</Link>
+          <Link prefetch={false} className="text-link" href={`/competitive-intelligence/companies/${company.id}?tab=sources#add-source`}>Add / capture current source material</Link>
+          <Link prefetch={false} className="text-link" href={`/exploration?tab=evidence&scope=${encodeURIComponent(company.id)}`}>Inspect evidence / complete analysis</Link>
+          <Link prefetch={false} className="text-link" href={`/context?tab=dossiers&scope=${encodeURIComponent(company.id)}#briefs`}>Inspect current outputs and saved history</Link>
         </div>
       </Section>
       <div className="ci-two-column ci-two-column--wide">
@@ -224,7 +224,7 @@ export default async function CompanyPage({
                   {company.status === "active" ? (
                     <div className="flex flex-wrap items-center gap-3">
                       <CompanyProfileScanAction companyId={company.id} hasScans label="Retry scan" primary />
-                      <Link href={isRegulator ? "#data-sources" : `/competitive-intelligence/companies/${company.id}?tab=sources`} className="text-brand-ink hover:underline">{isRegulator ? "Add or fix data sources" : "Check the website and sources"}</Link>
+                      <Link prefetch={false} href={isRegulator ? "#data-sources" : `/competitive-intelligence/companies/${company.id}?tab=sources`} className="text-brand-ink hover:underline">{isRegulator ? "Add or fix data sources" : "Check the website and sources"}</Link>
                     </div>
                   ) : null}
                 </div>
@@ -301,7 +301,7 @@ export default async function CompanyPage({
       <Section
         title={`Events · ${eventHistory?.filter((event) => event.state === "accepted" && !event.supersededById).length ?? 0} on the timeline`}
         description="Dated moments for the Context timeline. Extracted events wait for review; your own entries need a note on where they come from."
-        action={<Link className="text-link" href={`/context?tab=timeline&scope=${company.id}`}>Open timeline →</Link>}
+        action={<Link prefetch={false} className="text-link" href={`/context?tab=timeline&scope=${company.id}`}>Open timeline →</Link>}
       >
         {eventHistory === null ? (
           <div className="empty-state"><strong>Events are not available yet</strong><p>The events table (migration 0030) has not been applied to this database.</p></div>
@@ -350,7 +350,7 @@ export default async function CompanyPage({
               <div className="ci-knowledge-sources">
                 {item.sources.map((source) => (
                   <span key={source.id}>
-                    <Link href={`/competitive-intelligence/evidence/${source.evidenceId}`}>Evidence</Link>
+                    <Link prefetch={false} href={`/competitive-intelligence/evidence/${source.evidenceId}`}>Evidence</Link>
                     {" · "}
                     <a href={source.sourceUrl} target="_blank" rel="noreferrer">Source ↗</a>
                   </span>
@@ -363,9 +363,9 @@ export default async function CompanyPage({
         </div>
       </Section>
       )}
-      <Section title="Recent intelligence" action={<Link className="text-link" href={`/context?scope=${company.id}`}>All insights →</Link>}>
+      <Section title="Recent intelligence" action={<Link prefetch={false} className="text-link" href={`/context?scope=${company.id}`}>All insights →</Link>}>
         <div className="ci-insight-list">
-          {insights.length ? insights.map((insight) => <InsightCard insight={insight} key={insight.id} />) : <div className="empty-state"><strong>No completed insights</strong><p>Statements are source excerpts; accepted Signals and Timeline events are separate reviewed objects, not automatic Insights. Read stored material without generating an Insight, or explicitly analyze an evidence record. AI failure is recorded as unresolved.</p><Link className="text-link" href={`/exploration?tab=statements&scope=${company.id}`}>Read Statements / ask a cited question</Link><Link className="text-link" href={`/exploration?tab=evidence&scope=${company.id}`}>Inspect evidence / choose analysis</Link></div>}
+          {insights.length ? insights.map((insight) => <InsightCard insight={insight} key={insight.id} />) : <div className="empty-state"><strong>No completed insights</strong><p>Statements are source excerpts; accepted Signals and Timeline events are separate reviewed objects, not automatic Insights. Read stored material without generating an Insight, or explicitly analyze an evidence record. AI failure is recorded as unresolved.</p><Link prefetch={false} className="text-link" href={`/exploration?tab=statements&scope=${company.id}`}>Read Statements / ask a cited question</Link><Link prefetch={false} className="text-link" href={`/exploration?tab=evidence&scope=${company.id}`}>Inspect evidence / choose analysis</Link></div>}
         </div>
       </Section>
       <Section title="Activity timeline" description="Evidence versions are preserved rather than overwritten">

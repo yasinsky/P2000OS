@@ -1,3 +1,4 @@
+import { tableExists } from "../table-exists";
 import type { CiEvidenceProduct } from "./evidence-products";
 import type { CiFeedbackRecord } from "./feedback";
 import type { ProfileScanEvidenceDocument } from "./profile-scan";
@@ -111,9 +112,8 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
   markEvidenceProcessed(evidenceIds: string[], product: CiEvidenceProduct, now: string) { return this.ci.markEvidenceProcessed(evidenceIds, product, now); }
   getCompany(id: string) { return this.ci.getCompany(id); }
 
-  private async tableExists(name: string) {
-    const row = await this.db.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?").bind(name).first();
-    return Boolean(row);
+  private tableExists(name: string) {
+    return tableExists(this.db, name);
   }
 
   // --- Extraction context --------------------------------------------------------

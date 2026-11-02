@@ -42,17 +42,17 @@ export default async function CompanyBriefingPage({
         <div className="empty-state ci-empty-wide">
           <strong>No briefing yet</strong>
           <p>No current briefing is available for {company.name}. Historical versions are not current outputs.</p>
-          <Link className="text-link" href={`/context?tab=dossiers&scope=${encodeURIComponent(company.id)}#briefs`}>Inspect briefing history</Link>
-          <Link className="text-link" href={`/competitive-intelligence/companies/${company.id}`}>Open company inputs and compose a briefing</Link>
+          <Link prefetch={false} className="text-link" href={`/context?tab=dossiers&scope=${encodeURIComponent(company.id)}#briefs`}>Inspect briefing history</Link>
+          <Link prefetch={false} className="text-link" href={`/competitive-intelligence/companies/${company.id}`}>Open company inputs and compose a briefing</Link>
         </div>
       ) : isBriefNotReady(brief) ? (
         <div className="empty-state ci-empty-wide">
           <strong>{briefReadiness(brief).status === "unverified" ? "Readiness not verified" : "Not enough evidence yet"}</strong>
           <p>{briefReadiness(brief).missing.join(" ")}</p>
           <p>Checked {formatCiDate(brief.generatedAt)}. This saved version is not a verified current briefing.</p>
-          <Link className="text-link" href={`/exploration?tab=evidence&scope=${encodeURIComponent(company.id)}`}>Inspect captured evidence / analyze inputs</Link>
-          <Link className="text-link" href={`/competitive-intelligence/companies/${company.id}`}>Open company and recompose</Link>
-          <Link className="text-link" href={`/competitive-intelligence/briefs/${brief.id}`}>Inspect saved version and provenance</Link>
+          <Link prefetch={false} className="text-link" href={`/exploration?tab=evidence&scope=${encodeURIComponent(company.id)}`}>Inspect captured evidence / analyze inputs</Link>
+          <Link prefetch={false} className="text-link" href={`/competitive-intelligence/companies/${company.id}`}>Open company and recompose</Link>
+          <Link prefetch={false} className="text-link" href={`/competitive-intelligence/briefs/${brief.id}`}>Inspect saved version and provenance</Link>
         </div>
       ) : (
         <>
@@ -71,10 +71,10 @@ export default async function CompanyBriefingPage({
           ) : null}
           <BriefContent markdown={stripBriefSections(brief.contentMarkdown, ["Provenance"])} />
           <div className="page-actions">
-            <Link className="button secondary" href={`/competitive-intelligence/briefs/${brief.id}`}>
+            <Link prefetch={false} className="button secondary" href={`/competitive-intelligence/briefs/${brief.id}`}>
               View full brief &amp; sources
             </Link>
-            <Link className="button secondary" href={`/competitive-intelligence/companies/${company.id}`}>
+            <Link prefetch={false} className="button secondary" href={`/competitive-intelligence/companies/${company.id}`}>
               Open full company workspace
             </Link>
           </div>

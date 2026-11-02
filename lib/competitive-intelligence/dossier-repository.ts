@@ -1,3 +1,4 @@
+import { tableExists } from "../table-exists";
 import { normalizeEvidenceText } from "./content";
 import { defaultGrade, effectiveGrade } from "./grades";
 import { refinedSourceClass } from "./candidate-identity";
@@ -180,9 +181,8 @@ function mapSummary(row: Row): DossierSummary {
 export class D1DossierRepository {
   constructor(readonly db: D1Database, readonly ci: DossierCiRepository) {}
 
-  async tableExists(name: string) {
-    const row = await this.db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?").bind(name).first<Row>();
-    return Boolean(row);
+  tableExists(name: string) {
+    return tableExists(this.db, name);
   }
 
   // ---- Source register ------------------------------------------------------

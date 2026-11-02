@@ -26,7 +26,7 @@ export function SourceCandidateActions({ id, companyId, collectable, ignored }: 
   return <div className="mt-2 space-y-2">
     <p className="text-xs">Configure this URL without capturing it or calling AI. For regulators, existing background-scan settings still apply.</p>
     <div className="flex flex-wrap gap-1">
-      {collectable ? <Button variant="outlined" disabled={pending} onClick={() => void decide("monitor")}>Configure source</Button> : <Link href={`/competitive-intelligence/companies/${encodeURIComponent(companyId)}?tab=sources#add-source`} className="text-brand-ink underline">Add material manually</Link>}
+      {collectable ? <Button variant="outlined" disabled={pending} onClick={() => void decide("monitor")}>Configure source</Button> : <Link prefetch={false} href={`/competitive-intelligence/companies/${encodeURIComponent(companyId)}?tab=sources#add-source`} className="text-brand-ink underline">Add material manually</Link>}
       {!ignored ? <Button variant="text" disabled={pending} onClick={() => void decide("ignore")}>Ignore candidate</Button> : null}
     </div>
     {message ? <p role="status">{message}</p> : null}

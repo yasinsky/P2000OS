@@ -92,7 +92,7 @@ export function RegulatorHighlights({ companyId, regulatorName, disabled = false
                 Sources:
                 {message.citations.map((id, position) => {
                   const evidenceId = evidenceIdOf(id);
-                  return evidenceId ? <Link key={id} href={`/competitive-intelligence/evidence/${evidenceId}`} className="rounded bg-surface px-1.5 py-0.5 text-brand-ink hover:underline">Source {position + 1}</Link> : null;
+                  return evidenceId ? <Link prefetch={false} key={id} href={`/competitive-intelligence/evidence/${evidenceId}`} className="rounded bg-surface px-1.5 py-0.5 text-brand-ink hover:underline">Source {position + 1}</Link> : null;
                 })}
               </p>
             ) : null}
@@ -101,7 +101,7 @@ export function RegulatorHighlights({ companyId, regulatorName, disabled = false
                 {message.sources.map((source) => <li key={source.url}><a href={source.url} target="_blank" rel="noreferrer" className="text-brand-ink hover:underline">{source.title} ↗</a></li>)}
               </ul>
             ) : null}
-            {message.role === "ai" && message.evidenceId ? <p className="mt-2 text-xs"><Link href={`/competitive-intelligence/evidence/${message.evidenceId}`} className="text-brand-ink hover:underline">Open the stored report</Link></p> : null}
+            {message.role === "ai" && message.evidenceId ? <p className="mt-2 text-xs"><Link prefetch={false} href={`/competitive-intelligence/evidence/${message.evidenceId}`} className="text-brand-ink hover:underline">Open the stored report</Link></p> : null}
             {message.role === "ai" && message.ask ? (
               <div className="mt-3 border-t border-line pt-3">
                 {message.ask.state === "open" ? (

@@ -92,7 +92,7 @@ async function SourcesStepPanel({ status }: { status: OnboardingStatus }) {
         stepHref="/onboarding?step=2"
       />
       {latest?.status === "pending_review" ? (
-        <p className="mt-4 text-sm"><Link href={`/competitive-intelligence/companies/${company.id}?scan=${latest.id}`} className="text-brand-ink hover:underline">Review what the scan proposes for {company.name} →</Link></p>
+        <p className="mt-4 text-sm"><Link prefetch={false} href={`/competitive-intelligence/companies/${company.id}?scan=${latest.id}`} className="text-brand-ink hover:underline">Review what the scan proposes for {company.name} →</Link></p>
       ) : null}
     </>
   );
@@ -144,7 +144,7 @@ async function ValidateStepPanel({ status }: { status: OnboardingStatus }) {
           <h3 className="mb-2 text-sm font-medium text-ink">Scans waiting for your review</h3>
           <ul className="space-y-1 text-sm">
             {reviews.map(({ company, scan }) => (
-              <li key={scan.id}><Link href={`/competitive-intelligence/companies/${company.id}?scan=${scan.id}`} className="text-brand-ink hover:underline">{company.name}: review proposed profile and knowledge →</Link></li>
+              <li key={scan.id}><Link prefetch={false} href={`/competitive-intelligence/companies/${company.id}?scan=${scan.id}`} className="text-brand-ink hover:underline">{company.name}: review proposed profile and knowledge →</Link></li>
             ))}
           </ul>
         </div>
@@ -183,7 +183,7 @@ function ContextualizeStepPanel({ status }: { status: OnboardingStatus }) {
           ? "The evolution timeline shows reviewed accepted dates per organisation and regulatory market context. Trends are optional and need at least three accepted events for an organisation."
           : "The event timeline is not available in this deployment yet, so this shows the Context overview: positioning, the cross-competitor matrix and the latest evidence."}</p>
         <p>Dataset collects and prepares material. Exploration derives exact source Statements and answers cited questions. Optional AI can propose Signals and dated events, but those remain proposals until reviewed. Context presents reviewed events and understanding; accepting a Signal does not automatically create an Insight or event.</p>
-        <p><Link href="/dataset?tab=files" className="text-brand-ink underline">Add / review material</Link> → <Link href="/exploration?tab=statements" className="text-brand-ink underline">Read Statements / ask a cited question</Link> → <Link href="/competitive-intelligence/issues?category=review" className="text-brand-ink underline">Review saved proposals</Link> → <Link href="/context?tab=timeline" className="text-brand-ink underline">Use accepted dates on Timeline</Link>.</p>
+        <p><Link prefetch={false} href="/dataset?tab=files" className="text-brand-ink underline">Add / review material</Link> → <Link prefetch={false} href="/exploration?tab=statements" className="text-brand-ink underline">Read Statements / ask a cited question</Link> → <Link prefetch={false} href="/competitive-intelligence/issues?category=review" className="text-brand-ink underline">Review saved proposals</Link> → <Link prefetch={false} href="/context?tab=timeline" className="text-brand-ink underline">Use accepted dates on Timeline</Link>.</p>
         <p>No dated event, Signal or generated report is required to finish setup. An empty result can be correct.</p>
         {check?.pending ? <p className="rounded-lg bg-subtle px-3 py-2 text-xs">Check pending: {check.detail}</p> : null}
       </div>
@@ -198,7 +198,7 @@ function ContextualizeStepPanel({ status }: { status: OnboardingStatus }) {
 function NeedsOwnCompany() {
   return (
     <p className="rounded-lg border border-dashed border-line-strong px-4 py-6 text-center text-sm text-ink-muted">
-      Confirm your company first. <Link href="/onboarding?step=1" className="text-brand-ink hover:underline">Go to step 1</Link>.
+      Confirm your company first. <Link prefetch={false} href="/onboarding?step=1" className="text-brand-ink hover:underline">Go to step 1</Link>.
     </p>
   );
 }

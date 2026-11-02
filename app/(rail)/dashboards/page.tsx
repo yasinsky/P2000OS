@@ -221,7 +221,7 @@ async function OperationsView() {
           <DataTable
             columns={["Issue", "Company", "Stage", "Seen", "Next action"]}
             empty="No open issues."
-            rows={issues.map((issue) => [issue.issueType.replaceAll("_", " "), issue.companyName ?? "–", issue.stage.replaceAll("_", " "), issue.occurrenceCount, <Link key={issue.id} href={issue.primaryActionRoute ?? `/competitive-intelligence/issues?code=${encodeURIComponent(issue.safeErrorCode ?? "")}`} className="text-brand-ink underline">Resolve / inspect</Link>])}
+            rows={issues.map((issue) => [issue.issueType.replaceAll("_", " "), issue.companyName ?? "–", issue.stage.replaceAll("_", " "), issue.occurrenceCount, <Link prefetch={false} key={issue.id} href={issue.primaryActionRoute ?? `/competitive-intelligence/issues?code=${encodeURIComponent(issue.safeErrorCode ?? "")}`} className="text-brand-ink underline">Resolve / inspect</Link>])}
           />
         )}
       </Card>
@@ -232,10 +232,10 @@ async function OperationsView() {
 function OperationTable({ operations, issues }: { operations: CiOperation[]; issues: CiOperationalIssue[] }) {
   return <DataTable columns={["Operation / outcome", "Company", "State", "Requested (UTC)", "Next action"]} empty="No operations in this group." rows={operations.map((operation) => [
     <div key={operation.id}><p>{operation.operationType.replaceAll("_", " ")}</p><p className="text-xs text-ink-muted">{operation.message}</p><details className="text-xs"><summary>Technical details</summary>{operation.id}{operation.safeErrorCode ? ` · ${operation.safeErrorCode}` : ""}</details></div>,
-    operation.companyId ? <Link key="company" className="text-brand-ink underline" href={`/competitive-intelligence/companies/${encodeURIComponent(operation.companyId)}`}>{operation.companyName ?? "Company"}{operation.companyStatus === "archived" ? " · Archived / read-only" : ""}</Link> : "Workspace",
+    operation.companyId ? <Link prefetch={false} key="company" className="text-brand-ink underline" href={`/competitive-intelligence/companies/${encodeURIComponent(operation.companyId)}`}>{operation.companyName ?? "Company"}{operation.companyStatus === "archived" ? " · Archived / read-only" : ""}</Link> : "Workspace",
     operation.state.replaceAll("_", " "),
     <div key="time"><time dateTime={operation.createdAt}>{operation.createdAt.replace("T", " ").replace(/Z$/, " UTC")}</time>{operation.startedAt ? <p className="text-xs text-ink-muted">Started: <time dateTime={operation.startedAt}>{operation.startedAt.replace("T", " ").replace(/Z$/, " UTC")}</time></p> : <p className="text-xs text-ink-muted">Not started</p>}</div>,
-    <Link key="action" className="text-brand-ink underline" href={operationHref({ ...operation, resultRoute: operation.companyStatus === "archived" ? operation.resultRoute : issues.find((issue) => issue.lastOperationId === operation.id)?.primaryActionRoute ?? operation.resultRoute })}>{operation.companyStatus === "archived" ? "Inspect history" : operation.state === "awaiting_review" ? "Review" : ["failed", "blocked", "unresolved", "stale", "partially_succeeded"].includes(operation.state) ? "Resolve / inspect" : "Open result / progress"}</Link>,
+    <Link prefetch={false} key="action" className="text-brand-ink underline" href={operationHref({ ...operation, resultRoute: operation.companyStatus === "archived" ? operation.resultRoute : issues.find((issue) => issue.lastOperationId === operation.id)?.primaryActionRoute ?? operation.resultRoute })}>{operation.companyStatus === "archived" ? "Inspect history" : operation.state === "awaiting_review" ? "Review" : ["failed", "blocked", "unresolved", "stale", "partially_succeeded"].includes(operation.state) ? "Resolve / inspect" : "Open result / progress"}</Link>,
   ])} />;
 }
 

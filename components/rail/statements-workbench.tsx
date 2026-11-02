@@ -166,11 +166,11 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
               <li key={statement.id} className="py-3">
                 <label className="mb-1 flex items-center gap-2 text-xs text-ink-muted"><input type="checkbox" aria-label={`Select excerpt: ${statement.text}`} checked={readingIds?.includes(statement.id) ?? false} onChange={(event) => event.target.checked ? selectForReading(statement.id) : setReadingIds((current) => (current ?? []).filter((id) => id !== statement.id))} />Select for reading</label>
                 <p className="text-sm text-ink">{statement.text}</p>
-                {companyOf(statement.companyId)?.category === "industry_governance" ? <p className="mt-1 text-xs text-ink-muted">Regulatory market context · <Link href={`/dataset?tab=regulators&update=${encodeURIComponent(statement.evidenceId)}&market=1`} className="text-brand-ink underline">Open regulatory update</Link></p> : null}
+                {companyOf(statement.companyId)?.category === "industry_governance" ? <p className="mt-1 text-xs text-ink-muted">Regulatory market context · <Link prefetch={false} href={`/dataset?tab=regulators&update=${encodeURIComponent(statement.evidenceId)}&market=1`} className="text-brand-ink underline">Open regulatory update</Link></p> : null}
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-muted">
                   <CompanyChip id={statement.companyId} name={statement.companyName} self={companyOf(statement.companyId)?.self} />
                   {statement.themes.slice(0, 3).map((slug) => <Pill key={slug}>{themeLabel.get(slug) ?? slug}</Pill>)}
-                  <Link href={`/competitive-intelligence/evidence/${statement.evidenceId}`} currentHref={currentHref} className="hover:underline">Source</Link>
+                  <Link prefetch={false} href={`/competitive-intelligence/evidence/${statement.evidenceId}`} currentHref={currentHref} className="hover:underline">Source</Link>
                   {matches.length ? <span className="text-brand-ink">Matches: {matches.slice(0, 4).join(", ")}</span> : null}
                   <DismissButton entity="statement" id={statement.id} text={statement.text} />
                 </div>
@@ -225,7 +225,7 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
                   {message.citations.map((id) => {
                     const cited = message.references?.find((statement) => statement.id === id);
                     return cited
-                      ? <Link key={id} href={`/competitive-intelligence/evidence/${cited.evidenceId}`} currentHref={message.originHref} className="rounded bg-surface px-1.5 py-0.5 text-brand-ink hover:underline">{cited.companyName} · {cited.sourceTitle.slice(0, 32)}</Link>
+                      ? <Link prefetch={false} key={id} href={`/competitive-intelligence/evidence/${cited.evidenceId}`} currentHref={message.originHref} className="rounded bg-surface px-1.5 py-0.5 text-brand-ink hover:underline">{cited.companyName} · {cited.sourceTitle.slice(0, 32)}</Link>
                       : null;
                   })}
                 </p>
@@ -238,7 +238,7 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
                   <p className="text-xs">Statement candidates are verbatim stored excerpts. Review relevance; using one only selects it for the next reading task. Existing Statements remain derived from evidence—no paraphrase is saved as a claim.</p>
                   {message.references?.filter((statement) => !rejected.includes(`${index}:${statement.id}`)).map((statement) => <div key={statement.id} className="rounded border border-line p-2">
                     <blockquote className="text-sm">{statement.text}</blockquote>
-                    <Link href={`/competitive-intelligence/evidence/${statement.evidenceId}`} currentHref={message.originHref} className="text-xs text-brand-ink underline">{statement.companyName} · {statement.sourceTitle}</Link>
+                    <Link prefetch={false} href={`/competitive-intelligence/evidence/${statement.evidenceId}`} currentHref={message.originHref} className="text-xs text-brand-ink underline">{statement.companyName} · {statement.sourceTitle}</Link>
                     <div className="mt-1 flex flex-wrap gap-1"><Button variant="outlined" onClick={() => { selectForReading(statement.id); setNarrow(false); }}>Use excerpt for reading</Button><Button variant="text" onClick={() => { setRejected((current) => [...current, `${index}:${statement.id}`]); setReadingIds((current) => current === null ? null : current.filter((id) => id !== statement.id)); }}>Reject candidate</Button></div>
                   </div>)}
                 </div> : null}

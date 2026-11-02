@@ -14,7 +14,7 @@ export function StakeholderHeadlineCard({
       <h3>{headline.title}</h3>
       <p>{headline.summary}</p>
       {insight ? (
-        <Link className="ci-open-link" href={`/competitive-intelligence/insights/${insight.id}`}>
+        <Link prefetch={false} className="ci-open-link" href={`/competitive-intelligence/insights/${insight.id}`}>
           See full analysis →
         </Link>
       ) : null}

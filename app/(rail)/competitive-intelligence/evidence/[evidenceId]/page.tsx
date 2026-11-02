@@ -147,8 +147,8 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
             <div><dt>Source</dt><dd>{searchGrounded ? "OpenAI web search report" : evidence.sourceLabel ?? "Manual submission"}</dd></div>
             <div><dt>Original SHA-256</dt><dd><code>{evidence.originalHash}</code></dd></div>
             <div><dt>Normalized SHA-256</dt><dd><code>{evidence.normalizedHash}</code></dd></div>
-            <div><dt>Previous version</dt><dd>{evidence.previousEvidenceId ? <Link className="text-link" href={`/competitive-intelligence/evidence/${evidence.previousEvidenceId}`}>{evidence.previousEvidenceId}</Link> : "First version"}</dd></div>
-            <div><dt>Duplicate of</dt><dd>{evidence.duplicateOfId ? <Link className="text-link" href={`/competitive-intelligence/evidence/${evidence.duplicateOfId}`}>{evidence.duplicateOfId}</Link> : "Unique hash"}</dd></div>
+            <div><dt>Previous version</dt><dd>{evidence.previousEvidenceId ? <Link prefetch={false} className="text-link" href={`/competitive-intelligence/evidence/${evidence.previousEvidenceId}`}>{evidence.previousEvidenceId}</Link> : "First version"}</dd></div>
+            <div><dt>Duplicate of</dt><dd>{evidence.duplicateOfId ? <Link prefetch={false} className="text-link" href={`/competitive-intelligence/evidence/${evidence.duplicateOfId}`}>{evidence.duplicateOfId}</Link> : "Unique hash"}</dd></div>
             {evidence.archiveProvenance ? <>
               <div><dt>Archive source</dt><dd><a className="text-link" href={evidence.archiveProvenance.snapshotUrl} target="_blank" rel="noreferrer">{evidence.archiveProvenance.archiveHost} ↗</a></dd></div>
               <div><dt>Original target</dt><dd>{evidence.archiveProvenance.originalTargetUrl}</dd></div>
@@ -195,7 +195,7 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
           <ul className="ci-history-list">
             {products.map((product) => (
               <li key={`${product.type}-${product.id}`}>
-                <Link className="text-link" href={productHref(product)}>{product.type.replaceAll("_", " ")} {product.id}</Link> · {formatCiDate(product.createdAt)}
+                <Link prefetch={false} className="text-link" href={productHref(product)}>{product.type.replaceAll("_", " ")} {product.id}</Link> · {formatCiDate(product.createdAt)}
               </li>
             ))}
           </ul>
