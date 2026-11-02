@@ -23,7 +23,7 @@ export function smokeRoutes(env) {
     ["/dataset?tab=personas", "Persona library"],
     ["/exploration?tab=statements", "Ask about the evidence"],
     [`/competitive-intelligence/companies/${encodeURIComponent(env.SMOKE_COMPANY_ID)}`, "Company profile"],
-    [`/competitive-intelligence/evidence/${encodeURIComponent(env.SMOKE_EVIDENCE_ID)}`, "Normalized readable text"],
+    [`/competitive-intelligence/evidence/${encodeURIComponent(env.SMOKE_EVIDENCE_ID)}`, "1 · Read the text"],
     ["/context", "Content targeting stage coverage"],
     ["/context?tab=dossiers", "Stakeholder briefings"],
     ["/context?tab=timeline", "Show stage shifts"],
