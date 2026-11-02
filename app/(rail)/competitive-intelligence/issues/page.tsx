@@ -77,7 +77,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
             value === "review" ? counts.review :
             counts.source + counts.scan + counts.analysis;
           return (
-            <Link
+            <Link prefetch={false}
               key={value}
               href={`/competitive-intelligence/issues?category=${value}`}
               className={category === value ? "active" : ""}
@@ -95,7 +95,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
                 <div className="badge-row"><Badge tone="info">Awaiting review</Badge><Badge tone="neutral">{operation.operationType.replaceAll("_", " ")}</Badge></div>
                 <h2>{operation.companyName ?? "Market dossier review"}</h2>
                 <p>{operation.message}</p>
-                <Link className="button primary" href={operationHref(operation)}>Review now</Link>
+                <Link prefetch={false} className="button primary" href={operationHref(operation)}>Review now</Link>
                 <details><summary>Technical IDs</summary><code>{operation.id}</code></details>
               </article>
             )) : <div className="empty-state"><strong>No reviews are waiting</strong><p>Empty valid proposals are recorded as honest outcomes and do not become failures.</p></div>}
@@ -106,8 +106,8 @@ export default async function CompetitiveIntelligenceIssuesPage({
           title={query.code ? `Filtered by ${query.code}` : "Current operational issues"}
           description={`${issues.length} exact actionable ${issues.length === 1 ? "record" : "records"} in active company scope.`}
           action={query.status === "all"
-            ? <Link className="text-link" href={`/competitive-intelligence/issues?category=${category}`}>Open only</Link>
-            : <Link className="text-link" href={`/competitive-intelligence/issues?category=${category}&status=all`}>Include resolved</Link>}
+            ? <Link prefetch={false} className="text-link" href={`/competitive-intelligence/issues?category=${category}`}>Open only</Link>
+            : <Link prefetch={false} className="text-link" href={`/competitive-intelligence/issues?category=${category}&status=all`}>Include resolved</Link>}
         >
           <div className="ci-issue-list">
             {issues.length ? issues.map((issue) => (
@@ -135,7 +135,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
                   issue.companyId &&
                   issue.scanId
                     ? <ProfileScanRetryAction issue={issue} />
-                    : <Link className="button primary" href={issue.primaryActionRoute}>{issue.primaryAction}</Link>}
+                    : <Link prefetch={false} className="button primary" href={issue.primaryActionRoute}>{issue.primaryAction}</Link>}
                   {issue.evidenceId && issue.safeErrorCode === "RETRY_LIMIT_REACHED" ? (
                     <ApiActionButton
                       endpoint={`/api/v1/competitive-intelligence/evidence/${issue.evidenceId}/process`}
@@ -159,7 +159,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
                     <strong>Other allowed actions</strong>
                     {issue.alternativeActions.map((action, index) => (
                       action.route
-                        ? <Link key={`${action.label}-${index}`} href={action.route}>{action.label}</Link>
+                        ? <Link prefetch={false} key={`${action.label}-${index}`} href={action.route}>{action.label}</Link>
                         : action.action
                           ? <IssueResolutionAction key={`${action.label}-${index}`} issueId={issue.id} action={action.action}>{action.label}</IssueResolutionAction>
                           : null

@@ -317,6 +317,8 @@ export function CompanyEditGate({
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     async function poll() {
+      if (document.hidden) return;
+      let active = false;
       try {
         const response = await fetch(
           `/api/v1/competitive-intelligence/operations?state=active&companyId=${companyId}`,
@@ -324,26 +326,30 @@ export function CompanyEditGate({
         );
         if (response.ok) {
           const result = await response.json() as { operations?: unknown[] };
-          if (!cancelled) setLocked(Boolean(result.operations?.length));
+          active = Boolean(result.operations?.length);
+          if (!cancelled) setLocked(active);
         }
       } catch {
         // Leave the current lock state unchanged on a transient poll failure.
       }
-      if (!cancelled) timer = setTimeout(poll, locked ? 4_000 : 15_000);
+      if (!cancelled) timer = setTimeout(poll, active ? 4_000 : 30_000);
     }
 
     function refresh() {
       if (timer) clearTimeout(timer);
-      void poll();
+      timer = undefined;
+      // A tab nobody is looking at doesn't check; it catches up when shown again.
+      if (!document.hidden) void poll();
     }
-    void poll();
+    refresh();
     window.addEventListener("ci-operations-refresh", refresh);
+    document.addEventListener("visibilitychange", refresh);
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
       window.removeEventListener("ci-operations-refresh", refresh);
+      document.removeEventListener("visibilitychange", refresh);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyId]);
 
   if (locked) {

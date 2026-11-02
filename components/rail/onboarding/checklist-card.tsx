@@ -18,12 +18,12 @@ export function OnboardingChecklistCard({ status }: { status: OnboardingStatus |
           <h2 className="text-sm font-medium text-ink">Set up your market view · {done} of {required.length}</h2>
           <p className="text-xs text-ink-muted">Your company first, then its sources and competitors, then the first view of your market.</p>
         </div>
-        <Link href={`/onboarding?step=${status.resumeStep}`} className={buttonClass("filled")}>{done ? "Continue setup" : "Start setup"}</Link>
+        <Link prefetch={false} href={`/onboarding?step=${status.resumeStep}`} className={buttonClass("filled")}>{done ? "Continue setup" : "Start setup"}</Link>
       </div>
       <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
         {status.checks.map((check, index) => (
           <li key={check.id}>
-            <Link href={`/onboarding?step=${index + 1}`} className="flex items-start gap-2 rounded-lg bg-surface px-3 py-2 text-xs hover:ring-1 hover:ring-line-strong" title={check.detail}>
+            <Link prefetch={false} href={`/onboarding?step=${index + 1}`} className="flex items-start gap-2 rounded-lg bg-surface px-3 py-2 text-xs hover:ring-1 hover:ring-line-strong" title={check.detail}>
               <span aria-hidden="true" className={check.met ? "text-success" : "text-ink-muted"}>{check.met ? "✓" : "○"}</span>
               <span className="min-w-0">
                 <span className={`block ${check.met ? "text-ink-muted line-through" : "text-ink"}`}>{check.label}{check.optional ? " (optional)" : ""}</span>

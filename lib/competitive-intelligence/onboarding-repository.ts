@@ -1,3 +1,4 @@
+import { tableExists } from "../table-exists";
 import type { CoverageManifestRow, CiManifestDecision } from "./coverage";
 import type { CiCandidateCitation, CiCompetitorCandidateDraft, CiDiscoveryMethod } from "./competitor-discovery";
 import { CI_DISCOVERY_METHODS, rankCandidates } from "./competitor-discovery";
@@ -86,11 +87,8 @@ const candidateSelect = `
 export class D1OnboardingRepository {
   constructor(private readonly db: D1Database) {}
 
-  async tableExists(name: string) {
-    const row = await this.db.prepare(
-      "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?",
-    ).bind(name).first<Row>();
-    return Number(row?.n ?? 0) > 0;
+  tableExists(name: string) {
+    return tableExists(this.db, name);
   }
 
   async listCompetitorCandidates(options: { states?: CiCandidateState[] } = {}) {

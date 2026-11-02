@@ -91,11 +91,11 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
         title="Dataset"
         description="Files, companies, sources, buyer personas and regulators in one place."
         actions={fileAttention ? (
-          <Link href={datasetHref({ tab: "files", attention: true, scope })} className="inline-flex items-center gap-2 rounded-full bg-warning-tint px-3 py-1.5 text-sm font-medium text-warning">
+          <Link prefetch={false} href={datasetHref({ tab: "files", attention: true, scope })} className="inline-flex items-center gap-2 rounded-full bg-warning-tint px-3 py-1.5 text-sm font-medium text-warning">
             {fileAttention} file{fileAttention === 1 ? "" : "s"} need{fileAttention === 1 ? "s" : ""} attention
           </Link>
         ) : openIssues ? (
-          <Link href="/competitive-intelligence/issues" title="Open faults and blocked sources for active companies. Operations awaiting your review are counted separately in the header." className="inline-flex items-center gap-2 rounded-full bg-subtle px-3 py-1.5 text-sm text-ink-muted hover:text-ink">
+          <Link prefetch={false} href="/competitive-intelligence/issues" title="Open faults and blocked sources for active companies. Operations awaiting your review are counted separately in the header." className="inline-flex items-center gap-2 rounded-full bg-subtle px-3 py-1.5 text-sm text-ink-muted hover:text-ink">
             {openIssues} open issue{openIssues === 1 ? "" : "s"} · Issue Center
           </Link>
         ) : undefined}
@@ -151,7 +151,7 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-full bg-subtle p-1" role="group" aria-label="Organisation category">
           {([["competitor", "Competitors"], ["industry_governance", "Industry governance"]] as const).map(([id, label]) => (
-            <Link
+            <Link prefetch={false}
               key={id}
               href={datasetHref({ ...base, category: id, showArchived })}
               aria-current={id === category ? "true" : undefined}
@@ -163,7 +163,7 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <DatasetActions category={category} companies={companies} scannedCompanyIds={scannedCompanyIds} />
-          <Link href={datasetHref({ ...base, category, showArchived: !showArchived })} className={buttonClass("text")}>{showArchived ? "Hide archived" : "Show archived"}</Link>
+          <Link prefetch={false} href={datasetHref({ ...base, category, showArchived: !showArchived })} className={buttonClass("text")}>{showArchived ? "Hide archived" : "Show archived"}</Link>
         </div>
       </div>
       {suggested.length ? (
@@ -171,7 +171,7 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
           <p className="text-sm text-ink">
             <span className="font-medium">Suggested competitors:</span> {suggested.slice(0, 5).map((candidate) => candidate.name).join(", ")}{suggested.length > 5 ? ` and ${suggested.length - 5} more` : ""}
           </p>
-          <Link href="/onboarding?step=3" className={buttonClass("text")}>Review suggestions</Link>
+          <Link prefetch={false} href="/onboarding?step=3" className={buttonClass("text")}>Review suggestions</Link>
         </div>
       ) : null}
       <Card title={`Tracked companies · ${activeCount}${category === "competitor" ? "/10" : ""} active`}>
@@ -191,7 +191,7 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
               const lastUpdated = company.latestSuccessfulUpdateAt ? formatCiDate(company.latestSuccessfulUpdateAt) : company.scanState === "unscanned" ? "Not scanned" : "No updates found";
               return (
                 <li key={company.id} className="flex items-center gap-2 hover:bg-subtle">
-                  <Link href={`/competitive-intelligence/companies/${company.id}`} className="flex min-w-0 flex-1 items-center gap-4 py-3">
+                  <Link prefetch={false} href={`/competitive-intelligence/companies/${company.id}`} className="flex min-w-0 flex-1 items-center gap-4 py-3">
                     <CompanyLogo name={company.name} logoUrl={company.logoUrl} />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-ink">{company.name}</p>
@@ -224,7 +224,7 @@ function SourcesViewToggle({ view, showArchived, scope }: { view: "list" | "cove
   return (
     <div className="inline-flex rounded-full bg-subtle p-1" role="group" aria-label="Sources view">
       {([["list", "Source register"], ["coverage", "Coverage"]] as const).map(([id, label]) => (
-        <Link
+        <Link prefetch={false}
           key={id}
           href={datasetHref({ tab: "sources", showArchived, scope, view: id })}
           aria-current={id === view ? "true" : undefined}
@@ -243,7 +243,7 @@ async function CoverageView({ showArchived, scope, scopeCompanies }: { showArchi
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SourcesViewToggle view="coverage" showArchived={showArchived} scope={scope} />
-        <Link href="/onboarding?step=4" className={buttonClass("text")}>Open setup</Link>
+        <Link prefetch={false} href="/onboarding?step=4" className={buttonClass("text")}>Open setup</Link>
       </div>
       <Card title="Coverage by source class">
         <p className="mb-3 text-sm text-ink-muted">What each company&apos;s scan found per source class, and the decision in force. Open a company to change its decisions; gaps here become the dossier&apos;s open gaps.</p>
@@ -272,7 +272,7 @@ async function SourcesTab({ showArchived, scope, scopeCompanies, view, params }:
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SourcesViewToggle view="list" showArchived={showArchived} scope={scope} />
         <p className="text-sm text-ink-muted">Archived-company sources are suspended and hidden by default.</p>
-        <Link href={datasetHref({ tab: "sources", showArchived: !showArchived, scope })} className={buttonClass("outlined")}>{showArchived ? "Hide archived" : "Show archived"}</Link>
+        <Link prefetch={false} href={datasetHref({ tab: "sources", showArchived: !showArchived, scope })} className={buttonClass("outlined")}>{showArchived ? "Hide archived" : "Show archived"}</Link>
       </div>
       <Card title="Source register">
         <CaptureToolControl />
@@ -287,7 +287,7 @@ async function SourcesTab({ showArchived, scope, scopeCompanies, view, params }:
           <label className="grid gap-1">Source class<select name="sourceClass" defaultValue={value("sourceClass")} className="rounded border border-line bg-surface p-2"><option value="">All classes</option>{CI_SOURCE_CLASSES.map((item) => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
           <label className="grid gap-1">State<select name="state" defaultValue={value("state")} className="rounded border border-line bg-surface p-2"><option value="">All states</option>{Object.entries(REGISTER_STATE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
           <button type="submit" className={buttonClass("outlined")}>Apply source filters</button>
-          <Link href={datasetHref({ tab: "sources", scope, showArchived })} className="text-brand-ink underline">Clear source filters</Link>
+          <Link prefetch={false} href={datasetHref({ tab: "sources", scope, showArchived })} className="text-brand-ink underline">Clear source filters</Link>
         </form>
         <p className="mb-3 text-sm text-ink-muted">{configured} configured source{configured === 1 ? "" : "s"} and {rows.filter((row) => row.kind === "candidate" && row.ownership === "official").length} on organisations&apos; own domains, plus {rows.filter((row) => row.ownership === "third_party").length} third-party. Each has a grade, monitoring state, last check, evidence count and a note on why it matters. Public HTML and plain text are supported; authenticated, binary, social API and oversized sources are recorded as explicit review states.</p>
         <SourceRegisterTable
@@ -301,7 +301,7 @@ async function SourcesTab({ showArchived, scope, scopeCompanies, view, params }:
               : <><ApiActionButton className={buttonClass("outlined")} endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/scan`} pendingLabel="Capturing…" success="Source check completed.">Capture</ApiActionButton><BackfillButton sourceId={row.id} /></>}
         />
       </Card>
-      <p className="text-xs text-ink-muted">Capture runs when you trigger it. The one exception is regulators with a Background scan set in <Link href={datasetHref({ tab: "regulators", scope })} className="text-brand-ink hover:underline">Dataset → Regulators</Link>: a daily job (05:00 UTC) checks those that are due. Nothing else is checked on its own.</p>
+      <p className="text-xs text-ink-muted">Capture runs when you trigger it. The one exception is regulators with a Background scan set in <Link prefetch={false} href={datasetHref({ tab: "regulators", scope })} className="text-brand-ink hover:underline">Dataset → Regulators</Link>: a daily job (05:00 UTC) checks those that are due. Nothing else is checked on its own.</p>
     </>
   );
 }
@@ -317,8 +317,8 @@ async function PersonasTab() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile label="Active personas" value={String(personas.length)} hint="Archived profiles are retained in Manage & create" />
         <StatTile label="Source-backed insights" value={String(knowledge)} hint="Usable knowledge, uncertain claims excluded" />
-        <Link href="/personas?queue=decisions"><StatTile label="Pending decisions" value={String(pending)} hint="Open personas with proposals to accept or reject" /></Link>
-        <Link href="/personas?queue=validation"><StatTile label="Claims needing validation" value={String(validation)} hint="Open claims excluded from shared knowledge" /></Link>
+        <Link prefetch={false} href="/personas?queue=decisions"><StatTile label="Pending decisions" value={String(pending)} hint="Open personas with proposals to accept or reject" /></Link>
+        <Link prefetch={false} href="/personas?queue=validation"><StatTile label="Claims needing validation" value={String(validation)} hint="Open claims excluded from shared knowledge" /></Link>
       </div>
       <Card
         title="Persona library"
@@ -334,10 +334,10 @@ async function PersonasTab() {
                   <div className="flex flex-wrap items-center gap-4 py-3">
                     <div className="min-w-0 flex-1">
                       <p className="text-xs text-ink-muted">{persona.roleGroup}</p>
-                      <Link href={`/personas/${persona.id}`} className="block truncate text-sm font-medium text-brand-ink hover:underline">{persona.title}</Link>
+                      <Link prefetch={false} href={`/personas/${persona.id}`} className="block truncate text-sm font-medium text-brand-ink hover:underline">{persona.title}</Link>
                       <p className="line-clamp-2 text-xs text-ink-muted">{persona.summary}</p>
                     </div>
-                    <div className="flex flex-wrap gap-2 text-xs text-brand-ink"><span className="text-ink-muted">{shared.knowledge.length} insights</span><Link href={`/personas/${persona.id}?queue=decisions#persona-decisions`} className="underline">{pendingDecisionLabel(shared.pendingUpdates)}</Link><Link href={`/personas/${persona.id}?queue=validation#persona-knowledge`} className="underline">{validationClaimLabel(shared.unresolvedKnowledge)}</Link></div>
+                    <div className="flex flex-wrap gap-2 text-xs text-brand-ink"><span className="text-ink-muted">{shared.knowledge.length} insights</span><Link prefetch={false} href={`/personas/${persona.id}?queue=decisions#persona-decisions`} className="underline">{pendingDecisionLabel(shared.pendingUpdates)}</Link><Link prefetch={false} href={`/personas/${persona.id}?queue=validation#persona-knowledge`} className="underline">{validationClaimLabel(shared.unresolvedKnowledge)}</Link></div>
                     <Pill tone={persona.hypothesis ? "warning" : "info"}>{persona.hypothesis ? "Hypothesis" : "Baseline"}</Pill>
                   </div>
                 </li>

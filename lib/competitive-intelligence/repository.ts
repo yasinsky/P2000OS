@@ -1207,19 +1207,22 @@ export class D1CompetitiveIntelligenceRepository {
     const ids = companies.map((company) => company.id);
     const placeholders = ids.map(() => "?").join(",");
     const [summaryRows, categoryRows] = await Promise.all([
+      // Each count on its own: joining sources, evidence and scans together multiplied the rows read ~20 times.
       this.db.prepare(`
         SELECT c.id,
-          COUNT(DISTINCT s.id) AS sourceCount,
-          COUNT(DISTINCT e.id) AS evidenceCount,
-          MAX(e.retrieved_at) AS latestEvidenceAt,
-          MAX(CASE WHEN r.status IN ('completed','pending_review')
-            THEN COALESCE(r.completed_at, r.started_at) END) AS latestScanAt
+          (SELECT COUNT(*) FROM ci_sources s WHERE s.company_id = c.id) AS sourceCount,
+          ev.evidenceCount, ev.latestEvidenceAt,
+          (SELECT MAX(COALESCE(r.completed_at, r.started_at)) FROM ci_company_profile_scan_runs r
+            WHERE r.company_id = c.id AND r.status IN ('completed','pending_review')) AS latestScanAt
         FROM ci_companies c
-        LEFT JOIN ci_sources s ON s.company_id = c.id
-        LEFT JOIN ci_evidence e ON e.company_id = c.id AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
-        LEFT JOIN ci_company_profile_scan_runs r ON r.company_id = c.id
-        WHERE c.id IN (${placeholders}) GROUP BY c.id
-      `).bind(...ids).all<Row>(),
+        LEFT JOIN (
+          SELECT e.company_id, COUNT(*) AS evidenceCount, MAX(e.retrieved_at) AS latestEvidenceAt
+          FROM ci_evidence e
+          WHERE e.company_id IN (${placeholders}) AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
+          GROUP BY e.company_id
+        ) ev ON ev.company_id = c.id
+        WHERE c.id IN (${placeholders})
+      `).bind(...ids, ...ids).all<Row>(),
       this.db.prepare(`
         SELECT e.company_id AS companyId, t.slug, COUNT(DISTINCT e.id) AS count
         FROM ci_evidence e

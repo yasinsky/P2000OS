@@ -21,7 +21,7 @@ export function OnboardingStepper({ status, step, children }: { status: Onboardi
             const active = index + 1 === step;
             return (
               <li key={item.id}>
-                <Link
+                <Link prefetch={false}
                   href={onboardingHref(index + 1)}
                   aria-current={active ? "step" : undefined}
                   className={`flex items-start gap-3 rounded-lg px-3 py-2 text-sm ${active ? "bg-brand-tint text-brand-ink" : "text-ink hover:bg-subtle"}`}
@@ -50,8 +50,8 @@ export function OnboardingStepper({ status, step, children }: { status: Onboardi
         <h2 id="onboarding-step-title" className="mb-4 text-lg font-medium text-ink">{current.label}</h2>
         {children}
         <div className="mt-6 flex flex-wrap justify-between gap-2 border-t border-line pt-4 text-sm">
-          {step > 1 ? <Link href={onboardingHref(step - 1)} className="text-brand-ink hover:underline">← {ONBOARDING_STEPS[step - 2].label}</Link> : <span />}
-          {step < ONBOARDING_STEPS.length ? <Link href={onboardingHref(step + 1)} className="text-brand-ink hover:underline">{ONBOARDING_STEPS[step].label} →</Link> : null}
+          {step > 1 ? <Link prefetch={false} href={onboardingHref(step - 1)} className="text-brand-ink hover:underline">← {ONBOARDING_STEPS[step - 2].label}</Link> : <span />}
+          {step < ONBOARDING_STEPS.length ? <Link prefetch={false} href={onboardingHref(step + 1)} className="text-brand-ink hover:underline">{ONBOARDING_STEPS[step].label} →</Link> : null}
         </div>
       </section>
     </div>

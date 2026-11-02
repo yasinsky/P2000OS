@@ -12,6 +12,7 @@ export function workflowActionLabel(workflow: string) {
   if (workflow.startsWith("ci-positioning-")) return "Positioning assessment";
   if (workflow.startsWith("ci-company-profile-")) return "Company profile analysis";
   if (workflow.startsWith("ci-evidence-profile-proposal-")) return "Profile update proposal";
+  if (workflow.startsWith("ci-feature-relevance-")) return "Feature relevance suggestion";
   if (workflow === "public-source-collection") return "Public source collection";
   if (workflow === "company-profile-scan") return "Company profile scan";
   const named: Record<string, string> = {

@@ -51,10 +51,10 @@ export default async function InsightDetailPage({ params }: { params: Promise<{ 
           {insight.evidence.map((evidence) => (
             <article key={`${evidence.id}-${evidence.claim}`}>
               <div><Badge tone="neutral">Evidence</Badge><span>{formatCiDate(evidence.publishedAt ?? evidence.retrievedAt)}</span></div>
-              <h3><Link href={`/competitive-intelligence/evidence/${evidence.id}`}>{evidence.title}</Link></h3>
+              <h3><Link prefetch={false} href={`/competitive-intelligence/evidence/${evidence.id}`}>{evidence.title}</Link></h3>
               <blockquote>“{evidence.excerpt}”</blockquote>
               <p>{evidence.claim}</p>
-              <div className="ci-evidence-actions"><Link className="text-link" href={`/competitive-intelligence/evidence/${evidence.id}`}>Inspect stored evidence →</Link>{evidence.originalUrl ? <a className="text-link" href={evidence.originalUrl} target="_blank" rel="noreferrer">Open original ↗</a> : null}</div>
+              <div className="ci-evidence-actions"><Link prefetch={false} className="text-link" href={`/competitive-intelligence/evidence/${evidence.id}`}>Inspect stored evidence →</Link>{evidence.originalUrl ? <a className="text-link" href={evidence.originalUrl} target="_blank" rel="noreferrer">Open original ↗</a> : null}</div>
             </article>
           ))}
         </div>

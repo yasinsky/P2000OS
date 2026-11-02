@@ -68,7 +68,7 @@ function RegisterTable({ rows, showCompany = false, editable = true, empty, acti
               <td className="max-w-72 py-3 pr-3">
                 <p className="truncate font-medium text-ink">{row.label}</p>
                 {showCompany && row.companyName ? (
-                  <Link href={`/competitive-intelligence/companies/${row.companyId}?tab=sources`} className="text-xs text-brand-ink hover:underline">{row.companyName}</Link>
+                  <Link prefetch={false} href={`/competitive-intelligence/companies/${row.companyId}?tab=sources`} className="text-xs text-brand-ink hover:underline">{row.companyName}</Link>
                 ) : null}
                 <a href={row.url} target="_blank" rel="noreferrer" className="block truncate text-xs text-ink-muted hover:underline">{row.url}</a>
                 {row.kind === "candidate" ? <span className="mt-1 inline-block text-xs text-ink-muted">Discovered by a scan, not monitored</span> : null}

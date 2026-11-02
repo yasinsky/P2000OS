@@ -105,7 +105,7 @@ export function RegulatorSettingsButton({ data }: { data: RegulatorSettingsData 
           {data.channels.length ? (
             <div className="flex flex-wrap gap-1.5">{data.channels.map((channel) => <span key={channel} className="rounded-full bg-brand-tint px-2.5 py-0.5 text-xs font-medium text-brand-ink">{channel}</span>)}</div>
           ) : <p className="text-xs text-ink-muted">No sources yet.</p>}
-          <p className="mt-1 text-xs text-ink-muted">Taken from this regulator&apos;s sources. <Link href={`/competitive-intelligence/companies/${data.id}`} className="text-brand-ink hover:underline">Manage sources</Link></p>
+          <p className="mt-1 text-xs text-ink-muted">Taken from this regulator&apos;s sources. <Link prefetch={false} href={`/competitive-intelligence/companies/${data.id}`} className="text-brand-ink hover:underline">Manage sources</Link></p>
         </div>
         <div className="mt-4">
           <p className="mb-1 text-xs text-ink-muted">Background scan</p>
@@ -165,7 +165,7 @@ export function UploadUpdateButton() {
       <Modal open={open} onClose={() => setOpen(false)} title="Upload update" footer={
         <>
           <Button variant="outlined" onClick={() => setOpen(false)}>Cancel</Button>
-          <Link href="/dataset?tab=files" className="inline-flex h-9 items-center rounded-full bg-brand px-4 text-sm font-medium text-on-brand hover:bg-brand-hover">Open Dataset Files</Link>
+          <Link prefetch={false} href="/dataset?tab=files" className="inline-flex h-9 items-center rounded-full bg-brand px-4 text-sm font-medium text-on-brand hover:bg-brand-hover">Open Dataset Files</Link>
         </>
       }>
         <p className="text-sm text-ink">Upload a PDF, PPT or image in Dataset Files. You confirm the regulator there, the file is processed, and it appears here as an update.</p>

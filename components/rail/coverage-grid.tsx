@@ -61,7 +61,7 @@ export function CoverageGrid({ coverage, emptyMessage = "No companies yet. Add y
             {coverage.map((company) => (
               <tr key={company.companyId} className="border-t border-line">
                 <th scope="row" className="sticky left-0 bg-surface py-2 pr-3 text-left font-normal">
-                  <Link href={`/competitive-intelligence/companies/${company.companyId}`} className="inline-flex items-center gap-1.5 text-sm text-ink hover:underline">
+                  <Link prefetch={false} href={`/competitive-intelligence/companies/${company.companyId}`} className="inline-flex items-center gap-1.5 text-sm text-ink hover:underline">
                     <span aria-hidden="true" className="size-2 rounded-full" style={{ background: companyColor(company.companyId) }} />
                     {company.companyName}
                     {company.isSelf ? <span className="rounded bg-brand-tint px-1 text-[10px] font-medium text-brand-ink">You</span> : null}

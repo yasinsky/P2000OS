@@ -23,6 +23,7 @@ export function ActivityIndicator() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let requestId = 0;
     async function poll() {
+      if (document.hidden) return;
       const current = ++requestId;
       let next: ActiveOperation[] | null = null;
       try {
@@ -37,18 +38,24 @@ export function ActivityIndicator() {
       }
       if (cancelled || current !== requestId) return;
       if (next) setOperations(next);
-      timer = setTimeout(poll, next === null || next.length ? 4_000 : 20_000);
+      // Quick checks only while work is moving; waiting for review doesn't move on its own.
+      const moving = next === null || next.some((operation) => operation.state !== "awaiting_review");
+      timer = setTimeout(poll, moving ? 4_000 : 30_000);
     }
     function refresh() {
       if (timer) clearTimeout(timer);
-      void poll();
+      timer = undefined;
+      // A tab nobody is looking at doesn't check; it catches up when shown again.
+      if (!document.hidden) void poll();
     }
-    void poll();
+    refresh();
     window.addEventListener("ci-operations-refresh", refresh);
+    document.addEventListener("visibilitychange", refresh);
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
       window.removeEventListener("ci-operations-refresh", refresh);
+      document.removeEventListener("visibilitychange", refresh);
     };
   }, [retry]);
 
@@ -57,9 +64,9 @@ export function ActivityIndicator() {
   if (!operations.length && !error) return null;
   return (
     <div role="status" className="flex flex-wrap items-center gap-2 text-xs">
-      {running ? <Link href="/dashboards?view=operations#active-operations" title="Current operations, up to 200; not individual proposals" className="rounded-full bg-brand-tint px-3 py-1 font-medium text-brand-ink">{running} running</Link> : null}
-      {review ? <Link href="/competitive-intelligence/issues?category=review" title="Operations awaiting review, up to 200; not individual proposals" className="rounded-full bg-brand-tint px-3 py-1 font-medium text-brand-ink">{review} awaiting review</Link> : null}
-      {error ? <span className="text-warning">{operations.length ? "Activity stale · last known state" : "Activity unavailable"} · {error} <button type="button" className="underline" onClick={() => setRetry((value) => value + 1)}>Retry activity</button> · <Link href="/dashboards?view=operations" className="underline">Details</Link></span> : null}
+      {running ? <Link prefetch={false} href="/dashboards?view=operations#active-operations" title="Current operations, up to 200; not individual proposals" className="rounded-full bg-brand-tint px-3 py-1 font-medium text-brand-ink">{running} running</Link> : null}
+      {review ? <Link prefetch={false} href="/competitive-intelligence/issues?category=review" title="Operations awaiting review, up to 200; not individual proposals" className="rounded-full bg-brand-tint px-3 py-1 font-medium text-brand-ink">{review} awaiting review</Link> : null}
+      {error ? <span className="text-warning">{operations.length ? "Activity stale · last known state" : "Activity unavailable"} · {error} <button type="button" className="underline" onClick={() => setRetry((value) => value + 1)}>Retry activity</button> · <Link prefetch={false} href="/dashboards?view=operations" className="underline">Details</Link></span> : null}
     </div>
   );
 }

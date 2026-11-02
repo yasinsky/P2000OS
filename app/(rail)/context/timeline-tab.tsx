@@ -107,26 +107,26 @@ export async function TimelineTab({ params }: { params: Params }) {
   return (
     <div className="space-y-4">
       <MarketContextControl path="/context" params={params} />
-      {filters.source ? <p className="text-sm text-ink-muted">Events citing one captured source. <Link href={`/competitive-intelligence/evidence/${encodeURIComponent(filters.source)}`} className="text-brand-ink underline">Open source</Link> · <Link href={href({ source: undefined })} className="text-brand-ink underline">Clear source filter</Link></p> : null}
+      {filters.source ? <p className="text-sm text-ink-muted">Events citing one captured source. <Link prefetch={false} href={`/competitive-intelligence/evidence/${encodeURIComponent(filters.source)}`} className="text-brand-ink underline">Open source</Link> · <Link prefetch={false} href={href({ source: undefined })} className="text-brand-ink underline">Clear source filter</Link></p> : null}
       {requestedEventId ? <p role="status" className="text-sm text-ink-muted">{focusedEvent ? adjustedForFocus ? "Event selected. Type/review filters were widened to reveal it; the selected company scope is unchanged." : "Event selected and focused on the Timeline." : "This event is not available in the current company scope or source filter, regulatory context is hidden, or it is archived, rejected or superseded. Include regulatory context, choose its company or inspect its review history."}</p> : null}
       <Card>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <div className="flex items-center gap-1.5" role="group" aria-label="Window">
-            {TIMELINE_WINDOWS.map((window) => <Link key={window} href={href({ window })} aria-current={filters.window === window ? "true" : undefined} className={chip(filters.window === window)}>{TIMELINE_WINDOW_LABELS[window]}</Link>)}
+            {TIMELINE_WINDOWS.map((window) => <Link prefetch={false} key={window} href={href({ window })} aria-current={filters.window === window ? "true" : undefined} className={chip(filters.window === window)}>{TIMELINE_WINDOW_LABELS[window]}</Link>)}
           </div>
           <div className="flex items-center gap-1.5" role="group" aria-label="Review state">
-            <Link href={href({ state: "accepted" })} className={chip(filters.state === "accepted")}>Accepted</Link>
-            <Link href={href({ state: "all" })} className={chip(filters.state === "all")}>Include proposed{proposedCount ? ` (${proposedCount})` : ""}</Link>
+            <Link prefetch={false} href={href({ state: "accepted" })} className={chip(filters.state === "accepted")}>Accepted</Link>
+            <Link prefetch={false} href={href({ state: "all" })} className={chip(filters.state === "all")}>Include proposed{proposedCount ? ` (${proposedCount})` : ""}</Link>
           </div>
-          <Link href={href({ showEvidence: !filters.showEvidence })} aria-pressed={filters.showEvidence} className={chip(filters.showEvidence)}>Show evidence dates</Link>
-          <Link href={href({ showSignals: !filters.showSignals })} aria-pressed={filters.showSignals} className={chip(filters.showSignals)}>Show signals</Link>
-          <Link href={href({ showStages: !filters.showStages })} aria-pressed={filters.showStages} className={chip(filters.showStages)}>Show stage shifts</Link>
-          <Link href={href({ showArchived: !filters.showArchived })} aria-pressed={filters.showArchived} className={chip(filters.showArchived)}>Show archived</Link>
+          <Link prefetch={false} href={href({ showEvidence: !filters.showEvidence })} aria-pressed={filters.showEvidence} className={chip(filters.showEvidence)}>Show evidence dates</Link>
+          <Link prefetch={false} href={href({ showSignals: !filters.showSignals })} aria-pressed={filters.showSignals} className={chip(filters.showSignals)}>Show signals</Link>
+          <Link prefetch={false} href={href({ showStages: !filters.showStages })} aria-pressed={filters.showStages} className={chip(filters.showStages)}>Show stage shifts</Link>
+          <Link prefetch={false} href={href({ showArchived: !filters.showArchived })} aria-pressed={filters.showArchived} className={chip(filters.showArchived)}>Show archived</Link>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Event types">
           <span className="mr-1 text-xs font-medium text-ink-muted">Types</span>
-          <Link href={href({ types: [] })} className={chip(!filters.types.length)}>All</Link>
-          {CI_EVENT_TYPES.map((type) => <Link key={type} href={toggleType(type)} aria-pressed={filters.types.includes(type)} className={chip(filters.types.includes(type))}>{CI_EVENT_TYPE_LABELS[type]}</Link>)}
+          <Link prefetch={false} href={href({ types: [] })} className={chip(!filters.types.length)}>All</Link>
+          {CI_EVENT_TYPES.map((type) => <Link prefetch={false} key={type} href={toggleType(type)} aria-pressed={filters.types.includes(type)} className={chip(filters.types.includes(type))}>{CI_EVENT_TYPE_LABELS[type]}</Link>)}
         </div>
       </Card>
       {!anyEvents ? (
@@ -136,9 +136,9 @@ export async function TimelineTab({ params }: { params: Params }) {
             ? `${proposedCount} extracted event${proposedCount === 1 ? " is" : "s are"} waiting for review. Accept them in a company's review queue, or include proposed events to preview them here.`
             : "No accepted dates in this scope is a valid outcome. Read selected Statements in Exploration and optionally find Timeline candidates; review a supported dated proposal before it appears here. Accepting a Signal does not create an event."}
         >
-          <Link href={`/exploration?tab=statements${scope ? `&scope=${encodeURIComponent(scope)}` : ""}${filters.marketContext ? "" : "&market=0"}`} className="text-sm font-medium text-brand-ink hover:underline">Read Statements / find dated candidates</Link>
-          {proposedCount ? <Link href="/competitive-intelligence/issues?category=review" className="text-sm font-medium text-brand-ink hover:underline">Open review queue</Link> : null}
-          {proposedCount ? <Link href={href({ state: "all" })} className="text-sm font-medium text-brand-ink hover:underline">Include proposed</Link> : null}
+          <Link prefetch={false} href={`/exploration?tab=statements${scope ? `&scope=${encodeURIComponent(scope)}` : ""}${filters.marketContext ? "" : "&market=0"}`} className="text-sm font-medium text-brand-ink hover:underline">Read Statements / find dated candidates</Link>
+          {proposedCount ? <Link prefetch={false} href="/competitive-intelligence/issues?category=review" className="text-sm font-medium text-brand-ink hover:underline">Open review queue</Link> : null}
+          {proposedCount ? <Link prefetch={false} href={href({ state: "all" })} className="text-sm font-medium text-brand-ink hover:underline">Include proposed</Link> : null}
         </EmptyState>
       ) : null}
       {narrative ? <NarrativeCard narrative={narrative} /> : null}

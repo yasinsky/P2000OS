@@ -121,7 +121,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
             return (
               <div key={regulator.id} className={`rounded-xl bg-surface p-4 shadow-sm ring-1 ${active ? "ring-2 ring-brand" : "ring-line"}`}>
                 <div className="flex items-center gap-2">
-                  <Link href={toggle({ regulator: active ? undefined : regulator.id })} aria-current={active ? "true" : undefined} className="flex min-w-0 flex-1 items-center gap-3">
+                  <Link prefetch={false} href={toggle({ regulator: active ? undefined : regulator.id })} aria-current={active ? "true" : undefined} className="flex min-w-0 flex-1 items-center gap-3">
                     <CompanyLogo name={regulator.name} logoUrl={regulator.logoUrl} />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-ink">{regulator.name}{setting?.shortCode ? <span className="ml-1.5 text-xs font-normal text-ink-muted">{setting.shortCode}</span> : null}</p>
@@ -147,7 +147,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
                 ) : null}
                 <div className="mt-2 flex items-center justify-between text-xs text-ink-muted">
                   <span>{hostnameOf(regulator.websiteUrl)}</span>
-                  <Link href={`/competitive-intelligence/companies/${regulator.id}`} className="text-brand-ink hover:underline">Manage</Link>
+                  <Link prefetch={false} href={`/competitive-intelligence/companies/${regulator.id}`} className="text-brand-ink hover:underline">Manage</Link>
                 </div>
               </div>
             );
@@ -160,7 +160,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
 
         {archivedRegulators ? <ArchivedRegulatorsStrip items={archivedRegulators.map((item) => ({ id: item.id, name: item.title }))} /> : <Unavailable what="Archived regulators" />}
 
-        <Card title="Filter updates" actions={(filters.status || filters.impact || filters.compliance || filters.jurisdiction || filters.regulator || filters.showArchived) ? <Link className="text-xs text-brand-ink hover:underline" href={regulatorsHref({})}>Clear filters</Link> : undefined}>
+        <Card title="Filter updates" actions={(filters.status || filters.impact || filters.compliance || filters.jurisdiction || filters.regulator || filters.showArchived) ? <Link prefetch={false} className="text-xs text-brand-ink hover:underline" href={regulatorsHref({})}>Clear filters</Link> : undefined}>
           <div className="space-y-3">
             {([
               ["Status", CI_REVIEW_STATUSES.map(([id, label]) => ({ id, label, active: filters.status === id, patch: { status: filters.status === id ? undefined : id } as Partial<RegulatorFilters> }))],
@@ -171,11 +171,11 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
               <div key={label}>
                 <p className="mb-1.5 text-xs font-medium text-ink-muted">{label}</p>
                 <div className="flex flex-wrap gap-1.5">
-                  {options.map((option) => <Link key={option.id} href={toggle(option.patch)} aria-current={option.active ? "true" : undefined} className={chip(option.active)}>{option.label}</Link>)}
+                  {options.map((option) => <Link prefetch={false} key={option.id} href={toggle(option.patch)} aria-current={option.active ? "true" : undefined} className={chip(option.active)}>{option.label}</Link>)}
                 </div>
               </div>
             ))}
-            {!filters.status ? <Link href={toggle({ showArchived: !filters.showArchived })} className="inline-block text-xs text-brand-ink hover:underline">{filters.showArchived ? "Hide archived updates" : "Show archived updates"}</Link> : null}
+            {!filters.status ? <Link prefetch={false} href={toggle({ showArchived: !filters.showArchived })} className="inline-block text-xs text-brand-ink hover:underline">{filters.showArchived ? "Hide archived updates" : "Show archived updates"}</Link> : null}
           </div>
         </Card>
 
@@ -186,7 +186,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
                 <ul className="divide-y divide-line">
                   {visible.map((item) => (
                     <li key={item.evidenceId}>
-                      <Link href={regulatorsHref({ ...filters, update: item.evidenceId })} aria-current={item.evidenceId === filters.update ? "true" : undefined} className={`block py-3 hover:bg-subtle ${item.evidenceId === filters.update ? "bg-brand-tint/40" : ""}`}>
+                      <Link prefetch={false} href={regulatorsHref({ ...filters, update: item.evidenceId })} aria-current={item.evidenceId === filters.update ? "true" : undefined} className={`block py-3 hover:bg-subtle ${item.evidenceId === filters.update ? "bg-brand-tint/40" : ""}`}>
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <p className="min-w-0 flex-1 text-sm font-medium text-ink">{item.title}</p>
                           <div className="flex flex-wrap gap-1.5">
@@ -202,7 +202,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
                     </li>
                   ))}
                 </ul>
-              ) : <p className="py-6 text-center text-sm text-ink-muted">{inScope.length ? <>No updates match these filters. <Link className="text-brand-ink hover:underline" href={regulatorsHref({})}>Clear filters</Link></> : "No regulatory updates have been collected yet. Capture a regulator from Dataset to start."}</p>}
+              ) : <p className="py-6 text-center text-sm text-ink-muted">{inScope.length ? <>No updates match these filters. <Link prefetch={false} className="text-brand-ink hover:underline" href={regulatorsHref({})}>Clear filters</Link></> : "No regulatory updates have been collected yet. Capture a regulator from Dataset to start."}</p>}
             </Card>
           </div>
           <div className="space-y-6 lg:col-span-2">
@@ -210,7 +210,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
             {regulators.length ? <ButtonLink href="/exploration?tab=statements&view=regulators">Ask about regulators</ButtonLink> : null}
           </div>
         </div>
-        {filters.update && !selected ? <p role="status" className="text-sm text-warning">The selected update is unavailable or hidden by these filters.{canRevealUpdate ? <> <Link href={regulatorsHref({ update: filters.update, showArchived: true })} className="underline">Show it without update filters</Link>.</> : null}</p> : null}
+        {filters.update && !selected ? <p role="status" className="text-sm text-warning">The selected update is unavailable or hidden by these filters.{canRevealUpdate ? <> <Link prefetch={false} href={regulatorsHref({ update: filters.update, showArchived: true })} className="underline">Show it without update filters</Link>.</> : null}</p> : null}
         {archivedUpdates ? <ArchiveSection entity="evidence" items={archivedUpdates} title="Archived updates" /> : <Unavailable what="Archived updates" />}
         {archivedRegulators ? <ArchiveSection entity="company" items={archivedRegulators} title="Archived regulators" /> : null}
       </div>

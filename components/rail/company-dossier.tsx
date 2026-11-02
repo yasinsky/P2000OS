@@ -81,7 +81,7 @@ export function CompanyDossier({ companyId, companyStatus, dossier, versions, re
           <nav aria-label="Dossier versions" className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3 text-xs">
             <span className="text-ink-muted">Versions</span>
             {versions.slice(0, 12).map((version) => (
-              <Link
+              <Link prefetch={false}
                 key={version.id}
                 href={dossierHref(companyId, version.version === latest ? undefined : version.version)}
                 aria-current={version.version === dossier.version ? "page" : undefined}
@@ -190,7 +190,7 @@ function ItemRow({ item, citations }: { item: DossierItem; citations: Record<str
   return (
     <li className="py-2 text-sm">
       {item.label ? <span className="mr-1 text-xs font-medium text-ink-muted">{item.label}:</span> : null}
-      {item.href && !item.href.startsWith("http") ? <Link href={item.href} className="text-ink hover:underline">{item.text}</Link> : <span className="text-ink">{item.text}</span>}
+      {item.href && !item.href.startsWith("http") ? <Link prefetch={false} href={item.href} className="text-ink hover:underline">{item.text}</Link> : <span className="text-ink">{item.text}</span>}
       {item.date ? <span className="ml-1 text-xs text-ink-muted">({item.date})</span> : null}{" "}
       <Citations refs={item.refs} citations={citations} />
     </li>
@@ -232,7 +232,7 @@ function Citations({ refs, citations }: { refs: string[]; citations: Record<stri
       {[...evidence.values()].slice(0, 4).map((citation, index) => (
         <span key={citation.key}>
           {index ? ", " : ""}
-          {citation.href ? <Link href={citation.href} title={citation.label} className="text-brand-ink hover:underline">evidence {citation.id.slice(0, 8)}</Link> : `evidence ${citation.id.slice(0, 8)}`}
+          {citation.href ? <Link prefetch={false} href={citation.href} title={citation.label} className="text-brand-ink hover:underline">evidence {citation.id.slice(0, 8)}</Link> : `evidence ${citation.id.slice(0, 8)}`}
         </span>
       ))}
       {evidence.size > 4 ? ` +${evidence.size - 4}` : ""}]

@@ -30,7 +30,7 @@ export function SourceStatus({ source }: { source: CiSource }) {
 
 export function EvidenceCard({ evidence }: { evidence: CiEvidenceSummary }) {
   return (
-    <Link className="ci-record-card" href={`/competitive-intelligence/evidence/${evidence.id}`}>
+    <Link prefetch={false} className="ci-record-card" href={`/competitive-intelligence/evidence/${evidence.id}`}>
       <div className="ci-record-topline">
         <span>{evidence.companyName}{evidence.companyStatus === "archived" ? " · archived/read-only" : ""}</span>
         <Badge tone={evidence.processingStatus === "completed" ? "positive" : evidence.processingStatus === "unresolved" ? "warning" : "neutral"}>
@@ -53,7 +53,7 @@ export function EvidenceCard({ evidence }: { evidence: CiEvidenceSummary }) {
 
 export function InsightCard({ insight }: { insight: CiInsight }) {
   return (
-    <Link className="ci-insight-card" href={`/competitive-intelligence/insights/${insight.id}`}>
+    <Link prefetch={false} className="ci-insight-card" href={`/competitive-intelligence/insights/${insight.id}`}>
       <div className="ci-score" aria-label={`Score ${insight.finalScore} out of 100`}>
         <strong>{insight.finalScore}</strong>
         <span>/100</span>

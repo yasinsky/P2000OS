@@ -13,6 +13,6 @@ export function MarketContextControl({ path, params }: {
       <p className="text-sm font-medium">Regulatory market context · {included ? "Included" : "Hidden"}</p>
       <p className="text-xs text-ink-muted">Independent of company selection. Regulator facts and dates are market context, not a claim that a rule applies to selected companies. Triage status is not event acceptance.</p>
     </div>
-    <Link href={href} className="shrink-0 text-sm text-brand-ink underline">{included ? "Hide regulatory context" : "Include regulatory context"}</Link>
+    <Link prefetch={false} href={href} className="shrink-0 text-sm text-brand-ink underline">{included ? "Hide regulatory context" : "Include regulatory context"}</Link>
   </section>;
 }
