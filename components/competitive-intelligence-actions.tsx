@@ -13,8 +13,10 @@ import type {
   CiOrganisationCategory,
 } from "../lib/competitive-intelligence/types";
 import type { CiRecognitionCandidate, CiRecognitionResult } from "../lib/competitive-intelligence/recognition";
-import { CI_REJECTION_REASONS, CI_TAXONOMY } from "../lib/competitive-intelligence/types";
+import { CI_REJECTION_REASONS, CI_TAXONOMY, type CiTaxonomySlug } from "../lib/competitive-intelligence/types";
+import { CLASSIFICATION_GROUPS, CLASSIFICATION_GUIDE, classificationLabel } from "../lib/competitive-intelligence/classification-guide";
 import { CompanyLogo } from "./company-logo";
+import { useToast, type ToastAction } from "./rail/toast";
 
 type ActionResult = {
   error?: string;
@@ -46,6 +48,7 @@ export function useApiAction() {
   const [pending, startTransition] = useTransition();
   const [message, setMessage] = useState<string | null>(null);
   const [tone, setTone] = useState<"success" | "error">("success");
+  const toast = useToast();
 
   async function act(
     endpoint: string,
@@ -55,6 +58,8 @@ export function useApiAction() {
       success?: string;
       redirect?: (result: ActionResult) => string | null;
       onFailure?: (result: ActionResult) => boolean;
+      /** One follow-up button on the status message, e.g. "Go to next review item". */
+      toastAction?: (result: ActionResult) => ToastAction | undefined;
     } = {},
   ) {
     setMessage(null);
@@ -71,6 +76,7 @@ export function useApiAction() {
           if (options.onFailure?.(result)) {
             setTone("error");
             setMessage(actionFailureMessage(result));
+            toast?.show({ message: actionFailureMessage(result), tone: "error" });
             return;
           }
           throw new Error(actionFailureMessage(result));
@@ -96,12 +102,15 @@ export function useApiAction() {
         }
         setTone("success");
         setMessage(options.success ?? "Saved.");
+        toast?.show({ message: options.success ?? "Saved.", tone: "success", action: options.toastAction?.(result) });
         const redirect = options.redirect?.(result);
         if (redirect) router.push(redirect);
         router.refresh();
       } catch (error) {
+        const failure = error instanceof Error ? error.message : "The action could not be completed.";
         setTone("error");
-        setMessage(error instanceof Error ? error.message : "The action could not be completed.");
+        setMessage(failure);
+        toast?.show({ message: failure, tone: "error" });
       } finally {
         window.dispatchEvent(new Event("ci-operations-refresh"));
       }
@@ -112,6 +121,9 @@ export function useApiAction() {
 }
 
 export function StatusMessage({ message, tone }: { message: string | null; tone: "success" | "error" }) {
+  const toast = useToast();
+  // Inside the app shell, successes are announced by the bottom status message instead.
+  if (toast && tone === "success") return null;
   return message ? (
     <p className={`ci-form-message ci-form-message--${tone}`} role="status">
       {message}
@@ -865,42 +877,85 @@ export function ApiActionButton({
 export function ClassificationForm({
   evidenceId,
   selectedLabels,
+  showRegulatory = false,
 }: {
   evidenceId: string;
   selectedLabels: string[];
+  /** Regulatory labels open by default for governance bodies. */
+  showRegulatory?: boolean;
 }) {
   const { act, pending, message, tone } = useApiAction();
-  const selected = new Set(selectedLabels);
+  const saved = CI_TAXONOMY.filter(([, label]) => selectedLabels.includes(label)).map(([slug]) => slug as CiTaxonomySlug);
+  const [selected, setSelected] = useState<CiTaxonomySlug[]>(saved);
+  const dirty = selected.length !== saved.length || selected.some((slug) => !saved.includes(slug));
+  function toggle(slug: CiTaxonomySlug) {
+    setSelected((current) => (current.includes(slug) ? current.filter((entry) => entry !== slug) : [...current, slug]));
+  }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
     void act(
       `/api/v1/competitive-intelligence/evidence/${evidenceId}/classifications`,
-      { slugs: form.getAll("slugs") },
-      { success: "Classification correction saved." },
+      { slugs: selected },
+      { success: selected.length ? `Tags saved: ${selected.map(classificationLabel).join(", ")}.` : "All tags removed." },
     );
   }
+  const audiences = [...new Set(selected.flatMap((slug) => CLASSIFICATION_GUIDE[slug].audience.split(", ")))];
   return (
-    <form className="ci-form" onSubmit={submit}>
-      <div className="ci-taxonomy-grid">
-        {CI_TAXONOMY.map(([slug, label]) => (
-          <label className="ci-check" key={slug}>
-            <input
-              type="checkbox"
-              name="slugs"
-              value={slug}
-              defaultChecked={selected.has(label)}
-            />
-            <span>{label}</span>
-          </label>
-        ))}
+    <form className="ci-form ci-classify" onSubmit={submit}>
+      <div className="ci-classify-groups">
+        {CLASSIFICATION_GROUPS.map((group) => {
+          const body = (
+            <div className="ci-classify-options">
+              {group.slugs.map((slug) => (
+                <label className="ci-check" key={slug} title={CLASSIFICATION_GUIDE[slug].meaning}>
+                  <input type="checkbox" name="slugs" value={slug} checked={selected.includes(slug)} onChange={() => toggle(slug)} />
+                  <span><strong>{classificationLabel(slug)}</strong><small>{CLASSIFICATION_GUIDE[slug].meaning}</small></span>
+                </label>
+              ))}
+            </div>
+          );
+          const open = group.id !== "regulatory" || showRegulatory || group.slugs.some((slug) => selected.includes(slug));
+          return group.id === "regulatory" ? (
+            <details key={group.id} open={open} className="ci-classify-group">
+              <summary><strong>{group.title}</strong> <span>{group.hint}</span></summary>
+              {body}
+            </details>
+          ) : (
+            <fieldset key={group.id} className="ci-classify-group">
+              <legend><strong>{group.title}</strong> <span>{group.hint}</span></legend>
+              {body}
+            </fieldset>
+          );
+        })}
       </div>
-      <div className="ci-form-footer">
-        <button type="submit" className="button secondary" disabled={pending}>
-          {pending ? "Saving…" : "Save correction"}
-        </button>
-        <StatusMessage message={message} tone={tone} />
-      </div>
+      <aside className="ci-classify-impact" aria-live="polite" aria-label="What your tags mean">
+        <h4>What these tags mean</h4>
+        {selected.length ? (
+          <>
+            <p className="ci-form-help">Likely readers: {audiences.join(", ")}.</p>
+            <table>
+              <thead><tr><th>Tag</th><th>Product</th><th>Sales</th><th>Business</th></tr></thead>
+              <tbody>
+                {selected.map((slug) => (
+                  <tr key={slug}>
+                    <th scope="row">{classificationLabel(slug)}</th>
+                    <td>{CLASSIFICATION_GUIDE[slug].product}</td>
+                    <td>{CLASSIFICATION_GUIDE[slug].sales}</td>
+                    <td>{CLASSIFICATION_GUIDE[slug].business}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        ) : <p className="ci-form-help">No tags yet. Pick the ones that describe what this evidence is about; each shows who it matters to and what it affects.</p>}
+        <div className="ci-form-footer">
+          <button type="submit" className="button primary" disabled={pending || !dirty}>
+            {pending ? "Saving…" : dirty ? "Save tags" : "Tags saved"}
+          </button>
+          {dirty ? <span className="ci-form-help">Unsaved changes. The evidence itself is never altered; a new tag state is added.</span> : null}
+          <StatusMessage message={message} tone={tone} />
+        </div>
+      </aside>
     </form>
   );
 }

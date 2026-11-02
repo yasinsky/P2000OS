@@ -217,7 +217,7 @@ export function KnowledgeCandidateCard({ candidate, pending, decisions, edits, r
         fallback={candidate.statement}
         onChange={onEdit}
       />
-      <EvidenceReferenceList references={candidate.evidenceReferences} storedLabel="Stored evidence" originalLabel="Original source ↗" />
+      <EvidenceReferenceList references={candidate.evidenceReferences} />
       <DecisionButtons id={candidate.id} value={decisions[candidate.id]} disabled={pending} onChange={onDecide} />
       <RejectionReason id={candidate.id} decision={decisions[candidate.id]} value={reasons[candidate.id]} onChange={onReason} />
     </article>
