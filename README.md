@@ -4,7 +4,7 @@ PMM OS is a product marketing workspace: **Dataset** collects and prepares sourc
 
 **Dashboards** contains AI cost, routing and operational visibility; AI Cost Lab is not a separate module or navigation destination. D1 stores workspace intelligence, while preserved email and capture settings remain owner-scoped in Supabase. AI workflows use the server-side AI Reasoning Router.
 
-See the [A01-A14 implementation summary and documentation inventory](docs/ui-ux-implementation-summary-2026-10-26.md) for the completed audit changes, validation and rollout boundaries. A [Notion-ready update](docs/notion-ui-ux-update-2026-10-26.md) is prepared for manual publication; publication and production deployment are not verified.
+See the [A01-A14 implementation summary and documentation inventory](docs/ui-ux-implementation-summary-2026-10-26.md) for the completed audit changes, validation and rollout boundaries. The 26 October UI/UX work is recorded in the Notion page "PMM OS (P2000OS): Logic and Structure" (change log, 2026-10-27). Work since then (Phases 0-5 of the [requirements evaluation and plan](docs/pmm-os-requirements-improvement-plan.md), PRs #101-#112) is summarised in [Automation, monthly cap and spend visibility](#automation-monthly-cap-and-spend-visibility) below.
 
 ## Navigation and views
 
@@ -13,16 +13,16 @@ The application shell is a left rail with Dataset, Exploration and Context as th
 | View | What it holds | Replaces |
 | --- | --- | --- |
 | **Dataset** (`/dataset`) | Files, Companies, Sources, Personas and Regulators; mark one company as **Self** | `/competitive-intelligence/companies`, `/competitive-intelligence/sources`, `/email-intake`, `/regulators` |
-| **Exploration** (`/exploration`) | Evidence library and email evidence search; plain-text evidence capture (`#capture`) | `/competitive-intelligence/evidence`, `/email-intake/search` |
-| **Context** (`/context`) | Insights, theme Matrix, Timeline, Briefs; persona lens link | `/competitive-intelligence/insights`, `/briefs`, `/briefing` |
-| **Dashboards** (`/dashboards`) | AI spend and usage, model routing and fallbacks, operations and open issues | the retired Cost Lab dashboards |
-| **Settings** (`/settings`) | Budgets and AI task quotas, model routing policy (read-only), Email Intake pointer | the previous Settings page |
+| **Exploration** (`/exploration`) | **Ask** (the single assistant panel; tab `statements`), Evidence library and email evidence search, Signals; plain-text evidence capture (`#capture`) | `/competitive-intelligence/evidence`, `/email-intake/search` |
+| **Context** (`/context`) | Overview (Thinking points, matrix, stage coverage), Timeline, Dossiers (briefs); persona lens link. The positioning map and sentiment no longer appear in the UI (data and tables are kept) | `/competitive-intelligence/insights`, `/briefs`, `/briefing` |
+| **Dashboards** (`/dashboards`) | Spend & usage (by company and by task, search and capture included, plus a search-and-capture credit view), Routing, Operations, Policy review | the retired Cost Lab dashboards |
+| **Settings** (`/settings`) | Budgets & quotas (monthly spend cap, credit plans), Models & routing (policy, economy-task provider order), Email capture | the previous Settings page |
 
 The header's **company scope** uses `?scope=` (All or an explicit company subset); a subset shows **Reset to all**. Legacy `scope=others` links are converted to explicit selections. Shared/global surfaces do not advertise a company filter. Dataset -> Regulators (`/dataset?tab=regulators`) uses its own regulator, jurisdiction, status, impact and type filters; a company selection does not hide regulators. The old `/regulators` route redirects to that tab while preserving supported filters and a selected update. Regulator add/edit/archive, capture/upload, cadence, update triage and history continue to use the same records and APIs; the move does not reset schedules or accept events.
 
 The aggregate **Export market dossier** action and API have been removed. Inspect current knowledge and reviewed events in Context; individual company dossier and stakeholder briefing Markdown downloads remain available. Other old URLs redirect to the new views (see `next.config.ts`). All model-routing, AI-usage and cost visibility lives in Settings and Dashboards; the company, evidence, insight and brief detail pages and the Issue Center keep their URLs but render inside this shell (their content still uses the earlier styling, on a light surface in dark mode), and their AI cost hints are replaced by a button tooltip and the Dashboards view. The overview, stakeholder briefing, persona lens, release notes and Email Intake review/settings/detail pages still use the earlier shell and its sticky task bar. The design tokens for the new shell are scoped to `.rail-app` in `app/globals.css`; its components are in `components/rail/`.
 
-Migrations `0020_self_company.sql` (the Self company) and `0021_regulator_review_state.sql` (regulator impact and status) must be applied to production D1 before deploying; `npm run db:production:check` stops the deploy otherwise.
+D1 migrations are forward-only and must be applied to production before deploying code that needs them; `npm run db:production:check` stops the deploy otherwise. The latest is `0040_spend_visibility.sql`; migrations `0020`-`0040` each carry a prerequisite note below or in their PR (e.g. `0020` Self company, `0021` regulator review state, `0035`/`0036` readiness and positioning revision, `0037`-`0040` documentation discovery, capture override, knowledge relevance, spend visibility). Number new migrations after the highest file in `drizzle/`.
 
 ## Email Intake
 
@@ -106,6 +106,8 @@ Dataset -> Sources separates configured sources from discovered candidates, with
 
 ### Positioning meaning and persistence
 
+> The positioning map was removed from the Context UI in PR #103. The behaviour below describes the retained service, API and tables, not a current screen.
+
 Context's positioning map uses either rubric-backed axes or explicitly labelled free-form/manual axes. Rubric anchors and endpoint meanings are inspectable. Free-form edits are drafts until saved and disable rubric suggestions; they never silently relabel existing scored placements.
 
 Changing, swapping or replacing axes requires confirmation: the change atomically clears **all** saved company placements and invalidates pending suggestions, including outside the selected company scope. Returning to an old pair starts empty; this is an explicit-reset model, not per-axis-pair map storage. Reselecting the unchanged pair preserves placements. Axis choice remains workspace-wide; assessment, topic candidates, suggestion requests and review lists follow the displayed active competitors.
@@ -143,6 +145,20 @@ Signals and Evidence retain their eight-stage classification and policy identifi
 | Implementation | Purchase & onboarding; Adoption & use | Related to both, not one equivalent stage |
 | Renewal & expansion | Renewal & expansion | Matching names do not establish a persona relation |
 
+## Automation, monthly cap and spend visibility
+
+Phases 0-5 (PRs #101-#112) changed how the workspace fills itself. The authoritative design is [the requirements evaluation and plan](docs/pmm-os-requirements-improvement-plan.md).
+
+- **Monthly spend cap (Settings -> Budgets & quotas).** An enforced USD cap covering AI and search, measured against recorded usage for the UTC month. When reached, AI and search stop and say so. Only recorded usage counts. **Automatic work runs only when a cap is set.**
+- **Daily job.** The Worker cron (`0 5 * * *`) runs, each step isolated so one failure does not stop the rest: due regulator scans; expiry of stale documentation hypotheses; a refresh that adopts own-domain recurring sources (competitors only, cut back to the section root) and scans the due ones; AI filing of Signals and events from companies with new evidence; and enrichment (regulator evidence analysis, and feature-relevance suggestions for one competitor per run).
+- **AI files, you correct.** Confident Signals and events are filed as accepted but labelled **AI, unreviewed**, with Confirm and Reject. Less confident results stay in the review queue. Thinking points and briefs read Signals, so they no longer wait on Insights.
+- **Sources.** Discovery separates official pages from third-party ones by declared hosts. *Fill history* captures dated pages from a feed or sitemap up to 18 months back. A `careers` source class exists. A logged, 30-day, per-host **capture override** can bypass robots.txt for one competitor host (Dataset -> Sources). The capture tool is Firecrawl or Browserless, with an escalation ladder, politeness limits and a circuit breaker; the company **Documentation** tab runs the bounded documentation-discovery loop.
+- **Knowledge model.** Competitor product items carry relevance (direct, background, noise; AI suggests, you decide); regulations named in Signals become tracked/ignored candidates; regulatory attributes and persona topics are filled; extraction receives past corrections and notes; Onboarding shows market dependencies.
+- **Ask (Exploration).** One assistant panel: evidence chat, regulator chat, gap check against your own company, questions for you (saved as annotations that extraction reads), and SWOT and two-axis quadrant frameworks built on dossier composition. Trends gain a deterministic narrative card.
+- **Spend visibility (Dashboards, Settings).** Spend by company and task, with work tied to no company shown as a shared line. Credit plans (credits and price per month) value search and capture usage so it counts towards spend and the cap. Firecrawl and Tavily show live balances; Browserless is estimated from capture time against the plan.
+- **Free-tier model.** A Gemini adapter handles *economy* tasks on public evidence only, in a user-set order of use with fallback to a paid model. Material drawn from emails or uploads is sent as internal and is never accepted by the free tier.
+- **Database read budget (PR #112).** Links no longer prefetch pages, status checks pause in hidden tabs and poll every 30 s when only review work is open, and table-existence checks are cached per Worker instance, to stay inside the free D1 daily read allowance.
+
 ## Competitive Intelligence
 
 Competitive Intelligence is available at `/competitive-intelligence`. It provides:
@@ -164,7 +180,7 @@ Competitive Intelligence is available at `/competitive-intelligence`. It provide
 - passive annotations plus a separate explicit evidence-to-profile proposal and atomic human-review workflow.
 - retry-aware company-profile extraction with a reserved provider fallback and an analysis-only recovery action that reuses immutable scan evidence.
 
-Monitoring is **on-demand** and execution is **request-owned** in the current deployment. Durable operation records survive navigation and reconcile stale heartbeats, but there is no configured queue/workflow that makes tasks request-independent. The module exposes an API-key-authenticated `POST /api/v1/competitive-intelligence/scans/due` endpoint for a future scheduler, but it does not claim continuous monitoring until a scheduled trigger is configured.
+Manual scans are **on-demand** and request-owned; the daily cron (see [Automation](#automation-monthly-cap-and-spend-visibility)) additionally refreshes own-domain recurring sources and scans due sources, regulators included, when a monthly cap is set. Durable operation records survive navigation and reconcile stale heartbeats, but there is no configured queue/workflow that makes manual tasks request-independent. The module also exposes an API-key-authenticated `POST /api/v1/competitive-intelligence/scans/due` endpoint for an external scheduler; the built-in cron does not call it.
 
 Supported v1 evidence is bounded public HTTP(S) HTML/plain text plus user-submitted plain text. PDFs, presentations, images, audio/video, authenticated sources, social APIs, and large binary uploads are recorded as unsupported or review states. The current Sites project has no R2 binding, so large immutable originals remain a future D1-metadata/R2-bytes extension.
 
@@ -217,6 +233,8 @@ Migration `0007_cost_lab_internal_telemetry.sql` is also forward-only. It adds d
 | `FIRECRAWL_API_KEY` | CI collection when configured | Server-only Firecrawl credential; its presence enables Firecrawl as the primary page transport |
 | `COMPETITIVE_INTELLIGENCE_FIRECRAWL_PROXY` | Optional | Firecrawl proxy mode: `basic`, `stealth`, `enhanced`, or `auto` (default) |
 | `TAVILY_API_KEY` | CI company discovery when configured | Server-only Tavily credential; falls back to OpenAI web search when absent |
+| `BROWSERLESS_API_TOKEN`, `BROWSERLESS_BASE_URL` | Optional | Browserless capture transport (selectable in Settings; escalation ladder); usage is recorded under its own provider |
+| `GEMINI_API_KEY`, `GEMINI_BASE_URL`, `GEMINI_MODEL` | Optional | Free-tier Gemini adapter for economy tasks on public evidence; model defaults to `gemini-3.1-flash-lite` |
 | `COST_LAB_URL` | Seed helper only | Base URL used by `scripts/seed.ts`; defaults to `http://localhost:3000` |
 | `AI_ROUTER_API_KEY` | Router API only | Server-only key for `/api/v1/ai/tasks`; falls back to `INGESTION_API_KEY` |
 | `COST_LAB_INGESTION_KEY` | External producers only | Optional server-only key used by a separate producer process with `client/cost-lab.ts`; not used by PMM OS internal telemetry |
