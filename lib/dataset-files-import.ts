@@ -50,7 +50,7 @@ export async function dismissCapturedEmail(emailId: string) {
   await getCiRepository().dismissImport(emailId, new Date().toISOString());
 }
 
-export async function confirmCapturedEmail(input: Record<string, unknown>) {
+export async function confirmCapturedEmail(input: Record<string, unknown>, trusted: Parameters<ReturnType<typeof getCompetitiveIntelligenceService>["capturePlainText"]>[1] = {}) {
   const repository = await requireRepository();
   const email = typeof input.emailId === "string" ? await repository.getEmail(input.emailId) : null;
   if (!email || typeof input.emailId !== "string") {
@@ -62,7 +62,7 @@ export async function confirmCapturedEmail(input: Record<string, unknown>) {
   }
   const existing = (await getCiRepository().listImportedEmails([input.emailId])).get(input.emailId);
   if (existing) return { evidenceId: existing, status: "already_present" as const };
-  return { ...await getCompetitiveIntelligenceService().capturePlainText(input), status: "added" as const };
+  return { ...await getCompetitiveIntelligenceService().capturePlainText(input, trusted), status: "added" as const };
 }
 
 /**

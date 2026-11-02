@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } fr
 import { SUGGESTED_LABELS, findDuplicate, contentKey, type DatasetFileRow, type FileDraft } from "../../lib/dataset-files";
 import type { ImportableEmail, ImportResult } from "../../lib/dataset-files-import";
 import { Label, Modal, Select, Tabs } from "./interactive";
+import { ReviewCompare, type CompareStatus } from "./file-review-compare";
 import { Button, Card, CompanyChip, Pill, type PillTone } from "./primitives";
 
 type Company = { id: string; name: string; self?: boolean };
@@ -161,7 +162,7 @@ function ConfirmDialog({ drafts, companies, progress, onConfirm, onDismiss, onCa
   drafts: Draft[];
   companies: Company[];
   progress: { index: number; total: number };
-  onConfirm: (draft: Draft) => Promise<string | null>;
+  onConfirm: (draft: Draft, decisions: CompareStatus["decisions"]) => Promise<string | null>;
   onDismiss: (draft: Draft) => Promise<string | null>;
   onCancel: () => void;
 }) {
@@ -174,6 +175,7 @@ function ConfirmDialog({ drafts, companies, progress, onConfirm, onDismiss, onCa
   const [aiOpen, setAiOpen] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
   const [proposedTitle, setProposedTitle] = useState<string | null>(null);
+  const [compare, setCompare] = useState<CompareStatus>({ pending: false, unresolved: 0, decisions: { resolutions: {}, kinds: {} } });
   const base = drafts[0];
   const d: Draft = { ...base, ...edits };
   const set = (patch: Partial<FileDraft>) => setEdits((current) => ({ ...current, ...patch }));
@@ -202,7 +204,7 @@ function ConfirmDialog({ drafts, companies, progress, onConfirm, onDismiss, onCa
   async function add() {
     setBusy(true);
     setError(null);
-    const failure = await onConfirm(d);
+    const failure = await onConfirm(d, compare.decisions);
     setBusy(false);
     if (failure) setError(failure);
     else setEdits({});
@@ -242,13 +244,14 @@ function ConfirmDialog({ drafts, companies, progress, onConfirm, onDismiss, onCa
           <>
             <Button variant="text" onClick={() => setLeaving(true)}>Cancel all</Button>
             <Button variant="outlined" disabled={busy} onClick={() => void dismiss()}>Dismiss</Button>
-            <Button disabled={busy || suggesting || !d.companyId || !d.title.trim() || !d.markdown.trim() || Boolean(d.emailId && !share)} onClick={() => void add()}>{busy ? "Adding…" : "Add to dataset"}</Button>
+            <Button disabled={busy || suggesting || !d.companyId || !d.title.trim() || !d.markdown.trim() || compare.pending || compare.unresolved > 0 || Boolean(d.emailId && !share)} onClick={() => void add()}>{busy ? "Adding…" : "Add to dataset"}</Button>
           </>
         )
       }
     >
       <QueueProgress index={progress.index} total={progress.total} />
-      <p className="mb-4 text-sm text-ink-muted">Manual review and Add to dataset use deterministic processing, not AI. Check the title, text, company and labels; preparation does not create insights or accepted events.</p>
+      <p className="mb-4 text-sm text-ink-muted">Manual review and Add to dataset use deterministic processing, not AI. Check the title, text, company, metadata and labels, and resolve any conflict with existing knowledge; nothing is stored until you add it, and preparation does not create insights or accepted events.</p>
+      {d.release ? <p role="note" className="mb-4 rounded-lg bg-brand-tint px-3 py-2 text-sm text-brand-ink">Release-notes entry {d.release.entryId} · {d.release.status === "new_version" ? "a changed entry: it will be added as a new version of the stored one" : "new entry"}. It is stored as release-notes evidence, as before.</p> : null}
       {d.textReady === false ? <p role="status" className="mb-4 text-sm text-warning">No extractable body text was found. Add usable text manually below, or store this as a source-only file needing attention. No OCR or AI reading has run.</p> : null}
       {d.emailId ? <label className="mb-4 flex items-start gap-2 rounded-lg bg-warning-tint p-3 text-sm text-ink">
         <input type="checkbox" checked={share} onChange={(event) => setShare(event.target.checked)} />
@@ -307,10 +310,27 @@ function ConfirmDialog({ drafts, companies, progress, onConfirm, onDismiss, onCa
               <LabelAdder options={SUGGESTED_LABELS.filter((label) => !d.labels.includes(label))} onAdd={(label) => set({ labels: [...d.labels, label] })} />
             </div>
           </div>
+          <div className="grid gap-2">
+            {([["documentType", "Document type", "e.g. release, pricing, press"], ["product", "Product", "Product or area, if any"], ["sourceUrl", "Source URL", "https://…"]] as const).map(([name, label, placeholder]) => (
+              <label key={name} className="block">
+                <span className="mb-1 block text-xs text-ink-muted">{label}</span>
+                <input
+                  value={(d.fields ?? { documentType: "", product: "", sourceUrl: "" })[name]}
+                  placeholder={placeholder}
+                  maxLength={name === "sourceUrl" ? 2000 : 120}
+                  type={name === "sourceUrl" ? "url" : "text"}
+                  onChange={(event) => set({ fields: { documentType: "", product: "", sourceUrl: "", ...d.fields, [name]: event.target.value } })}
+                  className="w-full rounded-md border border-line-strong bg-surface px-2 py-1.5 text-ink"
+                />
+              </label>
+            ))}
+          </div>
           <dl className="grid grid-cols-2 gap-y-2 rounded-lg bg-subtle p-3">
             <dt className="text-ink-muted">Type</dt><dd className="font-mono uppercase">{d.type}</dd>
             <dt className="text-ink-muted">Date</dt>
             <dd><input type="date" value={d.date} onChange={(event) => set({ date: event.target.value })} className="rounded border border-line-strong bg-surface px-1 text-ink" /></dd>
+            {d.release ? <><dt className="text-ink-muted">Last edited</dt>
+              <dd><input type="date" aria-label="Last edited" value={d.release.lastEdited.slice(0, 10)} onChange={(event) => set({ release: { ...d.release!, lastEdited: event.target.value } })} className="rounded border border-line-strong bg-surface px-1 text-ink" /></dd></> : null}
             <dt className="text-ink-muted">Pages</dt><dd>{d.pages}</dd>
             {d.sender ? <><dt className="text-ink-muted">Sender</dt><dd className="truncate">{d.sender}</dd></> : null}
           </dl>
@@ -326,6 +346,13 @@ function ConfirmDialog({ drafts, companies, progress, onConfirm, onDismiss, onCa
           )}
         </div>
       </div>
+      <ReviewCompare
+        key={d.companyId ?? "none"}
+        companyId={d.companyId}
+        companyName={companies.find((company) => company.id === d.companyId)?.name ?? null}
+        markdown={d.markdown}
+        onStatus={setCompare}
+      />
       {error ? <p role="alert" className="mt-3 text-sm text-danger">{error}</p> : null}
     </Modal>
   );
@@ -444,6 +471,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [converting, setConverting] = useState(0);
   const [errors, setErrors] = useState<string[]>([]);
+  const [skipped, setSkipped] = useState<string[]>([]);
   const [dragging, setDragging] = useState(false);
   const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
   const [importNote, setImportNote] = useState<string | null>(null);
@@ -486,25 +514,39 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
     }
   }, [active]);
 
-  async function ingest(list: File[]) {
-    if (!list.length) return;
+  // manifest.json is not a document: it tells release-notes entries which ones are new or changed.
+  async function ingest(picked: File[]) {
+    if (!picked.length) return;
     setErrors([]);
+    setSkipped([]);
+    const manifestFile = picked.find((file) => file.name.toLowerCase() === "manifest.json");
+    const list = picked.filter((file) => file !== manifestFile);
+    const failures: string[] = [];
+    if (manifestFile && !list.some((file) => /\.(md|markdown)$/i.test(file.name))) failures.push("manifest.json: add the release-notes .md files it describes.");
+    if (!list.length) { setErrors(failures); return; }
     setConverting((count) => count + list.length);
     const converted: Draft[] = [];
-    const failures: string[] = [];
+    const notes: string[] = [];
+    const manifest = manifestFile ? await manifestFile.text() : null;
     await Promise.all(list.map(async (file) => {
       try {
         const body = new FormData();
         body.set("file", file);
+        if (manifest !== null && /\.(md|markdown)$/i.test(file.name)) body.set("manifest", manifest);
         const response = await fetch("/api/v1/competitive-intelligence/files/convert", { method: "POST", body });
         if (!response.ok) failures.push(`${file.name}: ${await readError(response, "Could not convert.")}`);
-        else converted.push(((await response.json()) as { draft: FileDraft }).draft);
+        else {
+          const result = (await response.json()) as { draft?: FileDraft; skipped?: { name: string; reason: string } };
+          if (result.skipped) notes.push(`${result.skipped.name}: ${result.skipped.reason}`);
+          else if (result.draft) converted.push(result.draft);
+        }
       } catch {
         failures.push(`${file.name}: could not be uploaded.`);
       }
     }));
     setConverting((count) => count - list.length);
     setErrors(failures);
+    setSkipped(notes);
     setDrafts((queue) => [...queue, ...converted]);
   }
 
@@ -642,7 +684,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
     return null;
   }
 
-  async function confirm(draft: Draft): Promise<string | null> {
+  async function confirm(draft: Draft, decisions: CompareStatus["decisions"]): Promise<string | null> {
     try {
       const response = await fetch("/api/v1/competitive-intelligence/evidence", {
         method: "POST",
@@ -653,6 +695,9 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
           content: draft.markdown,
           publishedAt: draft.date,
           labels: draft.labels,
+          fields: draft.fields ?? { documentType: "", product: "", sourceUrl: "" },
+          review: decisions,
+          ...(draft.release ? { releaseNote: draft.release } : {}),
           ...(draft.emailId ? { emailId: draft.emailId, shareWithDataset: true } : {}),
           file: { name: draft.name, type: draft.type, pages: draft.pages, sender: draft.sender, sourceHtml: draft.sourceHtml, asset: draft.asset ?? null, textReady: draft.textReady },
         }),
@@ -758,7 +803,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
             ref={input}
             type="file"
             multiple
-            accept=".eml,.pdf,.pptx,.md"
+            accept=".eml,.pdf,.pptx,.md,.markdown,.json"
             className="hidden"
             onChange={(event) => { void ingest(Array.from(event.target.files ?? [])); event.target.value = ""; }}
           />
@@ -768,8 +813,9 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
                 <>Drop files here or <button type="button" onClick={() => input.current?.click()} className="text-brand-ink underline underline-offset-2">browse</button></>
               )}
             </p>
-            <p className="text-sm text-ink-muted">Each file is converted, then you confirm the company and labels before it joins the dataset.</p>
+            <p className="text-sm text-ink-muted">Each file is converted, then you review the company, metadata and labels and any conflict with what is already known before it joins the dataset. Release-notes .md entries (frontmatter) can be uploaded with their manifest.json: already stored or unchanged entries are skipped and listed.</p>
             {importNote ? <p role="status" className="mt-1 text-sm text-ink">{importNote}</p> : null}
+            {skipped.length ? <div role="status" className="mt-1 text-sm text-ink-muted"><p>{skipped.length} skipped, nothing to add:</p><ul className="list-disc pl-5">{skipped.map((note) => <li key={note}>{note}</li>)}</ul></div> : null}
             {errors.map((message) => <p key={message} role="alert" className="mt-1 text-sm text-danger">{message}</p>)}
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -899,7 +945,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
             </div>
           ) : (
             <p className="py-8 text-center text-sm text-ink-muted">
-              {rows.length ? "No files match these filters." : "No files yet. Drop an .eml, .pdf, .pptx or .md above to start the dataset."}
+              {rows.length ? "No files match these filters." : "No files yet. Drop an .eml, .pdf, .pptx or .md (release notes with their manifest.json) above to start the dataset."}
               {rows.length && (attention || type !== "All") ? (
                 <> <button type="button" onClick={() => { setAttention(false); setType("All"); }} className="text-brand-ink hover:underline">Clear filters</button></>
               ) : null}

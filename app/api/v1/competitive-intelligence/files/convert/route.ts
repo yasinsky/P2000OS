@@ -4,12 +4,15 @@ import { getCiRepository } from "@/lib/competitive-intelligence/repository";
 import { CiValidationError } from "@/lib/competitive-intelligence/types";
 import { contentKey, findDuplicate } from "@/lib/dataset-files";
 import { FileConvertError, convertFile } from "@/lib/dataset-files-convert";
+import { classifyRelease, readManifest } from "@/lib/dataset-files-release";
 import { storeOriginal } from "@/lib/file-assets";
 
 export const dynamic = "force-dynamic";
 
-// POST multipart { file }: convert an .eml, .pdf or .pptx into a draft (Markdown, source,
-// metadata, suggested company and labels). Nothing is stored until it is confirmed.
+// POST multipart { file, manifest? }: convert an .eml, .pdf, .pptx or .md into a draft (Markdown, source,
+// metadata, suggested company and labels). Release-notes entries (frontmatter) are checked against stored
+// content and the optional manifest.json; unchanged ones come back as `skipped`. Nothing is stored until
+// it is confirmed.
 export async function POST(request: Request) {
   try {
     const form = await request.formData();
@@ -20,6 +23,12 @@ export async function POST(request: Request) {
       .map((company) => ({ id: company.id, name: company.name, websiteUrl: company.websiteUrl }));
     try {
       const draft = await convertFile(file, companies);
+      if (draft.release) {
+        const manifest = form.get("manifest");
+        const verdict = await classifyRelease(draft.release, draft.companyId, typeof manifest === "string" ? readManifest(manifest) : undefined);
+        if (verdict.status === "skipped") return NextResponse.json({ skipped: { name: file.name, reason: verdict.reason } });
+        draft.release.status = verdict.status;
+      }
       const duplicate = findDuplicate(
         { title: draft.title, companyId: draft.companyId, sender: draft.sender, date: draft.date, key: contentKey(draft.markdown) },
         await getCiRepository().listDuplicateKeys(),

@@ -32,8 +32,20 @@ export type FileDraft = {
   emailId?: string;
   /** Set when the draft looks like a file that is already in the dataset. */
   duplicate?: DuplicateMatch | null;
+  /** Editable descriptors confirmed with the file; empty strings when unknown. */
+  fields?: DraftFields;
+  /** Set for release-notes entries (frontmatter id, vendor, ...): confirming keeps the release-notes evidence behaviour. */
+  release?: ReleaseDraft | null;
   /** Pointer to the stored original (R2), when a bucket is bound. */
   asset?: { key: string; size: number; contentType: string; name: string } | null;
+};
+
+export type DraftFields = { documentType: string; product: string; sourceUrl: string };
+
+export type ReleaseDraft = {
+  entryId: string; vendor: string; type: string; product: string; sourceUrl: string; published: string; lastEdited: string; contentHash: string;
+  /** new: first time stored; new_version: the manifest knew this entry and it changed. */
+  status: "new" | "new_version";
 };
 
 export type CompanyCandidate = { id: string; name: string; websiteUrl: string | null };

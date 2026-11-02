@@ -384,7 +384,7 @@ marks the evidence assessed, and sends up to five pages through the existing pro
 review queue (knowledge candidates stay review-first). Collected pages are linked to a register
 source when collected (state collect-once); rejecting a set marks them ignored. Blocked or
 insufficient snapshots do not hold the 24-hour window and are never the diff baseline. The UI
-is the company page's Documentation tab; release-notes import is on Dataset → Files; the daily
+is the company page's Documentation tab; release-notes import is part of the single Dataset → Files upload and review flow (.md entries plus an optional manifest.json); the daily
 cron also expires stale hypotheses.
 
 `ci_hypothesis_pages` is the manifest for documentation collection (origin, hypothesis, why selected,
