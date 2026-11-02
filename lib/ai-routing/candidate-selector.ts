@@ -10,6 +10,7 @@ import type {
 } from "./contracts";
 import type { RoutingPolicy } from "./routing-policy";
 import type { ModelConcurrencyManager } from "./concurrency-manager";
+import { ECONOMY_ONLY_TAG } from "./model-registry";
 import { quotaScopeForTask, type QuotaChecker } from "./quota-advisor";
 
 export interface PerformanceEvidenceReader {
@@ -27,6 +28,8 @@ export interface CandidateSelectionDependencies {
   providerHealth?: Map<string, ProviderHealth>;
   concurrency?: ModelConcurrencyManager;
   quotaAdvisor?: QuotaChecker;
+  /** Providers in the order economy tasks should try them. */
+  economyOrder?: string[];
   now?: Date;
 }
 
@@ -119,6 +122,9 @@ function exclusionReasons(
   }
   if (!model.dataPolicy.allowedSensitivityLevels.includes(task.dataSensitivity)) {
     reasons.push("DATA_POLICY_RESTRICTION");
+  }
+  if (model.tags?.includes(ECONOMY_ONLY_TAG) && task.qualityTier !== "economy") {
+    reasons.push("MODEL_ECONOMY_ONLY");
   }
   const providerApprovalRequired =
     task.dataSensitivity === "confidential"
@@ -391,8 +397,14 @@ export async function evaluateCandidates(
     }),
   );
 
+  const economyRank = (providerId: string) => {
+    const rank = task.qualityTier === "economy" ? dependencies.economyOrder?.indexOf(providerId) ?? -1 : -1;
+    return rank < 0 ? Number.POSITIVE_INFINITY : rank;
+  };
   return candidates.sort((left, right) => {
     if (left.eligible !== right.eligible) return left.eligible ? -1 : 1;
+    const rankDifference = economyRank(left.providerId) - economyRank(right.providerId);
+    if (rankDifference) return rankDifference;
     const scoreDifference = (right.totalScore ?? -1) - (left.totalScore ?? -1);
     if (scoreDifference !== 0) return scoreDifference;
     const costDifference =

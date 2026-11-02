@@ -28,6 +28,7 @@ import {
 } from "./cost-lab-workflow-label";
 import { measureDbQuery } from "./monitoring";
 import type { CostPeriod } from "./cost-periods";
+import type { SpendTotalRow } from "./cost-lab-metrics";
 
 type Row = Record<string, unknown>;
 
@@ -995,6 +996,27 @@ export async function getCostLabOverview(input: Date | CostPeriod = new Date(), 
 }
 
 /** Aggregates used by the full cost-analysis page without returning event rows. */
+/** Rows for the company and task totals: every workflow in the period, priced or not, including search and capture. */
+export async function getSpendTotalRows(period: { start: Date; endExclusive: Date }): Promise<SpendTotalRow[]> {
+  const result = await measureDbQuery("cost_lab.costs.spend_totals", () => env.DB.prepare(`
+    SELECT u.workflow,
+      COALESCE(metadata_company.name, scan_company.name, evidence_company.name, proposal_company.name, dossier_company.name, operation_company.name) AS companyName,
+      SUM(COALESCE(u.estimated_cost_usd_micros, 0)) AS costMicros,
+      SUM(u.credit_count) AS credits
+    FROM usage_events u
+    LEFT JOIN ci_companies metadata_company ON metadata_company.id = json_extract(u.metadata_json, '$.company_id')
+    ${workflowContextJoins()}
+    WHERE u.timestamp >= ? AND u.timestamp < ?
+    GROUP BY u.workflow, companyName
+  `).bind(period.start.toISOString(), period.endExclusive.toISOString()).all<Row>());
+  return result.results.map((row) => ({
+    workflow: String(row.workflow),
+    companyName: row.companyName == null ? null : String(row.companyName),
+    costUsd: money(row.costMicros) ?? 0,
+    credits: number(row.credits),
+  }));
+}
+
 export async function getCostLabCostOverview(input: Date | CostPeriod = new Date()) {
   const bounds = input instanceof Date
     ? periodBounds(input)

@@ -4,6 +4,9 @@ import type {
   TaskKind,
 } from "./contracts";
 
+/** A model kept to economy tasks, however well it would otherwise score. */
+export const ECONOMY_ONLY_TAG = "economy-only";
+
 const generativeTaskKinds: TaskKind[] = [
   "classification",
   "extraction",
@@ -292,6 +295,22 @@ export function createProviderModelProfiles(
         defaultLatencyMs: 4_000,
       }),
     );
+  }
+  if (environment.GEMINI_API_KEY) {
+    const gemini = createModelProfile({
+      providerId: "google",
+      modelId: environment.GEMINI_MODEL ?? "gemini-3.1-flash-lite",
+      displayName: "Gemini Flash-Lite (free tier)",
+      kind: "structured",
+    });
+    gemini.supportedTaskKinds = ["extraction", "classification"];
+    gemini.contextWindowTokens = 1_000_000;
+    gemini.maxOutputTokens = 8_192;
+    gemini.costProfile = { inputUsdPerMillionTokens: 0, cachedInputUsdPerMillionTokens: 0, outputUsdPerMillionTokens: 0 };
+    // Google may use free-tier inputs to improve its products: public evidence only, whatever else changes.
+    gemini.dataPolicy = { allowedSensitivityLevels: ["public"] };
+    gemini.tags = ["production-provider", "google", ECONOMY_ONLY_TAG];
+    profiles.push(gemini);
   }
   return profiles;
 }

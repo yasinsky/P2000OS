@@ -1,5 +1,41 @@
 import { calculateCost } from "./cost-calculation";
+import { workflowActionLabel } from "./cost-lab-workflow-label";
 import type { Budget, RateDefinition, UsageEvent } from "./types";
+
+export interface SpendTotalRow {
+  workflow: string;
+  companyName: string | null;
+  costUsd: number;
+  credits: number;
+}
+
+export interface SpendTotal {
+  label: string;
+  costUsd: number;
+  credits: number;
+}
+
+const SHARED_LABEL = "Shared · not linked to a company";
+
+function totalsBy(rows: SpendTotalRow[], label: (row: SpendTotalRow) => string): SpendTotal[] {
+  const totals = new Map<string, SpendTotal>();
+  for (const row of rows) {
+    const key = label(row);
+    const total = totals.get(key) ?? { label: key, costUsd: 0, credits: 0 };
+    total.costUsd += row.costUsd;
+    total.credits += row.credits;
+    totals.set(key, total);
+  }
+  return [...totals.values()].sort((left, right) => right.costUsd - left.costUsd || right.credits - left.credits);
+}
+
+/** Totals by company and by task. Work tied to no one company stays visible as a shared line. */
+export function spendTotals(rows: SpendTotalRow[]) {
+  return {
+    byCompany: totalsBy(rows, (row) => row.companyName ?? SHARED_LABEL),
+    byTask: totalsBy(rows, (row) => workflowActionLabel(row.workflow)),
+  };
+}
 
 export function periodFor(now: Date) {
   const year = now.getUTCFullYear();

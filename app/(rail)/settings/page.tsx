@@ -11,6 +11,9 @@ import { SETTINGS_TABS, formatUsd, formatMs, resolveView, type SettingsTab } fro
 import { defaultModulePolicies } from "../../../lib/ai-routing/module-policy-registry";
 import { routingPolicyV1 } from "../../../lib/ai-routing/routing-policy";
 import { getAiRouterHealth, getServerAiQuotaAdvisor } from "../../../lib/ai-routing/service";
+import { env } from "cloudflare:workers";
+import { EconomyOrderControl } from "../../../components/rail/economy-order-control";
+import { readEconomyOrder } from "../../../lib/ai-routing/economy-order";
 
 export const metadata: Metadata = { title: "Settings" };
 export const dynamic = "force-dynamic";
@@ -27,6 +30,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
   // plain synchronous render (the page can be rendered to static markup).
   const budgets = tab === "budgets" ? await loadBudgets(params) : null;
   const health = tab === "models" ? await getAiRouterHealth() : null;
+  const economyOrder = tab === "models" ? await readEconomyOrder(env.DB).catch(() => null) : null;
   const intake = tab === "intake" ? await loadIntakeSettings(await getSupabaseSession()) : null;
   const verification = typeof params.verification === "string" ? params.verification : undefined;
   return (
@@ -39,7 +43,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
       <TabLinks label="Settings sections" tabs={SETTINGS_TABS.map((id) => ({ href: `/settings?tab=${id}${scope}`, label: tabLabels[id], active: id === tab }))} />
       <div className="mt-6 space-y-6">
         {budgets ? <SettingsForm budget={budgets.budget} exchangeRate={budgets.exchangeRate} quotas={budgets.quotas} /> : null}
-        {health ? <ModelsTab health={health} /> : null}
+        {health ? <ModelsTab health={health} economyOrder={economyOrder} /> : null}
         {intake ? <EmailIntakeSettings {...intake} verification={verification} /> : null}
       </div>
     </>
@@ -68,7 +72,7 @@ async function loadBudgets(params: Record<string, string | string[] | undefined>
   return { budget, exchangeRate, quotas };
 }
 
-function ModelsTab({ health }: { health: Awaited<ReturnType<typeof getAiRouterHealth>> }) {
+function ModelsTab({ health, economyOrder }: { health: Awaited<ReturnType<typeof getAiRouterHealth>>; economyOrder: string[] | null }) {
   const tone = health.status === "operational" ? "success" : "warning";
   const providers = Object.entries(health.providers ?? {}) as [string, { status?: string }][];
   return (
@@ -86,7 +90,10 @@ function ModelsTab({ health }: { health: Awaited<ReturnType<typeof getAiRouterHe
             rows={providers.map(([id, check]) => [id, check.status ?? "unknown"])}
           />
         </div>
-        <p className="mt-3 text-xs text-ink-muted">Routing is deterministic: hard rules first, then weighted scoring. No model chooses a model. Changing the policy is a code change, so these values are read-only.</p>
+        <p className="mt-3 text-xs text-ink-muted">Routing is deterministic: hard rules first, then weighted scoring. No model chooses a model. Changing the policy is a code change, so the values below are read-only; only the order of use for economy tasks can be changed here.</p>
+      </Card>
+      <Card title="Order of use for economy tasks">
+        {economyOrder ? <EconomyOrderControl initialOrder={economyOrder} geminiReady={Object.hasOwn(health.providers ?? {}, "google")} /> : <p className="text-sm text-ink-muted">The order could not be loaded. The default still applies.</p>}
       </Card>
       <Card title="Quality tiers">
         <DataTable

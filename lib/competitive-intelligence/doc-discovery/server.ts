@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { Firecrawl } from "firecrawl";
 import { D1UsageEventTelemetry } from "../../ai-telemetry/d1-usage-telemetry";
+import { captureCredits } from "./capture-credits";
 import { assertRobotsAllowed, robotsTextFromProviderBody, SourceAcquisitionError, type RobotsFallback } from "../collection";
 import { extractHtmlDocument, sha256 } from "../content";
 import { recordDecision } from "../feedback";
@@ -21,14 +22,14 @@ const ACTIVE_WINDOW_MS = 15 * 60 * 1000;
 
 function withUsage(transport: CaptureTransport, db: D1Database, secrets: string[]): CaptureTransport {
   const telemetry = new D1UsageEventTelemetry(db);
-  const report = async (task: string, model: string, ok: boolean, startedAt: number, pages: number) => {
+  const report = async (task: string, model: string, ok: boolean, startedAt: number, pages: number, credits = 0) => {
     // Counts and status only: no URLs, snapshots, bodies or quotes reach telemetry.
     try {
       await telemetry.reportUsageEvent({
         external_event_id: `${transport.provider}:${crypto.randomUUID()}`, timestamp: new Date().toISOString(), project: "pmm-os",
         module: "competitor-intelligence", workflow: "documentation-discovery", task, provider: transport.provider, model,
         environment: process.env.NODE_ENV === "production" ? "production" : "development",
-        usage: { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, reasoning_tokens: 0, image_units: 0, audio_units: 0, tool_calls: 1, page_count: pages, search_count: 0, credit_count: 0, browser_minutes: 0 },
+        usage: { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, reasoning_tokens: 0, image_units: 0, audio_units: 0, tool_calls: 1, page_count: pages, search_count: 0, credit_count: credits, browser_minutes: 0 },
         latency_ms: Date.now() - startedAt, retry_count: 0, status: ok ? "success" : "failed", trace_id: crypto.randomUUID(), metadata: { operation: task }, raw_usage: {},
       });
     } catch (error) {
@@ -40,13 +41,13 @@ function withUsage(transport: CaptureTransport, db: D1Database, secrets: string[
     async mapStructure(url, options) {
       const startedAt = Date.now();
       const result = await transport.mapStructure(url, options).catch(async (error) => { await report("structure-map", `${transport.provider}-map`, false, startedAt, 0); throw error; });
-      await report("structure-map", `${transport.provider}-map`, result.httpStatus < 400, startedAt, result.entries.length);
+      await report("structure-map", `${transport.provider}-map`, result.httpStatus < 400, startedAt, result.entries.length, captureCredits(transport.provider, null, Date.now() - startedAt));
       return result;
     },
     async fetchPage(url, options) {
       const startedAt = Date.now();
       const result = await transport.fetchPage(url, options).catch(async (error) => { await report("page-capture", `${transport.provider}-page`, false, startedAt, 0); throw error; });
-      await report("page-capture", `${transport.provider}-page`, result.httpStatus < 400, startedAt, 1);
+      await report("page-capture", `${transport.provider}-page`, result.httpStatus < 400, startedAt, 1, captureCredits(transport.provider, result.credits, Date.now() - startedAt));
       return result;
     },
   };

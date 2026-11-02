@@ -45,6 +45,7 @@ const files = [
   resolve(root, "drizzle/0037_documentation_discovery.sql"),
   resolve(root, "drizzle/0038_host_capture_override.sql"),
   resolve(root, "drizzle/0039_knowledge_relevance.sql"),
+  resolve(root, "drizzle/0040_spend_visibility.sql"),
 ];
 
 // Column-adding migrations cannot be re-run; skip each once its column exists.

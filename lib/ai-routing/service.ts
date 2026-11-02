@@ -1,6 +1,8 @@
 import { withMonthlyCap } from "../monthly-cap";
+import { readEconomyOrder } from "./economy-order";
 import { env, waitUntil } from "cloudflare:workers";
 import { AnthropicProviderAdapter } from "../ai-providers/anthropic-provider";
+import { GeminiProviderAdapter } from "../ai-providers/gemini-provider";
 import { DeterministicMockProvider } from "../ai-providers/mock-provider";
 import { OpenAiProviderAdapter } from "../ai-providers/openai-provider";
 import { ProviderAdapterRegistry } from "../ai-providers/registry";
@@ -103,6 +105,9 @@ export function getServerAiRouter() {
       }),
     );
   }
+  if (process.env.GEMINI_API_KEY) {
+    adapters.register(new GeminiProviderAdapter({ apiKey: process.env.GEMINI_API_KEY, baseUrl: process.env.GEMINI_BASE_URL }));
+  }
   if (mockEnabled) adapters.register(new DeterministicMockProvider("sample"));
   const telemetry = new D1RoutingTelemetry(env.DB);
   const langfuseConfig = langfuseConfigFromEnv(process.env, waitUntil);
@@ -118,6 +123,7 @@ export function getServerAiRouter() {
     providerHealthMonitor: healthMonitor,
     concurrency,
     quotaAdvisor: withMonthlyCap(env.DB, getServerAiQuotaAdvisor()),
+    economyOrder: () => readEconomyOrder(env.DB),
   });
   serverComponents = {
     modelCount: profiles.length,

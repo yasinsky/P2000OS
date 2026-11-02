@@ -125,6 +125,12 @@ export const usageEvents = sqliteTable("usage_events", {
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [index("usage_timestamp_idx").on(table.timestamp), index("usage_workflow_idx").on(table.workflow)]);
 
+export const workspaceSettings = sqliteTable("workspace_settings", {
+  key: text("key").primaryKey(),
+  valueJson: text("value_json").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const subscriptions = sqliteTable("subscriptions", {
   id: text("id").primaryKey(),
   providerId: text("provider_id").references(() => providers.id),

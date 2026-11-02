@@ -41,7 +41,7 @@ export function MonthlyCapControl() {
         <button type="submit" disabled={pending || !state} className="rounded border border-line px-3 py-2 text-ink disabled:opacity-50">{pending ? "Saving…" : "Save cap"}</button>
       </div>
       {state ? <p className={state.exceeded ? "text-danger" : "text-ink-muted"}>${state.spentUsd.toFixed(2)} used this month (UTC){state.capUsd == null ? ". No cap is set, so automatic work stays off." : ` of $${state.capUsd.toFixed(2)}.`}{state.exceeded ? " AI and search are stopped until you raise the cap or the month ends." : ""}</p> : null}
-      <p className="text-ink-muted">Covers routed AI tasks and company search. Only recorded usage counts, so Firecrawl and Browserless credits are not included yet. Clear the field to remove the cap.</p>
+      <p className="text-ink-muted">Covers routed AI tasks, search and capture. Credits count once their plan price is entered below. Clear the field to remove the cap.</p>
       {error ? <p role="alert" className="text-danger">{error}</p> : null}
     </form>
   );
