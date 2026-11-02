@@ -1568,7 +1568,8 @@ export class CompetitiveIntelligenceService {
     return input.id;
   }
 
-  async capturePlainText(input: Record<string, unknown>) {
+  /** `trusted` is built server-side from a reviewed import (never from request JSON): the review record and the version chain. */
+  async capturePlainText(input: Record<string, unknown>, trusted: { review?: Record<string, unknown>; supersedes?: { id: string; versionNumber: number } | null; fields?: Record<string, string> } = {}) {
     const companyId = boundedText(input.companyId, "Company", { required: true });
     const company = await this.repository.getCompany(companyId);
     if (!company) {
@@ -1593,8 +1594,8 @@ export class CompetitiveIntelligenceService {
       id: emailId ? `email-text-${await sha256(JSON.stringify([companyId, emailId]))}` : this.id(),
       companyId,
       sourceId: null,
-      versionNumber: 1,
-      previousEvidenceId: null,
+      versionNumber: trusted.supersedes ? trusted.supersedes.versionNumber + 1 : 1,
+      previousEvidenceId: trusted.supersedes?.id ?? null,
       duplicateOfId,
       originalUrl: originalUrl ? normalizePublicUrl(originalUrl) : null,
       canonicalUrl: originalUrl ? normalizePublicUrl(originalUrl) : null,
@@ -1609,7 +1610,7 @@ export class CompetitiveIntelligenceService {
       originalHash: await sha256(originalContent),
       normalizedHash,
       isOfficialSource: company.category === "industry_governance" && isTruthyFlag(input.isOfficialSource),
-      metadata: { acquisition: "user_submitted_text", ...(emailId ? { emailId } : {}), ...(file ? { file } : {}) },
+      metadata: { acquisition: "user_submitted_text", ...(emailId ? { emailId } : {}), ...(file ? { file } : {}), ...(trusted.fields ? { fields: trusted.fields } : {}), ...(trusted.review ? { review: trusted.review } : {}) },
     }, Boolean(emailId));
     if (labels.length) await this.repository.setEvidenceLabels(evidenceId, labels, now);
     return { evidenceId, duplicateOfId };

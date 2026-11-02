@@ -7,6 +7,7 @@ import {
   type CompanyCandidate, type FileDraft,
 } from "./dataset-files";
 import { PptxError, readPptx } from "./pptx";
+import { RELEASE_NOTE_FIELDS, parseReleaseNoteFile } from "./competitive-intelligence/doc-discovery/release-notes-import";
 import { parseForwardedEmail } from "../supabase/functions/_shared/forwarded-parser";
 
 export class FileConvertError extends Error {
@@ -106,8 +107,30 @@ async function convertPptx(bytes: ArrayBuffer, name: string, companies: CompanyC
   };
 }
 
+// A frontmatter block that uses release-notes keys is a release-notes entry: read it strictly so a
+// broken entry is reported to the person instead of being stored as plain Markdown.
+function convertReleaseNote(text: string, name: string, companies: CompanyCandidate[]): FileDraft | null {
+  const block = /^﻿?---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1];
+  if (!block || !/^(vendor|content_hash|source_url|last_edited)\s*:/m.test(block)) return null;
+  const parsed = parseReleaseNoteFile(name, text);
+  if (!parsed.ok) throw new FileConvertError(`${name}: ${parsed.error} Release-notes entries need ${RELEASE_NOTE_FIELDS.join(", ")}.`, 422);
+  const { entry } = parsed;
+  const host = (() => { try { return new URL(entry.sourceUrl).hostname; } catch { return null; } })();
+  const guess = guessCompany(companies, { senderEmail: host ? `release-notes@${host}` : null, fileName: name, subject: `${entry.vendor} ${entry.title}`, text: entry.body });
+  return {
+    name, type: "md", textReady: true, date: entry.published.slice(0, 10), pages: 1, title: entry.title, markdown: entry.body,
+    sourceHtml: null, sender: null, companyId: guess.companyId, confidence: guess.confidence,
+    labels: [...new Set(["Product", ...suggestLabels(`${entry.title}\n${entry.body}`)])],
+    fields: { documentType: entry.type, product: entry.product, sourceUrl: entry.sourceUrl },
+    release: { entryId: entry.id, vendor: entry.vendor, type: entry.type, product: entry.product, sourceUrl: entry.sourceUrl, published: entry.published, lastEdited: entry.lastEdited, contentHash: entry.contentHash, status: "new" },
+  };
+}
+
 function convertMarkdown(bytes: ArrayBuffer, name: string, companies: CompanyCandidate[], modifiedAt: number): FileDraft {
-  const markdown = new TextDecoder().decode(bytes).replace(/^---\n[\s\S]*?\n---\n/, "").trim();
+  const decoded = new TextDecoder().decode(bytes);
+  const release = convertReleaseNote(decoded, name, companies);
+  if (release) return release;
+  const markdown = decoded.replace(/^---\n[\s\S]*?\n---\n/, "").trim();
   if (!markdown) throw new FileConvertError("This Markdown file is empty.");
   const title = markdown.match(/^#\s+(.+)$/m)?.[1]?.trim() || name.replace(/\.[^.]+$/, "");
   const guess = guessCompany(companies, { senderEmail: null, fileName: name, subject: title, text: markdown });

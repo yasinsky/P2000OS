@@ -2920,6 +2920,40 @@ export class D1CompetitiveIntelligenceRepository {
     } satisfies CiBrief : null;
   }
 
+  /**
+   * Briefs and dossiers a new or corrected piece of evidence may change: the company's live ones,
+   * flagged when they already cite one of `evidenceIds`. Read-only; nothing is recomposed here.
+   */
+  async listImpactedOutputs(companyId: string, evidenceIds: string[]): Promise<Array<{ kind: "brief" | "dossier"; id: string; title: string; version: number; date: string; cites: boolean }>> {
+    const ids = JSON.stringify([...new Set(evidenceIds)]);
+    const [briefs, dossiers] = await Promise.all([
+      this.db.prepare(`
+        SELECT b.id, b.title, b.version, b.generated_at AS date,
+          EXISTS (SELECT 1 FROM ci_brief_evidence be WHERE be.brief_id = b.id AND be.evidence_id IN (SELECT value FROM json_each(?))) AS cites
+        FROM ci_briefs b WHERE b.company_id = ? AND b.archived_at IS NULL AND b.status = 'active'
+        ORDER BY b.version DESC LIMIT 5
+      `).bind(ids, companyId).all<Row>(),
+      this.db.prepare(`
+        SELECT d.id, d.title, d.version, d.composed_at AS date,
+          EXISTS (SELECT 1 FROM ci_dossier_evidence de WHERE de.dossier_id = d.id AND de.evidence_id IN (SELECT value FROM json_each(?))) AS cites
+        FROM ci_dossiers d WHERE d.company_id = ? AND d.status = 'active'
+        ORDER BY d.version DESC LIMIT 3
+      `).bind(ids, companyId).all<Row>(),
+    ]);
+    const map = (kind: "brief" | "dossier") => (row: Row) => ({ kind, id: String(row.id), title: String(row.title), version: number(row.version), date: String(row.date), cites: number(row.cites) > 0 });
+    return [...briefs.results.map(map("brief")), ...dossiers.results.map(map("dossier"))];
+  }
+
+  /** Stored release-notes entries (importKind release_notes_file): hashes for dedup, latest version per entry id. */
+  async listReleaseNoteEntries(companyId: string | null): Promise<Array<{ hash: string | null; entryId: string | null; id: string; versionNumber: number }>> {
+    const result = await this.db.prepare(`
+      SELECT json_extract(metadata_json, '$.contentHash') AS hash, json_extract(metadata_json, '$.entryId') AS entryId, id, version_number AS versionNumber
+      FROM ci_evidence WHERE json_extract(metadata_json, '$.importKind') = 'release_notes_file' ${companyId ? "AND company_id = ?" : ""}
+      ORDER BY version_number
+    `).bind(...(companyId ? [companyId] : [])).all<Row>();
+    return result.results.map((row) => ({ hash: text(row.hash), entryId: text(row.entryId), id: String(row.id), versionNumber: number(row.versionNumber) }));
+  }
+
   async createOperation(input: Omit<CiOperation, "companyName">) {
     await this.db.prepare(`
       INSERT OR IGNORE INTO ci_operations (
