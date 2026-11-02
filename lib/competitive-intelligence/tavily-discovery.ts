@@ -17,6 +17,7 @@ export interface TavilySearchResult {
   title?: string;
   url?: string;
   content?: string;
+  score?: number;
 }
 
 export interface TavilySearchResponse {
@@ -83,7 +84,8 @@ function buildTavilyQueries(companyName: string, topics: string[] | undefined) {
     .filter(Boolean)
     .slice(0, TAVILY_MAX_QUERIES);
   if (requestedTopics.length) {
-    return requestedTopics.map((topic) => `"${companyName}" ${topic}`);
+    // A question that already names the company is sent as written; quoting the name again skews matching.
+    return requestedTopics.map((topic) => topic.toLowerCase().includes(companyName.toLowerCase()) ? topic : `"${companyName}" ${topic}`);
   }
   return [
     `"${companyName}" company overview products legal entities`,
@@ -131,13 +133,21 @@ export function createCompanyProfileTavilyDiscoverer(options: {
         try {
           const url = normalizePublicUrl(result.url);
           if (isBlockedHost(new URL(url).hostname)) continue;
-          citations.push({ url, title: result.title?.trim() || new URL(url).hostname });
+          const snippet = result.content?.replace(/\s+/g, " ").trim().slice(0, 280);
+          citations.push({
+            url, title: result.title?.trim() || new URL(url).hostname,
+            ...(snippet ? { snippet } : {}),
+            ...(typeof result.score === "number" ? { score: result.score } : {}),
+          });
         } catch {
           continue;
         }
       }
     }
     const uniqueCitations = [...new Map(citations.map((citation) => [citation.url, citation])).values()]
+      .map((citation, index) => ({ citation, index }))
+      .sort((left, right) => (right.citation.score ?? 0) - (left.citation.score ?? 0) || left.index - right.index)
+      .map(({ citation }) => citation)
       .slice(0, MAX_SEARCH_CITATIONS);
     const report = answers.join("\n\n");
     const latencyMs = Date.now() - startedAt;

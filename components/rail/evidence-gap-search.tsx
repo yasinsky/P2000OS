@@ -90,6 +90,8 @@ export function EvidenceGapSearch({ companies, scope, marketContext = true, init
         {!results.sources.length ? <p role="status">No usable results. Edit the query or retry; nothing was captured.</p> : null}
         <ul className="divide-y divide-line">{results.sources.map((source) => <li key={source.url} className="space-y-2 py-3 text-sm">
           <a href={source.url} target="_blank" rel="noreferrer" className="break-words text-brand-ink underline">{source.title || source.url}</a>
+          {source.official ? <span className="ml-2 rounded bg-brand-tint px-1.5 py-0.5 text-xs text-ink-muted">Company website</span> : null}
+          {source.snippet ? <p className="text-xs text-ink-muted">{source.snippet}</p> : null}
           <p className="break-all text-xs text-ink-muted">{source.url} · Publication date not verified</p>
           <Button variant="outlined" disabled={busy} onClick={() => void prepare(source.url)}>Review page for capture</Button>
         </li>)}</ul>
