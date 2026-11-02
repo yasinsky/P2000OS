@@ -55,6 +55,7 @@ export interface AiReasoningRouterDependencies {
   providerHealthMonitor?: ProviderHealthMonitor;
   concurrency?: ModelConcurrencyManager;
   quotaAdvisor?: QuotaChecker;
+  economyOrder?: () => Promise<string[]>;
   now?: () => Date;
 }
 
@@ -162,6 +163,9 @@ export class SharedAiReasoningRouter implements AiReasoningRouter {
         providerHealth: this.dependencies.providerHealth,
         concurrency: this.dependencies.concurrency,
         quotaAdvisor: this.dependencies.quotaAdvisor,
+        economyOrder: normalized.task.qualityTier === "economy"
+          ? await this.dependencies.economyOrder?.().catch(() => undefined)
+          : undefined,
         now,
       },
     );

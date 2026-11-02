@@ -1,6 +1,7 @@
 import type { Budget, ExchangeRate } from "../lib/types";
 import type { AiQuotaScopeView } from "../lib/ai-routing/quota-advisor";
 import { AiTaskQuotaSettings } from "./ai-quota-advisor";
+import { CreditPlansControl } from "./rail/credit-plans-control";
 import { MonthlyCapControl } from "./rail/monthly-cap-control";
 import { Card, Pill } from "./rail/primitives";
 import { SettingsRetry } from "./settings-retry";
@@ -18,6 +19,7 @@ export function SettingsForm({ budget, exchangeRate, quotas }: { budget: Budget 
   return (
     <>
       <Card title="Monthly spend cap"><MonthlyCapControl /></Card>
+      <Card title="Credit plans"><CreditPlansControl /></Card>
       <Card title="Cost & currency">
         <p className="mb-4 text-sm text-ink-muted">Current values read from the Cost Lab database.</p>
         <dl className="grid gap-4 sm:grid-cols-2">

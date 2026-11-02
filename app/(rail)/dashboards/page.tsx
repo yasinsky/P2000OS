@@ -5,7 +5,10 @@ import { getServerAiQuotaAdvisor } from "../../../lib/ai-routing/service";
 import { getRoutingSummary } from "../../../lib/ai-routing/usage-summary";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import { aggregateFeedback, renderFeedbackReportMarkdown } from "../../../lib/competitive-intelligence/feedback-aggregation";
-import { getCostLabCostOverview } from "../../../lib/cost-lab-data";
+import { env } from "cloudflare:workers";
+import { getCostLabCostOverview, getSpendTotalRows } from "../../../lib/cost-lab-data";
+import { spendTotals, type SpendTotal } from "../../../lib/cost-lab-metrics";
+import { readCreditRows, type CreditRow } from "../../../lib/provider-credits";
 import { resolveCostPeriodSelection } from "../../../lib/cost-periods";
 import { DASHBOARD_VIEWS, formatMicros, formatMs, formatPercent, formatUsd, resolveView, type DashboardView } from "../../../lib/dashboard-format";
 import { logFailure } from "../../../lib/monitoring";
@@ -67,8 +70,13 @@ export default async function DashboardsPage({ searchParams }: { searchParams: S
 }
 
 async function SpendView({ period }: { period: { start: Date; endExclusive: Date } }) {
-  const overview = await safe("spend", () => getCostLabCostOverview({ ...period, startInput: "", endInput: "", label: "" }));
+  const [overview, totalRows, credits] = await Promise.all([
+    safe("spend", () => getCostLabCostOverview({ ...period, startInput: "", endInput: "", label: "" })),
+    safe("spend_totals", () => getSpendTotalRows(period)),
+    safe("credits", () => readCreditRows(env.DB)),
+  ]);
   if (!overview) return <Unavailable what="Spend data" />;
+  const totals = totalRows ? spendTotals(totalRows) : null;
   const { summary } = overview;
   return (
     <>
@@ -81,6 +89,17 @@ async function SpendView({ period }: { period: { start: Date; endExclusive: Date
       <Card title="Estimated spend per day (USD)">
         {summary.totalEvents ? <ColumnChart label="Estimated spend per day (USD, UTC)" points={overview.dailySpend} format={formatUsd} /> : <p className="text-sm text-ink-muted">No usage recorded in this period.</p>}
       </Card>
+      <Card title="Search and capture credits" actions={<ButtonLink href="/settings" variant="text">Enter plans in Settings</ButtonLink>}>
+        {credits ? <CreditTable rows={credits} /> : <Unavailable what="Credit data" />}
+      </Card>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card title="Spend by company">
+          {totals ? <SpendTotalTable label="Company" rows={totals.byCompany} /> : <Unavailable what="Company totals" />}
+        </Card>
+        <Card title="Spend by task">
+          {totals ? <SpendTotalTable label="Task" rows={totals.byTask} /> : <Unavailable what="Task totals" />}
+        </Card>
+      </div>
       <div className="grid gap-6 lg:grid-cols-2">
         <Card title="Spend by workflow · top 10 in period">
           {overview.workflowSpend.length ? <BarList rows={overview.workflowSpend} format={formatUsd} /> : <p className="text-sm text-ink-muted">No priced usage in this period.</p>}
@@ -90,6 +109,26 @@ async function SpendView({ period }: { period: { start: Date; endExclusive: Date
           {overview.costPerSuccessfulOperation.length ? <BarList rows={overview.costPerSuccessfulOperation} format={formatUsd} /> : <p className="text-sm text-ink-muted">No successful priced usage events in this period.</p>}
         </Card>
       </div>
+    </>
+  );
+}
+
+function SpendTotalTable({ label, rows }: { label: string; rows: SpendTotal[] }) {
+  return <DataTable columns={[label, "Cost", "Credits"]} empty="No usage recorded in this period." rows={rows.map((row) => [row.label, formatUsd(row.costUsd), row.credits.toLocaleString("en-GB")])} />;
+}
+
+const creditSource: Record<CreditRow["source"], string> = { live: "Live from provider", entered: "Recorded here, against your plan", none: "Recorded here, no plan entered" };
+
+function CreditTable({ rows }: { rows: CreditRow[] }) {
+  const amount = (value: number | null) => (value == null ? "–" : value.toLocaleString("en-GB"));
+  return (
+    <>
+      <DataTable
+        columns={["Provider", "Used", "Allowance", "Left", "Resets", "Source"]}
+        empty=""
+        rows={rows.map((row) => [row.live?.plan ? `${row.label} · ${row.live.plan}` : row.label, amount(row.used), amount(row.allowance), amount(row.remaining), row.live?.resetsOn ?? "–", creditSource[row.source]])}
+      />
+      <p className="mt-3 text-xs text-ink-muted">Browserless has no balance we can read reliably, so its units are estimated from capture time: one unit per 30 seconds. Its dashboard has the exact figure.</p>
     </>
   );
 }

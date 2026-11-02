@@ -71,11 +71,16 @@ export async function runEnrichment() {
   const own = active.find((company) => company.isSelf);
   let suggested = 0;
   if (own) {
-    const ownProduct = (await repository.listCompanyKnowledgeItems(own.id)).filter((item) => item.topic === "product").map((item) => item.statement);
+    const ownItems = (await repository.listCompanyKnowledgeItems(own.id)).filter((item) => item.topic === "product");
     for (const company of active.filter((item) => !item.isSelf)) {
       const items = (await repository.listCompanyKnowledgeItems(company.id)).filter((item) => item.topic === "product" && !item.relevance);
       if (!items.length) continue;
-      const results = await suggestRelevance({ router: getServerAiRouter(), competitor: company.name, ownProduct, items });
+      const sources = [...ownItems, ...items].flatMap((item) => item.sources.map((source) => source.evidenceId));
+      const publicOnly = [...ownItems, ...items].every((item) => item.sources.length > 0) && !(await repository.listPrivateEvidenceIds(sources)).length;
+      const results = await suggestRelevance({
+        router: getServerAiRouter(), competitor: company.name, companyId: company.id, ownProduct: ownItems.map((item) => item.statement), items,
+        dataSensitivity: publicOnly ? "public" : "internal",
+      });
       for (const result of results) await repository.setKnowledgeRelevance(result.id, result.relevance, "ai");
       suggested = results.length;
       break;

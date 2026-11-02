@@ -47,6 +47,7 @@ function restrictCompanies(where: string[], values: unknown[], column: string, c
   values.push(JSON.stringify(companyIds));
 }
 
+const PUBLIC_ACQUISITIONS = ["public_source", "backfill", "company_profile_scan", "search_grounded_discovery", "user_selected_public_snapshot"];
 const NOT_DISCOVERY = "COALESCE(json_extract(e.metadata_json, '$.acquisition'), '') != 'search_grounded_discovery'";
 
 function text(value: unknown) {
@@ -1600,6 +1601,22 @@ export class D1CompetitiveIntelligenceRepository {
       ORDER BY e.retrieved_at LIMIT ?
     `).bind(limit).all<Row>();
     return result.results.map((row) => String(row.id));
+  }
+
+  /** Of these evidence ids, those not known to come from the public web: emails, uploads, pasted text. */
+  async listPrivateEvidenceIds(ids: string[]) {
+    const privateIds: string[] = [];
+    const unique = [...new Set(ids)];
+    for (let index = 0; index < unique.length; index += 50) {
+      const batch = unique.slice(index, index + 50);
+      const result = await this.db.prepare(`
+        SELECT id FROM ci_evidence
+        WHERE id IN (${batch.map(() => "?").join(", ")})
+          AND COALESCE(json_extract(metadata_json, '$.acquisition'), '') NOT IN (${PUBLIC_ACQUISITIONS.map(() => "?").join(", ")})
+      `).bind(...batch, ...PUBLIC_ACQUISITIONS).all<Row>();
+      privateIds.push(...result.results.map((row) => String(row.id)));
+    }
+    return privateIds;
   }
 
   async listCompanyKnowledgeItems(companyId: string) {

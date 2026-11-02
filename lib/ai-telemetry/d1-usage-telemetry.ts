@@ -102,6 +102,7 @@ export class RepositoryRoutingTelemetry implements AiRoutingTelemetry {
       retry_count: Math.max(0, input.attempt.attemptNumber - 1),
       metadata: {
         task_id: input.task.taskId,
+        company_id: typeof input.task.metadata?.company_id === "string" ? input.task.metadata.company_id : null,
         module_id: input.task.moduleId,
         workflow_id: input.task.workflowId,
         task_kind: input.task.taskKind,

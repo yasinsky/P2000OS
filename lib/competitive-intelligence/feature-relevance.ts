@@ -44,6 +44,9 @@ export async function suggestRelevance(input: {
   competitor: string;
   ownProduct: string[];
   items: Array<{ id: string; statement: string }>;
+  companyId?: string;
+  /** Only "public" may reach the free tier, so anything drawn from an email or upload must say "internal". */
+  dataSensitivity: "public" | "internal";
   id?: () => string;
 }) {
   const newId = input.id ?? (() => crypto.randomUUID());
@@ -64,11 +67,14 @@ export async function suggestRelevance(input: {
     outputSchema,
     qualityTier: "economy",
     latencyPreference: "background",
-    dataSensitivity: "public",
+    dataSensitivity: input.dataSensitivity,
     expectedOutputTokens: 40 * items.length + 4_500,
     requiresJsonSchema: true,
     maxCostUsd: MAX_COST_USD,
     maxLatencyMs: 120_000,
+    // The free tier has low limits, so a refused call falls through to the next model.
+    retryPolicyOverride: { maxTotalAttempts: 2, maxDistinctModels: 2, allowFallbackModel: true },
+    metadata: { company_id: input.companyId },
   });
   if (result.status !== "completed" && result.status !== "completed_with_warnings") return [];
   return validRelevanceResults(result.output, new Set(items.map((item) => item.id)));

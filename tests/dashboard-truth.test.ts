@@ -154,7 +154,12 @@ test("every dashboard view labels its actual query window; historical operations
       signals: { listFeedbackEvents: async (options: unknown) => { calls.push({ name: "policy", args: options }); return []; } },
     }) },
     "../../../lib/competitive-intelligence/feedback-aggregation": { aggregateFeedback, renderFeedbackReportMarkdown },
-    "../../../lib/cost-lab-data": { getCostLabCostOverview: async (period: unknown) => { calls.push({ name: "spend", args: period }); return { summary: { totalEvents: 0, estimated: 0, confirmed: 0, successfulSpend: 0, unresolvedEvents: 0 }, workflowSpend: [], costPerSuccessfulOperation: [] }; } },
+    "cloudflare:workers": { env: {} },
+    "../../../lib/cost-lab-data": {
+      getCostLabCostOverview: async (period: unknown) => { calls.push({ name: "spend", args: period }); return { summary: { totalEvents: 0, estimated: 0, confirmed: 0, successfulSpend: 0, unresolvedEvents: 0 }, workflowSpend: [], costPerSuccessfulOperation: [] }; },
+      getSpendTotalRows: async (period: unknown) => { calls.push({ name: "spend_totals", args: period }); return []; },
+    },
+    "../../../lib/provider-credits": { readCreditRows: async () => [] },
     "../../../lib/cost-periods": { resolveCostPeriodSelection },
     "../../../lib/dashboard-format": dashboardFormat,
     "../../../lib/monitoring": { logFailure() { throw new Error("No fixture failures expected"); } },
@@ -178,7 +183,11 @@ test("every dashboard view labels its actual query window; historical operations
       const [start, end] = Array.isArray(args) ? args : [args.start, args.endExclusive];
       assert.equal((end.getTime() - start.getTime()) / 86_400_000, 14);
       if (view === "routing") assert.match(html, /rolling window, not the selected reporting period/);
-      else assert.match(html, /successful priced usage events, not completed operations/);
+      else {
+        assert.match(html, /successful priced usage events, not completed operations/);
+        const totals = calls.find(({ name }) => name === "spend_totals")!.args as { start: Date; endExclusive: Date };
+        assert.equal((totals.endExclusive.getTime() - totals.start.getTime()) / 86_400_000, 14);
+      }
     }
   }
 });

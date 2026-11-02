@@ -520,8 +520,11 @@ test("paid provider fetches remain confined to routed adapters or the instrument
     .sort();
   assert.deepEqual(paidFetchFiles, [
     "lib/ai-providers/anthropic-provider.ts",
+    "lib/ai-providers/gemini-provider.ts",
     "lib/ai-providers/openai-provider.ts",
     "lib/competitive-intelligence/search-discovery.ts",
     "lib/competitive-intelligence/tavily-discovery.ts",
+    // Balance reads only: Firecrawl and Tavily do not charge for them.
+    "lib/provider-credits.ts",
   ]);
 });
