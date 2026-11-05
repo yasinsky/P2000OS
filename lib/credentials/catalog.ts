@@ -91,3 +91,15 @@ export function credentialGuide(provider: string): CredentialGuide | undefined {
   }
   return undefined;
 }
+
+/** The guides as plain data for a client component: the key-shape RegExp is not serialisable and stays on the server. */
+export function clientCategories() {
+  return CREDENTIAL_CATEGORIES.map((category) => ({
+    ...category,
+    providers: category.providers.map((guide) => {
+      const plain: Record<string, unknown> = { ...guide };
+      delete plain.pattern;
+      return plain as unknown as Omit<CredentialGuide, "pattern">;
+    }),
+  }));
+}

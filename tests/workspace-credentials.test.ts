@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { Miniflare } from "miniflare";
 import { decryptSecret, encryptSecret } from "../lib/credentials/crypto";
-import { CREDENTIAL_CATEGORIES, credentialGuide } from "../lib/credentials/catalog";
+import { CREDENTIAL_CATEGORIES, clientCategories, credentialGuide } from "../lib/credentials/catalog";
 import { CredentialInputError, checkKeyShape, deleteCredential, listCredentials, readCredential, saveCredential, setCredentialStatus } from "../lib/credentials/store";
 import { verifyKey } from "../lib/credentials/verify";
 
@@ -66,4 +66,14 @@ test("verification maps provider answers without throwing", async () => {
   assert.equal(await verifyKey("openai", OPENAI_KEY, answer(401)), "invalid");
   assert.equal(await verifyKey("tavily", "tvly-x", answer(500)), "unreachable");
   assert.equal(await verifyKey("google", "AIza", (async () => { throw new Error("offline"); }) as typeof fetch), "unreachable");
+});
+
+test("guides handed to the browser are plain data with no RegExp", () => {
+  const plain = clientCategories();
+  const walk = (value: unknown): void => {
+    assert.ok(!(value instanceof RegExp), "a RegExp cannot be passed to a client component");
+    if (value && typeof value === "object") Object.values(value).forEach(walk);
+  };
+  walk(plain);
+  assert.deepEqual(JSON.parse(JSON.stringify(plain)), plain);
 });
