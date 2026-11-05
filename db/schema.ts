@@ -140,6 +140,17 @@ export const appUsers = sqliteTable("app_users", {
   disabledAt: text("disabled_at"),
 });
 
+export const workspaceCredentials = sqliteTable("workspace_credentials", {
+  provider: text("provider").primaryKey(),
+  ciphertext: text("ciphertext").notNull(),
+  iv: text("iv").notNull(),
+  last4: text("last4").notNull(),
+  status: text("status").notNull().default("unchecked"),
+  checkedAt: text("checked_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const subscriptions = sqliteTable("subscriptions", {
   id: text("id").primaryKey(),
   providerId: text("provider_id").references(() => providers.id),

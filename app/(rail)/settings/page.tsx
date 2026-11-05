@@ -11,16 +11,19 @@ import { SETTINGS_TABS, formatUsd, formatMs, resolveView, type SettingsTab } fro
 import { defaultModulePolicies } from "../../../lib/ai-routing/module-policy-registry";
 import { routingPolicyV1 } from "../../../lib/ai-routing/routing-policy";
 import { getAiRouterHealth, getServerAiQuotaAdvisor } from "../../../lib/ai-routing/service";
-import { workspaceDb } from "../../../lib/workspace/server";
+import { runtimeEnv, workspaceDb } from "../../../lib/workspace/server";
 import { EconomyOrderControl } from "../../../components/rail/economy-order-control";
 import { readEconomyOrder } from "../../../lib/ai-routing/economy-order";
+import { ProviderKeysPanel } from "../../../components/rail/provider-keys-panel";
+import { CREDENTIAL_CATEGORIES } from "../../../lib/credentials/catalog";
+import { listCredentials } from "../../../lib/credentials/store";
 
 export const metadata: Metadata = { title: "Settings" };
 export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const tabLabels: Record<SettingsTab, string> = { budgets: "Budgets & quotas", models: "Models & routing", intake: "Email capture" };
+const tabLabels: Record<SettingsTab, string> = { budgets: "Budgets & quotas", models: "Models & routing", keys: "Provider keys", intake: "Email capture" };
 
 export default async function SettingsPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
@@ -31,6 +34,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
   const budgets = tab === "budgets" ? await loadBudgets(params) : null;
   const health = tab === "models" ? await getAiRouterHealth() : null;
   const economyOrder = tab === "models" ? await readEconomyOrder(workspaceDb()).catch(() => null) : null;
+  const credentials = tab === "keys" ? await listCredentials(workspaceDb()) : null;
   const intake = tab === "intake" ? await loadIntakeSettings(await getSupabaseSession()) : null;
   const verification = typeof params.verification === "string" ? params.verification : undefined;
   return (
@@ -44,6 +48,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
       <div className="mt-6 space-y-6">
         {budgets ? <SettingsForm budget={budgets.budget} exchangeRate={budgets.exchangeRate} quotas={budgets.quotas} /> : null}
         {health ? <ModelsTab health={health} economyOrder={economyOrder} /> : null}
+        {credentials ? (
+          <Card title="Provider keys">
+            <ProviderKeysPanel categories={CREDENTIAL_CATEGORIES} initial={credentials} storageReady={typeof runtimeEnv().CREDENTIALS_MASTER_KEY === "string" && String(runtimeEnv().CREDENTIALS_MASTER_KEY).trim().length >= 32} />
+          </Card>
+        ) : null}
         {intake ? <EmailIntakeSettings {...intake} verification={verification} /> : null}
       </div>
     </>
