@@ -11,23 +11,27 @@ import { SETTINGS_TABS, formatUsd, formatMs, resolveView, type SettingsTab } fro
 import { defaultModulePolicies } from "../../../lib/ai-routing/module-policy-registry";
 import { routingPolicyV1 } from "../../../lib/ai-routing/routing-policy";
 import { getAiRouterHealth, getServerAiQuotaAdvisor } from "../../../lib/ai-routing/service";
-import { runtimeEnv, workspaceDb } from "../../../lib/workspace/server";
+import { isAdmin, currentWorkspace, runtimeEnv, workspaceDb } from "../../../lib/workspace/server";
 import { EconomyOrderControl } from "../../../components/rail/economy-order-control";
 import { readEconomyOrder } from "../../../lib/ai-routing/economy-order";
 import { ProviderKeysPanel } from "../../../components/rail/provider-keys-panel";
 import { CREDENTIAL_CATEGORIES } from "../../../lib/credentials/catalog";
 import { listCredentials } from "../../../lib/credentials/store";
+import { UsersPanel } from "../../../components/rail/users-panel";
+import { listUsers } from "../../../lib/users/store";
 
 export const metadata: Metadata = { title: "Settings" };
 export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const tabLabels: Record<SettingsTab, string> = { budgets: "Budgets & quotas", models: "Models & routing", keys: "Provider keys", intake: "Email capture" };
+const tabLabels: Record<SettingsTab, string> = { budgets: "Budgets & quotas", models: "Models & routing", keys: "Provider keys", intake: "Email capture", users: "Users" };
 
 export default async function SettingsPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
-  const tab = resolveView(SETTINGS_TABS, params.tab);
+  const admin = isAdmin();
+  const visibleTabs = SETTINGS_TABS.filter((id) => id !== "users" || admin);
+  const tab = resolveView(visibleTabs, params.tab);
   const scope = typeof params.scope === "string" ? `&scope=${encodeURIComponent(params.scope)}` : "";
   // Data is loaded here, not in async child components, so every panel is a
   // plain synchronous render (the page can be rendered to static markup).
@@ -35,6 +39,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
   const health = tab === "models" ? await getAiRouterHealth() : null;
   const economyOrder = tab === "models" ? await readEconomyOrder(workspaceDb()).catch(() => null) : null;
   const credentials = tab === "keys" ? await listCredentials(workspaceDb()) : null;
+  const users = tab === "users" ? await listUsers(currentWorkspace().db, runtimeEnv()).catch(() => []) : null;
   const intake = tab === "intake" ? await loadIntakeSettings(await getSupabaseSession()) : null;
   const verification = typeof params.verification === "string" ? params.verification : undefined;
   return (
@@ -44,13 +49,18 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
         description="Budgets, AI task quotas, model routing and capture configuration. Day-to-day AI usage lives in Dashboards."
         actions={<ButtonLink href="/dashboards">Open Dashboards</ButtonLink>}
       />
-      <TabLinks label="Settings sections" tabs={SETTINGS_TABS.map((id) => ({ href: `/settings?tab=${id}${scope}`, label: tabLabels[id], active: id === tab }))} />
+      <TabLinks label="Settings sections" tabs={visibleTabs.map((id) => ({ href: `/settings?tab=${id}${scope}`, label: tabLabels[id], active: id === tab }))} />
       <div className="mt-6 space-y-6">
         {budgets ? <SettingsForm budget={budgets.budget} exchangeRate={budgets.exchangeRate} quotas={budgets.quotas} /> : null}
         {health ? <ModelsTab health={health} economyOrder={economyOrder} /> : null}
         {credentials ? (
           <Card title="Provider keys">
             <ProviderKeysPanel categories={CREDENTIAL_CATEGORIES} initial={credentials} storageReady={typeof runtimeEnv().CREDENTIALS_MASTER_KEY === "string" && String(runtimeEnv().CREDENTIALS_MASTER_KEY).trim().length >= 32} />
+          </Card>
+        ) : null}
+        {users ? (
+          <Card title="Users">
+            <UsersPanel initial={users} />
           </Card>
         ) : null}
         {intake ? <EmailIntakeSettings {...intake} verification={verification} /> : null}
