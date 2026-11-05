@@ -144,3 +144,9 @@ test("a member carries the pooled allowance the admin set, and the default when 
   assert.equal((await resolveWorkspace(legacyRow, "f@example.com")).pooledCapUsd, 5);
   assert.equal((await resolveWorkspace(environment({}), "a@example.com")).pooledCapUsd, null, "the admin has no pooled allowance");
 });
+
+test("email capture paths are admin-only", async () => {
+  const { isAdminOnlyPath } = await import("../lib/workspace/context");
+  for (const path of ["/email-intake/verify-address", "/api/v1/email-intake/settings/handle", "/email-intake/release-notes"]) assert.ok(isAdminOnlyPath(path), path);
+  for (const path of ["/settings", "/api/v1/settings/credentials", "/dataset", "/api/v1/email-intakes"]) assert.ok(!isAdminOnlyPath(path), path);
+});

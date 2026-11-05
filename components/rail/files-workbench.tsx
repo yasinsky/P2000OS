@@ -452,7 +452,7 @@ function FormatChip({ emoji, tone = "brand", children }: { emoji: string; tone?:
   );
 }
 
-export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOnly }: { rows: DatasetFileRow[]; archivedRows?: DatasetFileRow[]; companies: Company[]; attentionOnly: boolean }) {
+export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOnly, emailCapture = true }: { rows: DatasetFileRow[]; archivedRows?: DatasetFileRow[]; companies: Company[]; attentionOnly: boolean; emailCapture?: boolean }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const previewId = useId();
@@ -819,10 +819,12 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
             {errors.map((message) => <p key={message} role="alert" className="mt-1 text-sm text-danger">{message}</p>)}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <a href="/settings?tab=intake" className="text-sm text-brand-ink hover:underline">Capture address</a>
-            <Button variant="outlined" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured()}>
-              {importing ? `Preparing ${importing.done}/${importing.total}…` : "Review captured emails"}
-            </Button>
+            {emailCapture ? <a href="/settings?tab=intake" className="text-sm text-brand-ink hover:underline">Capture address</a> : null}
+            {emailCapture ? (
+              <Button variant="outlined" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured()}>
+                {importing ? `Preparing ${importing.done}/${importing.total}…` : "Review captured emails"}
+              </Button>
+            ) : null}
             <Button disabled={converting > 0} onClick={() => input.current?.click()}>Upload files</Button>
           </div>
         </div>

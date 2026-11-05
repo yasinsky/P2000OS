@@ -180,6 +180,11 @@ export async function resolveWorkspace(env: WorkspaceEnv, email: string | null, 
   return memberWorkspace(env, normalised, found.row.workspaceId, Number.isFinite(allowance) && allowance >= 0 ? allowance : DEFAULT_POOLED_CAP_USD);
 }
 
+/** Email capture runs on the admin's mailbox and Postmark account, so members never reach it. */
+export function isAdminOnlyPath(pathname: string) {
+  return /^\/(api\/v1\/)?email-intake(\/|$)/.test(pathname);
+}
+
 /** Every workspace that background jobs should run for: the admin's, then each active member's. */
 export async function listWorkspaces(env: WorkspaceEnv): Promise<Workspace[]> {
   const workspaces = [adminWorkspace(env)];

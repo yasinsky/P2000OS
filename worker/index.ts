@@ -6,6 +6,7 @@ import { getCompetitiveIntelligenceService } from "../lib/competitive-intelligen
 import { authenticateAtWorkerBoundary } from "../lib/auth/cloudflare-access-boundary";
 import {
   WorkspaceAccessError,
+  isAdminOnlyPath,
   listWorkspaces,
   resolveWorkspace,
   runInWorkspace,
@@ -102,6 +103,9 @@ const worker = {
         return Response.json({ error: error.code }, { status: error.status, headers: { "Cache-Control": "no-store" } });
       }
       throw error;
+    }
+    if (workspace.role !== "admin" && isAdminOnlyPath(url.pathname)) {
+      return Response.json({ error: "ADMIN_ONLY" }, { status: 403, headers: { "Cache-Control": "no-store" } });
     }
     await loadWorkspaceKeys(workspace, masterKeyOf(env));
     return runInWorkspace(workspace, () => handleRequest(request, env, ctx, url));

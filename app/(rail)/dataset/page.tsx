@@ -5,6 +5,7 @@ import { CompanyLogo } from "../../../components/company-logo";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
 import { ArchiveSection, DismissButton } from "../../../components/rail/archive-controls";
 import { DatasetActions } from "../../../components/rail/dataset-actions";
+import { isAdmin } from "../../../lib/workspace/server";
 import { FilesWorkbench } from "../../../components/rail/files-workbench";
 import { CaptureToolControl } from "../../../components/rail/capture-tool-control";
 import { BackfillButton } from "../../../components/rail/backfill-button";
@@ -125,7 +126,7 @@ async function FilesTab({ params, attention, scope, scopeCompanies }: { params: 
   return <>
     <ResultPagination page={all} href={paramsHref("/dataset", params)} label="Files" />
     <p className="text-xs text-ink-muted">File search, labels and bulk selection apply to this page. Use the page links to inspect more matching files.</p>
-    <FilesWorkbench rows={rows} archivedRows={archived?.items ?? []} companies={scopeCompanies} attentionOnly={attention} />
+    <FilesWorkbench rows={rows} archivedRows={archived?.items ?? []} companies={scopeCompanies} attentionOnly={attention} emailCapture={isAdmin()} />
     {archived ? <ResultPagination page={archived} href={paramsHref("/dataset", params)} pageKey="archivePage" label="Archived files" /> : <Unavailable what="Archived files" />}
   </>;
 }

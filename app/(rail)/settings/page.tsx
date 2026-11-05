@@ -30,7 +30,7 @@ const tabLabels: Record<SettingsTab, string> = { budgets: "Budgets & quotas", mo
 export default async function SettingsPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
   const admin = isAdmin();
-  const visibleTabs = SETTINGS_TABS.filter((id) => id !== "users" || admin);
+  const visibleTabs = SETTINGS_TABS.filter((id) => (id !== "users" && id !== "intake") || admin);
   const tab = resolveView(visibleTabs, params.tab);
   const scope = typeof params.scope === "string" ? `&scope=${encodeURIComponent(params.scope)}` : "";
   // Data is loaded here, not in async child components, so every panel is a
