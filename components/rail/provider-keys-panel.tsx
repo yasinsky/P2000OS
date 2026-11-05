@@ -1,14 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import type { CredentialCategory } from "../../lib/credentials/catalog";
+import type { CredentialCategory, CredentialGuide } from "../../lib/credentials/catalog";
+
+// The key-shape RegExp stays on the server: a RegExp cannot be passed to a client component.
+export type ClientCategory = Omit<CredentialCategory, "providers"> & { providers: Omit<CredentialGuide, "pattern">[] };
 
 interface Connected { provider: string; last4: string; status: string }
 
 const STATUS_TEXT: Record<string, string> = { valid: "connected and accepted", invalid: "rejected by the provider", unchecked: "saved, not yet checked" };
 
 // Per-category setup guidance and key entry. Keys are write-only: the page only ever sees the last four characters.
-export function ProviderKeysPanel({ categories, initial, storageReady }: { categories: CredentialCategory[]; initial: Connected[]; storageReady: boolean }) {
+export function ProviderKeysPanel({ categories, initial, storageReady }: { categories: ClientCategory[]; initial: Connected[]; storageReady: boolean }) {
   const [connected, setConnected] = useState(() => new Map(initial.map((item) => [item.provider, item])));
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
