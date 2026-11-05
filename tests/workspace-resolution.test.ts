@@ -12,7 +12,7 @@ import {
   type WorkspaceEnv,
 } from "../lib/workspace/context";
 
-type Row = { role: string; workspaceId: string; disabledAt: string | null };
+type Row = { role: string; workspaceId: string; disabledAt: string | null; pooledCapUsd?: number };
 
 function fakeDb(users: Record<string, Row> | "missing", counter = { reads: 0 }) {
   return {
@@ -126,4 +126,21 @@ test("concurrent requests keep separate workspaces and separate service instance
   assert.equal(seen[1].instance, seen[3].instance);
   assert.notEqual(seen[0].instance, seen[1].instance);
   assert.deepEqual(seen.map((s) => s.id), ["admin", "friend", "admin", "friend"]);
+});
+
+test("a database error other than a missing table refuses access instead of making everyone admin", async () => {
+  const broken = { prepare() { return { bind() { return this; }, async first() { throw new Error("D1_ERROR: network connection lost"); } }; } } as unknown as D1Database;
+  await assert.rejects(
+    resolveWorkspace({ DB: broken } as unknown as WorkspaceEnv, "stranger@example.com"),
+    (error: unknown) => error instanceof WorkspaceAccessError && error.status === 503,
+  );
+});
+
+test("a member carries the pooled allowance the admin set, and the default when none is stored", async () => {
+  const withAllowance = environment({ "f@example.com": { role: "member", workspaceId: "friend", disabledAt: null, pooledCapUsd: 12 } as Row });
+  assert.equal((await resolveWorkspace(withAllowance, "f@example.com")).pooledCapUsd, 12);
+  clearWorkspaceCache();
+  const legacyRow = environment({ "f@example.com": { role: "member", workspaceId: "friend", disabledAt: null } });
+  assert.equal((await resolveWorkspace(legacyRow, "f@example.com")).pooledCapUsd, 5);
+  assert.equal((await resolveWorkspace(environment({}), "a@example.com")).pooledCapUsd, null, "the admin has no pooled allowance");
 });

@@ -17,7 +17,7 @@ function discoverersForWorkspace() {
 // Tavily is the preferred company-research engine when configured (TAVILY_API_KEY); it
 // falls back to the OpenAI web-search discoverer so discovery keeps working either way.
 export const discoverCompanyProfileWithWebSearch: ReturnType<typeof createCompanyProfileWebSearchDiscoverer> = async (input) => {
-  await assertWithinMonthlyCap(workspaceDb());
+  await assertWithinMonthlyCap(workspaceDb(), new Date(), providerKey("tavily") ? ["tavily"] : ["openai"]);
   const { webSearch, tavily } = discoverersForWorkspace();
   return providerKey("tavily") ? tavily(input) : webSearch(input);
 };

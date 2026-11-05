@@ -122,6 +122,7 @@ export const usageEvents = sqliteTable("usage_events", {
   errorMessage: text("error_message"),
   metadataJson: text("metadata_json").notNull().default("{}"),
   rawUsageJson: text("raw_usage_json").notNull().default("{}"),
+  keySource: text("key_source").notNull().default("pooled"),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [index("usage_timestamp_idx").on(table.timestamp), index("usage_workflow_idx").on(table.workflow)]);
 
@@ -138,6 +139,7 @@ export const appUsers = sqliteTable("app_users", {
   displayName: text("display_name"),
   createdAt: text("created_at").notNull(),
   disabledAt: text("disabled_at"),
+  pooledCapUsd: real("pooled_cap_usd").notNull().default(5),
 });
 
 export const workspaceCredentials = sqliteTable("workspace_credentials", {

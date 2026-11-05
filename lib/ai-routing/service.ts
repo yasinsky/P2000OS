@@ -141,7 +141,7 @@ export function getServerAiRouter() {
     providerHealth: healthMonitor.values,
     providerHealthMonitor: healthMonitor,
     concurrency,
-    quotaAdvisor: withMonthlyCap(workspaceDb(), getServerAiQuotaAdvisor()),
+    quotaAdvisor: withMonthlyCap(workspaceDb(), getServerAiQuotaAdvisor(), ["openai", "anthropic", "google"]),
     economyOrder: () => readEconomyOrder(workspaceDb()),
   });
   serverRouters.set(currentWorkspace().id, {

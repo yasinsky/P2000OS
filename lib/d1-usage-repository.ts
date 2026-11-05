@@ -1,3 +1,5 @@
+import { CREDENTIAL_PROVIDERS, type CredentialProvider } from "./credentials/catalog";
+import { resolveKey } from "./credentials/runtime";
 import { and, desc, eq, lte } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { exchangeRates, usageEvents } from "../db/schema";
@@ -54,6 +56,11 @@ export function issueFingerprint(input: {
   return [input.type, input.provider, input.model || input.workflow]
     .map(fingerprintPart)
     .join("|");
+}
+
+/** Which key paid for this call, taken from the workspace that is making it. */
+function keySourceFor(provider: string) {
+  return (CREDENTIAL_PROVIDERS as string[]).includes(provider) ? (resolveKey(provider as CredentialProvider)?.source ?? "pooled") : "pooled";
 }
 
 export class D1UsageRepository implements UsageRepository {
@@ -194,9 +201,9 @@ export class D1UsageRepository implements UsageRepository {
           provider_reported_cost_usd_micros, provider_reported_cost_sek_micros,
           confirmed_cost_usd_micros, confirmed_cost_sek_micros, rate_version_id,
           calculation_status, error_code, error_message, metadata_json,
-          raw_usage_json
+          raw_usage_json, key_source
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)`,
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         id,
@@ -238,6 +245,7 @@ export class D1UsageRepository implements UsageRepository {
         payload.status === "failed" ? "Provider operation failed" : null,
         JSON.stringify(sanitizeTelemetryObject(payload.metadata)),
         JSON.stringify(sanitizeTelemetryObject(payload.raw_usage)),
+        keySourceFor(payload.provider),
       )
       .run();
     return { id, calculationStatus: calculation.status };

@@ -24,6 +24,8 @@ export interface Workspace {
   files: WorkspaceBucket | null;
   /** Prepended to every R2 key so members never share objects with the admin. */
   filesPrefix: string;
+  /** Monthly USD a member may spend through the shared keys; null for the admin (own budget applies). */
+  pooledCapUsd: number | null;
 }
 
 export interface WorkspaceEnv {
@@ -44,11 +46,13 @@ export class WorkspaceAccessError extends Error {
 export const ADMIN_WORKSPACE_ID = "admin";
 const WORKSPACE_ID_PATTERN = /^[a-z][a-z0-9]{1,23}$/;
 const CACHE_TTL_MS = 60_000;
+export const DEFAULT_POOLED_CAP_USD = 5;
 
 interface UserRow {
   role: string;
   workspaceId: string;
   disabledAt: string | null;
+  pooledCapUsd?: number | null;
 }
 
 const storage = new AsyncLocalStorage<Workspace>();
@@ -90,10 +94,10 @@ export function bindingNameFor(workspaceId: string) {
 }
 
 export function adminWorkspace(env: WorkspaceEnv, email: string | null = null): Workspace {
-  return { id: ADMIN_WORKSPACE_ID, role: "admin", email, db: env.DB, files: env.FILES ?? null, filesPrefix: "" };
+  return { id: ADMIN_WORKSPACE_ID, role: "admin", email, db: env.DB, files: env.FILES ?? null, filesPrefix: "", pooledCapUsd: null };
 }
 
-function memberWorkspace(env: WorkspaceEnv, email: string | null, workspaceId: string): Workspace {
+function memberWorkspace(env: WorkspaceEnv, email: string | null, workspaceId: string, pooledCapUsd: number | null = DEFAULT_POOLED_CAP_USD): Workspace {
   if (!WORKSPACE_ID_PATTERN.test(workspaceId) || workspaceId === ADMIN_WORKSPACE_ID) {
     throw new WorkspaceAccessError(503, "WORKSPACE_INVALID", `Workspace id "${workspaceId}" is not valid.`);
   }
@@ -101,7 +105,7 @@ function memberWorkspace(env: WorkspaceEnv, email: string | null, workspaceId: s
   if (!db || typeof db.prepare !== "function") {
     throw new WorkspaceAccessError(503, "WORKSPACE_UNAVAILABLE", `No database is bound for workspace "${workspaceId}".`);
   }
-  return { id: workspaceId, role: "member", email, db, files: env.FILES ?? null, filesPrefix: `w/${workspaceId}/` };
+  return { id: workspaceId, role: "member", email, db, files: env.FILES ?? null, filesPrefix: `w/${workspaceId}/`, pooledCapUsd };
 }
 
 type Lookup = { kind: "legacy" } | { kind: "user"; row: UserRow } | { kind: "unknown" };
@@ -116,14 +120,31 @@ function adminEmails(env: WorkspaceEnv) {
   return new Set((env.ADMIN_EMAILS ?? "").split(",").map((value) => value.trim().toLowerCase()).filter(Boolean));
 }
 
+function missingTable(error: unknown) {
+  return error instanceof Error && /no such table/i.test(`${error.message} ${(error as { cause?: { message?: string } }).cause?.message ?? ""}`);
+}
+
+function missingColumn(error: unknown) {
+  return error instanceof Error && /no such column/i.test(`${error.message} ${(error as { cause?: { message?: string } }).cause?.message ?? ""}`);
+}
+
 async function lookupUser(env: WorkspaceEnv, email: string, now: number): Promise<Lookup> {
   const cached = lookups.get(email);
   if (cached && cached.expires > now) return cached.value;
   let value: Lookup;
   try {
-    const row = await env.DB.prepare(
-      "SELECT role, workspace_id AS workspaceId, disabled_at AS disabledAt FROM app_users WHERE email = ?",
-    ).bind(email).first<UserRow>();
+    let row: UserRow | null;
+    try {
+      row = await env.DB.prepare(
+        "SELECT role, workspace_id AS workspaceId, disabled_at AS disabledAt, pooled_cap_usd AS pooledCapUsd FROM app_users WHERE email = ?",
+      ).bind(email).first<UserRow>();
+    } catch (error) {
+      // Migration 0043 (the allowance column) may not be applied yet.
+      if (!missingColumn(error)) throw error;
+      row = await env.DB.prepare(
+        "SELECT role, workspace_id AS workspaceId, disabled_at AS disabledAt FROM app_users WHERE email = ?",
+      ).bind(email).first<UserRow>();
+    }
     if (row) {
       value = { kind: "user", row };
     } else {
@@ -131,8 +152,10 @@ async function lookupUser(env: WorkspaceEnv, email: string, now: number): Promis
       // No users registered yet: behave as before multi-user and treat every signed-in person as admin.
       value = any ? { kind: "unknown" } : { kind: "legacy" };
     }
-  } catch {
-    // The table is missing until migration 0041 is applied; keep the single-user behaviour.
+  } catch (error) {
+    // Only a missing table (migration 0041 not applied) keeps the single-user behaviour. Any other
+    // failure refuses the request rather than letting everyone in as admin.
+    if (!missingTable(error)) throw new WorkspaceAccessError(503, "USER_LOOKUP_FAILED", "Access could not be checked. Try again.");
     value = { kind: "legacy" };
   }
   lookups.set(email, { value, expires: now + CACHE_TTL_MS });
@@ -153,7 +176,8 @@ export async function resolveWorkspace(env: WorkspaceEnv, email: string | null, 
     throw new WorkspaceAccessError(403, "USER_NOT_REGISTERED", "This account has not been given access to the app.");
   }
   if (found.row.role === "admin") return adminWorkspace(env, normalised);
-  return memberWorkspace(env, normalised, found.row.workspaceId);
+  const allowance = Number(found.row.pooledCapUsd);
+  return memberWorkspace(env, normalised, found.row.workspaceId, Number.isFinite(allowance) && allowance >= 0 ? allowance : DEFAULT_POOLED_CAP_USD);
 }
 
 /** Every workspace that background jobs should run for: the admin's, then each active member's. */
