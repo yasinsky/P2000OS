@@ -3,6 +3,7 @@ import { D1UsageEventTelemetry } from "../ai-telemetry/d1-usage-telemetry";
 import { assertWithinMonthlyCap } from "../monthly-cap";
 import { createCompanyProfileWebSearchDiscoverer } from "./search-discovery";
 import { createCompanyProfileTavilyDiscoverer } from "./tavily-discovery";
+import { providerKey } from "../credentials/runtime";
 
 const discoverers = new Map<string, { webSearch: ReturnType<typeof createCompanyProfileWebSearchDiscoverer>; tavily: ReturnType<typeof createCompanyProfileTavilyDiscoverer> }>();
 
@@ -18,5 +19,5 @@ function discoverersForWorkspace() {
 export const discoverCompanyProfileWithWebSearch: ReturnType<typeof createCompanyProfileWebSearchDiscoverer> = async (input) => {
   await assertWithinMonthlyCap(workspaceDb());
   const { webSearch, tavily } = discoverersForWorkspace();
-  return process.env.TAVILY_API_KEY?.trim() ? tavily(input) : webSearch(input);
+  return providerKey("tavily") ? tavily(input) : webSearch(input);
 };

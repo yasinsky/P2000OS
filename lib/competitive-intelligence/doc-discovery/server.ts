@@ -1,3 +1,4 @@
+import { providerKey } from "../../credentials/runtime";
 import { perWorkspace, workspaceDb } from "../../workspace/server";
 import { Firecrawl } from "firecrawl";
 import { D1UsageEventTelemetry } from "../../ai-telemetry/d1-usage-telemetry";
@@ -56,11 +57,11 @@ function withUsage(transport: CaptureTransport, db: D1Database, secrets: string[
 export function configuredCaptureTools(): CaptureToolRegistry {
   const db = workspaceDb();
   const registry: CaptureToolRegistry = {};
-  const firecrawlKey = process.env.FIRECRAWL_API_KEY?.trim();
+  const firecrawlKey = providerKey("firecrawl");
   if (firecrawlKey) {
     registry.firecrawl = withUsage(createFirecrawlCaptureTransport(new Firecrawl({ apiKey: firecrawlKey, timeoutMs: 20_000, maxRetries: 0 }) as unknown as FirecrawlMapClient, [firecrawlKey]), db, [firecrawlKey]);
   }
-  const browserlessToken = process.env.BROWSERLESS_API_TOKEN?.trim();
+  const browserlessToken = providerKey("browserless");
   if (browserlessToken) {
     registry.browserless = withUsage(createBrowserlessCaptureTransport({ token: browserlessToken, baseUrl: process.env.COMPETITIVE_INTELLIGENCE_BROWSERLESS_BASE_URL?.trim() || undefined }), db, [browserlessToken]);
   }

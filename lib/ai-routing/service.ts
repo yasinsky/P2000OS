@@ -1,3 +1,4 @@
+import { keysVersion, resolveKey } from "../credentials/runtime";
 import { withMonthlyCap } from "../monthly-cap";
 import { readEconomyOrder } from "./economy-order";
 import { waitUntil } from "cloudflare:workers";
@@ -71,48 +72,64 @@ interface ServerRouterComponents {
 }
 
 // One router per workspace: each holds that workspace's database, health and (later) keys.
-const serverRouters = new Map<string, { router: SharedAiReasoningRouter; components: ServerRouterComponents }>();
+const serverRouters = new Map<string, { router: SharedAiReasoningRouter; components: ServerRouterComponents; keys: string }>();
 const serverQuotaAdvisors = new Map<string, AiQuotaAdvisor>();
 
+function pooledOnly(key: { source: string } | undefined, value: string | undefined) {
+  return key?.source === "pooled" ? value : undefined;
+}
+
+/** The process environment with the workspace's resolved provider keys laid over it. */
+function keyEnvironment(keys: Record<string, string | undefined>) {
+  const environment: Record<string, string | undefined> = { ...process.env };
+  for (const [name, value] of Object.entries(keys)) { if (value) environment[name] = value; else delete environment[name]; }
+  return environment;
+}
+
 export function getServerAiRouter() {
+  // Rebuilt when the workspace's keys change; the fingerprint also covers a pooled key rotation.
+  const openai = resolveKey("openai"), anthropic = resolveKey("anthropic"), google = resolveKey("google");
+  const keysFingerprint = [keysVersion(), openai?.value.slice(-6), anthropic?.value.slice(-6), google?.value.slice(-6)].join("|");
   const cached = serverRouters.get(currentWorkspace().id);
-  if (cached) return cached.router;
+  if (cached && cached.keys === keysFingerprint) return cached.router;
   const mockEnabled = process.env.AI_ROUTER_ENABLE_MOCK_PROVIDER === "true";
   const profiles = deduplicateModelProfiles([
-    ...createProviderModelProfiles(),
+    ...createProviderModelProfiles(keyEnvironment({ OPENAI_API_KEY: openai?.value, ANTHROPIC_API_KEY: anthropic?.value, GEMINI_API_KEY: google?.value })),
     ...createConfiguredModelProfiles(),
     ...(mockEnabled ? createSampleModelProfiles(true) : []),
   ]);
   const adapters = new ProviderAdapterRegistry();
   const healthMonitor = new ProviderHealthMonitor();
   const concurrency = new ModelConcurrencyManager();
-  if (process.env.OPENAI_API_KEY) {
+  if (openai) {
     adapters.register(
       new OpenAiProviderAdapter({
-        apiKey: process.env.OPENAI_API_KEY,
-        baseUrl: process.env.OPENAI_BASE_URL,
-        organization: process.env.OPENAI_ORGANIZATION,
-        project: process.env.OPENAI_PROJECT,
+        apiKey: openai.value,
+        // Endpoint, organisation and project belong to the shared account, never to someone's own key.
+        baseUrl: pooledOnly(openai, process.env.OPENAI_BASE_URL),
+        organization: pooledOnly(openai, process.env.OPENAI_ORGANIZATION),
+        project: pooledOnly(openai, process.env.OPENAI_PROJECT),
         healthCheckModel: process.env.OPENAI_MODEL,
       }),
     );
   }
-  if (process.env.ANTHROPIC_API_KEY) {
+  if (anthropic) {
     adapters.register(
       new AnthropicProviderAdapter({
-        apiKey: process.env.ANTHROPIC_API_KEY,
-        baseUrl: process.env.ANTHROPIC_BASE_URL,
-        apiVersion: process.env.ANTHROPIC_API_VERSION,
+        apiKey: anthropic.value,
+        baseUrl: pooledOnly(anthropic, process.env.ANTHROPIC_BASE_URL),
+        apiVersion: pooledOnly(anthropic, process.env.ANTHROPIC_API_VERSION),
         healthCheckModel: process.env.ANTHROPIC_MODEL,
       }),
     );
   }
-  if (process.env.GEMINI_API_KEY) {
-    adapters.register(new GeminiProviderAdapter({ apiKey: process.env.GEMINI_API_KEY, baseUrl: process.env.GEMINI_BASE_URL }));
+  if (google) {
+    adapters.register(new GeminiProviderAdapter({ apiKey: google.value, baseUrl: pooledOnly(google, process.env.GEMINI_BASE_URL) }));
   }
   if (mockEnabled) adapters.register(new DeterministicMockProvider("sample"));
   const telemetry = new D1RoutingTelemetry(workspaceDb());
-  const langfuseConfig = langfuseConfigFromEnv(process.env, waitUntil);
+  // Tracing goes to the admin's Langfuse project, so a member's prompts are never sent there.
+  const langfuseConfig = currentWorkspace().role === "admin" ? langfuseConfigFromEnv(process.env, waitUntil) : undefined;
   const router = new SharedAiReasoningRouter({
     policy: routingPolicyV1,
     models: new StaticModelRegistry(profiles),
@@ -130,6 +147,7 @@ export function getServerAiRouter() {
   serverRouters.set(currentWorkspace().id, {
     router,
     components: { modelCount: profiles.length, adapterRegistry: adapters, healthMonitor, concurrency },
+    keys: keysFingerprint,
   });
   return router;
 }

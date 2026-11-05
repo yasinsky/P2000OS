@@ -8,6 +8,7 @@ import { recognizeOrganisation } from "./recognition";
 import { getCiRepository } from "./repository";
 import { createCompanyProfileWebSearchDiscoverer } from "./search-discovery";
 import { getCompetitiveIntelligenceService } from "./service";
+import { providerKey } from "../credentials/runtime";
 
 const storeCache = new Map<string, D1OnboardingRepository>();
 const serviceCache = new Map<string, OnboardingService>();
@@ -36,8 +37,8 @@ function buildOnboardingService() {
     store: getOnboardingRepository(),
     ownCompany: { fetchHomepage: fetchPage, recognize },
     discovery: (operationId) => {
-      const tavilyKey = process.env.TAVILY_API_KEY?.trim();
-      const openAiKey = process.env.OPENAI_API_KEY?.trim();
+      const tavilyKey = providerKey("tavily");
+      const openAiKey = providerKey("openai");
       return {
         search: tavilyKey
           ? createTavilyDiscoverySearch({ apiKey: tavilyKey, operationId, telemetry })

@@ -8,6 +8,7 @@ import {
   type CompanySearchCitation,
   type CompanySearchDiscoverer,
 } from "./search-discovery";
+import { providerKey } from "../credentials/runtime";
 
 const TAVILY_MAX_QUERIES = 3;
 const TAVILY_MAX_RESULTS_PER_QUERY = 5;
@@ -103,7 +104,7 @@ export function createCompanyProfileTavilyDiscoverer(options: {
   timeoutMs?: number;
 } = {}): CompanySearchDiscoverer {
   return async (input) => {
-    const apiKey = process.env.TAVILY_API_KEY?.trim();
+    const apiKey = providerKey("tavily");
     if (!apiKey) {
       throw new SearchDiscoveryError(
         "Tavily company research is not configured.",

@@ -1,5 +1,6 @@
 import { monthStart } from "./monthly-cap";
 import { readWorkspaceSetting, writeWorkspaceSetting } from "./workspace-settings";
+import { providerKey } from "./credentials/runtime";
 
 /**
  * Credits for search and capture. Firecrawl and Tavily report a live balance; Browserless is
@@ -125,7 +126,7 @@ export function creditRow(provider: CreditProvider, entered: CreditPlan | null, 
 
 export async function readCreditRows(
   db: D1Database,
-  keys: { firecrawl?: string; tavily?: string } = { firecrawl: process.env.FIRECRAWL_API_KEY?.trim(), tavily: process.env.TAVILY_API_KEY?.trim() },
+  keys: { firecrawl?: string; tavily?: string } = { firecrawl: providerKey("firecrawl"), tavily: providerKey("tavily") },
   now = new Date(),
   fetcher: typeof fetch = fetch,
 ): Promise<CreditRow[]> {

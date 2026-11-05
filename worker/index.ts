@@ -1,4 +1,5 @@
 /** Cloudflare Worker entry point for the vinext-starter template. */
+import { loadWorkspaceKeys } from "../lib/credentials/runtime";
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
 import { getCompetitiveIntelligenceService } from "../lib/competitive-intelligence/service";
@@ -59,6 +60,11 @@ async function handleRequest(request: Request, env: Env, ctx: ExecutionContext, 
   return handler.fetch(request, env, ctx);
 }
 
+function masterKeyOf(env: Env) {
+  const value = (env as unknown as Record<string, unknown>).CREDENTIALS_MASTER_KEY;
+  return typeof value === "string" && value.trim().length >= 32 ? value : undefined;
+}
+
 /** Cron work for one workspace; each job runs against that workspace's database. */
 async function runDailyJobs(workspaceId: string): Promise<void> {
   const label = (event: string) => (workspaceId === "admin" ? event : `${event}:${workspaceId}`);
@@ -97,6 +103,7 @@ const worker = {
       }
       throw error;
     }
+    await loadWorkspaceKeys(workspace, masterKeyOf(env));
     return runInWorkspace(workspace, () => handleRequest(request, env, ctx, url));
   },
 
@@ -105,7 +112,10 @@ const worker = {
     setRuntimeEnvironment(env as unknown as WorkspaceEnv);
     ctx.waitUntil(
       listWorkspaces(env as unknown as WorkspaceEnv).then((workspaces) =>
-        Promise.all(workspaces.map((workspace) => runInWorkspace(workspace, () => runDailyJobs(workspace.id)))),
+        Promise.all(workspaces.map(async (workspace) => {
+          await loadWorkspaceKeys(workspace, masterKeyOf(env));
+          return runInWorkspace(workspace, () => runDailyJobs(workspace.id));
+        })),
       ),
     );
   },

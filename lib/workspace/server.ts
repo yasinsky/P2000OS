@@ -39,8 +39,9 @@ export function requireAdminWorkspace(): Workspace {
 }
 
 /** Cache entry per workspace id: a service holding a database or keys must never be shared. */
-export function perWorkspace<T>(cache: Map<string, T>, create: () => T): T {
-  const id = currentWorkspace().id;
+/** `variant` rebuilds the entry when something it was built from (such as the keys) changes. */
+export function perWorkspace<T>(cache: Map<string, T>, create: () => T, variant = ""): T {
+  const id = variant ? `${currentWorkspace().id}#${variant}` : currentWorkspace().id;
   let value = cache.get(id);
   if (value === undefined) {
     value = create();

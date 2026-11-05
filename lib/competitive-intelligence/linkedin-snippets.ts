@@ -2,6 +2,7 @@ import { normalizeEvidenceText, sha256 } from "./content";
 import { SourceAcquisitionError, type AcquiredDocument } from "./collection";
 import { runTavilySearch } from "./tavily-discovery";
 import { normalizePublicUrl } from "./validation";
+import { providerKey } from "../credentials/runtime";
 
 const LINKEDIN_SNIPPET_LIMIT = 8;
 
@@ -26,7 +27,7 @@ export async function acquireLinkedInSnippets(
   inputUrl: string,
   options: { fetcher?: typeof fetch } = {},
 ): Promise<AcquiredDocument> {
-  const apiKey = process.env.TAVILY_API_KEY?.trim();
+  const apiKey = providerKey("tavily");
   if (!apiKey) {
     throw new SourceAcquisitionError(
       "LinkedIn is collected through search snippets, which needs Tavily to be configured.",

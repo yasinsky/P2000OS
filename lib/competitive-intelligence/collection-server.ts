@@ -6,11 +6,12 @@ import {
   type PublicPageRenderer,
   SourceAcquisitionError,
 } from "./collection";
+import { keysVersion, providerKey } from "../credentials/runtime";
 
 const rendererCache = new Map<string, PublicPageRenderer>();
 
 export function getServerFirecrawlRenderer() {
-  const apiKey = process.env.FIRECRAWL_API_KEY?.trim();
+  const apiKey = providerKey("firecrawl");
   if (!apiKey) {
     throw new SourceAcquisitionError(
       "Firecrawl is the primary collector but its API key is missing.",
@@ -30,7 +31,7 @@ export function getServerFirecrawlRenderer() {
     }),
     proxy,
     telemetry: new D1UsageEventTelemetry(workspaceDb()),
-  }));
+  }), `${keysVersion()}|${apiKey.slice(-6)}`);
 }
 
 const CI_RENDERER_TIMEOUT_MS = 20_000;

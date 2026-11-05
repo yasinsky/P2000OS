@@ -9,6 +9,7 @@ import { parseFeed } from "./feed-adapter";
 import { createHostThrottle, robotsCrawlDelayMs } from "./host-throttle";
 import { CiValidationError } from "./types";
 import { normalizePublicUrl } from "./validation";
+import { providerKey } from "../credentials/runtime";
 
 export const CI_FETCH_LIMITS = {
   maxRedirects: 3,
@@ -300,7 +301,7 @@ export function createFirecrawlRenderer(options: {
 
 async function configuredRenderer(fetcherWasInjected: boolean) {
   if (fetcherWasInjected) return undefined;
-  if (!process.env.FIRECRAWL_API_KEY?.trim()) return undefined;
+  if (!providerKey("firecrawl")) return undefined;
   return import("./collection-server").then(
     (module) => module.getServerFirecrawlRenderer(),
   );
@@ -310,7 +311,7 @@ async function configuredRenderer(fetcherWasInjected: boolean) {
 // tool (Firecrawl or Browserless) is used, and only when one is configured server-side.
 async function configuredRobotsFallback(fetcherWasInjected: boolean): Promise<RobotsFallback | undefined> {
   if (fetcherWasInjected) return undefined;
-  if (!process.env.FIRECRAWL_API_KEY?.trim() && !process.env.BROWSERLESS_API_TOKEN?.trim()) return undefined;
+  if (!providerKey("firecrawl") && !providerKey("browserless")) return undefined;
   return import("./doc-discovery/server").then((module) => module.getServerRobotsFallback()).catch(() => undefined);
 }
 

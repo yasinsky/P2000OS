@@ -10,6 +10,7 @@ import {
 } from "./validation";
 import { runTavilySearch, type TavilySearchResult } from "./tavily-discovery";
 import type { UsageEventTelemetry } from "../ai-telemetry/d1-usage-telemetry";
+import { providerKey } from "../credentials/runtime";
 
 const MAX_RECOGNITION_RESULTS = 8;
 const MAX_HOMEPAGE_BYTES = 600_000;
@@ -295,7 +296,7 @@ export async function recognizeOrganisation(
       message: "Official website validated.",
     };
   }
-  const apiKey = process.env.TAVILY_API_KEY?.trim();
+  const apiKey = providerKey("tavily");
   if (!apiKey) {
     return {
       state: "no_match",

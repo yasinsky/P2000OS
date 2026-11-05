@@ -4,6 +4,7 @@ import {
   CredentialInputError, deleteCredential, listCredentials, normaliseKey, saveCredential, setCredentialStatus,
 } from "../../../../../lib/credentials/store";
 import { verifyKey } from "../../../../../lib/credentials/verify";
+import { clearWorkspaceKeys } from "../../../../../lib/credentials/runtime";
 import { currentWorkspace, runtimeEnv } from "../../../../../lib/workspace/server";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +32,7 @@ export async function PUT(request: Request) {
     if (error instanceof CredentialInputError) return NextResponse.json({ error: error.message }, { status: 400 });
     throw error;
   }
+  clearWorkspaceKeys(workspace.id);
   const result = await verifyKey(provider as CredentialProvider, key);
   if (result !== "unreachable") await setCredentialStatus(workspace.db, provider, result);
   return NextResponse.json({ provider, status: result === "unreachable" ? "unchecked" : result, last4: key.slice(-4) });
@@ -40,5 +42,6 @@ export async function DELETE(request: Request) {
   const provider = new URL(request.url).searchParams.get("provider") ?? "";
   if (!credentialGuide(provider)) return NextResponse.json({ error: "Unknown provider." }, { status: 400 });
   await deleteCredential(currentWorkspace().db, provider);
+  clearWorkspaceKeys(currentWorkspace().id);
   return NextResponse.json({ provider });
 }
