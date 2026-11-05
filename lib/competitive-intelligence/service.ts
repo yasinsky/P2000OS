@@ -1,3 +1,4 @@
+import { perWorkspace } from "../workspace/server";
 import { ANSWER_ENTITY_TYPE, questionCompanyId } from "./assistant-questions";
 import { selectBackfillEntries } from "./backfill";
 import { parseFeed, type FeedEntry } from "./feed-adapter";
@@ -2634,9 +2635,8 @@ export class CompetitiveIntelligenceService {
   }
 }
 
-let service: CompetitiveIntelligenceService | undefined;
+const serviceCache = new Map<string, CompetitiveIntelligenceService>();
 
 export function getCompetitiveIntelligenceService() {
-  service ??= new CompetitiveIntelligenceService();
-  return service;
+  return perWorkspace(serviceCache, () => new CompetitiveIntelligenceService());
 }

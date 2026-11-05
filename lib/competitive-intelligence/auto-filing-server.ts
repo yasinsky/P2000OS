@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { workspaceDb } from "../workspace/server";
 import { getServerAiRouter } from "../ai-routing/service";
 import { readMonthlyCap } from "../monthly-cap";
 import { fileNewEvidence } from "./auto-filing";
@@ -20,9 +20,9 @@ export function runAutoFiling() {
   const signals = getCiRepository().signals;
   const events = getEventRepository();
   return fileNewEvidence({
-    db: env.DB,
+    db: workspaceDb(),
     listCompaniesWithNewEvidence: async (limit) => {
-      const rows = await env.DB.prepare(`
+      const rows = await workspaceDb().prepare(`
         SELECT c.id FROM ci_companies c
         WHERE c.status = 'active' AND c.category = 'competitor'
           AND EXISTS (SELECT 1 FROM ci_evidence e WHERE e.company_id = c.id AND e.retrieved_at > ?
@@ -50,7 +50,7 @@ export function runAutoFiling() {
 export async function runWeeklyRefresh() {
   const service = getCompetitiveIntelligenceService();
   return refreshCompetitorSources({
-    db: env.DB,
+    db: workspaceDb(),
     loadRegister: () => getDossierRepository().loadRegister(),
     listCompetitorIds: async () => (await getCiRepository().listCompanies({ category: "competitor" })).map((company) => company.id),
     adoptSource: ({ companyId, url, sourceClass }) => service.createSource(companyId, { url, sourceType: sourceClass, label: CI_SOURCE_CLASS_LABELS[sourceClass] }),
@@ -60,7 +60,7 @@ export async function runWeeklyRefresh() {
 
 /** Regulator analysis fills the attributes; relevance suggestions cover one competitor per run. */
 export async function runEnrichment() {
-  const cap = await readMonthlyCap(env.DB);
+  const cap = await readMonthlyCap(workspaceDb());
   if (cap.capUsd == null || cap.exceeded) return { status: "skipped" as const };
   const repository = getCiRepository();
   const service = getCompetitiveIntelligenceService();

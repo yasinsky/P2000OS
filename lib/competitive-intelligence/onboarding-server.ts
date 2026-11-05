@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { perWorkspace, workspaceDb } from "../workspace/server";
 import { D1UsageEventTelemetry } from "../ai-telemetry/d1-usage-telemetry";
 import { createBoundedPageFetcher, createOpenAiDiscoverySearch, createTavilyDiscoverySearch } from "./competitor-discovery-providers";
 import type { CiBusinessDatabaseProvider } from "./competitor-discovery";
@@ -8,13 +8,13 @@ import { recognizeOrganisation } from "./recognition";
 import { getCiRepository } from "./repository";
 import { createCompanyProfileWebSearchDiscoverer } from "./search-discovery";
 import { getCompetitiveIntelligenceService } from "./service";
+import { providerKey } from "../credentials/runtime";
 
-let store: D1OnboardingRepository | undefined;
-let service: OnboardingService | undefined;
+const storeCache = new Map<string, D1OnboardingRepository>();
+const serviceCache = new Map<string, OnboardingService>();
 
 export function getOnboardingRepository() {
-  store ??= new D1OnboardingRepository(env.DB);
-  return store;
+  return perWorkspace(storeCache, () => new D1OnboardingRepository(workspaceDb()));
 }
 
 /** No business-database provider ships today; the interface exists and the method is skipped. */
@@ -23,19 +23,22 @@ function configuredBusinessDatabase(): CiBusinessDatabaseProvider | null {
 }
 
 export function getOnboardingService() {
-  if (service) return service;
-  const telemetry = new D1UsageEventTelemetry(env.DB);
+  return perWorkspace(serviceCache, buildOnboardingService);
+}
+
+function buildOnboardingService() {
+  const telemetry = new D1UsageEventTelemetry(workspaceDb());
   const fetchPage = createBoundedPageFetcher();
   const ciRepository = getCiRepository();
   const recognize = (name: string) => recognizeOrganisation({ name, category: "competitor" }, { telemetry });
-  service = new OnboardingService({
+  return new OnboardingService({
     repository: ciRepository,
     service: getCompetitiveIntelligenceService(),
     store: getOnboardingRepository(),
     ownCompany: { fetchHomepage: fetchPage, recognize },
     discovery: (operationId) => {
-      const tavilyKey = process.env.TAVILY_API_KEY?.trim();
-      const openAiKey = process.env.OPENAI_API_KEY?.trim();
+      const tavilyKey = providerKey("tavily");
+      const openAiKey = providerKey("openai");
       return {
         search: tavilyKey
           ? createTavilyDiscoverySearch({ apiKey: tavilyKey, operationId, telemetry })
@@ -61,5 +64,4 @@ export function getOnboardingService() {
       };
     },
   });
-  return service;
 }

@@ -46,6 +46,9 @@ const files = [
   resolve(root, "drizzle/0038_host_capture_override.sql"),
   resolve(root, "drizzle/0039_knowledge_relevance.sql"),
   resolve(root, "drizzle/0040_spend_visibility.sql"),
+  resolve(root, "drizzle/0041_app_users.sql"),
+  resolve(root, "drizzle/0042_workspace_credentials.sql"),
+  resolve(root, "drizzle/0043_pooled_spend.sql"),
 ];
 
 // Column-adding migrations cannot be re-run; skip each once its column exists.
@@ -63,6 +66,7 @@ const columnProbes = {
   "0037_documentation_discovery.sql": ["ci_sources", "last_snapshot_id"],
   "0038_host_capture_override.sql": ["ci_host_access", "override_until"],
   "0039_knowledge_relevance.sql": ["ci_company_knowledge_items", "relevance"],
+  "0043_pooled_spend.sql": ["usage_events", "key_source"],
 };
 
 for (const file of files) {

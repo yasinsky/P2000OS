@@ -14,6 +14,7 @@ import { CI_ACTIVE_ORGANISATION_LIMITS } from "../../../lib/competitive-intellig
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import { logFailure } from "../../../lib/monitoring";
 import ContextPage from "../context/page";
+import { providerKey } from "../../../lib/credentials/runtime";
 
 export const metadata: Metadata = { title: "Onboarding" };
 export const dynamic = "force-dynamic";
@@ -104,7 +105,7 @@ async function CompetitorsStepPanel({ status }: { status: OnboardingStatus }) {
     safe("candidates", () => service.listCandidates()),
     safe("counts", () => getCiRepository().countActiveCompaniesByCategory()),
   ]);
-  const searchConfigured = Boolean(process.env.TAVILY_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim());
+  const searchConfigured = Boolean(providerKey("tavily") || providerKey("openai"));
   return (
     <>
       <p className="mb-4 text-sm text-ink-muted">Find the companies you compete with. Suggestions come from review-site and comparison searches and from your own site&apos;s compare pages, each with where it was seen. This step is done with at least two competitors.</p>

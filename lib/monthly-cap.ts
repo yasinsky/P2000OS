@@ -1,9 +1,15 @@
 import type { QuotaChecker } from "./ai-routing/quota-advisor";
+import type { CredentialProvider } from "./credentials/catalog";
+import { resolveKey } from "./credentials/runtime";
+import { activeWorkspace } from "./workspace/context";
 
 /**
  * The workspace's monthly spend cap, in USD. It is the active row of `budgets`, measured
  * against recorded usage this UTC month, and it stops AI and search before they run.
  * Only recorded usage counts: a provider that reports nothing cannot reach the cap.
+ *
+ * The cap guards the shared (pooled) keys, so only spend paid from them counts. A member's cap is
+ * the allowance the admin set for them, and they can lower it but not raise it.
  */
 
 const MICROS_PER_USD = 1_000_000;
@@ -14,6 +20,8 @@ export interface MonthlyCapState {
   capUsd: number | null;
   spentUsd: number;
   exceeded: boolean;
+  /** True when the cap is the admin-set allowance for this member rather than their own setting. */
+  fixedByAdmin?: boolean;
 }
 
 export class MonthlyCapReachedError extends Error {
@@ -36,12 +44,14 @@ export async function readMonthlyCap(db: D1Database, now = new Date()): Promise<
     `).bind(PROJECT_ID, today, today).first<{ amountMicros: number }>(),
     db.prepare(`
       SELECT COALESCE(SUM(COALESCE(confirmed_cost_usd_micros, provider_reported_cost_usd_micros, estimated_cost_usd_micros)), 0) AS micros
-      FROM usage_events WHERE timestamp >= ?
+      FROM usage_events WHERE timestamp >= ? AND key_source = 'pooled'
     `).bind(monthStart(now)).first<{ micros: number }>(),
   ]);
-  const capUsd = budget ? Number(budget.amountMicros) / MICROS_PER_USD : null;
+  const own = budget ? Number(budget.amountMicros) / MICROS_PER_USD : null;
+  const allowance = activeWorkspace()?.role === "member" ? activeWorkspace()!.pooledCapUsd : null;
+  const capUsd = allowance == null ? own : own == null ? allowance : Math.min(own, allowance);
   const spentUsd = Number(usage?.micros ?? 0) / MICROS_PER_USD;
-  return { capUsd, spentUsd, exceeded: capUsd != null && spentUsd >= capUsd };
+  return { capUsd, spentUsd, exceeded: capUsd != null && spentUsd >= capUsd, ...(allowance != null ? { fixedByAdmin: own == null || allowance <= own } : {}) };
 }
 
 /** Replaces the active cap; null removes it. Earlier caps stay as history. */
@@ -62,15 +72,26 @@ export async function saveMonthlyCap(db: D1Database, capUsd: number | null, now 
   return readMonthlyCap(db, now);
 }
 
-export async function assertWithinMonthlyCap(db: D1Database, now = new Date()) {
+/**
+ * Spend only counts against the cap when it would be paid from a shared key. If every provider
+ * the call could use runs on the workspace's own key, the cap does not apply.
+ */
+export function spendsPooledKeys(providers: CredentialProvider[]) {
+  const resolved = providers.map((provider) => resolveKey(provider)).filter(Boolean);
+  return resolved.length === 0 || resolved.some((key) => key!.source === "pooled");
+}
+
+export async function assertWithinMonthlyCap(db: D1Database, now = new Date(), providers?: CredentialProvider[]) {
+  if (providers && !spendsPooledKeys(providers)) return;
   const state = await readMonthlyCap(db, now);
   if (state.exceeded) throw new MonthlyCapReachedError(state);
 }
 
 /** Puts the cap in front of the per-task quotas, so every routed AI task is covered. */
-export function withMonthlyCap(db: D1Database, quotas: QuotaChecker): QuotaChecker {
+export function withMonthlyCap(db: D1Database, quotas: QuotaChecker, providers?: CredentialProvider[]): QuotaChecker {
   return {
     async checkQuota(scopeType, scopeId, estimatedCostUsd) {
+      if (providers && !spendsPooledKeys(providers)) return quotas.checkQuota(scopeType, scopeId, estimatedCostUsd);
       const state = await readMonthlyCap(db);
       if (state.capUsd != null && state.spentUsd + estimatedCostUsd > state.capUsd) {
         return {

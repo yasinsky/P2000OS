@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { workspaceDb } from "../../../../lib/workspace/server";
 import { NextResponse } from "next/server";
 import { isValidIngestionKey } from "../../../../lib/api-auth";
 import { D1UsageRepository } from "../../../../lib/d1-usage-repository";
@@ -47,7 +47,7 @@ async function postUsageEventResponse(request: Request) {
   try {
     const result = await ingestUsageEvent(
       parsed.data,
-      new D1UsageRepository(env.DB),
+      new D1UsageRepository(workspaceDb()),
     );
     console.info(JSON.stringify({ requestId, traceId: parsed.data.trace_id, route: "/api/v1/usage-events", provider: parsed.data.provider, model: parsed.data.model, workflow: parsed.data.workflow, status: "stored" }));
     return NextResponse.json({ event_id: result.id, calculation_status: result.calculationStatus, duplicate: result.duplicate }, { status: result.duplicate ? 200 : 201 });

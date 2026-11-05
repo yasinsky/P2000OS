@@ -122,12 +122,34 @@ export const usageEvents = sqliteTable("usage_events", {
   errorMessage: text("error_message"),
   metadataJson: text("metadata_json").notNull().default("{}"),
   rawUsageJson: text("raw_usage_json").notNull().default("{}"),
+  keySource: text("key_source").notNull().default("pooled"),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [index("usage_timestamp_idx").on(table.timestamp), index("usage_workflow_idx").on(table.workflow)]);
 
 export const workspaceSettings = sqliteTable("workspace_settings", {
   key: text("key").primaryKey(),
   valueJson: text("value_json").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const appUsers = sqliteTable("app_users", {
+  email: text("email").primaryKey(),
+  role: text("role").notNull().default("member"),
+  workspaceId: text("workspace_id").notNull().default("admin"),
+  displayName: text("display_name"),
+  createdAt: text("created_at").notNull(),
+  disabledAt: text("disabled_at"),
+  pooledCapUsd: real("pooled_cap_usd").notNull().default(5),
+});
+
+export const workspaceCredentials = sqliteTable("workspace_credentials", {
+  provider: text("provider").primaryKey(),
+  ciphertext: text("ciphertext").notNull(),
+  iv: text("iv").notNull(),
+  last4: text("last4").notNull(),
+  status: text("status").notNull().default("unchecked"),
+  checkedAt: text("checked_at"),
+  createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
 

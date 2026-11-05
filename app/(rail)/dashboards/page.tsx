@@ -5,7 +5,7 @@ import { getServerAiQuotaAdvisor } from "../../../lib/ai-routing/service";
 import { getRoutingSummary } from "../../../lib/ai-routing/usage-summary";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import { aggregateFeedback, renderFeedbackReportMarkdown } from "../../../lib/competitive-intelligence/feedback-aggregation";
-import { env } from "cloudflare:workers";
+import { workspaceDb } from "../../../lib/workspace/server";
 import { getCostLabCostOverview, getSpendTotalRows } from "../../../lib/cost-lab-data";
 import { spendTotals, type SpendTotal } from "../../../lib/cost-lab-metrics";
 import { readCreditRows, type CreditRow } from "../../../lib/provider-credits";
@@ -73,7 +73,7 @@ async function SpendView({ period }: { period: { start: Date; endExclusive: Date
   const [overview, totalRows, credits] = await Promise.all([
     safe("spend", () => getCostLabCostOverview({ ...period, startInput: "", endInput: "", label: "" })),
     safe("spend_totals", () => getSpendTotalRows(period)),
-    safe("credits", () => readCreditRows(env.DB)),
+    safe("credits", () => readCreditRows(workspaceDb())),
   ]);
   if (!overview) return <Unavailable what="Spend data" />;
   const totals = totalRows ? spendTotals(totalRows) : null;

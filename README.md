@@ -147,6 +147,37 @@ Signals and Evidence retain their eight-stage classification and policy identifi
 | Implementation | Purchase & onboarding; Adoption & use | Related to both, not one equivalent stage |
 | Renewal & expansion | Renewal & expansion | Matching names do not establish a persona relation |
 
+## Multiple users
+
+Everyone signs in through the same Cloudflare Access emailed link. Who they are decides where they work:
+
+- **Admin** (you): the original `DB` database, all pages, Email Intake and Langfuse.
+- **Member**: their own D1 database, bound as `DB_<NAME>` (for example `DB_FRIEND`), their own R2 prefix `w/<name>/`, and their own provider keys. No Email Intake or Langfuse.
+
+`app_users` (in the admin database) maps email to role and workspace. While it is empty, everyone is admin, as before multi-user. `ADMIN_EMAILS` (comma-separated, a Worker var) always wins and is the way back in if the table is wrong.
+
+AI, Browserless, Firecrawl and Tavily are shared by default with a monthly allowance per member (default $5, set on Settings, Users; members can lower it, not raise it). Members can connect their own keys under Settings, Provider keys, and calls on their own keys do not count against the allowance. Keys are encrypted with the `CREDENTIALS_MASTER_KEY` secret.
+
+### Adding a member
+
+1. Create the database and bind it in `wrangler.jsonc`:
+   ```bash
+   npx wrangler d1 create p2000-friend
+   ```
+   ```jsonc
+   { "binding": "DB_FRIEND", "database_name": "p2000-friend", "database_id": "<id>", "migrations_dir": "drizzle" }
+   ```
+2. Apply every migration to the new database, and 0041-0043 to the admin database:
+   ```bash
+   npx wrangler d1 migrations apply p2000-friend --remote
+   npx wrangler d1 migrations apply p2000 --remote
+   ```
+3. Set the secret once: `npx wrangler secret put CREDENTIALS_MASTER_KEY` (32+ random characters; losing it makes saved member keys unreadable).
+4. Deploy, then add the person in Settings, Users.
+5. Add their email to the Cloudflare Access policy so they receive the login link.
+
+Pausing a member in Settings, Users stops their access and their background jobs; their data stays.
+
 ## Automation, monthly cap and spend visibility
 
 Phases 0-5 (PRs #101-#112) changed how the workspace fills itself. The authoritative design is [the requirements evaluation and plan](docs/pmm-os-requirements-improvement-plan.md).

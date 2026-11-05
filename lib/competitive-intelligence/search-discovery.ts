@@ -1,6 +1,7 @@
 import { normalizeEvidenceText } from "./content";
 import { normalizePublicUrl } from "./validation";
 import type { UsageEventTelemetry } from "../ai-telemetry/d1-usage-telemetry";
+import { providerKey } from "../credentials/runtime";
 
 const DEFAULT_SEARCH_TIMEOUT_MS = 120_000;
 const MIN_SEARCH_TIMEOUT_MS = 10_000;
@@ -235,7 +236,7 @@ export function createCompanyProfileWebSearchDiscoverer(options: {
   timeoutMs?: number;
 } = {}): CompanySearchDiscoverer {
   return async (input) => {
-    const apiKey = process.env.OPENAI_API_KEY?.trim();
+    const apiKey = providerKey("openai");
     if (!apiKey) {
       throw new SearchDiscoveryError(
         "OpenAI web search is not configured.",

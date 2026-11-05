@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { workspaceDb } from "./workspace/server";
 import { and, desc, eq, gte, isNull, lte, or } from "drizzle-orm";
 import { getDb } from "../db";
 import {
@@ -172,7 +172,7 @@ function mapRate(row: Row): RateDefinition {
 
 export async function getUsageEvents(reportingPeriod?: CostPeriod): Promise<UsageEvent[]> {
   const periodFilter = reportingPeriod ? "WHERE u.timestamp >= ? AND u.timestamp < ?" : "";
-  const statement = env.DB.prepare(`
+  const statement = workspaceDb().prepare(`
     SELECT u.id, u.external_event_id AS externalEventId, u.timestamp,
       u.received_at AS receivedAt, p.slug AS project, p.name AS projectName,
       u.module, u.workflow, u.task, pr.slug AS provider, pr.name AS providerName,
@@ -242,7 +242,7 @@ export async function getUsageEventsPage(reportingPeriod: CostPeriod, options: U
   const where = conditions.join(" AND ");
   const offset = (options.page - 1) * options.pageSize;
   const [rows, countRow, providerRows] = await Promise.all([
-    env.DB.prepare(`
+    workspaceDb().prepare(`
       SELECT u.id, u.external_event_id AS externalEventId, u.timestamp,
         u.received_at AS receivedAt, p.slug AS project, p.name AS projectName,
         u.module, u.workflow, u.task, pr.slug AS provider, pr.name AS providerName,
@@ -271,12 +271,12 @@ export async function getUsageEventsPage(reportingPeriod: CostPeriod, options: U
       WHERE ${where}
       ORDER BY u.timestamp DESC LIMIT ? OFFSET ?
     `).bind(...bindings, options.pageSize, offset).all<Row>(),
-    env.DB.prepare(`
+    workspaceDb().prepare(`
       SELECT COUNT(*) AS total
       FROM usage_events u JOIN providers pr ON pr.id = u.provider_id
       WHERE ${where}
     `).bind(...bindings).first<Row>(),
-    env.DB.prepare(`
+    workspaceDb().prepare(`
       SELECT DISTINCT pr.slug, pr.name
       FROM usage_events u JOIN providers pr ON pr.id = u.provider_id
       WHERE u.timestamp >= ? AND u.timestamp < ?
@@ -294,7 +294,7 @@ export async function getRates(reportingPeriod?: CostPeriod): Promise<RateDefini
   const periodFilter = reportingPeriod
     ? "WHERE r.effective_from < ? AND (r.effective_to IS NULL OR r.effective_to >= ?)"
     : "";
-  const statement = env.DB.prepare(`
+  const statement = workspaceDb().prepare(`
     SELECT r.id, p.slug AS provider, p.name AS providerName,
       p.status AS providerStatus, p.website_url AS providerWebsiteUrl,
       m.provider_model_id AS model, r.product_name AS name,
@@ -332,7 +332,7 @@ export type ProviderRateSummary = {
 export async function getProviderRateSummaries(
   reportingPeriod: CostPeriod,
 ): Promise<ProviderRateSummary[]> {
-  const result = await env.DB.prepare(`
+  const result = await workspaceDb().prepare(`
     SELECT p.slug, p.name, p.status, p.website_url AS websiteUrl,
       SUM(CASE WHEN r.status = 'active'
         AND r.effective_from < ?
@@ -365,7 +365,7 @@ export async function getIssues(reportingPeriod?: CostPeriod): Promise<Issue[]> 
   const periodFilter = reportingPeriod
     ? "WHERE i.status <> 'ignored' AND i.detected_at >= ? AND i.detected_at < ?"
     : "WHERE i.status <> 'ignored'";
-  const statement = env.DB.prepare(`
+  const statement = workspaceDb().prepare(`
     WITH ranked_issues AS (
       SELECT i.*,
         ROW_NUMBER() OVER (
@@ -439,7 +439,7 @@ export async function getIssues(reportingPeriod?: CostPeriod): Promise<Issue[]> 
 
 export async function getSubscriptions(reportingPeriod?: CostPeriod): Promise<Subscription[]> {
   const periodFilter = reportingPeriod ? "WHERE s.start_date < ?" : "";
-  const statement = env.DB.prepare(`
+  const statement = workspaceDb().prepare(`
     SELECT s.id, s.name, p.name AS provider, p.website_url AS providerWebsiteUrl,
       s.purpose, s.category,
       s.amount_micros AS amountMicros, s.currency, s.start_date AS startDate,
@@ -637,7 +637,7 @@ async function getCostWorkflowBreakdown(
   const valueExpression = successfulOnly
     ? "SUM(u.estimated_cost_usd_micros) * 1.0 / COUNT(*)"
     : "SUM(u.estimated_cost_usd_micros)";
-  const result = await measureDbQuery(`cost_lab.costs.${name}`, () => env.DB.prepare(`
+  const result = await measureDbQuery(`cost_lab.costs.${name}`, () => workspaceDb().prepare(`
     SELECT u.workflow,
       ${valueExpression} AS valueMicros,
       COUNT(*) AS eventCount,
@@ -681,7 +681,7 @@ async function getBreakdown(
   end: string,
   limit = 4,
 ) {
-  const result = await measureDbQuery(`cost_lab.overview.${name}`, () => env.DB.prepare(`
+  const result = await measureDbQuery(`cost_lab.overview.${name}`, () => workspaceDb().prepare(`
     SELECT ${labelExpression} AS label,
       SUM(u.estimated_cost_usd_micros) AS valueMicros
     FROM usage_events u
@@ -706,7 +706,7 @@ async function getTokenBreakdown(
   end: string,
   limit = 4,
 ) {
-  const result = await measureDbQuery(`cost_lab.overview.${name}`, () => env.DB.prepare(`
+  const result = await measureDbQuery(`cost_lab.overview.${name}`, () => workspaceDb().prepare(`
     SELECT ${labelExpression} AS label,
       SUM(u.input_tokens + u.cached_input_tokens + u.output_tokens + u.reasoning_tokens) AS value
     FROM usage_events u
@@ -724,7 +724,7 @@ async function getTokenBreakdown(
 }
 
 async function getTokenWorkflowBreakdown(start: string, end: string, limit = 4) {
-  const result = await measureDbQuery("cost_lab.overview.workflow_tokens", () => env.DB.prepare(`
+  const result = await measureDbQuery("cost_lab.overview.workflow_tokens", () => workspaceDb().prepare(`
     SELECT u.workflow,
       SUM(u.input_tokens + u.cached_input_tokens + u.output_tokens + u.reasoning_tokens) AS value,
       COUNT(*) AS eventCount,
@@ -757,7 +757,7 @@ async function getTokenWorkflowBreakdown(start: string, end: string, limit = 4) 
 
 async function getLatestActivity(status: EventStatus, reportingPeriod?: CostPeriod) {
   const periodFilter = reportingPeriod ? "AND received_at >= ? AND received_at < ?" : "";
-  const statement = env.DB.prepare(`
+  const statement = workspaceDb().prepare(`
     SELECT id, workflow, model_name AS model, received_at AS receivedAt,
       error_message AS errorMessage
     FROM usage_events
@@ -810,7 +810,7 @@ export async function getCostLabOverview(input: Date | CostPeriod = new Date(), 
     exchangeRate,
     telemetry,
   ] = await Promise.all([
-    measureDbQuery("cost_lab.overview.summary", () => env.DB.prepare(`
+    measureDbQuery("cost_lab.overview.summary", () => workspaceDb().prepare(`
       SELECT COUNT(*) AS totalEvents,
         SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS successfulEvents,
         SUM(CASE WHEN status = 'success' AND estimated_cost_usd_micros IS NOT NULL THEN 1 ELSE 0 END) AS successfulResolvedEvents,
@@ -833,12 +833,12 @@ export async function getCostLabOverview(input: Date | CostPeriod = new Date(), 
       FROM usage_events
       WHERE timestamp >= ? AND timestamp < ?
     `).bind(bounds.today, bounds.tomorrow, bounds.start, bounds.end).first<Row>()),
-    measureDbQuery("cost_lab.overview.issues", () => env.DB.prepare(`
+    measureDbQuery("cost_lab.overview.issues", () => workspaceDb().prepare(`
       SELECT COUNT(*) AS openIssues,
         SUM(CASE WHEN severity IN ('high', 'critical') THEN 1 ELSE 0 END) AS highIssues
       FROM issues WHERE status = 'open' AND detected_at >= ? AND detected_at < ?
     `).bind(bounds.start, bounds.end).first<Row>()),
-    measureDbQuery("cost_lab.overview.daily_spend", () => env.DB.prepare(`
+    measureDbQuery("cost_lab.overview.daily_spend", () => workspaceDb().prepare(`
       SELECT substr(timestamp, 1, 10) AS day,
         SUM(COALESCE(estimated_cost_usd_micros, 0)) AS valueMicros
       FROM usage_events
@@ -849,7 +849,7 @@ export async function getCostLabOverview(input: Date | CostPeriod = new Date(), 
     getBreakdown("provider_spend", "p.name", "JOIN providers p ON p.id = u.provider_id", bounds.start, bounds.end),
     getBreakdown("workflow_spend", "u.workflow", "", bounds.start, bounds.end),
     getBreakdown("model_spend", "u.model_name", "", bounds.start, bounds.end),
-    measureDbQuery("cost_lab.overview.component_spend", () => env.DB.prepare(`
+    measureDbQuery("cost_lab.overview.component_spend", () => workspaceDb().prepare(`
       SELECT
         SUM(CASE WHEN u.input_tokens > 0 AND r.input_rate_micros > 0
           THEN ROUND(u.input_tokens * r.input_rate_micros / 1000000.0) ELSE 0 END) AS inputTokensMicros,
@@ -873,7 +873,7 @@ export async function getCostLabOverview(input: Date | CostPeriod = new Date(), 
       JOIN rate_versions r ON r.id = u.rate_version_id
       WHERE u.timestamp >= ? AND u.timestamp < ?
     `).bind(bounds.start, bounds.end).first<Row>()),
-    measureDbQuery("cost_lab.overview.daily_tokens", () => env.DB.prepare(`
+    measureDbQuery("cost_lab.overview.daily_tokens", () => workspaceDb().prepare(`
       SELECT substr(timestamp, 1, 10) AS day,
         SUM(input_tokens + cached_input_tokens + output_tokens + reasoning_tokens) AS value
       FROM usage_events
@@ -886,7 +886,7 @@ export async function getCostLabOverview(input: Date | CostPeriod = new Date(), 
     getTokenBreakdown("model_tokens", "u.model_name", "", bounds.start, bounds.end),
     getLatestActivity("success", reportingPeriod),
     getLatestActivity("failed", reportingPeriod),
-    measureDbQuery("cost_lab.overview.rate_freshness", () => env.DB.prepare(`
+    measureDbQuery("cost_lab.overview.rate_freshness", () => workspaceDb().prepare(`
       SELECT COUNT(*) AS activeRates,
         MAX(last_verified_at) AS latestVerification,
         (SELECT product_name FROM rate_versions WHERE status = 'active'
@@ -897,7 +897,7 @@ export async function getCostLabOverview(input: Date | CostPeriod = new Date(), 
     `).first<Row>()),
     getBudget(new Date(new Date(bounds.end).getTime() - 1)),
     getExchangeRate(new Date(new Date(bounds.end).getTime() - 1)),
-    measureDbQuery("cost_lab.telemetry.status", () => getCostLabTelemetryStatus(env.DB, now)),
+    measureDbQuery("cost_lab.telemetry.status", () => getCostLabTelemetryStatus(workspaceDb(), now)),
   ]);
 
   const dailyByDate = new Map(dailyResult.results.map((row) => [String(row.day), money(row.valueMicros) ?? 0]));
@@ -998,7 +998,7 @@ export async function getCostLabOverview(input: Date | CostPeriod = new Date(), 
 /** Aggregates used by the full cost-analysis page without returning event rows. */
 /** Rows for the company and task totals: every workflow in the period, priced or not, including search and capture. */
 export async function getSpendTotalRows(period: { start: Date; endExclusive: Date }): Promise<SpendTotalRow[]> {
-  const result = await measureDbQuery("cost_lab.costs.spend_totals", () => env.DB.prepare(`
+  const result = await measureDbQuery("cost_lab.costs.spend_totals", () => workspaceDb().prepare(`
     SELECT u.workflow,
       COALESCE(metadata_company.name, scan_company.name, evidence_company.name, proposal_company.name, dossier_company.name, operation_company.name) AS companyName,
       SUM(COALESCE(u.estimated_cost_usd_micros, 0)) AS costMicros,
@@ -1023,7 +1023,7 @@ export async function getCostLabCostOverview(input: Date | CostPeriod = new Date
     : { start: input.start.toISOString(), end: input.endExclusive.toISOString() };
   const { start, end } = bounds;
   const [summary, dailyResult, workflowResult, unitEconomicsResult, taskResult, runResult] = await Promise.all([
-    measureDbQuery("cost_lab.costs.summary", () => env.DB.prepare(`
+    measureDbQuery("cost_lab.costs.summary", () => workspaceDb().prepare(`
       SELECT COUNT(*) AS totalEvents,
         SUM(CASE WHEN estimated_cost_usd_micros IS NOT NULL THEN 1 ELSE 0 END) AS resolvedEvents,
         SUM(CASE WHEN status = 'success' AND estimated_cost_usd_micros IS NOT NULL THEN 1 ELSE 0 END) AS successfulResolvedEvents,
@@ -1034,7 +1034,7 @@ export async function getCostLabCostOverview(input: Date | CostPeriod = new Date
         SUM(CASE WHEN status = 'success' THEN COALESCE(estimated_cost_usd_micros, 0) ELSE 0 END) AS successfulMicros
       FROM usage_events WHERE timestamp >= ? AND timestamp < ?
     `).bind(start, end).first<Row>()),
-    measureDbQuery("cost_lab.costs.daily_spend", () => env.DB.prepare(`
+    measureDbQuery("cost_lab.costs.daily_spend", () => workspaceDb().prepare(`
       SELECT substr(timestamp, 1, 10) AS day,
         SUM(COALESCE(estimated_cost_usd_micros, 0)) AS valueMicros
       FROM usage_events
@@ -1044,14 +1044,14 @@ export async function getCostLabCostOverview(input: Date | CostPeriod = new Date
     `).bind(start, end).all<Row>()),
     getCostWorkflowBreakdown("workflow_spend", start, end, false),
     getCostWorkflowBreakdown("unit_economics", start, end, true),
-    measureDbQuery("cost_lab.costs.workflow_tasks", () => env.DB.prepare(`
+    measureDbQuery("cost_lab.costs.workflow_tasks", () => workspaceDb().prepare(`
       SELECT workflow, task, SUM(estimated_cost_usd_micros) AS valueMicros
       FROM usage_events
       WHERE timestamp >= ? AND timestamp < ? AND status = 'success'
         AND estimated_cost_usd_micros IS NOT NULL
       GROUP BY workflow, task ORDER BY workflow, valueMicros DESC
     `).bind(start, end).all<Row>()),
-    measureDbQuery("cost_lab.costs.workflow_runs", () => env.DB.prepare(`
+    measureDbQuery("cost_lab.costs.workflow_runs", () => workspaceDb().prepare(`
       SELECT workflow, COUNT(DISTINCT COALESCE(trace_id, external_event_id)) AS runs
       FROM usage_events
       WHERE timestamp >= ? AND timestamp < ? AND status = 'success'
@@ -1126,7 +1126,7 @@ export async function getCostLabIssueOverview(input: Date | CostPeriod = new Dat
   const end = reportingPeriod?.endExclusive.toISOString() ?? (input instanceof Date ? input.toISOString() : now.toISOString());
   const [issueRows, eventSummary, rateSummary, exchangeRate] = await Promise.all([
     getIssues(reportingPeriod),
-    measureDbQuery("cost_lab.issues.event_summary", () => env.DB.prepare(`
+    measureDbQuery("cost_lab.issues.event_summary", () => workspaceDb().prepare(`
       SELECT
         COUNT(*) AS recentEvents,
         SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS recentFailed,
@@ -1135,7 +1135,7 @@ export async function getCostLabIssueOverview(input: Date | CostPeriod = new Dat
         MAX(CASE WHEN status = 'success' THEN received_at END) AS latestSuccess
       FROM usage_events WHERE timestamp >= ? AND timestamp < ?
     `).bind(start, end).first<Row>()),
-    measureDbQuery("cost_lab.issues.rate_summary", () => env.DB.prepare(`
+    measureDbQuery("cost_lab.issues.rate_summary", () => workspaceDb().prepare(`
       SELECT
         SUM(CASE WHEN status = 'active' AND julianday(?) - julianday(last_verified_at) > 7 THEN 1 ELSE 0 END) AS staleRates,
         SUM(CASE WHEN status = 'active' AND source_type = 'manual' THEN 1 ELSE 0 END) AS manualRates
@@ -1168,7 +1168,7 @@ export async function getCostLabDetail(options: DetailOptions, now = new Date())
     options.budget ? getBudget(now) : Promise.resolve(null),
     options.exchangeRate ? getExchangeRate(now) : Promise.resolve(null),
     options.telemetry
-      ? measureDbQuery("cost_lab.telemetry.status", () => getCostLabTelemetryStatus(env.DB, now))
+      ? measureDbQuery("cost_lab.telemetry.status", () => getCostLabTelemetryStatus(workspaceDb(), now))
       : Promise.resolve(null),
   ]);
   return { events, rates, issues, subscriptions, budget, exchangeRate, telemetry };
@@ -1259,19 +1259,19 @@ export async function getRate(id: string): Promise<RateDefinition | null> {
 }
 
 export async function getCostLabTelemetry(now = new Date()) {
-  return getCostLabTelemetryStatus(env.DB, now);
+  return getCostLabTelemetryStatus(workspaceDb(), now);
 }
 
 export async function getShellStatus() {
   const startedAt = Date.now();
   try {
-    const [row, telemetry] = await Promise.all([env.DB.prepare(`
+    const [row, telemetry] = await Promise.all([workspaceDb().prepare(`
       SELECT p.name AS projectName, u.environment, u.received_at AS receivedAt
       FROM projects p
       LEFT JOIN usage_events u ON u.project_id = p.id
       WHERE p.slug = 'pmm-os'
       ORDER BY u.received_at DESC LIMIT 1
-    `).first<Row>(), getCostLabTelemetryStatus(env.DB)]);
+    `).first<Row>(), getCostLabTelemetryStatus(workspaceDb())]);
     return {
       connected: true,
       projectName: row?.projectName ? String(row.projectName) : "PMM OS",

@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { workspaceDb } from "../workspace/server";
 import { measureDbQuery } from "../monitoring";
 
 type Row = Record<string, unknown>;
@@ -33,7 +33,7 @@ export async function getRoutingSummary(start: Date, end: Date): Promise<Routing
   const from = start.toISOString();
   const to = end.toISOString();
   const [models, tasks, failures, totals] = await Promise.all([
-    measureDbQuery("dashboards.routing.models", () => env.DB.prepare(`
+    measureDbQuery("dashboards.routing.models", () => workspaceDb().prepare(`
       SELECT provider_id AS providerId, model_id AS modelId, COUNT(*) AS attempts,
         SUM(CASE WHEN provider_result_status = 'success' AND validation_passed = 1 THEN 1 ELSE 0 END) AS succeeded,
         AVG(latency_ms) AS avgLatencyMs,
@@ -41,20 +41,20 @@ export async function getRoutingSummary(start: Date, end: Date): Promise<Routing
       FROM ai_task_attempts WHERE completed_at >= ? AND completed_at < ?
       GROUP BY provider_id, model_id ORDER BY costMicros DESC, attempts DESC
     `).bind(from, to).all<Row>()),
-    measureDbQuery("dashboards.routing.tasks", () => env.DB.prepare(`
+    measureDbQuery("dashboards.routing.tasks", () => workspaceDb().prepare(`
       SELECT r.module_id AS moduleId, r.task_kind AS taskKind, COUNT(*) AS runs,
         SUM(CASE WHEN r.final_status IN ('completed','completed_with_warnings') THEN 1 ELSE 0 END) AS completed,
         SUM(CASE WHEN (SELECT COUNT(*) FROM ai_task_attempts a WHERE a.task_id = r.task_id) > 1 THEN 1 ELSE 0 END) AS withFallback
       FROM ai_task_runs r WHERE r.created_at >= ? AND r.created_at < ?
       GROUP BY r.module_id, r.task_kind ORDER BY runs DESC
     `).bind(from, to).all<Row>()),
-    measureDbQuery("dashboards.routing.failures", () => env.DB.prepare(`
+    measureDbQuery("dashboards.routing.failures", () => workspaceDb().prepare(`
       SELECT failure_category AS category, COUNT(*) AS count
       FROM ai_task_attempts
       WHERE completed_at >= ? AND completed_at < ? AND failure_category IS NOT NULL
       GROUP BY failure_category ORDER BY count DESC LIMIT 8
     `).bind(from, to).all<Row>()),
-    measureDbQuery("dashboards.routing.totals", () => env.DB.prepare(`
+    measureDbQuery("dashboards.routing.totals", () => workspaceDb().prepare(`
       SELECT
         (SELECT COUNT(*) FROM ai_task_runs WHERE created_at >= ? AND created_at < ?) AS runs,
         (SELECT COUNT(*) FROM ai_task_attempts WHERE completed_at >= ? AND completed_at < ?) AS attempts,

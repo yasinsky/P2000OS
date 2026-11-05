@@ -524,6 +524,8 @@ test("paid provider fetches remain confined to routed adapters or the instrument
     "lib/ai-providers/openai-provider.ts",
     "lib/competitive-intelligence/search-discovery.ts",
     "lib/competitive-intelligence/tavily-discovery.ts",
+    // Settings > Provider keys: one free, read-only call that checks a pasted key is accepted. No usage is generated.
+    "lib/credentials/verify.ts",
     // Balance reads only: Firecrawl and Tavily do not charge for them.
     "lib/provider-credits.ts",
   ]);

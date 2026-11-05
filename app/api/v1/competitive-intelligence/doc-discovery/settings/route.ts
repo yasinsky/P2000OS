@@ -1,10 +1,16 @@
 import { NextResponse } from "next/server";
 import { ciErrorResponse, readRequestObject } from "@/lib/competitive-intelligence/http";
+import { providerKey } from "@/lib/credentials/runtime";
 import { assertSelectable, captureAvailability } from "@/lib/competitive-intelligence/doc-discovery/capture-transport";
 import { DocDiscoveryError, hostOf } from "@/lib/competitive-intelligence/doc-discovery/domain";
 import { getDocDiscoveryServices } from "@/lib/competitive-intelligence/doc-discovery/server";
 import { normalizedOrganisationDomain } from "@/lib/competitive-intelligence/recognition";
 import { getCiRepository } from "@/lib/competitive-intelligence/repository";
+
+/** Which capture tools this workspace can use: its own keys first, then the shared ones. */
+function captureEnvironment() {
+  return { FIRECRAWL_API_KEY: providerKey("firecrawl"), BROWSERLESS_API_TOKEN: providerKey("browserless") };
+}
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +19,7 @@ export async function GET() {
   try {
     const services = getDocDiscoveryServices();
     return NextResponse.json({
-      selected: await services.captureSettings.getSelected(), options: captureAvailability(process.env),
+      selected: await services.captureSettings.getSelected(), options: captureAvailability(captureEnvironment()),
       policyAcknowledged: await services.acknowledgement.isAcknowledged(),
       overrides: await services.ledger.listOverrides(Date.now()),
     });
@@ -27,7 +33,7 @@ export async function PUT(request: Request) {
     const body = await readRequestObject(request);
     const services = getDocDiscoveryServices();
     if (typeof body.tool === "string") {
-      const tool = assertSelectable(body.tool, process.env);
+      const tool = assertSelectable(body.tool, captureEnvironment());
       await services.captureSettings.setSelected(tool, new Date().toISOString()); // affects jobs started afterwards only
     }
     if (body.acknowledgePolicy === true) await services.acknowledgement.acknowledge("user", new Date().toISOString());
@@ -46,7 +52,7 @@ export async function PUT(request: Request) {
       if (typeof body.companyId !== "string") throw new DocDiscoveryError("companyId is required to declare a host.", "COMPANY_REQUIRED");
       await services.loop.declareHost({ companyId: body.companyId, host: body.declareHost, note: String(body.note ?? ""), by: "user" });
     }
-    return NextResponse.json({ selected: await services.captureSettings.getSelected(), options: captureAvailability(process.env), policyAcknowledged: await services.acknowledgement.isAcknowledged(), overrides: await services.ledger.listOverrides(Date.now()) });
+    return NextResponse.json({ selected: await services.captureSettings.getSelected(), options: captureAvailability(captureEnvironment()), policyAcknowledged: await services.acknowledgement.isAcknowledged(), overrides: await services.ledger.listOverrides(Date.now()) });
   } catch (error) {
     return ciErrorResponse(error);
   }

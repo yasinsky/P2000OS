@@ -1,3 +1,4 @@
+import { perWorkspace } from "../workspace/server";
 import { CiEventService } from "./event-service";
 import { getEventRepository } from "./events-repository";
 import { getCiRepository } from "./repository";
@@ -9,10 +10,10 @@ import { normalizePublicUrl } from "./validation";
  * normal collector: an existing source with that URL is reused, otherwise a source is
  * registered as "collect once" so it is captured now and not monitored afterwards.
  */
-let service: CiEventService | undefined;
+const serviceCache = new Map<string, CiEventService>();
 
 export function getEventService() {
-  service ??= new CiEventService({
+  return perWorkspace(serviceCache, () => new CiEventService({
     repository: getCiRepository(),
     events: getEventRepository(),
     collector: {
@@ -27,6 +28,5 @@ export function getEventService() {
         return { evidenceId: result?.evidenceId ?? null };
       },
     },
-  });
-  return service;
+  }));
 }

@@ -50,6 +50,7 @@ function loadPage(path: string, advisor: () => unknown, seen: Record<string, unk
       if (id === "react/jsx-runtime") return require(id);
       if (id.endsWith("ai-routing/service")) return { getServerAiQuotaAdvisor: advisor };
       if (id.endsWith("ai-routing/quota-advisor")) return quota;
+      if (id.endsWith("workspace/server")) return { isAdmin: () => true, currentWorkspace: () => ({ db: {} }), runtimeEnv: () => ({}), workspaceDb: () => ({}) };
       if (id.endsWith("dashboard-format")) return dashboardFormat;
       if (id.endsWith("cost-periods")) return { resolveCostPeriodSelection };
       if (id.endsWith("profile-review-queue")) return { companyProfileReviewQueue };
