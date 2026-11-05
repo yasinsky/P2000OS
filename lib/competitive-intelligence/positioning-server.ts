@@ -1,10 +1,10 @@
+import { perWorkspace } from "../workspace/server";
 import { getPositioningRepository } from "./positioning-repository";
 import { PositioningService } from "./positioning-service";
 import { getCiRepository } from "./repository";
 
-let service: PositioningService | undefined;
+const serviceCache = new Map<string, PositioningService>();
 
 export function getPositioningService() {
-  service ??= new PositioningService({ repository: getCiRepository(), positioning: getPositioningRepository() });
-  return service;
+  return perWorkspace(serviceCache, () => new PositioningService({ repository: getCiRepository(), positioning: getPositioningRepository() }));
 }

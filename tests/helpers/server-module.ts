@@ -13,7 +13,14 @@ export function loadServerModule<T>(path: string, stubs: Record<string, unknown>
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   }).outputText, {
     exports, console, URL, URLSearchParams, Date, Error, Request, Response, crypto, TextEncoder,
-    require: (id: string) => Object.hasOwn(stubs, id) ? stubs[id] : require(id),
+    require: (id: string) => {
+      if (Object.hasOwn(stubs, id)) return stubs[id];
+      // Modules read their database through the workspace layer; a test that stubs
+      // `cloudflare:workers` gets a single admin workspace over that stubbed env.
+      const runtime = stubs["cloudflare:workers"] as { env?: { DB?: unknown; FILES?: unknown } } | undefined;
+      if (/workspace\/server$/.test(id) && runtime?.env) return workspaceStub(runtime.env);
+      return require(id);
+    },
   }, { filename: path });
   return exports as T;
 }
@@ -29,4 +36,17 @@ export function loadCiService() {
       "../ai-routing/service": {},
     },
   ).CompetitiveIntelligenceService;
+}
+
+function workspaceStub(env: { DB?: unknown; FILES?: unknown }) {
+  const workspace = { id: "admin", role: "admin", email: null, db: env.DB, files: env.FILES ?? null, filesPrefix: "" };
+  return {
+    workspaceDb: () => env.DB,
+    currentWorkspace: () => workspace,
+    isAdmin: () => true,
+    perWorkspace: <T>(cache: Map<string, T>, create: () => T) => {
+      if (!cache.has("admin")) cache.set("admin", create());
+      return cache.get("admin") as T;
+    },
+  };
 }

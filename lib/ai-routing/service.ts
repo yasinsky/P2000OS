@@ -1,6 +1,7 @@
 import { withMonthlyCap } from "../monthly-cap";
 import { readEconomyOrder } from "./economy-order";
-import { env, waitUntil } from "cloudflare:workers";
+import { waitUntil } from "cloudflare:workers";
+import { currentWorkspace, perWorkspace, workspaceDb } from "../workspace/server";
 import { AnthropicProviderAdapter } from "../ai-providers/anthropic-provider";
 import { GeminiProviderAdapter } from "../ai-providers/gemini-provider";
 import { DeterministicMockProvider } from "../ai-providers/mock-provider";
@@ -62,19 +63,20 @@ export function createAiReasoningRouter(options: {
   });
 }
 
-let serverRouter: SharedAiReasoningRouter | undefined;
-let serverQuotaAdvisor: AiQuotaAdvisor | undefined;
-let serverComponents:
-  | {
-      modelCount: number;
-      adapterRegistry: ProviderAdapterRegistry;
-      healthMonitor: ProviderHealthMonitor;
-      concurrency: ModelConcurrencyManager;
-    }
-  | undefined;
+interface ServerRouterComponents {
+  modelCount: number;
+  adapterRegistry: ProviderAdapterRegistry;
+  healthMonitor: ProviderHealthMonitor;
+  concurrency: ModelConcurrencyManager;
+}
+
+// One router per workspace: each holds that workspace's database, health and (later) keys.
+const serverRouters = new Map<string, { router: SharedAiReasoningRouter; components: ServerRouterComponents }>();
+const serverQuotaAdvisors = new Map<string, AiQuotaAdvisor>();
 
 export function getServerAiRouter() {
-  if (serverRouter) return serverRouter;
+  const cached = serverRouters.get(currentWorkspace().id);
+  if (cached) return cached.router;
   const mockEnabled = process.env.AI_ROUTER_ENABLE_MOCK_PROVIDER === "true";
   const profiles = deduplicateModelProfiles([
     ...createProviderModelProfiles(),
@@ -109,45 +111,40 @@ export function getServerAiRouter() {
     adapters.register(new GeminiProviderAdapter({ apiKey: process.env.GEMINI_API_KEY, baseUrl: process.env.GEMINI_BASE_URL }));
   }
   if (mockEnabled) adapters.register(new DeterministicMockProvider("sample"));
-  const telemetry = new D1RoutingTelemetry(env.DB);
+  const telemetry = new D1RoutingTelemetry(workspaceDb());
   const langfuseConfig = langfuseConfigFromEnv(process.env, waitUntil);
-  serverRouter = new SharedAiReasoningRouter({
+  const router = new SharedAiReasoningRouter({
     policy: routingPolicyV1,
     models: new StaticModelRegistry(profiles),
     modulePolicies: new ModulePolicyRegistry(),
     adapters,
-    repository: new D1RoutingRepository(env.DB),
+    repository: new D1RoutingRepository(workspaceDb()),
     telemetry,
     tracer: langfuseConfig ? createLangfuseAiTaskTracer(langfuseConfig) : undefined,
     providerHealth: healthMonitor.values,
     providerHealthMonitor: healthMonitor,
     concurrency,
-    quotaAdvisor: withMonthlyCap(env.DB, getServerAiQuotaAdvisor()),
-    economyOrder: () => readEconomyOrder(env.DB),
+    quotaAdvisor: withMonthlyCap(workspaceDb(), getServerAiQuotaAdvisor()),
+    economyOrder: () => readEconomyOrder(workspaceDb()),
   });
-  serverComponents = {
-    modelCount: profiles.length,
-    adapterRegistry: adapters,
-    healthMonitor,
-    concurrency,
-  };
-  return serverRouter;
+  serverRouters.set(currentWorkspace().id, {
+    router,
+    components: { modelCount: profiles.length, adapterRegistry: adapters, healthMonitor, concurrency },
+  });
+  return router;
 }
 
 export function getServerAiQuotaAdvisor() {
-  if (!serverQuotaAdvisor) {
-    serverQuotaAdvisor = new AiQuotaAdvisor(
-      new D1AiQuotaAdvisorRepository(env.DB),
-      routingPolicyV1.absoluteMaxCostUsd,
-    );
-  }
-  return serverQuotaAdvisor;
+  return perWorkspace(
+    serverQuotaAdvisors,
+    () => new AiQuotaAdvisor(new D1AiQuotaAdvisorRepository(workspaceDb()), routingPolicyV1.absoluteMaxCostUsd),
+  );
 }
 
 export async function getAiRouterHealth() {
   try {
     getServerAiRouter();
-    const components = serverComponents!;
+    const components = serverRouters.get(currentWorkspace().id)!.components;
     const providerChecks = await Promise.all(
       components.adapterRegistry.listProviderIds().map(async (providerId) => {
         const adapter = components.adapterRegistry.get(providerId);
@@ -190,7 +187,6 @@ export async function getAiRouterHealth() {
 }
 
 export function resetServerAiRouterForTests() {
-  serverRouter = undefined;
-  serverQuotaAdvisor = undefined;
-  serverComponents = undefined;
+  serverRouters.clear();
+  serverQuotaAdvisors.clear();
 }

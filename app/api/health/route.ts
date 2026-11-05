@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { workspaceDb } from "../../../lib/workspace/server";
 import { NextResponse } from "next/server";
 import { getAiRouterHealth } from "@/lib/ai-routing/service";
 import { getCiRepository } from "@/lib/competitive-intelligence/repository";
@@ -35,14 +35,14 @@ async function getHealthResponse() {
   };
   try {
     const startedAt = Date.now();
-    await env.DB.prepare("SELECT 1 AS ok").first();
+    await workspaceDb().prepare("SELECT 1 AS ok").first();
     databaseLatencyMs = Date.now() - startedAt;
     const [success, failure, exchange, rates, telemetry] = await Promise.all([
-      env.DB.prepare("SELECT MAX(received_at) AS value FROM usage_events WHERE status = 'success'").first<{ value: string | null }>(),
-      env.DB.prepare("SELECT MAX(received_at) AS value FROM usage_events WHERE status = 'failed'").first<{ value: string | null }>(),
-      env.DB.prepare("SELECT rate_millionths, effective_date, source, imported_at FROM exchange_rates WHERE base_currency = 'USD' AND quote_currency = 'SEK' ORDER BY effective_date DESC LIMIT 1").first<{ rate_millionths: number; effective_date: string; source: string; imported_at: string }>(),
-      env.DB.prepare("SELECT COUNT(*) AS active, SUM(CASE WHEN source_type = 'manual' THEN 1 ELSE 0 END) AS manual, SUM(CASE WHEN julianday('now') - julianday(last_verified_at) > 7 THEN 1 ELSE 0 END) AS stale FROM rate_versions WHERE status = 'active'").first<{ active: number; manual: number; stale: number }>(),
-      getCostLabTelemetryStatus(env.DB),
+      workspaceDb().prepare("SELECT MAX(received_at) AS value FROM usage_events WHERE status = 'success'").first<{ value: string | null }>(),
+      workspaceDb().prepare("SELECT MAX(received_at) AS value FROM usage_events WHERE status = 'failed'").first<{ value: string | null }>(),
+      workspaceDb().prepare("SELECT rate_millionths, effective_date, source, imported_at FROM exchange_rates WHERE base_currency = 'USD' AND quote_currency = 'SEK' ORDER BY effective_date DESC LIMIT 1").first<{ rate_millionths: number; effective_date: string; source: string; imported_at: string }>(),
+      workspaceDb().prepare("SELECT COUNT(*) AS active, SUM(CASE WHEN source_type = 'manual' THEN 1 ELSE 0 END) AS manual, SUM(CASE WHEN julianday('now') - julianday(last_verified_at) > 7 THEN 1 ELSE 0 END) AS stale FROM rate_versions WHERE status = 'active'").first<{ active: number; manual: number; stale: number }>(),
+      getCostLabTelemetryStatus(workspaceDb()),
     ]);
     latestSuccessfulIngestion = success?.value ?? null;
     latestFailedIngestion = failure?.value ?? null;

@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { workspaceDb } from "../../../../../../../lib/workspace/server";
 import { NextResponse } from "next/server";
 import { ciErrorResponse } from "@/lib/competitive-intelligence/http";
 import { getCompetitiveIntelligenceService } from "@/lib/competitive-intelligence/service";
@@ -13,7 +13,7 @@ export async function POST(request: Request, context: { params: Promise<{ source
     const body = await request.json().catch(() => ({})) as { run?: unknown };
     const service = getCompetitiveIntelligenceService();
     if (body.run !== true) return NextResponse.json(await service.previewBackfill(sourceId));
-    await assertWithinMonthlyCap(env.DB);
+    await assertWithinMonthlyCap(workspaceDb());
     return NextResponse.json(await service.runBackfill(sourceId));
   } catch (error) {
     if (error instanceof MonthlyCapReachedError) return NextResponse.json({ error: error.message }, { status: 409 });

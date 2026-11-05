@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { perWorkspace, workspaceDb } from "../../workspace/server";
 import { Firecrawl } from "firecrawl";
 import { D1UsageEventTelemetry } from "../../ai-telemetry/d1-usage-telemetry";
 import { captureCredits } from "./capture-credits";
@@ -54,7 +54,7 @@ function withUsage(transport: CaptureTransport, db: D1Database, secrets: string[
 }
 
 export function configuredCaptureTools(): CaptureToolRegistry {
-  const db = env.DB;
+  const db = workspaceDb();
   const registry: CaptureToolRegistry = {};
   const firecrawlKey = process.env.FIRECRAWL_API_KEY?.trim();
   if (firecrawlKey) {
@@ -69,7 +69,7 @@ export function configuredCaptureTools(): CaptureToolRegistry {
 
 function d1Operations(): OperationLedger {
   const repository = getCiRepository();
-  const db = env.DB;
+  const db = workspaceDb();
   return {
     async begin(input) {
       const cutoff = new Date(Date.now() - ACTIVE_WINDOW_MS).toISOString();
@@ -114,9 +114,9 @@ function d1Collector(policy: AccessPolicy, captureSettings: D1CaptureSettings, t
     const existing = (await repository.listSources(meta.companyId)).find((source) => source.canonicalUrl === url);
     const source = existing ?? await service.createSource(meta.companyId, { url, label: (extracted.title || new URL(url).hostname).slice(0, 160), sourceType: "product_documentation" });
     if (!existing) await service.updateSourceRegister(source.id, { monitoringState: "collect_once", registerNote: meta.whySelected.slice(0, 500) });
-    await env.DB.prepare("UPDATE ci_sources SET discovered_via = 'documentation_discovery', hypothesis_id = ?, why_selected = ?, last_snapshot_id = ? WHERE id = ?")
+    await workspaceDb().prepare("UPDATE ci_sources SET discovered_via = 'documentation_discovery', hypothesis_id = ?, why_selected = ?, last_snapshot_id = ? WHERE id = ?")
       .bind(meta.hypothesisId, meta.whySelected, meta.snapshotId, source.id).run();
-    const latest = await env.DB.prepare("SELECT id, version_number FROM ci_evidence WHERE source_id = ? ORDER BY version_number DESC LIMIT 1").bind(source.id).first<{ id: string; version_number: number }>();
+    const latest = await workspaceDb().prepare("SELECT id, version_number FROM ci_evidence WHERE source_id = ? ORDER BY version_number DESC LIMIT 1").bind(source.id).first<{ id: string; version_number: number }>();
     const evidenceId = crypto.randomUUID();
     await repository.insertEvidence({
       id: evidenceId, companyId: meta.companyId, sourceId: source.id, versionNumber: (latest?.version_number ?? 0) + 1, previousEvidenceId: latest?.id ?? null, duplicateOfId: null,
@@ -151,14 +151,14 @@ function buildRobotsFallback(policy: AccessPolicy, captureSettings: D1CaptureSet
 }
 
 export function getServerRobotsFallback(): RobotsFallback {
-  const db = env.DB;
+  const db = workspaceDb();
   const ledger = new D1HostLedger(db);
   const policy = new AccessPolicy({ ledger, onEscalation: (event) => ledger.logEscalation({ host: event.host, from: event.from, to: event.to, reason: event.reason, at: event.at }) });
   return buildRobotsFallback(policy, new D1CaptureSettings(db), configuredCaptureTools());
 }
 
 async function sourceIdOf(evidenceId: string) {
-  const row = await env.DB.prepare("SELECT source_id FROM ci_evidence WHERE id = ?").bind(evidenceId).first<{ source_id: string | null }>();
+  const row = await workspaceDb().prepare("SELECT source_id FROM ci_evidence WHERE id = ?").bind(evidenceId).first<{ source_id: string | null }>();
   return row?.source_id ?? null;
 }
 
@@ -204,17 +204,17 @@ export async function expireStaleHypotheses() {
   return getDocDiscoveryServices().loop.expireStale();
 }
 
-let loop: DocDiscoveryLoop | undefined;
+const loops = new Map<string, DocDiscoveryLoop>();
 
 export function getDocDiscoveryServices() {
-  const db = env.DB;
+  const db = workspaceDb();
   const ledger = new D1HostLedger(db);
   const policy = new AccessPolicy({ ledger, onEscalation: (event) => ledger.logEscalation({ host: event.host, from: event.from, to: event.to, reason: event.reason, at: event.at }) });
   const captureSettings = new D1CaptureSettings(db);
   const acknowledgement = new D1PolicyAcknowledgement(db);
   const store = new D1DocDiscoveryStore(db);
   const tools = configuredCaptureTools();
-  loop ??= new DocDiscoveryLoop({
+  const loop = perWorkspace(loops, () => new DocDiscoveryLoop({
     store, operations: d1Operations(), captureSettings, captureTools: tools, policy, acknowledgement,
     assertRobots: async (url) => {
       if (!(await assertRobotsAllowed(fetch, new URL(url), buildRobotsFallback(policy, captureSettings, tools)))) throw new SourceAcquisitionError("The site’s robots policy could not be retrieved.", "ROBOTS_UNAVAILABLE");
@@ -232,6 +232,6 @@ export function getDocDiscoveryServices() {
       };
     },
     now: () => new Date(), id: () => crypto.randomUUID(), hooks: docHooks(),
-  });
+  }));
   return { loop, store, policy, captureSettings, acknowledgement, ledger, tools, availability: (provider: CaptureProvider) => provider };
 }

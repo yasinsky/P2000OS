@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { workspaceDb } from "../../../../../lib/workspace/server";
 import { NextResponse } from "next/server";
 import { isValidIngestionKey } from "../../../../../lib/api-auth";
 import { reconcileRouterAttempts } from "../../../../../lib/ai-telemetry/reconcile-router-attempts";
@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   try {
-    const result = await reconcileRouterAttempts(env.DB);
+    const result = await reconcileRouterAttempts(workspaceDb());
     return NextResponse.json(result);
   } catch (error) {
     console.error(

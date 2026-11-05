@@ -1,16 +1,22 @@
-import { env } from "cloudflare:workers";
+import { perWorkspace, workspaceDb } from "../workspace/server";
 import { D1UsageEventTelemetry } from "../ai-telemetry/d1-usage-telemetry";
 import { assertWithinMonthlyCap } from "../monthly-cap";
 import { createCompanyProfileWebSearchDiscoverer } from "./search-discovery";
 import { createCompanyProfileTavilyDiscoverer } from "./tavily-discovery";
 
-const telemetry = new D1UsageEventTelemetry(env.DB);
-const webSearchDiscoverer = createCompanyProfileWebSearchDiscoverer({ telemetry });
-const tavilyDiscoverer = createCompanyProfileTavilyDiscoverer({ telemetry });
+const discoverers = new Map<string, { webSearch: ReturnType<typeof createCompanyProfileWebSearchDiscoverer>; tavily: ReturnType<typeof createCompanyProfileTavilyDiscoverer> }>();
+
+function discoverersForWorkspace() {
+  return perWorkspace(discoverers, () => {
+    const telemetry = new D1UsageEventTelemetry(workspaceDb());
+    return { webSearch: createCompanyProfileWebSearchDiscoverer({ telemetry }), tavily: createCompanyProfileTavilyDiscoverer({ telemetry }) };
+  });
+}
 
 // Tavily is the preferred company-research engine when configured (TAVILY_API_KEY); it
 // falls back to the OpenAI web-search discoverer so discovery keeps working either way.
-export const discoverCompanyProfileWithWebSearch: typeof webSearchDiscoverer = async (input) => {
-  await assertWithinMonthlyCap(env.DB);
-  return process.env.TAVILY_API_KEY?.trim() ? tavilyDiscoverer(input) : webSearchDiscoverer(input);
+export const discoverCompanyProfileWithWebSearch: ReturnType<typeof createCompanyProfileWebSearchDiscoverer> = async (input) => {
+  await assertWithinMonthlyCap(workspaceDb());
+  const { webSearch, tavily } = discoverersForWorkspace();
+  return process.env.TAVILY_API_KEY?.trim() ? tavily(input) : webSearch(input);
 };

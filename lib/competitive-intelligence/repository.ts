@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { workspaceDb, perWorkspace } from "../workspace/server";
 import { ANSWER_ENTITY_TYPE, type UnsureItem } from "./assistant-questions";
 import { AUTO_FILE_MIN_CONFIDENCE } from "./auto-filing";
 import { sourceClassOf } from "./grades";
@@ -430,7 +430,7 @@ export interface SourceCheckInsert {
 const STALE_PROFILE_SCAN_MINUTES = 20;
 
 export class D1CompetitiveIntelligenceRepository {
-  constructor(readonly db: D1Database = env.DB) {}
+  constructor(readonly db: D1Database = workspaceDb()) {}
 
   private async readPage(select: string, where: string[], values: unknown[], order: string, options: PageOptions, defaultLimit: number, maxLimit: number): Promise<ResultPage<Row>> {
     const limit = Math.min(maxLimit, Math.max(1, Math.floor(options.limit ?? defaultLimit)));
@@ -4102,9 +4102,8 @@ export class D1CompetitiveIntelligenceRepository {
   }
 }
 
-let repository: D1CompetitiveIntelligenceRepository | undefined;
+const repositoryCache = new Map<string, D1CompetitiveIntelligenceRepository>();
 
 export function getCiRepository() {
-  repository ??= new D1CompetitiveIntelligenceRepository();
-  return repository;
+  return perWorkspace(repositoryCache, () => new D1CompetitiveIntelligenceRepository());
 }

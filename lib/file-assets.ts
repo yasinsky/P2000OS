@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { currentWorkspace } from "./workspace/server";
 import { ASSET_CONTENT_TYPES as CONTENT_TYPES, isAssetKey, type FileAsset } from "./file-asset-keys";
 
 // Original uploads (.pdf, .pptx, .eml) live in the R2 bucket bound as FILES. Objects are
@@ -11,8 +11,16 @@ type Bucket = {
   delete(key: string): Promise<void>;
 };
 
+/** The workspace's slice of the bucket: keys are prefixed so members never see the admin's files. */
 function bucket(): Bucket | null {
-  return (env as { FILES?: Bucket }).FILES ?? null;
+  const { files, filesPrefix } = currentWorkspace();
+  if (!files) return null;
+  if (!filesPrefix) return files;
+  return {
+    put: (key, value, options) => files.put(filesPrefix + key, value, options),
+    get: (key) => files.get(filesPrefix + key),
+    delete: (key) => files.delete(filesPrefix + key),
+  };
 }
 
 async function sha256(bytes: ArrayBuffer) {

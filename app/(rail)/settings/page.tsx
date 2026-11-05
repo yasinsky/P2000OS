@@ -11,7 +11,7 @@ import { SETTINGS_TABS, formatUsd, formatMs, resolveView, type SettingsTab } fro
 import { defaultModulePolicies } from "../../../lib/ai-routing/module-policy-registry";
 import { routingPolicyV1 } from "../../../lib/ai-routing/routing-policy";
 import { getAiRouterHealth, getServerAiQuotaAdvisor } from "../../../lib/ai-routing/service";
-import { env } from "cloudflare:workers";
+import { workspaceDb } from "../../../lib/workspace/server";
 import { EconomyOrderControl } from "../../../components/rail/economy-order-control";
 import { readEconomyOrder } from "../../../lib/ai-routing/economy-order";
 
@@ -30,7 +30,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
   // plain synchronous render (the page can be rendered to static markup).
   const budgets = tab === "budgets" ? await loadBudgets(params) : null;
   const health = tab === "models" ? await getAiRouterHealth() : null;
-  const economyOrder = tab === "models" ? await readEconomyOrder(env.DB).catch(() => null) : null;
+  const economyOrder = tab === "models" ? await readEconomyOrder(workspaceDb()).catch(() => null) : null;
   const intake = tab === "intake" ? await loadIntakeSettings(await getSupabaseSession()) : null;
   const verification = typeof params.verification === "string" ? params.verification : undefined;
   return (

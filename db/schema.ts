@@ -131,6 +131,15 @@ export const workspaceSettings = sqliteTable("workspace_settings", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const appUsers = sqliteTable("app_users", {
+  email: text("email").primaryKey(),
+  role: text("role").notNull().default("member"),
+  workspaceId: text("workspace_id").notNull().default("admin"),
+  displayName: text("display_name"),
+  createdAt: text("created_at").notNull(),
+  disabledAt: text("disabled_at"),
+});
+
 export const subscriptions = sqliteTable("subscriptions", {
   id: text("id").primaryKey(),
   providerId: text("provider_id").references(() => providers.id),

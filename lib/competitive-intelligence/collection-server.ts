@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { workspaceDb, perWorkspace } from "../workspace/server";
 import { Firecrawl } from "firecrawl";
 import { D1UsageEventTelemetry } from "../ai-telemetry/d1-usage-telemetry";
 import {
@@ -7,7 +7,7 @@ import {
   SourceAcquisitionError,
 } from "./collection";
 
-let renderer: PublicPageRenderer | undefined;
+const rendererCache = new Map<string, PublicPageRenderer>();
 
 export function getServerFirecrawlRenderer() {
   const apiKey = process.env.FIRECRAWL_API_KEY?.trim();
@@ -22,16 +22,15 @@ export function getServerFirecrawlRenderer() {
     || requestedProxy === "enhanced" || requestedProxy === "auto"
     ? requestedProxy
     : "auto";
-  renderer ??= createFirecrawlRenderer({
+  return perWorkspace(rendererCache, () => createFirecrawlRenderer({
     client: new Firecrawl({
       apiKey,
       timeoutMs: CI_RENDERER_TIMEOUT_MS,
       maxRetries: 0,
     }),
     proxy,
-    telemetry: new D1UsageEventTelemetry(env.DB),
-  });
-  return renderer;
+    telemetry: new D1UsageEventTelemetry(workspaceDb()),
+  }));
 }
 
 const CI_RENDERER_TIMEOUT_MS = 20_000;

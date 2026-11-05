@@ -1,3 +1,4 @@
+import { perWorkspace } from "../workspace/server";
 import { getCiRepository } from "./repository";
 import type { PositioningAxisDef } from "./positioning";
 import { CURRENT_MAP_KEY_SQL } from "../context-manual";
@@ -144,9 +145,8 @@ function parseIds(value: unknown): string[] {
   }
 }
 
-let repository: D1PositioningRepository | undefined;
+const repositoryCache = new Map<string, D1PositioningRepository>();
 
 export function getPositioningRepository() {
-  repository ??= new D1PositioningRepository(getCiRepository().db);
-  return repository;
+  return perWorkspace(repositoryCache, () => new D1PositioningRepository(getCiRepository().db));
 }

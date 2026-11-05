@@ -2,11 +2,20 @@
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
 import { getCompetitiveIntelligenceService } from "../lib/competitive-intelligence/service";
-import { validateAccessAtWorkerBoundary } from "../lib/auth/cloudflare-access-boundary";
+import { authenticateAtWorkerBoundary } from "../lib/auth/cloudflare-access-boundary";
+import {
+  WorkspaceAccessError,
+  listWorkspaces,
+  resolveWorkspace,
+  runInWorkspace,
+  setRuntimeEnvironment,
+  type WorkspaceEnv,
+} from "../lib/workspace/context";
 
 interface Env {
   ASSETS: Fetcher;
   DB: D1Database;
+  ADMIN_EMAILS?: string;
   APP_BASE_URL?: string;
   POLICY_AUD: string;
   TEAM_DOMAIN: string;
@@ -35,45 +44,68 @@ interface ExecutionContext {
 // dangerouslyAllowSVG: true in next.config.js and uncomment below:
 // const imageConfig: ImageConfig = { dangerouslyAllowSVG: true };
 
+async function handleRequest(request: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
+  if (url.pathname === "/_vinext/image") {
+    const allowedWidths = [...DEFAULT_DEVICE_SIZES, ...DEFAULT_IMAGE_SIZES];
+    return handleImageOptimization(request, {
+      fetchAsset: (path) => env.ASSETS.fetch(new Request(new URL(path, request.url))),
+      transformImage: async (body, { width, format, quality }) => {
+        const result = await env.IMAGES.input(body).transform(width > 0 ? { width } : {}).output({ format, quality });
+        return result.response();
+      },
+    }, allowedWidths);
+  }
+
+  return handler.fetch(request, env, ctx);
+}
+
+/** Cron work for one workspace; each job runs against that workspace's database. */
+async function runDailyJobs(workspaceId: string): Promise<void> {
+  const label = (event: string) => (workspaceId === "admin" ? event : `${event}:${workspaceId}`);
+  await Promise.allSettled([
+    getCompetitiveIntelligenceService().scanDueRegulators().then(
+      (results) => console.log(JSON.stringify({ event: label("regulator_scan_cron"), regulators: results.length, results })),
+      (error) => console.error("regulator_scan_cron failed", workspaceId, error instanceof Error ? error.message : error),
+    ),
+    import("../lib/competitive-intelligence/doc-discovery/server").then((module) => module.expireStaleHypotheses()).then(
+      (result) => console.log(JSON.stringify({ event: label("doc_hypothesis_expiry_cron"), ...result })),
+      (error) => console.error("doc_hypothesis_expiry_cron failed", workspaceId, error instanceof Error ? error.message : error),
+    ),
+    import("../lib/competitive-intelligence/auto-filing-server").then((module) => module.runDailyWork()).then(
+      (result) => console.log(JSON.stringify({ event: label("auto_filing_cron"), ...result })),
+      (error) => console.error("auto_filing_cron failed", workspaceId, error instanceof Error ? error.message : error),
+    ),
+  ]);
+}
+
 const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    setRuntimeEnvironment(env as unknown as WorkspaceEnv);
     const url = new URL(request.url);
 
-    const accessFailure = await validateAccessAtWorkerBoundary(request, env);
-    if (accessFailure) return accessFailure;
+    const access = await authenticateAtWorkerBoundary(request, env);
+    if (access.failure) return access.failure;
 
-    if (url.pathname === "/_vinext/image") {
-      const allowedWidths = [...DEFAULT_DEVICE_SIZES, ...DEFAULT_IMAGE_SIZES];
-      return handleImageOptimization(request, {
-        fetchAsset: (path) => env.ASSETS.fetch(new Request(new URL(path, request.url))),
-        transformImage: async (body, { width, format, quality }) => {
-          const result = await env.IMAGES.input(body).transform(width > 0 ? { width } : {}).output({ format, quality });
-          return result.response();
-        },
-      }, allowedWidths);
+    // Everything below runs in the signed-in person's workspace (their database and files).
+    const email = access.principal?.kind === "user" ? access.principal.verifiedEmail : null;
+    let workspace;
+    try {
+      workspace = await resolveWorkspace(env as unknown as WorkspaceEnv, email);
+    } catch (error) {
+      if (error instanceof WorkspaceAccessError) {
+        return Response.json({ error: error.code }, { status: error.status, headers: { "Cache-Control": "no-store" } });
+      }
+      throw error;
     }
-
-    return handler.fetch(request, env, ctx);
+    return runInWorkspace(workspace, () => handleRequest(request, env, ctx, url));
   },
 
   /** Cron Trigger (wrangler.jsonc triggers.crons): background scans for regulators that are due. */
-  async scheduled(_controller: ScheduledController, _env: Env, ctx: ExecutionContext): Promise<void> {
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    setRuntimeEnvironment(env as unknown as WorkspaceEnv);
     ctx.waitUntil(
-      getCompetitiveIntelligenceService().scanDueRegulators().then(
-        (results) => console.log(JSON.stringify({ event: "regulator_scan_cron", regulators: results.length, results })),
-        (error) => console.error("regulator_scan_cron failed", error instanceof Error ? error.message : error),
-      ),
-    );
-    ctx.waitUntil(
-      import("../lib/competitive-intelligence/doc-discovery/server").then((module) => module.expireStaleHypotheses()).then(
-        (result) => console.log(JSON.stringify({ event: "doc_hypothesis_expiry_cron", ...result })),
-        (error) => console.error("doc_hypothesis_expiry_cron failed", error instanceof Error ? error.message : error),
-      ),
-    );
-    ctx.waitUntil(
-      import("../lib/competitive-intelligence/auto-filing-server").then((module) => module.runDailyWork()).then(
-        (result) => console.log(JSON.stringify({ event: "auto_filing_cron", ...result })),
-        (error) => console.error("auto_filing_cron failed", error instanceof Error ? error.message : error),
+      listWorkspaces(env as unknown as WorkspaceEnv).then((workspaces) =>
+        Promise.all(workspaces.map((workspace) => runInWorkspace(workspace, () => runDailyJobs(workspace.id)))),
       ),
     );
   },

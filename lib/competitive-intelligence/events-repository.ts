@@ -1,3 +1,4 @@
+import { perWorkspace } from "../workspace/server";
 import type { CiEvent, CiEventCitation, CiEventInsert, CiEventState, CiEventType } from "./events";
 import { getCiRepository } from "./repository";
 
@@ -345,11 +346,10 @@ export class D1EventRepository {
   }
 }
 
-let repository: D1EventRepository | undefined;
+const repositoryCache = new Map<string, D1EventRepository>();
 
 export function getEventRepository() {
-  repository ??= new D1EventRepository(getCiRepository().db);
-  return repository;
+  return perWorkspace(repositoryCache, () => new D1EventRepository(getCiRepository().db));
 }
 
 export interface EventEvidenceDocument {
