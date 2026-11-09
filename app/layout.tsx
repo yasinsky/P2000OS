@@ -11,6 +11,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const image = `${origin}/og-pmm-os.png`;
   return {
     metadataBase: new URL(origin),
+    robots: { index: false, follow: false },
     title: { default: "PMM OS", template: "%s · PMM OS" },
     description: "Focused intelligence and decision tools for modern product marketing teams.",
     openGraph: {
