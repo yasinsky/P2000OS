@@ -85,8 +85,15 @@ async function runDailyJobs(workspaceId: string): Promise<void> {
   ]);
 }
 
-const worker = {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+/** Keep the whole app out of search indexes. Crawling stays allowed so crawlers can see this header. */
+function withNoindex(response: Response): Response {
+  // Copy so immutable responses (redirects, fetched assets) accept the header; the body stays streamed.
+  const next = new Response(response.body, response);
+  next.headers.set("X-Robots-Tag", "noindex, nofollow");
+  return next;
+}
+
+async function handleFetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     setRuntimeEnvironment(env as unknown as WorkspaceEnv);
     const url = new URL(request.url);
 
@@ -109,6 +116,11 @@ const worker = {
     }
     await loadWorkspaceKeys(workspace, masterKeyOf(env));
     return runInWorkspace(workspace, () => handleRequest(request, env, ctx, url));
+}
+
+const worker = {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    return withNoindex(await handleFetch(request, env, ctx));
   },
 
   /** Cron Trigger (wrangler.jsonc triggers.crons): background scans for regulators that are due. */
