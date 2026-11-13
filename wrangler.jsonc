@@ -44,6 +44,12 @@
 			"database_name": "user-1",
 			"database_id": "0ede3dad-7992-4b2b-9b38-7ea92d667a3e",
 			"migrations_dir": "drizzle"
+		},
+		{
+			"binding": "DB_MEHANIG",
+			"database_name": "mehanig",
+			"database_id": "2fd510ed-50bd-4383-84cf-2c897d23021e",
+			"migrations_dir": "drizzle"
 		}
 	],
 	"vars": {
