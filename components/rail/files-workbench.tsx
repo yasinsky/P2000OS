@@ -779,10 +779,10 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const openEmails = (inventory ?? []).filter((email) => !isHandled(email));
   const handledEmails = (inventory ?? []).filter(isHandled);
   const emailRow = (email: ImportableEmail) => (
-    <li key={email.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+    <li key={email.id} className="flex items-center justify-between gap-4 py-2 text-sm">
       <div className="min-w-0 flex-1"><p className="[overflow-wrap:anywhere]">{email.subject}</p><p className="text-xs text-ink-muted">{email.receivedAt.slice(0, 10)} · {email.status === "review" ? "needs review" : email.status === "already_present" ? "imported" : email.status.replaceAll("_", " ")}</p></div>
-      {email.evidenceId ? <a href={`/competitive-intelligence/evidence/${encodeURIComponent(email.evidenceId)}`} className="text-brand-ink underline">Open imported evidence</a>
-        : email.status !== "dismissed" ? <Button variant="outlined" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured(email.id)}>{importing ? "Preparing…" : "Review email"}</Button> : null}
+      {email.evidenceId ? <a href={`/competitive-intelligence/evidence/${encodeURIComponent(email.evidenceId)}`} className="shrink-0 self-center text-brand-ink underline">Open imported evidence</a>
+        : email.status !== "dismissed" ? <Button variant="outlined" className="shrink-0 self-center" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured(email.id)}>{importing ? "Preparing…" : "Review email"}</Button> : null}
     </li>
   );
   return (
@@ -840,14 +840,14 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
       <div id="captured-emails">
         <Card
           title={`Captured emails · ${inventory ? `${openEmails.length} to review` : "your account"}`}
-          actions={<>
+          actions={<div className="flex flex-wrap items-center justify-end gap-2">
             {openEmails.length > 1 ? (
               <Button variant="outlined" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured()}>
                 {importing ? `Preparing ${importing.done}/${importing.total}…` : `Review all ${openEmails.length}`}
               </Button>
             ) : null}
             <Button variant="text" onClick={() => void refreshInventory()}>Refresh received emails</Button>
-          </>}
+          </div>}
         >
           <p className="text-sm text-ink-muted">Emails sent to your capture address. Review one to copy its text into the dataset; raw emails stay private.</p>
           {inventoryError ? <p role="alert" className="mt-2 text-sm text-danger">{inventoryError} Use Refresh received emails to retry; no empty inbox is assumed.</p> : null}
