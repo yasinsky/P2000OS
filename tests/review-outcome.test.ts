@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockingItems, describeTally, eventOutcome, signalOutcome, tallyDecisions } from "../lib/competitive-intelligence/review-outcome";
+import { blockingItems, describeBlocking, describeTally, eventOutcome, factOutcome, fieldOutcome, itemStatus, nextOpenItem, signalOutcome, tallyDecisions } from "../lib/competitive-intelligence/review-outcome";
 import { diffWords } from "../lib/text-diff";
 import { CLASSIFICATION_GROUPS, CLASSIFICATION_GUIDE } from "../lib/competitive-intelligence/classification-guide";
 import { CI_TAXONOMY } from "../lib/competitive-intelligence/types";
@@ -52,4 +52,26 @@ test("evidence links carry the arrival context and reject unknown origins", () =
   assert.deepEqual(readArrival(query), { from: "knowledge", claim: "Acme sells X", excerpt: "sells X" });
   assert.equal(readArrival({ from: "elsewhere" }), null);
   assert.equal(readArrival(undefined), null);
+});
+
+test("item status, blocking summary and next open item", () => {
+  assert.equal(itemStatus({ decision: undefined, reason: undefined, needsMatch: true, match: undefined }), "todo");
+  assert.equal(itemStatus({ decision: "accept", reason: undefined, needsMatch: true, match: undefined }), "needs_match");
+  assert.equal(itemStatus({ decision: "edit", reason: undefined, needsMatch: true, match: "new" }), "done");
+  assert.equal(itemStatus({ decision: "reject", reason: undefined, needsMatch: true, match: undefined }), "needs_reason");
+  assert.equal(itemStatus({ decision: "reject", reason: "wrong", needsMatch: false, match: undefined }), "done");
+  assert.equal(describeBlocking(["todo", "todo", "needs_match", "done", "needs_reason"]), "2 need a decision · 1 needs a same-signal answer · 1 needs a rejection reason");
+  assert.equal(describeBlocking(["done"]), "");
+  assert.equal(nextOpenItem(["a", "b", "c", "d"], ["a", "d"], "b"), "d");
+  assert.equal(nextOpenItem(["a", "b", "c", "d"], ["a"], "c"), "a");
+  assert.equal(nextOpenItem(["a", "b"], [], "a"), null);
+});
+
+test("profile outcomes say what the profile gains", () => {
+  assert.match(factOutcome({ decision: "edit" }).detail, /edited wording/);
+  assert.equal(factOutcome({ decision: "reject" }).tone, "skip");
+  assert.equal(fieldOutcome({ decision: "accept", fieldLabel: "products", mergeMode: "add" }).headline, "Adds to products");
+  assert.equal(fieldOutcome({ decision: "accept", fieldLabel: "products", mergeMode: "overwrite" }).headline, "Replaces products");
+  assert.equal(fieldOutcome({ decision: "edit", fieldLabel: "description" }).headline, "Updates description");
+  assert.equal(fieldOutcome({ decision: "reject", fieldLabel: "description" }).headline, "Profile stays as it is");
 });

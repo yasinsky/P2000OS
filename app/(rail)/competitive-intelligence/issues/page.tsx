@@ -61,6 +61,12 @@ export default async function CompetitiveIntelligenceIssuesPage({
     (!query.evidence || issue.evidenceId === query.evidence)
   ));
   const reviews = activeOperations.filter((operation) => operation.state === "awaiting_review");
+  // One row per company: every waiting set of a company opens the same review queue.
+  const reviewGroups = [...reviews.reduce((groups, operation) => {
+    const key = operation.companyId ?? operation.id;
+    groups.set(key, [...(groups.get(key) ?? []), operation]);
+    return groups;
+  }, new Map<string, typeof reviews>()).values()];
 
   return (
     <div className="page-stack ci-page">
@@ -74,7 +80,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
             value === "source" ? counts.source :
             value === "scan" ? counts.scan :
             value === "analysis" ? counts.analysis :
-            value === "review" ? counts.review :
+            value === "review" ? reviews.length :
             counts.source + counts.scan + counts.analysis;
           return (
             <Link prefetch={false}
@@ -88,17 +94,25 @@ export default async function CompetitiveIntelligenceIssuesPage({
         })}
       </nav>
       {category === "review" ? (
-        <Section title="Awaiting a user decision" description="These are proposal operations, not individual candidate counts or operational failures. Up to 200 current operations for active companies.">
+        <Section title="Awaiting your decision" description={`${reviews.length} review set${reviews.length === 1 ? "" : "s"} across ${reviewGroups.length} compan${reviewGroups.length === 1 ? "y" : "ies"}. A set is one extraction run with suggestions to accept, edit or reject; open a company to work through its sets.`}>
           <div className="ci-issue-list">
-            {reviews.length ? reviews.map((operation) => (
-              <article className="ci-operational-issue review" key={operation.id}>
-                <div className="badge-row"><Badge tone="info">Awaiting review</Badge><Badge tone="neutral">{operation.operationType.replaceAll("_", " ")}</Badge></div>
-                <h2>{operation.companyName ?? "Market dossier review"}</h2>
-                <p>{operation.message}</p>
-                <Link prefetch={false} className="button primary" href={operationHref(operation)}>Review now</Link>
-                <details><summary>Technical IDs</summary><code>{operation.id}</code></details>
-              </article>
-            )) : <div className="empty-state"><strong>No reviews are waiting</strong><p>Empty valid proposals are recorded as honest outcomes and do not become failures.</p></div>}
+            {reviewGroups.length ? reviewGroups.map((group) => {
+              const first = group[0]!;
+              const kinds = [...new Set(group.map((operation) => operation.operationType.replaceAll("_", " ")))];
+              return (
+                <article className="ci-operational-issue review ci-review-group-row" key={first.companyId ?? first.id}>
+                  <div>
+                    <h2>{first.companyName ?? "Market dossier review"}</h2>
+                    <p>{group.length} set{group.length === 1 ? "" : "s"} waiting · {kinds.join(", ")}</p>
+                    <details>
+                      <summary>What each set contains</summary>
+                      <ul>{group.map((operation) => <li key={operation.id}>{operation.message} <code>{operation.id}</code></li>)}</ul>
+                    </details>
+                  </div>
+                  <Link prefetch={false} className="button secondary" href={operationHref(first)}>Open review queue</Link>
+                </article>
+              );
+            }) : <div className="empty-state"><strong>No reviews are waiting</strong><p>Empty valid proposals are recorded as honest outcomes and do not become failures.</p></div>}
           </div>
         </Section>
       ) : (

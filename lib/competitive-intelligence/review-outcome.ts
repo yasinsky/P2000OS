@@ -64,3 +64,50 @@ export function blockingItems(input: {
     return Boolean(input.needsMatch?.has(id)) && !input.matches?.[id];
   });
 }
+
+export type ReviewItemStatus = "todo" | "needs_match" | "needs_reason" | "done";
+
+/** Where one item stands, so each row can say what it is still waiting for. */
+export function itemStatus(input: {
+  decision: ReviewChoice;
+  reason: string | undefined;
+  needsMatch: boolean;
+  match: "same" | "new" | undefined;
+}): ReviewItemStatus {
+  if (!input.decision) return "todo";
+  if (input.decision === "reject") return input.reason ? "done" : "needs_reason";
+  return input.needsMatch && !input.match ? "needs_match" : "done";
+}
+
+/** "2 need a decision · 1 needs a same-signal answer" — exactly what still blocks Apply. */
+export function describeBlocking(statuses: ReviewItemStatus[]): string {
+  const count = (status: ReviewItemStatus) => statuses.filter((item) => item === status).length;
+  const part = (n: number, what: string) => (n ? `${n} need${n === 1 ? "s" : ""} ${what}` : "");
+  return [
+    part(count("todo"), "a decision"),
+    part(count("needs_match"), "a same-signal answer"),
+    part(count("needs_reason"), "a rejection reason"),
+  ].filter(Boolean).join(" · ");
+}
+
+/** The item to open after `afterId` is settled: the next one still blocking, wrapping to the first. */
+export function nextOpenItem(ids: string[], blocking: string[], afterId: string): string | null {
+  const index = ids.indexOf(afterId);
+  return blocking.find((id) => ids.indexOf(id) > index) ?? blocking[0] ?? null;
+}
+
+export function factOutcome(input: { decision: ReviewChoice }): ReviewOutcome {
+  const { decision } = input;
+  if (!decision) return { tone: "idle", headline: "Not reviewed yet", detail: "Choose Accept, Edit or Reject. Nothing changes until you apply." };
+  if (decision === "reject") return { tone: "skip", headline: "Nothing is added", detail: "This fact is dropped and your reason is kept as feedback for ranking." };
+  return { tone: "add", headline: "Adds a company fact", detail: `It is saved to Company knowledge with ${decision === "edit" ? "your edited wording" : "this wording"}, linked to the evidence.` };
+}
+
+/** `mergeMode` is only set for list and Context fields, where a value can be added instead of replaced. */
+export function fieldOutcome(input: { decision: ReviewChoice; fieldLabel: string; mergeMode?: "add" | "overwrite" }): ReviewOutcome {
+  const { decision, fieldLabel, mergeMode } = input;
+  if (!decision) return { tone: "idle", headline: "Not reviewed yet", detail: "Choose Accept, Edit or Reject. Nothing changes until you apply." };
+  if (decision === "reject") return { tone: "skip", headline: "Profile stays as it is", detail: "This suggestion is dropped and your reason is kept as feedback for ranking." };
+  const headline = mergeMode === "add" ? `Adds to ${fieldLabel}` : mergeMode === "overwrite" ? `Replaces ${fieldLabel}` : `Updates ${fieldLabel}`;
+  return { tone: "add", headline, detail: `The profile gets a new revision with ${decision === "edit" ? "your edited value" : "the proposed value"}; the previous one stays in history.` };
+}

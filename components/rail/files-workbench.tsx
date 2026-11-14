@@ -774,6 +774,17 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const allLabels = [...new Set([...SUGGESTED_LABELS, ...rows.flatMap(labelsOf)])];
   const companyOf = (id: string) => companies.find((company) => company.id === id);
 
+  // Emails still waiting for the reviewer come first; imported and dismissed ones fold away.
+  const isHandled = (email: ImportableEmail) => email.status === "already_present" || email.status === "dismissed";
+  const openEmails = (inventory ?? []).filter((email) => !isHandled(email));
+  const handledEmails = (inventory ?? []).filter(isHandled);
+  const emailRow = (email: ImportableEmail) => (
+    <li key={email.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+      <div className="min-w-0 flex-1"><p className="[overflow-wrap:anywhere]">{email.subject}</p><p className="text-xs text-ink-muted">{email.receivedAt.slice(0, 10)} · {email.status === "review" ? "needs review" : email.status === "already_present" ? "imported" : email.status.replaceAll("_", " ")}</p></div>
+      {email.evidenceId ? <a href={`/competitive-intelligence/evidence/${encodeURIComponent(email.evidenceId)}`} className="text-brand-ink underline">Open imported evidence</a>
+        : email.status !== "dismissed" ? <Button variant="outlined" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured(email.id)}>{importing ? "Preparing…" : "Review email"}</Button> : null}
+    </li>
+  );
   return (
     <div className="min-w-0 space-y-4">
       <Card
@@ -813,39 +824,46 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
                 <>Drop files here or <button type="button" onClick={() => input.current?.click()} className="text-brand-ink underline underline-offset-2">browse</button></>
               )}
             </p>
-            <p className="text-sm text-ink-muted">Each file is converted, then you review the company, metadata and labels and any conflict with what is already known before it joins the dataset. Release-notes .md entries (frontmatter) can be uploaded with their manifest.json: already stored or unchanged entries are skipped and listed.</p>
+            <p className="text-sm text-ink-muted">Each file is converted, then you confirm its company, labels and any conflict before it joins the dataset.</p>
+            <p className="text-xs text-ink-muted">Release-notes .md entries can be uploaded with their manifest.json; stored or unchanged entries are skipped and listed.</p>
             {importNote ? <p role="status" className="mt-1 text-sm text-ink">{importNote}</p> : null}
             {skipped.length ? <div role="status" className="mt-1 text-sm text-ink-muted"><p>{skipped.length} skipped, nothing to add:</p><ul className="list-disc pl-5">{skipped.map((note) => <li key={note}>{note}</li>)}</ul></div> : null}
             {errors.map((message) => <p key={message} role="alert" className="mt-1 text-sm text-danger">{message}</p>)}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {emailCapture ? <a href="/settings?tab=intake" className="text-sm text-brand-ink hover:underline">Capture address</a> : null}
-            {emailCapture ? (
-              <Button variant="outlined" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured()}>
-                {importing ? `Preparing ${importing.done}/${importing.total}…` : "Review captured emails"}
-              </Button>
-            ) : null}
             <Button disabled={converting > 0} onClick={() => input.current?.click()}>Upload files</Button>
           </div>
         </div>
       </Card>
 
       <div id="captured-emails">
-        <Card title="Captured emails · your account" actions={<Button variant="text" onClick={() => void refreshInventory()}>Refresh received emails</Button>}>
-          <p className="text-sm text-ink-muted">Up to the 100 newest received emails, across company filters. Review before copying text into the app dataset. Raw emails remain private; imported text is visible to people with app access.</p>
+        <Card
+          title={`Captured emails · ${inventory ? `${openEmails.length} to review` : "your account"}`}
+          actions={<>
+            {openEmails.length > 1 ? (
+              <Button variant="outlined" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured()}>
+                {importing ? `Preparing ${importing.done}/${importing.total}…` : `Review all ${openEmails.length}`}
+              </Button>
+            ) : null}
+            <Button variant="text" onClick={() => void refreshInventory()}>Refresh received emails</Button>
+          </>}
+        >
+          <p className="text-sm text-ink-muted">Emails sent to your capture address. Review one to copy its text into the dataset; raw emails stay private.</p>
           {inventoryError ? <p role="alert" className="mt-2 text-sm text-danger">{inventoryError} Use Refresh received emails to retry; no empty inbox is assumed.</p> : null}
           {!inventory && !inventoryError ? <p role="status">Loading received emails…</p> : null}
           {inventory && !inventoryError ? <>
-            <p role="status" className="my-3 text-sm">
-              {inventory.length} received · {inventory.filter((email) => email.status === "pending").length} pending import · {inventory.filter((email) => email.status === "review").length} capture review · {inventory.filter((email) => email.status === "failed").length} capture errors · {inventory.filter((email) => email.status === "already_present").length} already present · {inventory.filter((email) => email.status === "dismissed").length} dismissed
-            </p>
-            <ul className="max-h-64 divide-y divide-line overflow-auto">
-              {inventory.map((email) => <li key={email.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                <div className="min-w-0 flex-1"><p className="[overflow-wrap:anywhere]">{email.subject}</p><p className="text-xs text-ink-muted">{email.receivedAt.slice(0, 10)} · {email.status.replaceAll("_", " ")}</p></div>
-                {email.evidenceId ? <a href={`/competitive-intelligence/evidence/${encodeURIComponent(email.evidenceId)}`} className="text-brand-ink underline">Open imported evidence</a>
-                  : email.status !== "dismissed" ? <Button variant="outlined" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured(email.id)}>Review email</Button> : null}
-              </li>)}
-            </ul>
+            {openEmails.length ? (
+              <ul className="mt-3 divide-y divide-line">{openEmails.map(emailRow)}</ul>
+            ) : <p role="status" className="mt-3 text-sm">Nothing to review. New emails appear here after Refresh received emails.</p>}
+            {handledEmails.length ? (
+              <details className="mt-3 text-sm">
+                <summary className="cursor-pointer text-ink-muted">
+                  {handledEmails.length} handled · {inventory.filter((email) => email.status === "already_present").length} imported · {inventory.filter((email) => email.status === "dismissed").length} dismissed (newest 100 emails)
+                </summary>
+                <ul className="mt-2 max-h-64 divide-y divide-line overflow-auto">{handledEmails.map(emailRow)}</ul>
+              </details>
+            ) : null}
           </> : null}
         </Card>
       </div>

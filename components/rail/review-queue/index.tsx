@@ -18,15 +18,16 @@ export function CompanyProfileReviewQueue({
 }) {
   return (
     <div className="ci-review-list">
-      {reviews.map((review) => {
+      {reviews.map((review, index) => {
+        const position = { index: index + 1, total: reviews.length };
         const key = `${review.kind}:${review.source.id}`;
         switch (review.kind) {
           case "scan":
           case "proposal":
-            return <ProfileReview key={key} company={company} review={review} />;
+            return <ProfileReview key={key} company={company} review={review} position={position} />;
           case "event":
           case "signal":
-            return <CandidateSetReview key={key} company={company} review={review} />;
+            return <CandidateSetReview key={key} company={company} review={review} position={position} />;
         }
       })}
     </div>

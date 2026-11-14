@@ -154,6 +154,17 @@ export default async function CompanyPage({
         <div><span>Profile revisions</span><strong>{revisions.length}</strong></div>
       </div>
       {eventSets === null || signalSets === null ? <Unavailable what="Some proposal reviews; known profile reviews remain below" /> : null}
+      {reviews.length ? (
+        <div id="profile-review">
+          <div id="profile-scan-review" />
+          <Section
+            title={`Review queue · ${pendingSuggestions} pending`}
+            description="Work through one set at a time: open an item, read the evidence, decide. The next open item appears by itself. When a set is fully decided, apply it; nothing is saved before that."
+          >
+            <CompanyProfileReviewQueue company={company} reviews={reviews} />
+          </Section>
+        </div>
+      ) : null}
       <Section title="Readiness & next steps" description="Material, decisions and accepted understanding are separate. AI, dated events and reports are optional.">
         <ul className="space-y-2 text-sm">
           <li><Link prefetch={false} className="text-link" href={`/exploration?tab=evidence&scope=${encodeURIComponent(company.id)}`}>Material: {briefEvidence.length} recent evidence records in the briefing input window (up to 20)</Link>.</li>
@@ -270,17 +281,6 @@ export default async function CompanyPage({
         )}
       </Section>
       )}
-      {reviews.length ? (
-        <div id="profile-review">
-          <div id="profile-scan-review" />
-          <Section
-            title={`Review queue · ${pendingSuggestions} pending`}
-            description="Each card shows what is suggested, what it would change in your current picture, and the evidence behind it. Decide on every item in a set, then apply the set together; nothing is saved before that."
-          >
-            <CompanyProfileReviewQueue company={company} reviews={reviews} />
-          </Section>
-        </div>
-      ) : null}
       {funnel ? (
         <Section
           title="Content targeting stage coverage"
