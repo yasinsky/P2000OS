@@ -644,6 +644,14 @@ code, pre { font-family: "SFMono-Regular", Consolas, monospace; }
 
 /* ---- Review queue, company knowledge, evidence page: readable hierarchy ---- */
 .rail-app .ci-eyebrow { display: block; color: var(--rl-ink-muted); font-size: 12px; font-weight: 500; letter-spacing: .02em; }
+.rail-app .ci-review-group-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.rail-app .ci-review-group-row h2 { margin: 0 0 4px; font-size: 16px; font-weight: 500; }
+.rail-app .ci-review-group-row p { margin: 0; color: var(--rl-ink-muted); font-size: 14px; }
+.rail-app .ci-review-group-row details { margin-top: 8px; color: var(--rl-ink-muted); font-size: 13px; }
+.rail-app .ci-review-group-row summary { cursor: pointer; }
+.rail-app .ci-review-group-row li { margin-top: 4px; }
+.rail-app .ci-review-group-row code { font-size: 11px; opacity: .7; }
+.rail-app .ci-review-group-row .button { flex: none; }
 .rail-app .ci-rq-group { max-width: 1080px; }
 .rail-app .ci-rq-card { gap: 16px; padding: 10px 16px; border-left: 4px solid var(--rl-line-strong); scroll-margin-top: 12.5rem; }
 .rail-app .ci-rq-card[data-open] { padding: 16px 20px 20px; border-color: var(--rl-brand); box-shadow: 0 0 0 3px var(--rl-brand-tint); }

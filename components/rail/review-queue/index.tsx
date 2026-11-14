@@ -24,7 +24,7 @@ export function CompanyProfileReviewQueue({
         switch (review.kind) {
           case "scan":
           case "proposal":
-            return <ProfileReview key={key} company={company} review={review} />;
+            return <ProfileReview key={key} company={company} review={review} position={position} />;
           case "event":
           case "signal":
             return <CandidateSetReview key={key} company={company} review={review} position={position} />;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockingItems, describeBlocking, describeTally, eventOutcome, itemStatus, nextOpenItem, signalOutcome, tallyDecisions } from "../lib/competitive-intelligence/review-outcome";
+import { blockingItems, describeBlocking, describeTally, eventOutcome, factOutcome, fieldOutcome, itemStatus, nextOpenItem, signalOutcome, tallyDecisions } from "../lib/competitive-intelligence/review-outcome";
 import { diffWords } from "../lib/text-diff";
 import { CLASSIFICATION_GROUPS, CLASSIFICATION_GUIDE } from "../lib/competitive-intelligence/classification-guide";
 import { CI_TAXONOMY } from "../lib/competitive-intelligence/types";
@@ -65,4 +65,13 @@ test("item status, blocking summary and next open item", () => {
   assert.equal(nextOpenItem(["a", "b", "c", "d"], ["a", "d"], "b"), "d");
   assert.equal(nextOpenItem(["a", "b", "c", "d"], ["a"], "c"), "a");
   assert.equal(nextOpenItem(["a", "b"], [], "a"), null);
+});
+
+test("profile outcomes say what the profile gains", () => {
+  assert.match(factOutcome({ decision: "edit" }).detail, /edited wording/);
+  assert.equal(factOutcome({ decision: "reject" }).tone, "skip");
+  assert.equal(fieldOutcome({ decision: "accept", fieldLabel: "products", mergeMode: "add" }).headline, "Adds to products");
+  assert.equal(fieldOutcome({ decision: "accept", fieldLabel: "products", mergeMode: "overwrite" }).headline, "Replaces products");
+  assert.equal(fieldOutcome({ decision: "edit", fieldLabel: "description" }).headline, "Updates description");
+  assert.equal(fieldOutcome({ decision: "reject", fieldLabel: "description" }).headline, "Profile stays as it is");
 });

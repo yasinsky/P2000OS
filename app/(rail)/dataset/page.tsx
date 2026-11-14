@@ -80,7 +80,7 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
   const files = await safe("files_attention", () => repository.listDatasetFilesPage({ companyIds: scopedCompanyIds(scope, scopeCompanies), attentionOnly: true, limit: 1 }));
   const issueCounts = await safe("issues", () => repository.getIssueCounts());
   const fileAttention = files?.total ?? 0;
-  const openIssues = issueCounts ? issueCounts.source + issueCounts.scan + issueCounts.analysis + issueCounts.review : 0;
+  const openIssues = issueCounts ? issueCounts.source + issueCounts.scan + issueCounts.analysis : 0;
   const base = { category, showArchived, attention: false, scope };
   const onboarding = await safe("onboarding", () => getOnboardingService().status());
   const sourcesView = single(params.view) === "coverage" ? "coverage" : "list";
@@ -124,8 +124,10 @@ async function FilesTab({ params, attention, scope, scopeCompanies }: { params: 
   const duplicates = keys ? markDuplicates(keys) : new Map();
   const rows = all.items.map((row) => ({ ...row, duplicateOf: duplicates.get(row.id) ?? null }));
   return <>
-    <ResultPagination page={all} href={paramsHref("/dataset", params)} label="Files" />
-    <p className="text-xs text-ink-muted">File search, labels and bulk selection apply to this page. Use the page links to inspect more matching files.</p>
+    {all.total > all.items.length ? <>
+      <ResultPagination page={all} href={paramsHref("/dataset", params)} label="Files" />
+      <p className="text-xs text-ink-muted">File search, labels and bulk selection apply to this page. Use the page links to inspect more matching files.</p>
+    </> : null}
     <FilesWorkbench rows={rows} archivedRows={archived?.items ?? []} companies={scopeCompanies} attentionOnly={attention} emailCapture={isAdmin()} />
     {archived ? <ResultPagination page={archived} href={paramsHref("/dataset", params)} pageKey="archivePage" label="Archived files" /> : <Unavailable what="Archived files" />}
   </>;
@@ -133,12 +135,18 @@ async function FilesTab({ params, attention, scope, scopeCompanies }: { params: 
 
 async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: { category: CiOrganisationCategory; showArchived: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[] }) {
   const repository = getCiRepository();
-  const [portfolio, counts, archivedCompanies, candidates] = await Promise.all([
+  const [portfolio, counts, archivedCompanies, candidates, activeOperations] = await Promise.all([
     safe("companies", () => repository.listCompanyPortfolio({ category, includeArchived: showArchived })),
     safe("counts", () => repository.countActiveCompaniesByCategory()),
     safe("company_archive", () => repository.listArchived("company", { category })),
     category === "competitor" ? safe("candidates", () => getOnboardingService().listCandidates()) : Promise.resolve(null),
+    safe("reviews", () => repository.listOperations({ active: true, limit: 200 })),
   ]);
+  // Review sets waiting per company, so the list shows where a decision is needed.
+  const waiting = new Map<string, number>();
+  for (const operation of activeOperations ?? []) {
+    if (operation.state === "awaiting_review" && operation.companyId) waiting.set(operation.companyId, (waiting.get(operation.companyId) ?? 0) + 1);
+  }
   const suggested = (candidates ?? []).filter((candidate) => candidate.state === "suggested");
   if (!portfolio) return <Unavailable what="Companies" />;
   const companies = filterByScope(portfolio, (company) => company.id, scope, scopeCompanies);
@@ -201,6 +209,11 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
                     </div>
                     <Pill tone={status.tone}>{status.label}</Pill>
                   </Link>
+                  {company.status === "active" && waiting.get(company.id) ? (
+                    <Link prefetch={false} href={`/competitive-intelligence/companies/${company.id}#profile-review`} title="Suggestions waiting for your accept, edit or reject" className="rounded-full bg-brand-tint px-3 py-1 text-xs font-medium text-brand-ink hover:underline">
+                      {waiting.get(company.id)} to review
+                    </Link>
+                  ) : null}
                   {company.status === "active" && company.scanState === "failed" ? <CompanyProfileScanAction companyId={company.id} hasScans label="Retry scan" /> : null}
                   {company.status === "active" && category === "competitor" ? <SelfToggle companyId={company.id} isSelf={company.isSelf} /> : null}
                   {company.status === "active" && !company.isSelf ? <DismissButton entity="company" id={company.id} /> : null}

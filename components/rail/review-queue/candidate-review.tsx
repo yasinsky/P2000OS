@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import type {
   CiCompany,
   CiEventCandidate,
@@ -21,20 +21,22 @@ import {
   signalOutcome,
   tallyDecisions,
   type ReviewItemStatus,
-  type ReviewOutcome,
 } from "../../../lib/competitive-intelligence/review-outcome";
 import { diffWords } from "../../../lib/text-diff";
 import { StatusMessage, useApiAction } from "../../competitive-intelligence-actions";
 import type { ToastAction } from "../toast";
 import {
-  DecisionBadge,
   DecisionButtons,
   DiffText,
   EditableStatement,
   EvidenceReferenceList,
-  OutcomeLine,
   RejectionReason,
+  ReviewItemShell,
+  ReviewToolbar,
+  SettledLine,
+  scrollToItem,
   useDecisionState,
+  useReviewFocus,
 } from "./shared";
 
 type CandidateGroup = Extract<CiProfileReviewGroup, { kind: "event" | "signal" }>;
@@ -54,15 +56,6 @@ const CLAIM_TYPE_HELP: Record<CiSignalCandidate["claimType"], string> = {
   4: "A view or judgement; keep it separate from facts.",
 };
 
-const confidenceLabel = (value: number) => (value >= 80 ? "High" : value >= 60 ? "Medium" : "Low");
-
-function scrollToItem(id: string | undefined) {
-  const element = id ? document.querySelector<HTMLElement>(`[data-review-item="${CSS.escape(id)}"]`) : null;
-  if (!element) return;
-  element.scrollIntoView({ behavior: "smooth", block: "start" });
-  element.focus({ preventScroll: true });
-}
-
 /**
  * Event and signal candidate sets, reviewed one card at a time: every item is a row, the
  * one being decided is open, and settling it opens the next. The sticky bar on top says
@@ -72,8 +65,8 @@ export function CandidateSetReview({ company, review, position }: { company: CiC
   const { act, pending, message, tone } = useApiAction();
   const state = useDecisionState();
   const [matches, setMatches] = useState<MatchMap>({});
-  // undefined: follow the first item that still needs something. null: every row closed.
-  const [openId, setOpenId] = useState<string | null | undefined>(undefined);
+  const focus = useReviewFocus();
+  const { openId, setOpenId } = focus;
   const items = review.source.items.filter((item) => item.status === "proposed");
   const ids = items.map((item) => item.id);
   const needsMatch = useMemo(
@@ -81,14 +74,6 @@ export function CandidateSetReview({ company, review, position }: { company: CiC
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [review.source.items],
   );
-  // The card opened after a decision is taller than the row it replaces: once it has
-  // rendered, bring its top under the sticky bar.
-  const scrollTarget = useRef<string | null>(null);
-  useEffect(() => {
-    if (!scrollTarget.current) return;
-    scrollToItem(scrollTarget.current);
-    scrollTarget.current = null;
-  }, [openId]);
   if (!items.length) return null;
   const tally = tallyDecisions(ids, state.decisions);
   const blocking = blockingItems({ ids, decisions: state.decisions, reasons: state.reasons, needsMatch, matches });
@@ -120,11 +105,7 @@ export function CandidateSetReview({ company, review, position }: { company: CiC
       needsMatch,
       matches: next.matches ?? matches,
     });
-    if (open.includes(id)) return setOpenId(id);
-    const following = nextOpenItem(ids, open, id);
-    // Nothing left to decide: show the whole set again, right under the Apply bar.
-    scrollTarget.current = following ?? ids[0] ?? null;
-    setOpenId(following);
+    focus.advance(ids, open, id);
   }
   function decide(id: string, decision: "accept" | "edit" | "reject") {
     state.decide(id, decision);
@@ -142,12 +123,6 @@ export function CandidateSetReview({ company, review, position }: { company: CiC
     if (state.decisions[id] === "edit") setOpenId(id);
     else settle(id, { matches: next });
   }
-  function goTo(id: string | undefined) {
-    if (!id) return;
-    scrollTarget.current = id;
-    setOpenId(id);
-    if (id === openId) scrollToItem(id);
-  }
   function submit() {
     const summary = describeTally(tally);
     void act(
@@ -163,50 +138,22 @@ export function CandidateSetReview({ company, review, position }: { company: CiC
       },
     );
   }
-  const applyLabel = pending ? "Applying…" : `Apply ${ids.length} decision${ids.length === 1 ? "" : "s"}`;
-  const applyButton = (
-    <button type="button" className="button primary" disabled={pending || !complete} onClick={submit} title={complete ? undefined : "Decide on every item first"}>
-      {applyLabel}
-    </button>
-  );
   return (
     <div className="ci-review-list ci-rq-group" role="group" aria-label={`${title} ${review.source.id}`}>
-      <div className="ci-review-toolbar ci-review-toolbar--progress" data-complete={complete || undefined}>
-        <div>
-          <span className="ci-eyebrow">
-            {position && position.total > 1 ? `Set ${position.index} of ${position.total} · ` : ""}{title}
-          </span>
-          <strong aria-live="polite">
-            {complete ? `All ${ids.length} decided. Apply to save them.` : `${ids.length - blocking.length} of ${ids.length} decided`}
-          </strong>
-          <span>
-            {complete
-              ? `${tally.accept} accept · ${tally.edit} edit · ${tally.reject} reject. Nothing is saved until you apply; evidence is never changed.`
-              : `${describeBlocking(Object.values(statuses))}. Nothing is saved until you apply.`}
-          </span>
-          <progress className="ci-review-progress" max={ids.length} value={ids.length - blocking.length} aria-label="Review progress" />
-        </div>
-        <div className="ci-form-footer">
-          {recommended.length ? (
-            <button
-              type="button"
-              className="button quiet"
-              disabled={pending}
-              title="Marks every undecided item at 80% confidence or more as accepted. You can still change each one."
-              onClick={() => { state.acceptAll(recommended); setOpenId(undefined); }}
-            >
-              Accept {recommended.length} at 80%+
-            </button>
-          ) : null}
-          {!complete ? (
-            <button type="button" className="button secondary" onClick={() => goTo(nextOpenItem(ids, blocking, current ?? "") ?? undefined)}>
-              Next open item
-            </button>
-          ) : null}
-          {applyButton}
-        </div>
+      <ReviewToolbar
+        eyebrow={`${position && position.total > 1 ? `Set ${position.index} of ${position.total} · ` : ""}${title}`}
+        total={ids.length}
+        blockingCount={blocking.length}
+        missing={describeBlocking(Object.values(statuses))}
+        tally={tally}
+        recommended={recommended.length}
+        pending={pending}
+        onAcceptRecommended={() => { state.acceptAll(recommended); setOpenId(undefined); }}
+        onNext={() => focus.goTo(nextOpenItem(ids, blocking, current ?? ""))}
+        onApply={submit}
+      >
         <StatusMessage message={message} tone={tone} />
-      </div>
+      </ReviewToolbar>
       {items.map((item) => {
         const shared = {
           open: current === item.id,
@@ -231,7 +178,9 @@ export function CandidateSetReview({ company, review, position }: { company: CiC
             <strong>All {ids.length} {noun} candidates decided</strong>
             <span>{tally.accept} accept · {tally.edit} edit · {tally.reject} reject. Open any row to change it before you apply.</span>
           </div>
-          <div className="ci-form-footer">{applyButton}</div>
+          <div className="ci-form-footer">
+            <button type="button" className="button primary" disabled={pending} onClick={submit}>{pending ? "Applying…" : `Apply ${ids.length} decision${ids.length === 1 ? "" : "s"}`}</button>
+          </div>
         </div>
       ) : null}
     </div>
@@ -253,48 +202,6 @@ interface ItemState {
   onReason: (id: string, value: string) => void;
   /** Close a finished card (used after editing) and move to the next open item. */
   onDone: () => void;
-}
-
-/**
- * One queue item. Closed, it is a single row: what it says and where it stands. Open, it
- * reads top to bottom in the order you act: the suggestion, the evidence, then the decision.
- */
-function ReviewItemShell({ id, open, status, decision, eyebrow, confidence, help, summary, outcome, onOpen, children }: {
-  id: string;
-  open: boolean;
-  status: ReviewItemStatus;
-  decision: "accept" | "edit" | "reject" | undefined;
-  eyebrow: string;
-  confidence: number;
-  help?: string;
-  summary: string;
-  outcome: ReviewOutcome;
-  onOpen: () => void;
-  children: ReactNode;
-}) {
-  const waitingFor = status === "needs_match" ? "answer" as const : status === "needs_reason" ? "reason" as const : undefined;
-  const settled = status === "done";
-  return (
-    <article
-      className="ci-review-card ci-fact-card ci-rq-card"
-      data-review-item={id}
-      data-decision={decision ?? "none"}
-      data-status={status}
-      data-open={open || undefined}
-      tabIndex={-1}
-    >
-      <button type="button" className="ci-rq-row" aria-expanded={open} onClick={onOpen}>
-        <span className="ci-rq-row-main">
-          <span className="ci-eyebrow">{eyebrow} · <span className="ci-confidence" data-level={confidenceLabel(confidence).toLowerCase()} title={help}>{confidenceLabel(confidence)} confidence · {confidence}%</span></span>
-          {open ? null : <span className="ci-rq-row-summary">{summary}</span>}
-          {!open && settled ? <span className="ci-rq-row-outcome">{outcome.headline}</span> : null}
-        </span>
-        <DecisionBadge decision={decision} waitingFor={waitingFor} />
-        <span className="ci-rq-row-toggle" aria-hidden="true">{open ? "Close" : settled ? "Change" : "Open"}</span>
-      </button>
-      {open ? children : null}
-    </article>
-  );
 }
 
 export function EventCandidateCard({ candidate, open, status, pending, decision, edited, reason, onOpen, onDecide, onEdit, onReason, onDone }: ItemState & {
@@ -345,19 +252,6 @@ export function EventCandidateCard({ candidate, open, status, pending, decision,
         <SettledLine status={status} decision={decision} outcome={outcome} onDone={onDone} />
       </footer>
     </ReviewItemShell>
-  );
-}
-
-/** What the decision will do, plus a way out of the card once it needs nothing more. */
-function SettledLine({ status, decision, outcome, onDone }: { status: ReviewItemStatus; decision: "accept" | "edit" | "reject" | undefined; outcome: ReviewOutcome; onDone: () => void }) {
-  if (status !== "done") return null;
-  return (
-    <div className="ci-rq-settled">
-      <OutcomeLine outcome={outcome} />
-      <button type="button" className="button secondary" onClick={onDone}>
-        {decision === "edit" ? "Done editing · next item" : "Next item"}
-      </button>
-    </div>
   );
 }
 
