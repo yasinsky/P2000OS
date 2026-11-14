@@ -39,7 +39,7 @@ export const defaultModulePolicies: ModuleAiPolicy[] = [
     // Persona wizard: one drafting run per persona over uploaded research documents.
     moduleId: "personas",
     allowedTaskKinds: ["extraction"],
-    defaultQualityTier: "standard",
+    defaultQualityTier: "high",
     defaultMaxCostUsd: 0.5,
     policyTags: ["evidence-grounded", "structured-output", "personal-data-redacted"],
     retryPolicy: { maxTotalAttempts: 2, maxAttemptsPerModel: 1, maxDistinctModels: 2 },

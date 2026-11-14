@@ -7,6 +7,8 @@ import { WIZARD_AI_MAX_COST_USD, WIZARD_MAX_CLAIMS, aiPayload, applyAiDraft, cov
 // knowledge until its excerpt is found in the cited document and the person accepts the claim.
 
 export const PERSONAS_MODULE_ID = "personas";
+/** Above the 30-second ceiling of the standard tier; the person waits on this one call. */
+export const WIZARD_AI_MAX_LATENCY_MS = 180_000;
 const short = (max: number) => ({ type: "string", maxLength: max });
 const strings = (items: number, max: number) => ({ type: "array", maxItems: items, items: short(max) });
 
@@ -71,9 +73,11 @@ export async function runPersonaDraft(
       documents: payload.documents.map(({ id, type, title, text }) => ({ id, type, title, text })),
     },
     instructions: instructions(draft),
-    outputFormat: "structured", outputSchema: personaDraftOutputSchema, qualityTier: "standard", latencyPreference: "interactive",
-    dataSensitivity: "confidential", expectedOutputTokens: 9000, requiresJsonSchema: true,
-    maxCostUsd: WIZARD_AI_MAX_COST_USD, maxLatencyMs: 150_000,
+    // The "standard" tier caps a call at 30 seconds, which a full persona draft exceeds: it timed out in
+    // production. Like the other long extractions, this runs on the "high" tier with a 180-second ceiling.
+    outputFormat: "structured", outputSchema: personaDraftOutputSchema, qualityTier: "high", latencyPreference: "background",
+    dataSensitivity: "confidential", expectedOutputTokens: 6000, requiresJsonSchema: true,
+    maxCostUsd: WIZARD_AI_MAX_COST_USD, maxLatencyMs: WIZARD_AI_MAX_LATENCY_MS,
     validation: { schema: personaDraftOutputSchema, requiredFields: ["summary", "claims"], requireNonEmpty: true },
     metadata: { instruction_version: "persona-wizard-draft-v1", documents: payload.documents.length, chars: payload.chars, kind: draft.frame.kind },
   });
