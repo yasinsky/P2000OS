@@ -1,11 +1,14 @@
 import { ZodError } from "zod";
 import { PersonaError } from "./knowledge";
 
-export async function readPersonaRequest(request: Request) {
+export function sameOriginOrThrow(request: Request) {
   const origin = request.headers.get("origin");
   if ((origin && origin !== new URL(request.url).origin) || request.headers.get("sec-fetch-site") === "cross-site") {
     throw new PersonaError("Send changes from this workspace.", 403);
   }
+}
+export async function readPersonaRequest(request: Request) {
+  sameOriginOrThrow(request);
   if (!request.headers.get("content-type")?.includes("application/json")) throw new PersonaError("Send a JSON request.", 415);
   const reader = request.body?.getReader();
   if (!reader) throw new PersonaError("Request body is required.");

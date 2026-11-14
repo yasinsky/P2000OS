@@ -35,6 +35,15 @@ export const defaultModulePolicies: ModuleAiPolicy[] = [
     providerApprovalRequiredFor: ["confidential", "restricted"],
     policyTags: ["confidential-email", "evidence-grounded", "provider-approval-required"],
   },
+  {
+    // Persona wizard: one drafting run per persona over uploaded research documents.
+    moduleId: "personas",
+    allowedTaskKinds: ["extraction"],
+    defaultQualityTier: "standard",
+    defaultMaxCostUsd: 0.5,
+    policyTags: ["evidence-grounded", "structured-output", "personal-data-redacted"],
+    retryPolicy: { maxTotalAttempts: 2, maxAttemptsPerModel: 1, maxDistinctModels: 2 },
+  },
 ];
 
 export class ModulePolicyRegistry {

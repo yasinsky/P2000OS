@@ -18,6 +18,14 @@ export const personaSources = sqliteTable("persona_sources", {
   documentJson: text("document_json").notNull(),
 });
 
+export const personaWizardDrafts = sqliteTable("persona_wizard_drafts", {
+  id: text("id").primaryKey(),
+  draftJson: text("draft_json").notNull(),
+  revision: integer("revision").notNull().default(1),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const projects = sqliteTable("projects", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),

@@ -178,6 +178,8 @@ AI, Browserless, Firecrawl and Tavily are shared by default with a monthly allow
 
 Pausing a member in Settings, Users stops their access and their background jobs; their data stays.
 
+Members do not inherit the admin's personas: the baseline that migration 0019 seeds into a new database is removed the first time the member opens Personas, and they build their own with the wizard at `/personas/new` (see `docs/personas.md`).
+
 ## Automation, monthly cap and spend visibility
 
 Phases 0-5 (PRs #101-#112) changed how the workspace fills itself. The authoritative design is [the requirements evaluation and plan](docs/pmm-os-requirements-improvement-plan.md).
