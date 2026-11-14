@@ -136,7 +136,7 @@ export function PersonaWizard({ initialDraft, takenAvatars, aiReady }: { initial
       {draft.claims.length > 0 && <p className="persona-wizard-callout">Running again replaces the current {draft.claims.length} claims and your decisions on them.</p>}
       <div className="persona-wizard-nav"><button className="button secondary" disabled={Boolean(busy)} onClick={() => go("upload")}>Back</button>
         <button className="button secondary" disabled={Boolean(busy)} onClick={() => go("review")}>{draft.claims.length ? "Keep current draft" : "Skip, write it myself"}</button>
-        <button className="button primary" disabled={Boolean(busy) || !draft.sources.length || !aiReady} onClick={async () => { if (await call({ action: "draft" }, "Reading documents… this takes up to two minutes")) { setStep("review"); window.scrollTo({ top: 0 }); } }}>{busy || (draft.claims.length ? "Run again" : "Draft with AI")}</button></div>
+        <button className="button primary" disabled={Boolean(busy) || !draft.sources.length || !aiReady} onClick={async () => { if (await call({ action: "draft" }, "Reading documents… this can take up to three minutes")) { setStep("review"); window.scrollTo({ top: 0 }); } }}>{busy || (draft.claims.length ? "Run again" : "Draft with AI")}</button></div>
     </section>}
 
     {draft && step === "review" && <ReviewStep key={draft.ai?.ranAt ?? "manual"} draft={draft} busy={busy} buyer={buyer} takenAvatars={takenAvatars}

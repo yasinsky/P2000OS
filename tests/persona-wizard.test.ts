@@ -12,6 +12,9 @@ import { runPersonaDraft } from "../lib/personas/wizard-ai";
 import { addWizardSource, applyWizardAction, createWizardDraft, discardWizardDraft } from "../lib/personas/wizard-service";
 import { guessEvidenceType } from "../lib/personas/wizard-sources";
 import type { AiReasoningRouter } from "../lib/ai-routing/router";
+import { ModulePolicyRegistry } from "../lib/ai-routing/module-policy-registry";
+import { routingPolicyV1 } from "../lib/ai-routing/routing-policy";
+import { normalizeTaskRequest } from "../lib/ai-routing/task-normalizer";
 
 // The real repository SQL against SQLite, with the same migrations a workspace database gets.
 function fixture({ baseline = true } = {}) {
@@ -163,6 +166,10 @@ test("wizard: upload, AI draft with verified quotes, review, publish into the sh
     let sent: { documents: { id: string; type: string; text: string }[] } | null = null;
     const router = { execute: async (request: { input: typeof sent; maxCostUsd: number; moduleId: string }) => {
       sent = request.input; assert.equal(request.maxCostUsd, 0.5); assert.equal(request.moduleId, "personas");
+      // A full draft outlasts the standard tier's 30-second ceiling.
+      const normalized = normalizeTaskRequest(request as never, routingPolicyV1, new ModulePolicyRegistry().get("personas"));
+      assert.equal(normalized.task.maxLatencyMs, 180_000);
+      assert.equal(normalized.task.qualityTier, "high");
       return { taskId: "task-1", moduleId: "personas", status: "completed", output, selectedModelId: "mock-model", attempts: [], validation: { passed: true, checks: [] }, routing: { policyVersion: "", reasonCode: "", explanation: "" }, usage: { estimatedCostUsd: 0.04, latencyMs: 1 } };
     } } as unknown as AiReasoningRouter;
     const runDraft = (current: WizardDraft, sources: Parameters<typeof runPersonaDraft>[1]) => runPersonaDraft(current, sources, { router, ...clock });
