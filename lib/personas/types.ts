@@ -31,10 +31,17 @@ export type Persona = {
   blocks: KnowledgeBlock[]; proposals: Proposal[];
   revision: number; createdAt: string; updatedAt: string;
   archivedAt?: string | null;
+  /** Absent on profiles created before the wizard: those are buyers. */
+  kind?: PersonaKind;
+  /** A human-face emoji, only a visual differentiator. */
+  avatar?: string;
 };
+export type PersonaKind = "buyer" | "user";
 export type PersonaSource = {
   id: string; title: string; sourceFile: string; sourceType: string; relatedPersonas: string[];
   region: string; marketVertical: string; confidence: Confidence; content: string; processedAt: string;
+  /** Set on documents added through the persona wizard. */
+  wizardDraftId?: string; fileName?: string; redactions?: number; originalKey?: string | null; sourceUrl?: string;
 };
 export const JOURNEY_STAGES = [
   ["need", "Recognize the need"], ["alignment", "Internal alignment"],

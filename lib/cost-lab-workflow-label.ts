@@ -21,6 +21,7 @@ export function workflowActionLabel(workflow: string) {
     "ci-file-titles": "File title assistance",
     "ci-regulator-highlights": "Regulatory reading",
     "ci-statement-sentiment": "Statement sentiment classification",
+    "persona-wizard-draft": "Persona wizard draft",
     "competitor-discovery": "Competitor discovery",
     "organisation-recognition": "Organisation recognition",
   };

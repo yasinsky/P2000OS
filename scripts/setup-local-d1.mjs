@@ -49,6 +49,7 @@ const files = [
   resolve(root, "drizzle/0041_app_users.sql"),
   resolve(root, "drizzle/0042_workspace_credentials.sql"),
   resolve(root, "drizzle/0043_pooled_spend.sql"),
+  resolve(root, "drizzle/0044_persona_wizard.sql"),
 ];
 
 // Column-adding migrations cannot be re-run; skip each once its column exists.

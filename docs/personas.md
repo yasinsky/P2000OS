@@ -16,6 +16,23 @@ The two inferred personas remain labelled hypotheses. Claims marked `needs_revie
 
 The nine-stage **buyer committee journey** and eight-stage **content targeting** vocabulary remain distinct. An inspectable crosswalk offers related accepted-Signal filters where meaningful, explicitly leaves non-equivalent stages unmapped, and never rewrites stored classifications or invents buyer relations. Archived or unavailable URL-selected personas are disclosed rather than silently used as a lens.
 
+## Multi-user: members build their own personas
+
+Each workspace has its own personas, drafts and source documents in its own database. Migration 0019 seeds the admin's prototype into every database it is applied to, so members used to see the admin's five personas and 54 documents (49 CVs). A member workspace now starts empty: on its first persona query, `removeInheritedBaseline` (`lib/personas/baseline.ts`) deletes the seeded personas the member never edited (revision 1) and every seeded document no kept persona cites, then records that in `workspace_settings` so it runs once. The admin workspace keeps its baseline.
+
+**Persona wizard** (`/personas/new`, for members and the admin; resumable drafts in `persona_wizard_drafts`, migration 0044):
+
+1. **Frame**: buyer or end user, role and name, role group, ICP segment, optional region and industry. End users carry no buying roles or purchase stages.
+2. **Evidence plan**: what to collect, with a minimum and a target per type (CVs 5/12, job descriptions 2/4, public company reports 2/4, interview notes 0/3, existing persona document 0/1).
+3. **Upload**: .pdf, .docx, .md, .txt, .pptx, .eml up to 8 MB, a public link, or pasted text. Each document is converted to text and typed (guessed, then corrected by the person). CVs need a consent tick; names, emails, phones, addresses and profile links are removed before a CV is stored (`lib/personas/redact.ts`), its original file is not kept and its title is neutral. Originals of other documents go to the workspace's file storage.
+4. **Sample check**: coverage against the plan. Below the minimum the persona is published as a hypothesis.
+5. **AI draft**: one router call (`moduleId: personas`, workflow `persona-wizard-draft`, cost cap $0.50, at most 150,000 characters). The screen states what is sent and where. Every claim must quote its document; a claim whose quote is not found in the stored text is discarded server-side.
+6. **Review**: the persona shown as a model; accept, edit or reject each claim. An edited claim becomes an interpretation.
+7. **Buying committee** (buyers): buying roles, stakeholders and stage contributions, all hypotheses.
+8. **Avatar & publish**: a human-face emoji as a visual marker only. Accepted claims become knowledge blocks with their citation; undecided claims become pending proposals in the existing review queue; rejected ones stay in history.
+
+This supersedes two statements below for wizard personas: source material is sent to an AI provider when the person runs the AI draft, and persona claims can be extracted automatically (always as proposals for review). Redaction is heuristic; the consent tick remains the person's responsibility.
+
 ## Storage and consistency
 
 The module uses the existing private-workspace D1 binding, not browser storage or a new Supabase tenant. The existing Worker Access boundary covers pages and APIs. Changes accept JSON only, enforce request-size limits, reject cross-site browser writes, and validate required fields and HTTP(S) URLs.
