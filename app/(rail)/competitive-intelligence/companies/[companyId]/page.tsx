@@ -275,7 +275,7 @@ export default async function CompanyPage({
           <div id="profile-scan-review" />
           <Section
             title={`Review queue · ${pendingSuggestions} pending`}
-            description="Each card shows what is suggested, what it would change in your current picture, and the evidence behind it. Decide on every item in a set, then apply the set together; nothing is saved before that."
+            description="Work through one set at a time: open an item, read the evidence, decide. The next open item appears by itself. When a set is fully decided, apply it; nothing is saved before that."
           >
             <CompanyProfileReviewQueue company={company} reviews={reviews} />
           </Section>

@@ -64,3 +64,34 @@ export function blockingItems(input: {
     return Boolean(input.needsMatch?.has(id)) && !input.matches?.[id];
   });
 }
+
+export type ReviewItemStatus = "todo" | "needs_match" | "needs_reason" | "done";
+
+/** Where one item stands, so each row can say what it is still waiting for. */
+export function itemStatus(input: {
+  decision: ReviewChoice;
+  reason: string | undefined;
+  needsMatch: boolean;
+  match: "same" | "new" | undefined;
+}): ReviewItemStatus {
+  if (!input.decision) return "todo";
+  if (input.decision === "reject") return input.reason ? "done" : "needs_reason";
+  return input.needsMatch && !input.match ? "needs_match" : "done";
+}
+
+/** "2 need a decision · 1 needs a same-signal answer" — exactly what still blocks Apply. */
+export function describeBlocking(statuses: ReviewItemStatus[]): string {
+  const count = (status: ReviewItemStatus) => statuses.filter((item) => item === status).length;
+  const part = (n: number, what: string) => (n ? `${n} need${n === 1 ? "s" : ""} ${what}` : "");
+  return [
+    part(count("todo"), "a decision"),
+    part(count("needs_match"), "a same-signal answer"),
+    part(count("needs_reason"), "a rejection reason"),
+  ].filter(Boolean).join(" · ");
+}
+
+/** The item to open after `afterId` is settled: the next one still blocking, wrapping to the first. */
+export function nextOpenItem(ids: string[], blocking: string[], afterId: string): string | null {
+  const index = ids.indexOf(afterId);
+  return blocking.find((id) => ids.indexOf(id) > index) ?? blocking[0] ?? null;
+}

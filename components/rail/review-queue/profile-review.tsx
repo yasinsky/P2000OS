@@ -180,7 +180,12 @@ export function ProfileReview({ company, review }: { company: CiCompany; review:
         >
           {pending ? "Applying…" : "Apply review"}
         </button>
-        {!complete ? <span className="ci-form-help">Review every item in this set first.</span> : null}
+        {!complete ? (
+          <span className="ci-form-help">
+            {[...suggestions.map((item) => fields.decisions[item.id]), ...knowledgeCandidates.map((item) => knowledge.decisions[item.id])].filter(Boolean).length} of {suggestions.length + knowledgeCandidates.length} decided.
+            Choose Accept, Edit or Reject (with a reason) on every card, then apply.
+          </span>
+        ) : <span className="ci-form-help">All decided. Nothing is saved until you apply.</span>}
         <StatusMessage message={message} tone={tone} />
       </div>
     </div>

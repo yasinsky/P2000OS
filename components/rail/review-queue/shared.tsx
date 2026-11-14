@@ -34,7 +34,8 @@ export function useDecisionState() {
     setReasons((state) => ({ ...state, [id]: value }));
   }
   function acceptAll(ids: string[]) {
-    setDecisions((state) => ({ ...state, ...Object.fromEntries(ids.map((id) => [id, "accept" as const])) }));
+    // Never overwrite a decision the reviewer already made.
+    setDecisions((state) => ({ ...Object.fromEntries(ids.map((id) => [id, "accept" as const])), ...Object.fromEntries(Object.entries(state).filter(([, value]) => value)) }));
   }
   return { decisions, edits, reasons, reset, decide, edit, reason, acceptAll, setDecisions };
 }
@@ -85,7 +86,8 @@ export function OutcomeLine({ outcome }: { outcome: ReviewOutcome }) {
   );
 }
 
-export function DecisionBadge({ decision }: { decision: CiReviewDecision | undefined }) {
+export function DecisionBadge({ decision, waitingFor }: { decision: CiReviewDecision | undefined; waitingFor?: "answer" | "reason" }) {
+  if (waitingFor) return <span className="ci-decision-badge" data-decision="waiting">{waitingFor === "answer" ? "Needs an answer" : "Needs a reason"}</span>;
   const label = decision === "accept" ? "Accepted" : decision === "edit" ? "Edited" : decision === "reject" ? "Rejected" : "To review";
   return <span className="ci-decision-badge" data-decision={decision ?? "none"}>{label}</span>;
 }
@@ -121,25 +123,37 @@ export function EvidenceReferenceList({
   references,
   storedLabel = "Open stored evidence",
   originalLabel = "Open original page ↗",
+  showFirst,
 }: {
   references: CiCompanySuggestionEvidence[];
   storedLabel?: string;
   originalLabel?: string;
+  /** Show this many quotes and fold the rest behind a "more quotes" toggle. */
+  showFirst?: number;
 }) {
+  const quote = (reference: CiCompanySuggestionEvidence, index: number) => (
+    <div key={`${reference.evidenceId}-${index}`}>
+      <small className="ci-eyebrow">Quoted from the source</small>
+      <blockquote>“{reference.excerpt}”</blockquote>
+      <p>{reference.claim}</p>
+      <span>
+        <a href={evidenceHref(reference, "review")}>{storedLabel}</a>
+        {" · "}
+        <a href={reference.sourceUrl} target="_blank" rel="noreferrer">{originalLabel}</a>
+      </span>
+    </div>
+  );
+  const lead = showFirst === undefined ? references : references.slice(0, showFirst);
+  const rest = showFirst === undefined ? [] : references.slice(showFirst);
   return (
     <div className="ci-review-evidence">
-      {references.map((reference, index) => (
-        <div key={`${reference.evidenceId}-${index}`}>
-          <small className="ci-eyebrow">Quoted from the source</small>
-          <blockquote>“{reference.excerpt}”</blockquote>
-          <p>{reference.claim}</p>
-          <span>
-            <a href={evidenceHref(reference, "review")}>{storedLabel}</a>
-            {" · "}
-            <a href={reference.sourceUrl} target="_blank" rel="noreferrer">{originalLabel}</a>
-          </span>
-        </div>
-      ))}
+      {lead.map(quote)}
+      {rest.length ? (
+        <details className="ci-evidence-more">
+          <summary>{rest.length} more quote{rest.length === 1 ? "" : "s"}</summary>
+          <div className="ci-review-evidence">{rest.map((reference, index) => quote(reference, index + lead.length))}</div>
+        </details>
+      ) : null}
     </div>
   );
 }
