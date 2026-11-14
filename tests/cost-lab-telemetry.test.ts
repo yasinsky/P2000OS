@@ -528,5 +528,7 @@ test("paid provider fetches remain confined to routed adapters or the instrument
     "lib/credentials/verify.ts",
     // Balance reads only: Firecrawl and Tavily do not charge for them.
     "lib/provider-credits.ts",
+    // Slack connector: Slack's Web API with the workspace's bot token. Slack does not charge per call.
+    "lib/slack/client.ts",
   ]);
 });

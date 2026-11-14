@@ -59,5 +59,9 @@ declare namespace NodeJS {
     readonly SUPABASE_BRIDGE_SIGNING_JWK?: string;
     /** Lifetime of the server-minted Supabase bearer, bounded to 30-300 seconds. */
     readonly SUPABASE_BRIDGE_JWT_TTL_SECONDS?: string;
+    /** Slack app credentials for the Dataset connector; server-side only. */
+    readonly SLACK_SIGNING_SECRET?: string;
+    readonly SLACK_CLIENT_ID?: string;
+    readonly SLACK_CLIENT_SECRET?: string;
   }
 }

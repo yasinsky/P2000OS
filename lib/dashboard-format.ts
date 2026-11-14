@@ -3,7 +3,7 @@
 export const DASHBOARD_VIEWS = ["spend", "routing", "operations", "policy"] as const;
 export type DashboardView = (typeof DASHBOARD_VIEWS)[number];
 
-export const SETTINGS_TABS = ["budgets", "models", "keys", "intake", "users"] as const;
+export const SETTINGS_TABS = ["budgets", "models", "keys", "intake", "slack", "users"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 export function resolveView<T extends string>(allowed: readonly T[], value: string | string[] | undefined): T {
