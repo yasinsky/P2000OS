@@ -19,13 +19,15 @@ import { clientCategories } from "../../../lib/credentials/catalog";
 import { listCredentials } from "../../../lib/credentials/store";
 import { UsersPanel } from "../../../components/rail/users-panel";
 import { listUsers } from "../../../lib/users/store";
+import { SlackSettings } from "../../../components/rail/slack-settings";
+import { loadSlackSettings } from "../../../lib/slack/settings";
 
 export const metadata: Metadata = { title: "Settings" };
 export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const tabLabels: Record<SettingsTab, string> = { budgets: "Budgets & quotas", models: "Models & routing", keys: "Provider keys", intake: "Email capture", users: "Users" };
+const tabLabels: Record<SettingsTab, string> = { budgets: "Budgets & quotas", models: "Models & routing", keys: "Provider keys", intake: "Email capture", slack: "Slack", users: "Users" };
 
 export default async function SettingsPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
@@ -41,6 +43,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
   const credentials = tab === "keys" ? await listCredentials(workspaceDb()) : null;
   const users = tab === "users" ? await listUsers(currentWorkspace().db, runtimeEnv()).catch(() => []) : null;
   const intake = tab === "intake" ? await loadIntakeSettings(await getSupabaseSession()) : null;
+  const slack = tab === "slack" ? await loadSlackSettings(typeof params.link === "string" ? params.link : undefined) : null;
   const verification = typeof params.verification === "string" ? params.verification : undefined;
   return (
     <>
@@ -64,6 +67,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
           </Card>
         ) : null}
         {intake ? <EmailIntakeSettings {...intake} verification={verification} /> : null}
+        {slack ? <SlackSettings view={slack} flash={typeof params.slack === "string" ? params.slack : undefined} /> : null}
       </div>
     </>
   );

@@ -4,6 +4,7 @@ import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } fr
 import handler from "vinext/server/app-router-entry";
 import { getCompetitiveIntelligenceService } from "../lib/competitive-intelligence/service";
 import { authenticateAtWorkerBoundary } from "../lib/auth/cloudflare-access-boundary";
+import { handleSlackWebhook, isSlackWebhookPath, type SlackEnv } from "../lib/slack/handler";
 import {
   WorkspaceAccessError,
   isAdminOnlyPath,
@@ -96,6 +97,12 @@ function withNoindex(response: Response): Response {
 async function handleFetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     setRuntimeEnvironment(env as unknown as WorkspaceEnv);
     const url = new URL(request.url);
+
+    // Slack cannot sign in through Access. Its two webhook paths are let in on Slack's request
+    // signature alone (checked inside), and reach nothing else in the app.
+    if (isSlackWebhookPath(url.pathname)) {
+      return handleSlackWebhook(request, env as unknown as SlackEnv, (promise) => ctx.waitUntil(promise));
+    }
 
     const access = await authenticateAtWorkerBoundary(request, env);
     if (access.failure) return access.failure;
