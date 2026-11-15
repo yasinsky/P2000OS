@@ -539,6 +539,34 @@ test("a name lookup offers the company's homepage, never a subdomain or a page t
   assert.equal(nameDomainMatch("Oneflow", "tavily.com"), "none");
 });
 
+test("a homepage that refuses the server fetch still yields the homepage, not a careers subdomain", async () => {
+  const { recognizeOrganisation } = await import("../lib/competitive-intelligence/recognition");
+  const previous = process.env.TAVILY_API_KEY;
+  process.env.TAVILY_API_KEY = "fixture-key";
+  try {
+    const fetched: string[] = [];
+    const result = await recognizeOrganisation({ name: "Oneflow", category: "competitor" }, {
+      fetcher: async (input) => {
+        const url = String(input);
+        if (url.includes("api.tavily.com")) {
+          return Response.json({ results: [{ title: "Careers at Oneflow", url: "https://career.oneflow.com/", content: "Join our mission to reinvent contracts." }] });
+        }
+        fetched.push(url);
+        if (url.startsWith("https://career.oneflow.com")) {
+          return new Response('<html><head><link rel="icon" href="/mark.png"></head></html>', { headers: { "content-type": "text/html" } });
+        }
+        return new Response("forbidden", { status: 403, headers: { "content-type": "text/html" } });
+      },
+    });
+    same(result.candidates.map((candidate) => [candidate.domain, candidate.officialWebsite]), [["oneflow.com", "https://oneflow.com/"]]);
+    assert.equal(result.candidates[0].logoUrl, "https://career.oneflow.com/mark.png");
+    same(fetched, ["https://oneflow.com/", "https://www.oneflow.com/", "https://career.oneflow.com/"]);
+  } finally {
+    if (previous == null) delete process.env.TAVILY_API_KEY;
+    else process.env.TAVILY_API_KEY = previous;
+  }
+});
+
 test("a clear name match is proposed outright and hands its own-domain pages to the source scan", async () => {
   const candidate = (domain: string, confidence: number, sourceUrls: string[]) => ({
     id: domain, name: "Oneflow", officialWebsite: `https://${domain}/`, domain, logoUrl: null, description: null,
