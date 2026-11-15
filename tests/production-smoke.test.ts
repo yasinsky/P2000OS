@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { accessVerdict, checkPage, smokeRoutes } from "../scripts/smoke-production.mjs";
+import { accessVerdict, checkPage, checkPageWithRetry, smokeRoutes } from "../scripts/smoke-production.mjs";
 
 test("production smoke requires real detail records and covers all affected routes", () => {
   assert.throws(() => smokeRoutes({}), /SMOKE_COMPANY_ID/);
@@ -83,4 +83,35 @@ test("an Access login redirect reports whether the service token was validated",
     checkPage(async () => new Response("", { status: 302, headers: { location } }), "https://app.pmm.zone/", "PMM OS", {}),
     /service_token_status=false/,
   );
+});
+
+test("smoke retries a brief 503 after a deploy but still fails a page that stays broken", async () => {
+  const page = () => new Response("<h2>Cost &amp; currency</h2>", { headers: { "content-type": "text/html" } });
+  const quiet = { sleep: async () => undefined, log: () => undefined };
+  let calls = 0;
+  await checkPageWithRetry(async () => (calls += 1) === 1 ? new Response("", { status: 503 }) : page(),
+    "https://app.pmm.zone/settings", "Cost &amp; currency", {}, undefined, quiet);
+  assert.equal(calls, 2);
+
+  calls = 0;
+  await assert.rejects(checkPageWithRetry(async () => { calls += 1; return new Response("", { status: 503 }); },
+    "https://app.pmm.zone/settings", "Cost &amp; currency", {}, undefined, quiet), /HTTP 503/);
+  assert.equal(calls, 3);
+
+  calls = 0;
+  await checkPageWithRetry(async () => { if ((calls += 1) === 1) throw new TypeError("fetch failed"); return page(); },
+    "https://app.pmm.zone/settings", "Cost &amp; currency", {}, undefined, quiet);
+  assert.equal(calls, 2);
+
+  // Real breakage is not retried: a 500, a missing marker, a login redirect.
+  for (const response of [
+    new Response("Internal Server Error", { status: 500 }),
+    new Response("Shared shell only", { headers: { "content-type": "text/html" } }),
+    new Response("", { status: 302 }),
+  ]) {
+    calls = 0;
+    await assert.rejects(checkPageWithRetry(async () => { calls += 1; return response; },
+      "https://app.pmm.zone/settings", "Cost &amp; currency", {}, undefined, quiet), /Smoke failed/);
+    assert.equal(calls, 1);
+  }
 });
