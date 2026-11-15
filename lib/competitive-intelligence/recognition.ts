@@ -314,17 +314,24 @@ export function candidatesFromSearchResults(input: {
   return (candidates.some((candidate) => nameDomainMatch(input.name, candidate.domain) === "exact") ? named : candidates).slice(0, 4);
 }
 
-/** Reads the candidate's homepage; the bare domain first, then www, then a host the search actually returned. */
-async function inspectCandidateHomepage(candidate: CiRecognitionCandidate, fetcher: typeof fetch) {
-  const attempts = [...new Set([
-    candidate.officialWebsite,
-    `https://www.${candidate.domain}/`,
-    ...candidate.sourceUrls.map((url) => new URL("/", url).toString()),
-  ])].slice(0, 3);
-  for (const website of attempts) {
+/**
+ * Reads the candidate's homepage: the bare domain first, then www. Only those may set the
+ * website. When both refuse (bot protection often answers 403), a host the search returned
+ * (careers.acme.com) may lend its logo, but the website stays the organisation's homepage.
+ */
+export async function inspectCandidateHomepage(candidate: CiRecognitionCandidate, fetcher: typeof fetch) {
+  const homepages = [...new Set([candidate.officialWebsite, `https://www.${candidate.domain}/`])];
+  for (const website of homepages) {
     const identity = await inspectOfficialWebsite(website, fetcher);
     // A readable page always yields a logo URL (favicon fallback); null means the fetch failed.
     if (identity.logoUrl) return identity;
+  }
+  const otherHosts = [...new Set(candidate.sourceUrls.map((url) => new URL("/", url).toString()))]
+    .filter((url) => !homepages.includes(url))
+    .slice(0, 1);
+  for (const website of otherHosts) {
+    const identity = await inspectOfficialWebsite(website, fetcher);
+    if (identity.logoUrl) return { website: candidate.officialWebsite, title: null, description: null, logoUrl: identity.logoUrl };
   }
   return { website: candidate.officialWebsite, title: null, description: null, logoUrl: null };
 }
