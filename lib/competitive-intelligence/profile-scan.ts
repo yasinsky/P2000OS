@@ -610,12 +610,17 @@ export async function collectCompanyProfileDocuments(
     homepage.acquired.originalContent,
     homepageCanonical,
   );
+  const bareHost = (hostname: string) => hostname.toLowerCase().replace(/^www\./, "");
   const homepageHost = new URL(homepageCanonical).hostname;
   const seeded = new Map(discovered.candidates.map((candidate) => [candidate.url, candidate]));
   for (const rawUrl of options.productUrls ?? []) {
     try {
-      const url = normalizePublicUrl(rawUrl);
-      if (new URL(url).hostname !== homepageHost) continue;
+      // A seed may name the site with or without "www."; fetch it on the homepage's own host.
+      const requested = new URL(normalizePublicUrl(rawUrl));
+      if (bareHost(requested.hostname) !== bareHost(homepageHost)) continue;
+      requested.hostname = homepageHost;
+      const url = normalizePublicUrl(requested.toString());
+      if (url === homepageCanonical) continue;
       const classification = classifyDiscoverySource(url);
       const scoreComponents = discoveryScore(new URL(url), classification.sourceClass);
       seeded.set(url, {
@@ -2281,6 +2286,8 @@ export async function runCompanyProfileScan(
     id?: () => string;
     onProgress?: (progress: ProfileScanProgress) => Promise<void>;
     researchTopics?: string[];
+    /** Pages already known on the company's site (onboarding lookup); candidates alongside homepage links. */
+    seedUrls?: string[];
   } = {},
 ) {
   const repository: CompanyProfileScanRepository =
@@ -2377,6 +2384,7 @@ export async function runCompanyProfileScan(
         ...(company.category === "industry_governance"
           ? company.updateSources.map((source) => source.url)
           : []),
+        ...(dependencies.seedUrls ?? []),
       ],
       socialUrls: company.socialUrls,
     });

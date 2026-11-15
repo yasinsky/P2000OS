@@ -9,6 +9,7 @@ import {
   slugifyCompany,
 } from "./validation";
 import { runTavilySearch, type TavilySearchResult } from "./tavily-discovery";
+import { registrableDomain } from "./doc-discovery/domain";
 import type { UsageEventTelemetry } from "../ai-telemetry/d1-usage-telemetry";
 import { providerKey } from "../credentials/runtime";
 
@@ -206,13 +207,53 @@ export function extractGovernanceMetadata(
   };
 }
 
-function scoreCandidate(name: string, result: RecognitionSearchResult, website: string) {
+/** Hosts where each subdomain is a different organisation, so the subdomain is the identity. */
+const MULTI_TENANT_HOSTS = new Set([
+  "github.io", "substack.com", "wordpress.com", "blogspot.com", "notion.site", "webflow.io",
+  "vercel.app", "netlify.app", "herokuapp.com", "pages.dev", "web.app", "wixsite.com", "myshopify.com",
+]);
+
+/** The organisation-level domain of a host: careers.acme.com → acme.com; acme.github.io stays. */
+function organisationDomain(host: string) {
+  const registrable = registrableDomain(host);
+  return MULTI_TENANT_HOSTS.has(registrable) ? host : registrable;
+}
+
+function compact(value: string) {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+export type CiNameDomainMatch = "exact" | "partial" | "none";
+
+/** How well a domain's own label matches the searched name ("Oneflow" ↔ oneflow.com). */
+export function nameDomainMatch(name: string, domain: string): CiNameDomainMatch {
+  const registrable = registrableDomain(domain);
+  const label = compact(MULTI_TENANT_HOSTS.has(registrable) ? domain.split(".")[0] ?? "" : registrable.split(".")[0] ?? "");
+  const full = compact(name);
+  const first = compact(name.trim().split(/\s+/)[0] ?? "");
+  if (!label || !full) return "none";
+  if (label === full || (first.length >= 4 && label === first)) return "exact";
+  if (full.length >= 4 && label.includes(full)) return "partial";
+  if (label.length >= 4 && full.includes(label)) return "partial";
+  return "none";
+}
+
+/**
+ * Confidence that a domain is the searched organisation's own site. The domain label is
+ * the strongest signal: a page that only mentions the name (a vendor case study, a job
+ * board, a directory) must never outrank the organisation's own domain.
+ */
+function scoreCandidate(name: string, results: RecognitionSearchResult[], domain: string) {
   const tokens = slugifyCompany(name).split("-").filter((token) => token.length > 1);
-  const haystack = `${result.title ?? ""} ${result.content ?? ""} ${new URL(website).hostname}`.toLowerCase();
-  const tokenScore = tokens.length
-    ? tokens.filter((token) => haystack.includes(token)).length / tokens.length
+  const share = (text: string) => tokens.length
+    ? tokens.filter((token) => text.toLowerCase().includes(token)).length / tokens.length
     : 0;
-  return Math.min(96, Math.round(45 + tokenScore * 40 + (new URL(result.url ?? website).pathname === "/" ? 8 : 0)));
+  const titleShare = Math.max(0, ...results.map((result) => share(result.title ?? "")));
+  const contentShare = Math.max(0, ...results.map((result) => share(result.content ?? "")));
+  const match = nameDomainMatch(name, domain);
+  if (match === "exact") return Math.min(96, Math.round(84 + titleShare * 8 + contentShare * 4));
+  if (match === "partial") return Math.round(62 + titleShare * 8 + contentShare * 4);
+  return Math.round(30 + titleShare * 15 + contentShare * 5);
 }
 
 export function candidatesFromSearchResults(input: {
@@ -221,44 +262,71 @@ export function candidatesFromSearchResults(input: {
   results: RecognitionSearchResult[];
   checkedAt: string;
 }) {
-  const byDomain = new Map<string, { result: RecognitionSearchResult; sourceUrls: string[]; website: string }>();
+  // One candidate per organisation domain: a careers or docs subdomain is the same company,
+  // and the candidate's website is always that domain's homepage.
+  const byDomain = new Map<string, { results: RecognitionSearchResult[]; sourceUrls: string[]; hosts: string[] }>();
   for (const result of input.results) {
     if (!result.url) continue;
     try {
       const url = normalizePublicUrl(result.url);
       const host = normalizedHost(new URL(url).hostname);
       if ([...blockedCandidateHosts].some((blocked) => host === blocked || host.endsWith(`.${blocked}`))) continue;
-      const existing = byDomain.get(host);
+      const domain = organisationDomain(host);
+      const existing = byDomain.get(domain);
       if (existing) {
+        existing.results.push(result);
         existing.sourceUrls.push(url);
+        existing.hosts.push(host);
       } else {
-        byDomain.set(host, { result, sourceUrls: [url], website: new URL("/", url).toString() });
+        byDomain.set(domain, { results: [result], sourceUrls: [url], hosts: [host] });
       }
     } catch {
       continue;
     }
   }
-  return [...byDomain.entries()].map(([domain, item]) => {
-    const reportText = `${item.result.title ?? ""}. ${item.result.content ?? ""}`;
+  const candidates = [...byDomain.entries()].map(([domain, item]) => {
+    // Describe the company from its homepage result when the search returned one.
+    const lead = item.results.find((result, index) => item.hosts[index] === domain && new URL(item.sourceUrls[index]).pathname === "/")
+      ?? item.results.find((_, index) => item.hosts[index] === domain)
+      ?? item.results[0];
+    const reportText = `${lead.title ?? ""}. ${lead.content ?? ""}`;
     const governance = input.category === "industry_governance"
       ? extractGovernanceMetadata(reportText, item.sourceUrls, input.checkedAt)
       : { relationships: [], updateSources: [] };
     return {
       id: domain,
       name: input.name,
-      officialWebsite: item.website,
+      officialWebsite: `https://${domain}/`,
       domain,
       logoUrl: null,
-      description: item.result.content?.trim().slice(0, 220) || null,
+      description: lead.content?.trim().slice(0, 220) || null,
       location: null,
       organisationType: input.category === "industry_governance"
         ? "Industry governance organisation"
         : "Company",
       ...governance,
-      confidence: scoreCandidate(input.name, item.result, item.website),
+      confidence: scoreCandidate(input.name, item.results, domain),
       sourceUrls: [...new Set(item.sourceUrls)],
     } satisfies CiRecognitionCandidate;
-  }).sort((a, b) => b.confidence - a.confidence).slice(0, 4);
+  }).sort((a, b) => b.confidence - a.confidence);
+  // Once a domain carries the name, pages that merely mention it are not candidates.
+  const named = candidates.filter((candidate) => nameDomainMatch(input.name, candidate.domain) !== "none");
+  return (candidates.some((candidate) => nameDomainMatch(input.name, candidate.domain) === "exact") ? named : candidates).slice(0, 4);
+}
+
+/** Reads the candidate's homepage; the bare domain first, then www, then a host the search actually returned. */
+async function inspectCandidateHomepage(candidate: CiRecognitionCandidate, fetcher: typeof fetch) {
+  const attempts = [...new Set([
+    candidate.officialWebsite,
+    `https://www.${candidate.domain}/`,
+    ...candidate.sourceUrls.map((url) => new URL("/", url).toString()),
+  ])].slice(0, 3);
+  for (const website of attempts) {
+    const identity = await inspectOfficialWebsite(website, fetcher);
+    // A readable page always yields a logo URL (favicon fallback); null means the fetch failed.
+    if (identity.logoUrl) return identity;
+  }
+  return { website: candidate.officialWebsite, title: null, description: null, logoUrl: null };
 }
 
 export async function recognizeOrganisation(
@@ -360,15 +428,22 @@ export async function recognizeOrganisation(
     if (!payload) throw new Error("recognition provider failed");
     const candidates = candidatesFromSearchResults({ name, category, results: payload.results ?? [], checkedAt });
     const hydrated = await Promise.all(candidates.map(async (candidate) => {
-      const identity = await inspectOfficialWebsite(candidate.officialWebsite, fetcher);
+      const identity = await inspectCandidateHomepage(candidate, fetcher);
+      // A redirect to a deep page (a locale or login path) still means the homepage is the root.
+      const website = new URL("/", identity.website).toString();
       return {
         ...candidate,
-        officialWebsite: identity.website,
-        domain: normalizedOrganisationDomain(identity.website) ?? candidate.domain,
+        officialWebsite: website,
+        domain: normalizedOrganisationDomain(website) ?? candidate.domain,
         logoUrl: identity.logoUrl,
         description: identity.description ?? candidate.description,
       };
     }));
+    // Two search domains can redirect to the same site; keep the stronger one.
+    const seenDomains = new Set<string>();
+    const unique = hydrated.filter((candidate) => !seenDomains.has(candidate.domain) && Boolean(seenDomains.add(candidate.domain)));
+    hydrated.length = 0;
+    hydrated.push(...unique);
     if (!hydrated.length) return { state: "no_match", candidates: [], message: "No reliable match was found. Enter the official website to continue." };
     const ambiguous = hydrated.length > 1 && hydrated[0].confidence - hydrated[1].confidence < 18;
     return {

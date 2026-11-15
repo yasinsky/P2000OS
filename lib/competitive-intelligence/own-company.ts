@@ -22,6 +22,11 @@ export interface OwnCompanyProposal {
   /** Other names seen on the homepage, so a person can pick the right one. */
   alternativeNames: string[];
   confidence: number;
+  /**
+   * Pages on the company's own domain that the lookup already saw (blog, newsroom, careers…).
+   * Handed to the step 2 source scan as starting points; never saved on their own.
+   */
+  sourceHints: string[];
 }
 
 export interface OwnCompanyResolution {
@@ -134,6 +139,19 @@ export function proposeNameFromIdentity(identity: SiteIdentity, domain: string):
   return { name, source, alternatives };
 }
 
+/** Non-homepage pages on the candidate's own domain (subdomains included), most useful first. */
+function ownDomainPages(urls: string[], domain: string) {
+  return [...new Set(urls)].filter((value) => {
+    try {
+      const url = new URL(value);
+      const host = url.hostname.toLowerCase().replace(/^www\./, "");
+      return (host === domain || host.endsWith(`.${domain}`)) && !(host === domain && url.pathname === "/");
+    } catch {
+      return false;
+    }
+  }).slice(0, 8);
+}
+
 export async function resolveOwnCompany(
   input: Record<string, unknown>,
   dependencies: OwnCompanyDependencies,
@@ -158,7 +176,7 @@ export async function resolveOwnCompany(
       return {
         state: "unreachable",
         proposals: name ? [{
-          name, websiteUrl, domain, logoUrl: null, description: null, nameSource: "input", alternativeNames: [], confidence: 50,
+          name, websiteUrl, domain, logoUrl: null, description: null, nameSource: "input", alternativeNames: [], confidence: 50, sourceHints: [],
         }] : [],
         message: name
           ? "The homepage could not be read, so the website is unverified. Check both values before confirming."
@@ -185,6 +203,7 @@ export async function resolveOwnCompany(
         nameSource: chosen.source,
         alternativeNames: [...new Set(chosen.alternatives)].slice(0, 3),
         confidence: chosen.source === "input" ? 90 : chosen.source === "title" ? 70 : 85,
+        sourceHints: [],
       }],
       message: name
         ? "Website read. Check the name and the website, then confirm."
@@ -202,6 +221,7 @@ export async function resolveOwnCompany(
     nameSource: "input",
     alternativeNames: [],
     confidence: candidate.confidence,
+    sourceHints: ownDomainPages(candidate.sourceUrls, candidate.domain),
   }));
   if (!proposals.length) {
     return {
@@ -212,11 +232,13 @@ export async function resolveOwnCompany(
     };
   }
   return {
-    state: recognition.state === "ambiguous" || proposals.length > 1 ? "ambiguous" : "proposed",
+    state: recognition.state === "ambiguous" ? "ambiguous" : "proposed",
     proposals,
-    message: proposals.length > 1
+    message: recognition.state === "ambiguous"
       ? "More than one website matches. Choose yours, then confirm."
-      : "We found a likely website. Check it, then confirm.",
+      : proposals.length > 1
+        ? "We found a likely website. Check it, or choose another match, then confirm."
+        : "We found a likely website. Check it, then confirm.",
     saved: false,
   };
 }
