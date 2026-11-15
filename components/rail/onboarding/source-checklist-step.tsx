@@ -15,6 +15,17 @@ import {
 import type { CiCompanyCoverage } from "../../../lib/competitive-intelligence/coverage";
 import type { CiSourceClass } from "../../../lib/competitive-intelligence/types";
 import { Button, Pill, type PillTone } from "../primitives";
+import { SOURCE_HINTS_KEY } from "./own-company-step";
+
+/** Pages step 1's lookup already saw on the company's domain: starting points for the scan. */
+function readSourceHints(companyId: string): string[] {
+  try {
+    const stored = JSON.parse(window.sessionStorage.getItem(SOURCE_HINTS_KEY(companyId)) ?? "[]") as unknown;
+    return Array.isArray(stored) ? stored.filter((value): value is string => typeof value === "string").slice(0, 8) : [];
+  } catch {
+    return [];
+  }
+}
 
 const stateTones: Record<CiCoverageState, PillTone> = {
   found: "success",
@@ -61,12 +72,16 @@ export function SourceChecklistStep({
     window.dispatchEvent(new Event("ci-operations-refresh"));
     try {
       const response = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-      const result = (await response.json().catch(() => ({}))) as { error?: string; status?: string; unresolvedReason?: string };
+      const result = (await response.json().catch(() => ({}))) as { error?: string; status?: string };
       if (!response.ok) throw new Error(result.error ?? "The action could not be completed.");
-      if (result.status === "failed" || result.status === "unresolved") throw new Error(result.unresolvedReason ?? `The scan finished as ${result.status}. Open the company page for details.`);
-      setNotice(success);
+      // Whatever the scan collected is stored either way: show it.
       if (stepHref) router.replace(stepHref, { scroll: false });
       router.refresh();
+      if (result.status === "failed") throw new Error(result.error ?? "The scan could not collect the website. Scan again, or add a URL for a class below.");
+      // "unresolved" means the sources were collected but the AI profile analysis did not finish; the checklist does not need it.
+      setNotice(result.status === "unresolved"
+        ? "Sources found. The AI profile analysis did not finish, which does not affect this checklist; you can retry it later from the company page."
+        : success);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "The action could not be completed.");
     } finally {
@@ -87,13 +102,15 @@ export function SourceChecklistStep({
             : scanned
               ? homepageError
                 ? `Latest scan: partial. The homepage could not be fetched (${homepageError}), so results come from web search only. Scan again, or add a URL for a class below.`
-                : `Latest scan: ${scanStatus?.replaceAll("_", " ") ?? "done"}. Choose what to do with each source class.`
+                : scanStatus === "unresolved"
+                  ? "Latest scan: sources collected; the AI profile analysis did not finish (retry it from the company page). Choose what to do with each source class."
+                  : `Latest scan: ${scanStatus?.replaceAll("_", " ") ?? "done"}. Choose what to do with each source class.`
               : `Scan ${company.name}'s public website to see which source classes exist.`}
         </p>
         <Button
           variant={scanned ? "outlined" : "filled"}
           disabled={Boolean(pending) || company.scanState === "scanning"}
-          onClick={() => void post("scan", `/api/v1/competitive-intelligence/companies/${encodeURIComponent(company.id)}/profile-scans`, { trigger: scanned ? "manual" : "initial" }, "Scan finished. The checklist below reflects what it found.")}
+          onClick={() => void post("scan", `/api/v1/competitive-intelligence/companies/${encodeURIComponent(company.id)}/profile-scans`, { trigger: scanned ? "manual" : "initial", seedUrls: readSourceHints(company.id) }, "Scan finished. The checklist below reflects what it found.")}
         >
           {scanning ? "Scanning…" : scanned ? "Scan again" : "Run source scan"}
         </Button>

@@ -505,3 +505,76 @@ test("discovery spends at most 8 queries and logs them to Cost Lab telemetry", a
     else process.env.TAVILY_API_KEY = previous;
   }
 });
+
+// --- Step 1 lookup: homepage first, own domain only ---------------------------
+
+test("a name lookup offers the company's homepage, never a subdomain or a page that only mentions the name", async () => {
+  const { candidatesFromSearchResults, nameDomainMatch } = await import("../lib/competitive-intelligence/recognition");
+  const candidates = candidatesFromSearchResults({
+    name: "Oneflow",
+    category: "competitor",
+    checkedAt: now.toISOString(),
+    results: [
+      { title: "Careers at Oneflow", url: "https://careers.oneflow.com/", content: "Join Oneflow. Open positions." },
+      { title: "Oneflow case study", url: "https://www.tavily.com/blog/oneflow-case-study", content: "How Oneflow uses search. Oneflow is a contract platform." },
+      { title: "Oneflow blog", url: "https://oneflow.com/blog", content: "News from Oneflow." },
+      { title: "Oneflow | LinkedIn", url: "https://www.linkedin.com/company/oneflow", content: "Oneflow" },
+    ],
+  });
+  same(candidates.map((candidate) => [candidate.domain, candidate.officialWebsite]), [["oneflow.com", "https://oneflow.com/"]]);
+  same(candidates[0].sourceUrls, ["https://careers.oneflow.com/", "https://oneflow.com/blog"]);
+  assert.ok(candidates[0].confidence >= 84);
+
+  // Without a domain that carries the name, mentions stay visible but score low.
+  const mentions = candidatesFromSearchResults({
+    name: "Oneflow", category: "competitor", checkedAt: now.toISOString(),
+    results: [{ title: "Oneflow case study", url: "https://www.tavily.com/blog/oneflow-case-study", content: "Oneflow" }],
+  });
+  assert.equal(mentions[0].domain, "tavily.com");
+  assert.ok(mentions[0].confidence < 60);
+
+  assert.equal(nameDomainMatch("Acme Analytics", "acme.com"), "exact");
+  assert.equal(nameDomainMatch("Acme", "getacme.io"), "partial");
+  assert.equal(nameDomainMatch("Acme", "acme.github.io"), "exact");
+  assert.equal(nameDomainMatch("Oneflow", "tavily.com"), "none");
+});
+
+test("a clear name match is proposed outright and hands its own-domain pages to the source scan", async () => {
+  const candidate = (domain: string, confidence: number, sourceUrls: string[]) => ({
+    id: domain, name: "Oneflow", officialWebsite: `https://${domain}/`, domain, logoUrl: null, description: null,
+    location: null, organisationType: "Company", relationships: [], updateSources: [], confidence, sourceUrls,
+  });
+  const resolution = await resolveOwnCompany({ name: "Oneflow" }, {
+    fetchHomepage: async (url) => ({ finalUrl: url, html: ACME_HTML }),
+    recognize: async () => ({
+      state: "matched",
+      message: "",
+      candidates: [
+        candidate("oneflow.com", 92, ["https://oneflow.com/", "https://careers.oneflow.com/", "https://oneflow.com/blog", "https://elsewhere.example/oneflow"]),
+        candidate("oneflowapp.io", 66, []),
+      ],
+    }),
+  });
+  assert.equal(resolution.state, "proposed");
+  assert.equal(resolution.proposals[0].websiteUrl, "https://oneflow.com/");
+  same(resolution.proposals[0].sourceHints, ["https://careers.oneflow.com/", "https://oneflow.com/blog"]);
+});
+
+test("scan seeds are fetched on the homepage's host and classified into source classes", async () => {
+  const { collectCompanyProfileDocuments } = await import("../lib/competitive-intelligence/profile-scan");
+  const requested: string[] = [];
+  const collection = await collectCompanyProfileDocuments("https://www.acme.example/", {
+    productUrls: ["https://acme.example/blog", "https://careers.acme.example/", "https://other.example/blog"],
+    fetcher: async (input) => {
+      const url = String(input instanceof Request ? input.url : input);
+      requested.push(url);
+      if (url.endsWith("/robots.txt")) return new Response("", { status: 404 });
+      const response = new Response("<html><head><title>Acme</title></head><body><p>Acme builds analytics for finance teams and publishes regular product news here.</p></body></html>", { headers: { "content-type": "text/html" } });
+      Object.defineProperty(response, "url", { value: url });
+      return response;
+    },
+  });
+  const blog = collection.manifest.find((row) => row.requestedUrl === "https://www.acme.example/blog");
+  assert.equal(blog?.sourceClass, "blog");
+  assert.ok(!requested.some((url) => url.includes("careers.acme.example") || url.includes("other.example")));
+});

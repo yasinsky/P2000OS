@@ -454,6 +454,13 @@ export class CompetitiveIntelligenceService {
     const researchTopics = [...new Set(rawTopics.map((topic) =>
       boundedText(topic, "Research topic", { max: 80 })
     ).filter(Boolean))].slice(0, 6);
+    const seedUrls = (Array.isArray(input.seedUrls) ? input.seedUrls : []).slice(0, 8).flatMap((value) => {
+      try {
+        return typeof value === "string" ? [normalizePublicUrl(value)] : [];
+      } catch {
+        return [];
+      }
+    });
     const operation = await this.beginOperation({
       operationType: "company_profile_scan",
       companyId,
@@ -500,6 +507,7 @@ export class CompetitiveIntelligenceService {
         now: this.now,
         id: this.id,
         ...(researchTopics.length ? { researchTopics } : {}),
+        ...(seedUrls.length ? { seedUrls } : {}),
         onProgress: async (progress) => {
           await this.repository.updateOperation(operation.id, {
             state: "running",

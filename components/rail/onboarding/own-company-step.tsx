@@ -19,6 +19,17 @@ async function readError(response: Response, fallback: string) {
   }
 }
 
+/** Pages the lookup saw on the company's domain, kept for the step 2 scan in this browser tab. */
+export const SOURCE_HINTS_KEY = (companyId: string) => `onboarding:source-hints:${companyId}`;
+
+function storeSourceHints(companyId: string, hints: string[]) {
+  try {
+    if (hints.length) window.sessionStorage.setItem(SOURCE_HINTS_KEY(companyId), JSON.stringify(hints.slice(0, 8)));
+  } catch {
+    // The scan works without hints.
+  }
+}
+
 /**
  * Step 1. One input for a name or a website. The server proposes the other half;
  * nothing is saved until Confirm, which calls the normal create endpoint with isSelf.
@@ -32,11 +43,42 @@ export function OwnCompanyStep({ selfCompany }: { selfCompany: { id: string; nam
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  /** Wrong company or website saved: remove it with the existing archive actions and show the lookup again. */
+  async function startOver(company: { id: string; name: string }) {
+    if (!window.confirm(`Remove ${company.name} and everything scanned for it, then start again? This cannot be undone.`)) return;
+    setPending(true);
+    setError(null);
+    try {
+      const call = async (endpoint: string, body: Record<string, unknown>) => {
+        const response = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        if (!response.ok) throw new Error(await readError(response, `${company.name} could not be removed.`));
+      };
+      await call(`/api/v1/competitive-intelligence/companies/${encodeURIComponent(company.id)}/self`, { isSelf: false });
+      await call("/api/v1/competitive-intelligence/archive", { entity: "company", id: company.id, action: "archive" });
+      await call("/api/v1/competitive-intelligence/archive", { entity: "company", id: company.id, action: "delete" });
+      try { window.sessionStorage.removeItem(SOURCE_HINTS_KEY(company.id)); } catch { /* nothing stored */ }
+      setValue("");
+      setResolution(null);
+      setChosen(null);
+      router.replace("/onboarding?step=1", { scroll: false });
+      router.refresh();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : `${company.name} could not be removed.`);
+    } finally {
+      setPending(false);
+    }
+  }
+
   if (selfCompany) {
     return (
       <div className="space-y-2 text-sm">
         <p className="text-ink">Your company is <strong>{selfCompany.name}</strong>{selfCompany.websiteUrl ? <> · <a className="text-brand-ink hover:underline" href={selfCompany.websiteUrl} target="_blank" rel="noreferrer">{new URL(selfCompany.websiteUrl).hostname}</a></> : null}.</p>
-        <p className="text-ink-muted">It is the reference point: competitor claims are contrasted with what your company says about itself. To change it, use &ldquo;Mark as you&rdquo; on another company in Dataset → Companies.</p>
+        <p className="text-ink-muted">It is the reference point: competitor claims are contrasted with what your company says about itself. To switch to a company you already track, use &ldquo;Mark as you&rdquo; in Dataset → Companies.</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outlined" disabled={pending} onClick={() => void startOver(selfCompany)}>{pending ? "Removing…" : "Wrong company or website? Start over"}</Button>
+          <span className="text-xs text-ink-muted">Removes {selfCompany.name} and its scan results, then shows the lookup again.</span>
+        </div>
+        {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
       </div>
     );
   }
@@ -59,7 +101,8 @@ export function OwnCompanyStep({ selfCompany }: { selfCompany: { id: string; nam
       if (!response.ok) throw new Error(await readError(response, "We could not look that up."));
       const result = (await response.json()) as Resolution;
       setResolution(result);
-      if (result.proposals.length === 1) {
+      // A clear match is preselected; only a real tie waits for the person to choose.
+      if (result.proposals.length === 1 || (result.state === "proposed" && result.proposals.length)) {
         setChosen(result.proposals[0]);
         setName(result.proposals[0].name);
       }
@@ -88,8 +131,10 @@ export function OwnCompanyStep({ selfCompany }: { selfCompany: { id: string; nam
         }),
       });
       if (!response.ok) throw new Error(await readError(response, "Your company could not be saved."));
+      const created = (await response.json().catch(() => null)) as { id?: string } | null;
+      if (created?.id) storeSourceHints(created.id, chosen.sourceHints ?? []);
+      // No refresh after this: it would cancel the navigation and leave the person on step 1.
       router.push("/onboarding?step=2");
-      router.refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Your company could not be saved.");
     } finally {
@@ -107,8 +152,8 @@ export function OwnCompanyStep({ selfCompany }: { selfCompany: { id: string; nam
         body: JSON.stringify({ isSelf: true }),
       });
       if (!response.ok) throw new Error(await readError(response, "Could not mark the company as yours."));
+      // No refresh after this: it would cancel the navigation and leave the person on step 1.
       router.push("/onboarding?step=2");
-      router.refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not mark the company as yours.");
     } finally {
