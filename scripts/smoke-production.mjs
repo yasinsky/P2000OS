@@ -50,8 +50,43 @@ export function accessVerdict(location) {
   }
 }
 
+/** Edge-side "try again" answers. A 500, a missing marker or a login redirect is never retried. */
+const TRANSIENT_STATUSES = new Set([502, 503, 504]);
+
+class TransientSmokeError extends Error {}
+
+/**
+ * Checks a page, retrying only a transient edge failure (502/503/504, a network error or a
+ * timeout). Right after a deploy Cloudflare can briefly answer 503 while the new version
+ * rolls out; that alone should not fail the run. A page that keeps failing still does.
+ */
+export async function checkPageWithRetry(fetchPage, url, marker, headers, expectedRedirect, {
+  retryDelaysMs = [5_000, 15_000],
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  log = console.log,
+} = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await checkPage(fetchPage, url, marker, headers, expectedRedirect);
+    } catch (error) {
+      const delay = retryDelaysMs[attempt];
+      if (!(error instanceof TransientSmokeError) || delay == null) throw error;
+      log(`RETRY ${new URL(url).pathname} in ${delay / 1000}s: ${error.message}`);
+      await sleep(delay);
+    }
+  }
+}
+
 export async function checkPage(fetchPage, url, marker, headers, expectedRedirect) {
-  const response = await fetchPage(url, { headers, redirect: "manual", signal: AbortSignal.timeout(30_000) });
+  let response;
+  try {
+    response = await fetchPage(url, { headers, redirect: "manual", signal: AbortSignal.timeout(30_000) });
+  } catch (error) {
+    throw new TransientSmokeError(`Smoke failed: ${new URL(url).pathname} (no response: ${error instanceof Error ? error.name : "error"}).`);
+  }
+  if (TRANSIENT_STATUSES.has(response.status)) {
+    throw new TransientSmokeError(`Smoke failed: ${new URL(url).pathname} (HTTP ${response.status}).`);
+  }
   if (expectedRedirect) {
     const location = response.headers.get("location");
     const target = new URL(expectedRedirect, url);
@@ -88,7 +123,7 @@ export async function main(env = process.env) {
     throw new Error("SMOKE_ACCESS_CLIENT_ID must be the bare Client ID ending in .access, without the CF-Access-Client-Id: header name.");
   }
   for (const [path, marker, expectedRedirect] of routes) {
-    await checkPage(fetch, new URL(path, "https://app.pmm.zone"), marker, headers, expectedRedirect);
+    await checkPageWithRetry(fetch, new URL(path, "https://app.pmm.zone"), marker, headers, expectedRedirect);
     console.log(`PASS ${path}`);
   }
 }
