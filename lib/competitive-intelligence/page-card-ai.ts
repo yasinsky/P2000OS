@@ -73,8 +73,8 @@ export async function writePageCards(options: {
         maxLatencyMs: 90_000,
         input: input.prompt,
         instructions: [
-          "Describe one page of a company's public website for a product marketer. Use only the supplied blocks, items and links; never use outside knowledge about the company.",
-          "purpose: what the page is for, in one sentence. reader: who it is written for, or null. summary: what it says. takeaway: what a reader should conclude or do, from the reader's point of view.",
+          "Describe one page of a company's public website objectively, as a neutral analyst would. Use only the supplied blocks, items and links; never use outside knowledge about the company.",
+          "purpose: what the page is for, in one sentence. reader: the audience the page itself is written for (for example IT security leads, or prospective customers), or null when it does not say; it is never the person reading your description. summary: what it says. takeaway: what a reader of the page should conclude or do, from that reader's point of view.",
           "topics: only from the allowed list, only when the page is clearly about them. keywords: short lower-case phrases that appear on the page.",
           "keyPoints: up to six distinct statements the page makes, each citing one to three block ids (b1, b2, ...). Do not repeat the same point, and skip navigation, cookie, legal and promotional filler.",
           "mainBlocks: the blocks that carry the page's own information. secondaryBlocks: supporting or related material (asides, teasers of other pages, author boxes). Use block ids exactly as supplied.",
