@@ -87,7 +87,13 @@ function RegisterTable({ rows, showCompany = false, editable = true, empty, acti
               </td>
               <td className="py-3 pr-3 text-right tabular-nums text-ink">{row.evidenceCount}</td>
               <td className="max-w-64 py-3 pr-3 text-xs text-ink-muted">
-                {row.note ? <p className="whitespace-pre-line text-ink">{row.note}</p> : registerNeedsAttention(row) ? <p>Needs attention: add a note on how to reach it.</p> : <p>—</p>}
+                {row.note ? <p className="whitespace-pre-line text-ink">{row.note}</p> : registerNeedsAttention(row) ? (
+                  <p>
+                    Needs attention: this site blocks automated access or needs a login. Connect a page-fetching service so it can be read,{" "}
+                    <Link prefetch={false} href="/settings?tab=keys" className="text-brand-ink underline">Connect Firecrawl or Browserless →</Link>
+                    {" "}or add the page yourself with Dataset → Files, or note how to reach it below.
+                  </p>
+                ) : <p>—</p>}
                 {editable && row.kind === "source" && row.companyStatus === "active" ? (
                   <SourceRegisterEditor
                     sourceId={row.id}

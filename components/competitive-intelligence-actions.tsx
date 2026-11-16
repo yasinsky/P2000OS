@@ -17,6 +17,8 @@ import { CI_REJECTION_REASONS, CI_TAXONOMY, type CiTaxonomySlug } from "../lib/c
 import { CLASSIFICATION_GROUPS, CLASSIFICATION_GUIDE, classificationLabel } from "../lib/competitive-intelligence/classification-guide";
 import { CompanyLogo } from "./company-logo";
 import { useToast, type ToastAction } from "./rail/toast";
+import { explainProblem, type ProblemFix } from "../lib/problem-hints";
+import { WorkingContextLink } from "./rail/working-context-link";
 
 type ActionResult = {
   error?: string;
@@ -38,9 +40,15 @@ function actionFailureMessage(
     (typeof result.unresolvedReason === "string"
       ? result.unresolvedReason
       : fallback);
-  // Codes and operation ids stay in the API payload and logs; people read the reason.
-  void failureCode;
-  return reason;
+  // Codes and operation ids stay in the API payload and logs; people read the reason,
+  // or, for a known cause, what to do about it.
+  return explainProblem({ code: failureCode, message: reason })?.message ?? reason;
+}
+
+function failureFix(result: ActionResult): ProblemFix | undefined {
+  const failureCode = result.code ?? (typeof result.failureCode === "string" ? result.failureCode : undefined);
+  const reason = result.error ?? (typeof result.unresolvedReason === "string" ? result.unresolvedReason : undefined);
+  return explainProblem({ code: failureCode, message: reason })?.fix;
 }
 
 export function useApiAction() {
@@ -48,6 +56,7 @@ export function useApiAction() {
   const [pending, startTransition] = useTransition();
   const [message, setMessage] = useState<string | null>(null);
   const [tone, setTone] = useState<"success" | "error">("success");
+  const [fix, setFix] = useState<ProblemFix | undefined>(undefined);
   const toast = useToast();
 
   async function act(
@@ -65,8 +74,10 @@ export function useApiAction() {
     } = {},
   ) {
     setMessage(null);
+    setFix(undefined);
     window.dispatchEvent(new Event("ci-operations-refresh"));
     startTransition(async () => {
+      let failedFix: ProblemFix | undefined;
       try {
         const response = await fetch(endpoint, {
           method: options.method ?? "POST",
@@ -75,10 +86,12 @@ export function useApiAction() {
         });
         const result = await response.json() as ActionResult;
         if (!response.ok) {
+          failedFix = failureFix(result);
           if (options.onFailure?.(result)) {
             setTone("error");
             setMessage(actionFailureMessage(result));
-            toast?.show({ message: actionFailureMessage(result), tone: "error" });
+            setFix(failedFix);
+            toast?.show({ message: actionFailureMessage(result), tone: "error", action: failedFix });
             return;
           }
           throw new Error(actionFailureMessage(result));
@@ -97,6 +110,7 @@ export function useApiAction() {
           );
         }
         if (result.status === "failed" || result.status === "unresolved") {
+          failedFix = failureFix(result);
           throw new Error(actionFailureMessage(
             result,
             `The operation finished as ${result.status}. Open the scan status for details.`,
@@ -113,23 +127,25 @@ export function useApiAction() {
         const failure = error instanceof Error ? error.message : "The action could not be completed.";
         setTone("error");
         setMessage(failure);
-        toast?.show({ message: failure, tone: "error" });
+        setFix(failedFix);
+        toast?.show({ message: failure, tone: "error", action: failedFix });
       } finally {
         window.dispatchEvent(new Event("ci-operations-refresh"));
       }
     });
   }
 
-  return { act, pending, message, tone, setMessage };
+  return { act, pending, message, tone, fix, setMessage };
 }
 
-export function StatusMessage({ message, tone }: { message: string | null; tone: "success" | "error" }) {
+export function StatusMessage({ message, tone, fix }: { message: string | null; tone: "success" | "error"; fix?: ProblemFix }) {
   const toast = useToast();
   // Inside the app shell, successes are announced by the bottom status message instead.
   if (toast && tone === "success") return null;
   return message ? (
     <p className={`ci-form-message ci-form-message--${tone}`} role="status">
       {message}
+      {tone === "error" && fix ? <>{" "}<WorkingContextLink prefetch={false} href={fix.href} className="text-link">{fix.label} →</WorkingContextLink></> : null}
     </p>
   ) : null;
 }
@@ -141,7 +157,7 @@ export function CreateCompanyForm({
   defaultCategory?: CiOrganisationCategory;
   onCancel?: () => void;
 }) {
-  const { act, pending, message, tone } = useApiAction();
+  const { act, pending, message, tone, fix } = useApiAction();
   const [name, setName] = useState("");
   const [category, setCategory] = useState<CiOrganisationCategory>(defaultCategory);
   const [recognition, setRecognition] = useState<CiRecognitionResult | null>(null);
@@ -306,7 +322,7 @@ export function CreateCompanyForm({
               Save without scan
             </button>
             <button type="button" className="button quiet" disabled={pending} onClick={() => { setCandidate(null); setRecognition(null); }}>Correct name or website</button>
-            <StatusMessage message={message} tone={tone} />
+            <StatusMessage message={message} tone={tone} fix={fix} />
           </div>
         </>
       )}
@@ -379,7 +395,7 @@ export function CompanyEditGate({
 }
 
 export function CompanyProfileForm({ company, regulator = false }: { company: CiCompany; regulator?: boolean }) {
-  const { act, pending, message, tone } = useApiAction();
+  const { act, pending, message, tone, fix } = useApiAction();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -431,14 +447,14 @@ export function CompanyProfileForm({ company, regulator = false }: { company: Ci
         <button type="submit" className="button primary" disabled={pending}>
           {pending ? "Saving…" : "Save profile"}
         </button>
-        <StatusMessage message={message} tone={tone} />
+        <StatusMessage message={message} tone={tone} fix={fix} />
       </div>
     </form>
   );
 }
 
 export function CompanyLogoForm({ company }: { company: CiCompany }) {
-  const { act, pending, message, tone } = useApiAction();
+  const { act, pending, message, tone, fix } = useApiAction();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -458,7 +474,7 @@ export function CompanyLogoForm({ company }: { company: CiCompany }) {
         <button type="submit" className="button secondary" disabled={pending}>{pending ? "Validating…" : "Save manual logo"}</button>
         <span className="ci-form-help">PNG, JPEG, WebP, GIF, SVG, or icon · up to 2 MB.</span>
       </div>
-      <StatusMessage message={message} tone={tone} />
+      <StatusMessage message={message} tone={tone} fix={fix} />
     </form>
   );
 }
@@ -476,7 +492,7 @@ export function CompanyProfileScanAction({
   label?: string;
   primary?: boolean;
 }) {
-  const { act, pending, message, tone } = useApiAction();
+  const { act, pending, message, tone, fix } = useApiAction();
   const trigger = hasScans ? "manual" : "initial";
   return (
     <div className="ci-inline-action">
@@ -501,13 +517,13 @@ export function CompanyProfileScanAction({
             ? "Refresh company scan"
             : "Run initial scan")}
       </button>
-      <StatusMessage message={message} tone={tone} />
+      <StatusMessage message={message} tone={tone} fix={fix} />
     </div>
   );
 }
 
 export function FindOfficialSourcesAction({ companyId, disabled = false }: { companyId: string; disabled?: boolean }) {
-  const { act, pending, message, tone } = useApiAction();
+  const { act, pending, message, tone, fix } = useApiAction();
   return (
     <div className="ci-inline-action">
       <button
@@ -523,7 +539,7 @@ export function FindOfficialSourcesAction({ companyId, disabled = false }: { com
       >
         {pending ? "Finding sources…" : "Find official sources"}
       </button>
-      <StatusMessage message={message} tone={tone} />
+      <StatusMessage message={message} tone={tone} fix={fix} />
     </div>
   );
 }
@@ -535,7 +551,7 @@ export function CompanyFactDiscoveryForm({
   companyId: string;
   disabled?: boolean;
 }) {
-  const { act, pending, message, tone } = useApiAction();
+  const { act, pending, message, tone, fix } = useApiAction();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -579,7 +595,7 @@ export function CompanyFactDiscoveryForm({
         <span className="ci-form-help">
           Cited pages are stored as evidence. Nothing enters the knowledge layer before review.
         </span>
-        <StatusMessage message={message} tone={tone} />
+        <StatusMessage message={message} tone={tone} fix={fix} />
       </div>
     </form>
   );
@@ -697,7 +713,7 @@ export function RejectionReasonSelect({
 }
 
 export function AddSourceForm({ companyId, category }: { companyId: string; category?: CiCompany["category"] }) {
-  const { act, pending, message, tone } = useApiAction();
+  const { act, pending, message, tone, fix } = useApiAction();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -748,14 +764,14 @@ export function AddSourceForm({ companyId, category }: { companyId: string; cate
         <button type="submit" className="button primary" disabled={pending}>
           {pending ? "Adding…" : "Add source"}
         </button>
-        <StatusMessage message={message} tone={tone} />
+        <StatusMessage message={message} tone={tone} fix={fix} />
       </div>
     </form>
   );
 }
 
 export function AddEvidenceForm({ companies }: { companies: CiCompany[] }) {
-  const { act, pending, message, tone } = useApiAction();
+  const { act, pending, message, tone, fix } = useApiAction();
   const [companyId, setCompanyId] = useState("");
   const governance =
     companies.find((company) => company.id === companyId)?.category === "industry_governance";
@@ -827,7 +843,7 @@ export function AddEvidenceForm({ companies }: { companies: CiCompany[] }) {
         <button type="submit" className="button primary" disabled={pending || companies.length === 0}>
           {pending ? "Capturing…" : "Capture evidence"}
         </button>
-        <StatusMessage message={message} tone={tone} />
+        <StatusMessage message={message} tone={tone} fix={fix} />
       </div>
     </form>
   );
@@ -855,7 +871,7 @@ export function ApiActionButton({
   };
   method?: string;
 }) {
-  const { act, pending, message, tone } = useApiAction();
+  const { act, pending, message, tone, fix } = useApiAction();
   const redirect = redirectResult
     ? (result: ActionResult) => {
         const value = result[redirectResult.key];
@@ -872,7 +888,7 @@ export function ApiActionButton({
       >
         {pending ? pendingLabel : children}
       </button>
-      <StatusMessage message={message} tone={tone} />
+      <StatusMessage message={message} tone={tone} fix={fix} />
     </div>
   );
 }
@@ -887,7 +903,7 @@ export function ClassificationForm({
   /** Regulatory labels open by default for governance bodies. */
   showRegulatory?: boolean;
 }) {
-  const { act, pending, message, tone } = useApiAction();
+  const { act, pending, message, tone, fix } = useApiAction();
   const saved = CI_TAXONOMY.filter(([, label]) => selectedLabels.includes(label)).map(([slug]) => slug as CiTaxonomySlug);
   const [selected, setSelected] = useState<CiTaxonomySlug[]>(saved);
   const dirty = selected.length !== saved.length || selected.some((slug) => !saved.includes(slug));
@@ -956,7 +972,7 @@ export function ClassificationForm({
             {pending ? "Saving…" : dirty ? "Save tags" : "Tags saved"}
           </button>
           {dirty ? <span className="ci-form-help">Unsaved changes. The evidence itself is never altered; a new tag state is added.</span> : null}
-          <StatusMessage message={message} tone={tone} />
+          <StatusMessage message={message} tone={tone} fix={fix} />
         </div>
       </aside>
     </form>
@@ -964,7 +980,7 @@ export function ClassificationForm({
 }
 
 export function InsightFeedbackForm({ insightId }: { insightId: string }) {
-  const { act, pending, message, tone } = useApiAction();
+  const { act, pending, message, tone, fix } = useApiAction();
   const [helpful, setHelpful] = useState<boolean | null>(null);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1005,7 +1021,7 @@ export function InsightFeedbackForm({ insightId }: { insightId: string }) {
         <button type="submit" className="button primary" disabled={pending || helpful == null}>
           {pending ? "Saving…" : "Save feedback"}
         </button>
-        <StatusMessage message={message} tone={tone} />
+        <StatusMessage message={message} tone={tone} fix={fix} />
       </div>
     </form>
   );
@@ -1018,7 +1034,7 @@ export function AnnotationForm({
   entityType: "evidence" | "insight";
   entityId: string;
 }) {
-  const { act, pending, message, tone } = useApiAction();
+  const { act, pending, message, tone, fix } = useApiAction();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -1038,7 +1054,7 @@ export function AnnotationForm({
         <button type="submit" className="button secondary" disabled={pending}>
           {pending ? "Adding…" : "Add annotation"}
         </button>
-        <StatusMessage message={message} tone={tone} />
+        <StatusMessage message={message} tone={tone} fix={fix} />
       </div>
     </form>
   );

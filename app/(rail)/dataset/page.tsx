@@ -27,6 +27,7 @@ import { logFailure } from "../../../lib/monitoring";
 import { scopedCompanyIds, toScopeCompany, type ScopeCompany } from "../../../lib/scope";
 import { pageOffset, paramsHref } from "../../../lib/result-page";
 import { ResultPagination } from "../../../components/rail/result-pagination";
+import { stalledWorkHint } from "../../../lib/problem-hints";
 import { RegulatorsTab } from "./regulators-tab";
 import { CI_SOURCE_CLASSES } from "../../../lib/competitive-intelligence/types";
 import { REGISTER_STATE_LABELS } from "../../../lib/competitive-intelligence/source-register";
@@ -205,6 +206,7 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
                       <p className="text-xs text-ink-muted">
                         {company.evidenceCount ? `${company.evidenceCount} evidence item${company.evidenceCount === 1 ? "" : "s"}` : "No evidence"} · Last updated: {lastUpdated}
                       </p>
+                      {company.status === "active" && company.scanState === "failed" ? <p className="mt-1 text-xs text-danger">{stalledWorkHint("scan").message}</p> : null}
                       {highlights.length ? <p className="mt-1 text-xs text-ink-muted">{highlights.map((item) => `${evidenceLabels[item.slug]} ${item.count}`).join(" · ")}</p> : null}
                     </div>
                     <Pill tone={status.tone}>{status.label}</Pill>
@@ -214,6 +216,7 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
                       {waiting.get(company.id)} to review
                     </Link>
                   ) : null}
+                  {company.status === "active" && company.scanState === "failed" ? <Link prefetch={false} href="/settings?tab=keys" className="whitespace-nowrap text-xs font-medium text-brand-ink hover:underline">Connect an AI key</Link> : null}
                   {company.status === "active" && company.scanState === "failed" ? <CompanyProfileScanAction companyId={company.id} hasScans label="Retry scan" /> : null}
                   {company.status === "active" && category === "competitor" ? <SelfToggle companyId={company.id} isSelf={company.isSelf} /> : null}
                   {company.status === "active" && !company.isSelf ? <DismissButton entity="company" id={company.id} /> : null}

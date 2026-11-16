@@ -32,7 +32,8 @@ export const CREDENTIAL_CATEGORIES: CredentialCategory[] = [
         provider: "google", label: "Gemini (Google AI Studio)", signupUrl: "https://aistudio.google.com", keysUrl: "https://aistudio.google.com/apikey",
         freeTier: "Free tier with rate limits. Google may use free-tier inputs to improve its products, so it never receives email or upload content.",
         steps: ["Sign in to Google AI Studio with a Google account.", "Open Get API key and create a key in a new project.", "Paste it here."],
-        pattern: /^AIza[0-9A-Za-z_-]{30,60}$/, example: "AIza…",
+        // Keys created since 2026 are "auth keys" with a different prefix (AQ.…); the live check on save is the real test.
+        pattern: /^(AIza[0-9A-Za-z_-]{30,60}|AQ\.[0-9A-Za-z_.-]{20,})$/, example: "AIza… or AQ.…",
       },
       {
         provider: "openai", label: "OpenAI", signupUrl: "https://platform.openai.com/signup", keysUrl: "https://platform.openai.com/api-keys",
