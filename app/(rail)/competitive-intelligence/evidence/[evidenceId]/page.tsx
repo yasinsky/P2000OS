@@ -18,6 +18,7 @@ import { loadRegulatoryConnections, type RegulatoryConnections } from "../../../
 import { getEventRepository } from "../../../../../lib/competitive-intelligence/events-repository";
 import { RegulatoryKnowledgeLinks } from "../../../../../components/rail/regulatory-knowledge-links";
 import { logFailure } from "../../../../../lib/monitoring";
+import { explainProblem, stalledWorkHint } from "../../../../../lib/problem-hints";
 import { readArrival } from "../../../../../lib/competitive-intelligence/evidence-link";
 
 export const metadata: Metadata = { title: "Evidence detail · Market dossier" };
@@ -31,6 +32,10 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
   const evidence = await repository.getEvidence(evidenceId);
   if (!evidence) notFound();
   const annotations = await repository.listAnnotations("evidence", evidenceId);
+  const unresolvedReason = evidence.processingStatus === "unresolved"
+    ? await repository.getLatestUnresolvedReason(evidenceId).catch(() => null)
+    : null;
+  const unresolvedHint = unresolvedReason ? explainProblem({ message: unresolvedReason }) : null;
   const isGovernance = evidence.companyCategory === "industry_governance";
   let connections: RegulatoryConnections | null = null;
   if (isGovernance) {
@@ -91,13 +96,23 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
         description={`Immutable evidence ${evidence.id} · version ${evidence.versionNumber}`}
         actions={evidence.companyStatus !== "archived" && !searchGrounded ? <ApiActionButton
           endpoint={`/api/v1/competitive-intelligence/evidence/${evidence.id}/process`}
-          pendingLabel="Analyzing…"
+          pendingLabel="Analyzing… (up to a minute)"
           success="Evidence processing finished."
           className="button primary"
         >
           {evidence.processingStatus === "unresolved" ? "Retry AI analysis" : "Run AI analysis"}
         </ApiActionButton> : null}
       />
+      {evidence.processingStatus === "unresolved" ? (
+        <aside className="ci-arrival" role="alert" aria-label="Why analysis did not finish">
+          <div>
+            <span className="ci-eyebrow">Why AI analysis did not finish</span>
+            <p>{unresolvedHint?.message ?? unresolvedReason ?? stalledWorkHint("analysis").message}</p>
+            <p className="ci-form-help">The stored evidence is safe. Analysis takes up to a minute; stay on the page until it reports back.</p>
+            {(unresolvedHint?.fix ?? stalledWorkHint("analysis").fix) ? <Link prefetch={false} className="button secondary" href={(unresolvedHint?.fix ?? stalledWorkHint("analysis").fix)!.href}>{(unresolvedHint?.fix ?? stalledWorkHint("analysis").fix)!.label} →</Link> : null}
+          </div>
+        </aside>
+      ) : null}
       {arrival ? (
         <aside className="ci-arrival" aria-label="Why you are here">
           <div>

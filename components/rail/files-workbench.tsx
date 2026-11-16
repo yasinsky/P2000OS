@@ -29,7 +29,7 @@ function RetryAnalysis({ id, primary }: { id: string; primary?: boolean }) {
         variant={primary ? "filled" : "outlined"}
         disabled={pending}
         onClick={() => void act(`/api/v1/competitive-intelligence/evidence/${encodeURIComponent(id)}/process`, {}, { success: "Analysis finished. The file is now part of the knowledge base." })}
-      >{pending ? "Analyzing…" : "Retry analysis"}</Button>
+      >{pending ? "Analyzing… (up to a minute)" : "Retry analysis"}</Button>
       <StatusMessage message={message} tone={tone} fix={fix} />
     </div>
   );
