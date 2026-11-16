@@ -182,6 +182,8 @@ export interface CompanyProfileScanRepository {
     excludeSourceId?: string,
   ): Promise<string | null>;
   insertEvidence(input: EvidenceInsert): Promise<void>;
+  /** Shadow-mode page structure (migration 0047). Optional: absent in lightweight stores. */
+  recordPageStructureShadow?(input: EvidenceInsert): Promise<boolean>;
   insertCompanyFieldSuggestions(
     suggestions: CiCompanyFieldSuggestion[],
   ): Promise<void>;
@@ -1866,7 +1868,7 @@ async function persistProfileEvidence(
     company.id,
     document.acquired.normalizedHash,
   );
-  await repository.insertEvidence({
+  const evidence: EvidenceInsert = {
     id: evidenceId,
     companyId: company.id,
     sourceId: null,
@@ -1907,7 +1909,10 @@ async function persistProfileEvidence(
           transport: document.acquired.transport,
           provider_credits: document.acquired.providerCredits,
         },
-  });
+  };
+  await repository.insertEvidence(evidence);
+  // Shadow only: derived page structure for later phases. Never blocks or changes the scan.
+  await repository.recordPageStructureShadow?.(evidence);
   return { evidenceId, status: latest ? "versioned" : "captured" };
 }
 

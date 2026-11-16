@@ -1535,6 +1535,8 @@ export class CompetitiveIntelligenceService {
       ? await this.repository.insertEvidence(input, true)
       : await this.repository.insertEvidence(input);
     if (inserted === false) return input.id;
+    // Shadow only: derived page structure for later phases. Never blocks or changes ingestion.
+    await this.repository.recordPageStructureShadow?.(input);
     const classifications = classifyEvidenceText(input.normalizedContent);
     await this.repository.replaceDeterministicClassifications(
       input.id,
