@@ -9,7 +9,7 @@ import { decodeEntities, normalizeEvidenceText, stripConsentBanners } from "./co
  * nothing here replaces `extractHtmlDocument`, which keeps feeding stored evidence.
  */
 
-export const PAGE_STRUCTURE_VERSION = "1";
+export const PAGE_STRUCTURE_VERSION = "2";
 
 export type BlockRegion = "main" | "aside" | "nav" | "header" | "footer" | "unknown";
 export type BlockKind = "heading" | "paragraph" | "list_item" | "quote" | "code" | "row";
@@ -462,21 +462,22 @@ function findItems(root: Node, baseUrl: string | undefined) {
 
 // ---------- skeleton and template ----------
 
+/** Skeleton looks at the first blocks only, so it can be re-derived from the stored (capped) blocks. */
+export const SKELETON_BLOCKS = 200;
+
+export const blockToken = (block: Pick<PageBlock, "region" | "kind" | "level">) => `${block.region}:${block.kind}${block.level || ""}`;
+
+/**
+ * Layout fingerprint: which kinds of block appear, in which region, ignoring how many and in what
+ * order. Two captures of the same page differ by a paragraph, a longer list or a reordered widget;
+ * the set of block kinds stays the same, so they share one template.
+ */
+export function skeletonHashOf(tokens: string[]) {
+  return hex(hash53([...new Set(tokens)].sort().join(">")), 12);
+}
+
 function skeletonOf(blocks: PageBlock[]) {
-  let tokens = blocks.map((block) => `${block.region}:${block.kind}${block.level || ""}`);
-  // Collapse any repeating run (a list of cards repeats a short cycle of blocks) to one marked cycle.
-  for (let period = 1; period <= 8; period += 1) {
-    const out: string[] = [];
-    let index = 0;
-    while (index < tokens.length) {
-      const cycle = tokens.slice(index, index + period);
-      let repeats = 1;
-      while (cycle.length === period && tokens.slice(index + repeats * period, index + (repeats + 1) * period).join("|") === cycle.join("|")) repeats += 1;
-      if (repeats >= 2) { out.push(`(${cycle.join(",")})+`); index += repeats * period; } else { out.push(tokens[index]); index += 1; }
-    }
-    tokens = out;
-  }
-  return hex(hash53(tokens.join(">")), 12);
+  return skeletonHashOf(blocks.slice(0, SKELETON_BLOCKS).map(blockToken));
 }
 
 // Leaf pages that are fixed parts of a site, not one-per-item slugs.

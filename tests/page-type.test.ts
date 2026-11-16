@@ -41,6 +41,10 @@ test("a thin or blocked page is other, and a pricing or legal path beats a thin 
   const thin = classify("https://example.com/x/y", { blockCount: 1, primaryChars: 20 });
   assert.equal(thin.type, "other");
   assert.equal(classify("https://example.com/pricing", { blockCount: 2, primaryChars: 100 }).type, "pricing");
+  // A one-block shell is blocked or JavaScript-only: its URL says nothing reliable about the page.
+  const shell = classify("https://www.lucanet.com/en/insights/company-news/", { blockCount: 1, primaryChars: 22 });
+  assert.equal(shell.type, "other");
+  assert.ok(shell.confidence >= PAGE_TYPE_CONFIDENT, "confidently other: no model call is worth making");
   assert.equal(classify("https://example.com/legal/privacy").type, "legal");
 });
 
