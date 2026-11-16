@@ -3,7 +3,7 @@ import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { Miniflare } from "miniflare";
 import { loadServerModule } from "./helpers/server-module";
-import { buildCardInput, contentFingerprint, leadsTo, pageCardSchema, validatePageCard } from "../lib/competitive-intelligence/page-card";
+import { buildCardInput, clip, contentFingerprint, leadsTo, pageCardSchema, validatePageCard } from "../lib/competitive-intelligence/page-card";
 import { writePageCards } from "../lib/competitive-intelligence/page-card-ai";
 import { D1PageCardRepository } from "../lib/competitive-intelligence/page-card-repository";
 import { parsePageStructure } from "../lib/competitive-intelligence/page-structure";
@@ -212,4 +212,26 @@ test("the card schema is strict-output safe: every property required at every le
   assert.ok(result.card!.keyPoints[0].point.length <= 220);
   assert.equal(result.card!.keywords.length, 8);
   assert.equal(result.card!.dates.length, 0, "a year alone is not a supported date");
+});
+
+// Found on the first real card: a summary cut mid-word, "#N/A" kept as a figure, page-metadata dates dropped.
+test("trimming ends at a word, figures must be numbers, and page-metadata dates are supported even when cited with a block", () => {
+  assert.equal(clip("short", 20), "short");
+  const clipped = clip("Concise profile of the connected reporting platform and its expansion strategy", 40);
+  assert.ok(clipped.length <= 40);
+  assert.equal(clipped, "Concise profile of the connected…");
+
+  const html = `<!doctype html><html><head><title>Profile</title><meta property="article:modified_time" content="2026-05-13T08:00:00Z"></head><body><main><h1>Profile</h1>
+    <p>Revenue (FY2024): #N/A and 1,200 employees across 40 countries in the company's offices.</p><p>It was founded in 2008 and rebranded later.</p></main></body></html>`;
+  const page = parsePageStructure(html, { url: "https://acme.com/profile" });
+  const input = buildCardInput(page, "blog_post", "https://acme.com/profile");
+  const block = aliasOf(input, "Revenue");
+  const result = validatePageCard({
+    purpose: "Profile.", reader: null, summary: "A company profile.", takeaway: "Know the company.", topics: [], keywords: [], entities: [], ctas: [], secondaryBlocks: [],
+    dates: [{ date: "2026-05-13", meaning: "updated", block }],
+    figures: [{ value: "#N/A", unit: null, what: "Revenue", block }, { value: "1,200", unit: "employees", what: "Headcount", block }],
+    keyPoints: [{ point: "A company with offices in many countries.", blocks: [block] }], mainBlocks: [block],
+  }, input, page, "blog_post");
+  assert.deepEqual(result.card!.figures.map((figure) => figure.value), ["1,200"]);
+  assert.deepEqual(result.card!.dates.map((date) => date.iso), ["2026-05-13"]);
 });

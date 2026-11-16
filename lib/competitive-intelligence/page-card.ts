@@ -137,7 +137,16 @@ export interface CardValidation {
 }
 
 const squash = (value: string) => value.toLowerCase().replace(/[\s ,]+/g, "");
-const asString = (value: unknown, max: number) => (typeof value === "string" ? value.trim().slice(0, max) : "");
+/** Text trimmed to a limit at a word boundary, marked with an ellipsis, never cut mid-word. */
+export function clip(value: string, max: number) {
+  const text = value.trim();
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
+  const boundary = cut.lastIndexOf(" ");
+  return `${(boundary > max * 0.6 ? cut.slice(0, boundary) : cut).replace(/[\s,;:.\-–—]+$/, "")}…`;
+}
+const asString = (value: unknown, max: number) => (typeof value === "string" ? clip(value, max) : "");
+const asId = (value: unknown, max: number) => (typeof value === "string" ? value.trim().slice(0, max) : "");
 
 /** Where a link leads, judged from its URL alone; null when the URL says nothing reliable. */
 export function leadsTo(href: string): PageType | null {
@@ -180,8 +189,9 @@ export function validatePageCard(raw: unknown, input: PageCardInput, page: PageS
   for (const item of list(data.figures).slice(0, CARD_LIMITS.figures)) {
     const entry = item as Record<string, unknown>;
     const source = block(entry?.block);
-    const value = asString(entry?.value, 40);
-    if (!source || !value || !squash(source.text).includes(squash(value))) { dropped.push(`figure not in its block: ${value}`); continue; }
+    const value = asId(entry?.value, 40);
+    // A figure is a number: "#N/A" or "n/a" copied from a broken table cell is not one.
+    if (!source || !value || !/\d/.test(value) || !squash(source.text).includes(squash(value))) { dropped.push(`figure not in its block, or not a number: ${value}`); continue; }
     figures.push({ value, unit: asString(entry.unit, 30) || null, what: asString(entry.what, 120), blockId: source.id, excerpt: source.text.slice(0, 240) });
   }
 
@@ -189,10 +199,11 @@ export function validatePageCard(raw: unknown, input: PageCardInput, page: PageS
   const dates: PageCard["dates"] = [];
   for (const item of list(data.dates).slice(0, CARD_LIMITS.dates)) {
     const entry = item as Record<string, unknown>;
-    const iso = asString(entry?.date, 10);
+    const iso = asId(entry?.date, 10);
     const source = block(entry?.block);
     const inBlock = source ? findDateInText(source.text)?.iso : undefined;
-    const supported = (inBlock && (inBlock === iso || inBlock.startsWith(iso) || iso.startsWith(inBlock))) || (!source && known.has(iso));
+    // Supported by the cited block's own text, or by the page's metadata (published/modified dates).
+    const supported = (inBlock && (inBlock === iso || inBlock.startsWith(iso) || iso.startsWith(inBlock))) || known.has(iso);
     if (!iso || !supported) { dropped.push(`date not supported by the page: ${iso}`); continue; }
     dates.push({ iso, meaning: (DATE_MEANINGS as readonly string[]).includes(String(entry.meaning)) ? String(entry.meaning) : "other", blockId: source?.id ?? null });
   }
