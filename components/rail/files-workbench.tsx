@@ -21,7 +21,7 @@ const statusTone: Record<DatasetFileRow["status"], PillTone> = {
   Unresolved: "warning", Processing: "info", Failed: "danger",
 };
 /** Offered on files whose AI analysis did not finish: retry in place, with the likely cause and where to fix it. */
-function RetryAnalysis({ id, primary }: { id: string; primary?: boolean }) {
+function RetryAnalysis({ id, primary, inline = true }: { id: string; primary?: boolean; inline?: boolean }) {
   const { act, pending, message, tone, fix } = useApiAction();
   return (
     <div className="flex flex-col items-end gap-1">
@@ -30,7 +30,7 @@ function RetryAnalysis({ id, primary }: { id: string; primary?: boolean }) {
         disabled={pending}
         onClick={() => void act(`/api/v1/competitive-intelligence/evidence/${encodeURIComponent(id)}/process`, {}, { success: "Analysis finished. The file is now part of the knowledge base." })}
       >{pending ? "Analyzing…" : "Retry analysis"}</Button>
-      <StatusMessage message={message} tone={tone} fix={fix} />
+      {inline ? <StatusMessage message={message} tone={tone} fix={fix} /> : null}
     </div>
   );
 }
@@ -984,7 +984,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
                         </td>
                         <td onClick={(event) => event.stopPropagation()} className="text-right">
                           <div className="flex flex-col items-end gap-1">
-                            {row.status === "Unresolved" || row.status === "Failed" ? <RetryAnalysis id={row.id} primary /> : null}
+                            {row.status === "Unresolved" || row.status === "Failed" ? <RetryAnalysis id={row.id} primary inline={false} /> : null}
                             <Button variant={row.duplicateOf ? "outlined" : "text"} onClick={() => void archiveFiles([row.id])}>Dismiss</Button>
                           </div>
                         </td>
