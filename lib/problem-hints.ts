@@ -54,7 +54,15 @@ const BY_TEXT: Array<[RegExp, string]> = [
   [/could not be parsed|invalid json/i, "OUTPUT_PARSE_FAILED"],
 ];
 
+export const BUDGETS_FIX: ProblemFix = { label: "Check budgets & quotas", href: "/settings?tab=budgets" };
+
 export function explainProblem(input: { code?: string | null; message?: string | null }): ProblemHint | null {
+  const message = input.message ?? "";
+  // The router names the actual cause; keep its words and point at the setting that controls it.
+  if (/^(Connected AI models can't run this|No AI key is connected)/.test(message)) {
+    if (/^No AI key/.test(message)) return { message, fix: AI_KEYS_FIX };
+    return { message, fix: /budget|quota/.test(message) ? BUDGETS_FIX : /approved|content/.test(message) ? { label: "Connect a model approved for private content", href: "/settings?tab=keys" } : MODELS_FIX };
+  }
   const code = input.code && BY_CODE[input.code] ? input.code : BY_TEXT.find(([pattern]) => pattern.test(input.message ?? ""))?.[1];
   return code ? BY_CODE[code] : null;
 }

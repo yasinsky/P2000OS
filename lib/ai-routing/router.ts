@@ -1,4 +1,5 @@
 import type { ProviderAdapterRegistry } from "../ai-providers/registry";
+import { explainNoEligibleModel } from "./no-model-reason";
 import type { AiRoutingTelemetry } from "../ai-telemetry/cost-lab-adapter";
 import {
   NoopAiTaskTracer,
@@ -199,7 +200,7 @@ export class SharedAiReasoningRouter implements AiReasoningRouter {
             "No registered candidate satisfied every hard capability, data, budget, health, and adapter constraint.",
         },
         usage: { latencyMs: 0 },
-        unresolvedReason: "No eligible model was available.",
+        unresolvedReason: explainNoEligibleModel(candidates),
         failureCode: "NO_ELIGIBLE_MODEL",
         feedbackToken: token,
       };
