@@ -179,7 +179,10 @@ export function validatePageCard(raw: unknown, input: PageCardInput, page: PageS
     keyPoints.push({ point, blockIds: resolved.map((entry) => entry.id), excerpts: resolved.map((entry) => entry.text.slice(0, 240)) });
   }
 
-  const mainBlockIds = [...new Set(list(data.mainBlocks).map(block).filter((entry): entry is PageBlock => Boolean(entry)).map((entry) => entry.id))];
+  // The main blocks are the ones the model marked; when it marked none that resolve, the blocks its
+  // key points rest on are the main information by definition.
+  const marked = [...new Set(list(data.mainBlocks).map(block).filter((entry): entry is PageBlock => Boolean(entry)).map((entry) => entry.id))];
+  const mainBlockIds = marked.length > 0 ? marked : [...new Set(keyPoints.flatMap((point) => point.blockIds))];
   const secondaryBlockIds = [...new Set(list(data.secondaryBlocks).map(block).filter((entry): entry is PageBlock => Boolean(entry)).map((entry) => entry.id))].filter((id) => !mainBlockIds.includes(id));
   // A listing is understood through its items, so it may have none of its own key points.
   if (keyPoints.length === 0 && !(isListingType(pageType) && page.items.length > 0)) return { card: null, dropped, rejection: "NO_SUPPORTED_KEY_POINTS" };

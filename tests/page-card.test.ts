@@ -235,3 +235,17 @@ test("trimming ends at a word, figures must be numbers, and page-metadata dates 
   assert.deepEqual(result.card!.figures.map((figure) => figure.value), ["1,200"]);
   assert.deepEqual(result.card!.dates.map((date) => date.iso), ["2026-05-13"]);
 });
+
+// Production: after the schema stopped requiring at least one main block, the model sometimes marked none.
+test("when the model marks no main block that resolves, the blocks behind its key points are the main information", () => {
+  const page = parsed();
+  const input = buildCardInput(page, "blog_post", URL_POST);
+  const audit = aliasOf(input, "Audit trails record");
+  const base = { purpose: "Announce.", reader: null, summary: "A feature.", takeaway: "Check.", topics: [], keywords: [], entities: [], dates: [], figures: [], secondaryBlocks: [], ctas: [] };
+  for (const mainBlocks of [[], ["b99"]]) {
+    const result = validatePageCard({ ...base, mainBlocks, keyPoints: [{ point: "Audit trails record every change.", blocks: [audit] }] }, input, page, "blog_post");
+    assert.equal(result.rejection, null);
+    assert.equal(result.card!.mainBlockIds.length, 1);
+  }
+  assert.equal(validatePageCard({ ...base, mainBlocks: [], keyPoints: [{ point: "Nothing real.", blocks: ["b99"] }] }, input, page, "blog_post").rejection, "NO_SUPPORTED_KEY_POINTS");
+});
