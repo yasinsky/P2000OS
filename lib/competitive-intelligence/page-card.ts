@@ -17,38 +17,41 @@ const ENTITY_KINDS = ["company", "product", "person", "place", "regulation", "ot
 const DATE_MEANINGS = ["published", "updated", "effective", "event", "deadline", "other"] as const;
 const CTA_INTENTS = ["sign_up", "demo", "contact", "download", "read_more", "buy", "learn", "other"] as const;
 
+// Strict structured output (OpenAI) needs every property listed as required, and models overshoot
+// tight length limits, so the schema only fixes the shape and generous bounds; the validator below
+// trims to the real limits and drops what the page does not support.
 export const pageCardSchema = {
   type: "object",
-  required: ["purpose", "reader", "summary", "takeaway", "topics", "keyPoints", "mainBlocks"],
+  required: ["purpose", "reader", "summary", "takeaway", "topics", "keywords", "entities", "dates", "figures", "keyPoints", "mainBlocks", "secondaryBlocks", "ctas"],
   additionalProperties: false,
   properties: {
-    purpose: { type: "string", minLength: 3, maxLength: 200 },
-    reader: { type: ["string", "null"], maxLength: 160 },
-    summary: { type: "string", minLength: 3, maxLength: 320 },
-    takeaway: { type: "string", minLength: 3, maxLength: 240 },
-    topics: { type: "array", maxItems: 5, items: { type: "string", enum: [...TOPICS] } },
-    keywords: { type: "array", maxItems: CARD_LIMITS.keywords, items: { type: "string", minLength: 2, maxLength: 40 } },
+    purpose: { type: "string", minLength: 1, maxLength: 800 },
+    reader: { type: ["string", "null"], maxLength: 600 },
+    summary: { type: "string", minLength: 1, maxLength: 1_500 },
+    takeaway: { type: "string", minLength: 1, maxLength: 1_000 },
+    topics: { type: "array", maxItems: 12, items: { type: "string", enum: [...TOPICS] } },
+    keywords: { type: "array", maxItems: 30, items: { type: "string", maxLength: 120 } },
     entities: {
-      type: "array", maxItems: CARD_LIMITS.entities,
-      items: { type: "object", required: ["name", "kind"], additionalProperties: false, properties: { name: { type: "string", minLength: 1, maxLength: 80 }, kind: { type: "string", enum: [...ENTITY_KINDS] } } },
+      type: "array", maxItems: 30,
+      items: { type: "object", required: ["name", "kind"], additionalProperties: false, properties: { name: { type: "string", maxLength: 240 }, kind: { type: "string", enum: [...ENTITY_KINDS] } } },
     },
     dates: {
-      type: "array", maxItems: CARD_LIMITS.dates,
-      items: { type: "object", required: ["date", "meaning", "block"], additionalProperties: false, properties: { date: { type: "string", minLength: 7, maxLength: 10 }, meaning: { type: "string", enum: [...DATE_MEANINGS] }, block: { type: ["string", "null"], maxLength: 12 } } },
+      type: "array", maxItems: 20,
+      items: { type: "object", required: ["date", "meaning", "block"], additionalProperties: false, properties: { date: { type: "string", maxLength: 40 }, meaning: { type: "string", enum: [...DATE_MEANINGS] }, block: { type: ["string", "null"], maxLength: 20 } } },
     },
     figures: {
-      type: "array", maxItems: CARD_LIMITS.figures,
-      items: { type: "object", required: ["value", "unit", "what", "block"], additionalProperties: false, properties: { value: { type: "string", minLength: 1, maxLength: 40 }, unit: { type: ["string", "null"], maxLength: 30 }, what: { type: "string", minLength: 2, maxLength: 120 }, block: { type: "string", maxLength: 12 } } },
+      type: "array", maxItems: 30,
+      items: { type: "object", required: ["value", "unit", "what", "block"], additionalProperties: false, properties: { value: { type: "string", maxLength: 120 }, unit: { type: ["string", "null"], maxLength: 120 }, what: { type: "string", maxLength: 400 }, block: { type: "string", maxLength: 20 } } },
     },
     keyPoints: {
-      type: "array", minItems: 1, maxItems: CARD_LIMITS.keyPoints,
-      items: { type: "object", required: ["point", "blocks"], additionalProperties: false, properties: { point: { type: "string", minLength: 3, maxLength: 220 }, blocks: { type: "array", minItems: 1, maxItems: 3, items: { type: "string", maxLength: 12 } } } },
+      type: "array", maxItems: 20,
+      items: { type: "object", required: ["point", "blocks"], additionalProperties: false, properties: { point: { type: "string", maxLength: 800 }, blocks: { type: "array", maxItems: 8, items: { type: "string", maxLength: 20 } } } },
     },
-    mainBlocks: { type: "array", minItems: 1, maxItems: 8, items: { type: "string", maxLength: 12 } },
-    secondaryBlocks: { type: "array", maxItems: 8, items: { type: "string", maxLength: 12 } },
+    mainBlocks: { type: "array", maxItems: 40, items: { type: "string", maxLength: 20 } },
+    secondaryBlocks: { type: "array", maxItems: 40, items: { type: "string", maxLength: 20 } },
     ctas: {
-      type: "array", maxItems: CARD_LIMITS.ctas,
-      items: { type: "object", required: ["link", "intent"], additionalProperties: false, properties: { link: { type: "string", maxLength: 12 }, intent: { type: "string", enum: [...CTA_INTENTS] } } },
+      type: "array", maxItems: 20,
+      items: { type: "object", required: ["link", "intent"], additionalProperties: false, properties: { link: { type: "string", maxLength: 20 }, intent: { type: "string", enum: [...CTA_INTENTS] } } },
     },
   },
 } as const;

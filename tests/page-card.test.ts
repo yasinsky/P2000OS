@@ -3,7 +3,7 @@ import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { Miniflare } from "miniflare";
 import { loadServerModule } from "./helpers/server-module";
-import { buildCardInput, contentFingerprint, leadsTo, validatePageCard } from "../lib/competitive-intelligence/page-card";
+import { buildCardInput, contentFingerprint, leadsTo, pageCardSchema, validatePageCard } from "../lib/competitive-intelligence/page-card";
 import { writePageCards } from "../lib/competitive-intelligence/page-card-ai";
 import { D1PageCardRepository } from "../lib/competitive-intelligence/page-card-repository";
 import { parsePageStructure } from "../lib/competitive-intelligence/page-structure";
@@ -182,4 +182,34 @@ test("model failures and a missing router leave pages pending", async () => {
     assert.equal((await writePageCards({ cards: f.cards, structures: f.structures, router: async () => null, limit: 5, operationId: "op" })).examined, 0);
     assert.equal(await f.cards.pendingCount(), 1);
   } finally { await f.mf.dispose(); }
+});
+
+// Production failure: the primary model rejected the request because optional properties are not
+// allowed in strict structured output, and the fallback model overshot tight length limits.
+test("the card schema is strict-output safe: every property required at every level, and tolerant of long model output", () => {
+  const check = (schema: Record<string, unknown>, path: string) => {
+    if (schema.type === "object" || (Array.isArray(schema.type) && schema.type.includes("object"))) {
+      const keys = Object.keys((schema.properties ?? {}) as object).sort();
+      assert.deepEqual([...((schema.required ?? []) as string[])].sort(), keys, `${path} must require every property`);
+      assert.equal(schema.additionalProperties, false, `${path} must forbid extra properties`);
+      for (const [name, child] of Object.entries((schema.properties ?? {}) as Record<string, Record<string, unknown>>)) check(child, `${path}.${name}`);
+    }
+    if (schema.items) check(schema.items as Record<string, unknown>, `${path}[]`);
+  };
+  check(pageCardSchema as unknown as Record<string, unknown>, "$");
+
+  const page = parsed();
+  const input = buildCardInput(page, "blog_post", URL_POST);
+  const audit = aliasOf(input, "Audit trails record");
+  const long = "word ".repeat(120);
+  const result = validatePageCard({
+    purpose: long, reader: null, summary: long, takeaway: long, topics: [], keywords: Array.from({ length: 20 }, (_, index) => `keyword ${index}`),
+    entities: [], dates: [{ date: "2026", meaning: "published", block: null }], figures: [], secondaryBlocks: [], ctas: [],
+    keyPoints: [{ point: long, blocks: [audit] }], mainBlocks: [audit],
+  }, input, page, "blog_post");
+  assert.equal(result.rejection, null);
+  assert.ok(result.card!.summary.length <= 320 && result.card!.purpose.length <= 200 && result.card!.takeaway.length <= 240);
+  assert.ok(result.card!.keyPoints[0].point.length <= 220);
+  assert.equal(result.card!.keywords.length, 8);
+  assert.equal(result.card!.dates.length, 0, "a year alone is not a supported date");
 });
