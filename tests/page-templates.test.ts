@@ -128,3 +128,45 @@ test("before migration 0048 the structure is still recorded, just without a type
     assert.ok(row.block_count > 0);
   } finally { await f.mf.dispose(); }
 });
+
+test("two captures of one page that differ in counts and order share one template", async () => {
+  const f = await open();
+  try {
+    await capture(f, "n1", "/news/tag/reports", page("Reports", prose(1) + prose(2) + "<aside><p>Subscribe to our newsletter for updates.</p></aside>"));
+    await capture(f, "n2", "/news/tag/reports", page("Reports", "<aside><p>Subscribe to our newsletter for updates.</p></aside>" + prose(1) + prose(2) + prose(3) + prose(4)));
+    const templates = await f.templates.list();
+    assert.equal(templates.length, 1, JSON.stringify(templates.map((t) => t.templateKey)));
+    assert.equal(templates[0].hitCount, 2);
+  } finally { await f.mf.dispose(); }
+});
+
+test("stored rows from the older extractor are re-keyed: duplicate templates merge, settled types move with their pages, orphans go", async () => {
+  const f = await open();
+  try {
+    await capture(f, "a", "/news/tag/reports", page("Reports", prose(1) + prose(2)));
+    await capture(f, "b", "/news/tag/reports", page("Reports", prose(1) + prose(2) + prose(3)));
+    await capture(f, "c", "/training-and-webinars", page("Webinars", prose(1) + prose(2)));
+    // Rebuild the state production had: extractor v1, count-sensitive skeletons, a duplicated template, one settled type.
+    await f.db.prepare("UPDATE ci_page_structures SET extractor_version = '1', skeleton_hash = 'old-' || evidence_id, template_key = path_pattern || '#old-' || evidence_id, page_type = NULL").run();
+    await f.db.prepare("DELETE FROM ci_page_templates").run();
+    for (const id of ["a", "b", "c"]) {
+      const row = (await f.rows<{ path_pattern: string }>("SELECT path_pattern FROM ci_page_structures WHERE evidence_id = ?", id))[0];
+      await f.db.prepare(`INSERT INTO ci_page_templates (company_id, template_key, path_pattern, page_type, confidence, source, example_evidence_id, hit_count, first_seen_at, last_seen_at, rationale)
+        VALUES ('acme', ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`)
+        .bind(`${row.path_pattern}#old-${id}`, row.path_pattern, id === "c" ? "landing" : "other", id === "c" ? 0.9 : 0.3, id === "c" ? "ai" : "heuristic", id, now, now, id === "c" ? "settled by model" : "").run();
+    }
+    assert.equal((await f.templates.list()).length, 3);
+
+    const first = await f.templates.classifyStored(100, now);
+    assert.deepEqual(first, { classified: 3, remaining: 0 });
+    const templates = await f.templates.list();
+    assert.equal(templates.length, 2, JSON.stringify(templates.map((t) => [t.templateKey, t.hitCount])));
+    const merged = templates.find((t) => t.pathPattern.includes("/news/tag"));
+    assert.equal(merged?.hitCount, 2);
+    const settled = templates.find((t) => t.pathPattern.includes("training"));
+    assert.deepEqual([settled?.source, settled?.pageType, settled?.rationale], ["ai", "landing", "settled by model"]);
+    assert.deepEqual(await typeOf(f, "c"), { page_type: "landing", page_type_confidence: 0.9, page_type_source: "template" });
+    assert.equal((await typeOf(f, "a")).page_type, "blog_index");
+    assert.deepEqual(await f.templates.classifyStored(100, now), { classified: 0, remaining: 0 });
+  } finally { await f.mf.dispose(); }
+});

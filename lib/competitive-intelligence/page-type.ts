@@ -127,7 +127,11 @@ export function classifyPageType(features: PageTypeFeatures): PageTypeResult {
 
   const best = () => [...scores].sort((a, b) => b[1] - a[1]);
   if (depth === 0 && (best()[0]?.[1] ?? 0) < 0.5) add("home", 0.8, "site root");
-  if (features.blockCount <= 3 || features.primaryChars < 150) add("other", 0.6, "thin or blocked page");
+  // An empty shell (blocked, JavaScript-only) says nothing about its type; only a path that is itself
+  // conclusive (pricing, legal, careers) outweighs that.
+  const strongest = Math.max(0, ...scores.values());
+  if (features.blockCount <= 3 && features.primaryChars < 150 && strongest < 0.85) add("other", 0.95, "empty or blocked page");
+  else if (features.primaryChars < 150) add("other", 0.6, "thin page");
   if (scores.size === 0) add("other", 0.3, "no rule matched");
 
   const ranked = best();

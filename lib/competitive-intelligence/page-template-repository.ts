@@ -1,5 +1,5 @@
 import { tableExists } from "../table-exists";
-import { urlPathPattern, type PageStructure } from "./page-structure";
+import { blockToken, PAGE_STRUCTURE_VERSION, SKELETON_BLOCKS, skeletonHashOf, urlPathPattern, type PageStructure } from "./page-structure";
 import { classifyPageType, PAGE_TYPE_CONFIDENT, type PageType, type PageTypeFeatures, type PageTypeSource } from "./page-type";
 
 /**
@@ -167,38 +167,67 @@ export class D1PageTemplateRepository {
   }
 
   /**
-   * Classifies structure rows recorded before page types existed, from the stored columns alone.
-   * Deterministic and free; no model is involved. Returns how many rows it touched.
+   * Brings stored rows up to date without a model or a refetch: rows recorded before page types
+   * existed get a type, and rows from an older extractor get their layout fingerprint re-derived
+   * from the stored blocks, so duplicate templates for one page merge. A template a model or a person
+   * settled follows its pages to the new key. Idempotent; returns how many rows it touched.
    */
   async classifyStored(limit: number, now: string): Promise<{ classified: number; remaining: number }> {
     if (!(await this.ready())) return { classified: 0, remaining: 0 };
+    const stale = "(page_type IS NULL OR extractor_version != ?)";
     const { results } = await this.db.prepare(`
-      SELECT evidence_id AS evidenceId, company_id AS companyId, canonical_url AS url, skeleton_hash AS skeleton,
+      SELECT evidence_id AS evidenceId, company_id AS companyId, canonical_url AS url, template_key AS oldKey, skeleton_hash AS oldSkeleton,
              title, og_type AS ogType, json_ld_types AS jsonLd, item_count AS items, dates_json AS dates, block_count AS blocks, primary_chars AS primaryChars
-      FROM ci_page_structures WHERE page_type IS NULL ORDER BY evidence_id LIMIT ?
-    `).bind(Math.min(100, Math.max(1, limit))).all<Row>();
+      FROM ci_page_structures WHERE ${stale} ORDER BY evidence_id LIMIT ?
+    `).bind(PAGE_STRUCTURE_VERSION, Math.min(100, Math.max(1, limit))).all<Row>();
     for (const row of results) {
       let dateCount = 0;
       try { dateCount = (JSON.parse(String(row.dates ?? "[]")) as unknown[]).length; } catch { dateCount = 0; }
-      // Template keys are re-derived here so rows recorded under an older path rule join the current templates.
+      const evidenceId = String(row.evidenceId);
+      const companyId = String(row.companyId);
       const url = String(row.url ?? "");
+      const tokens = (await this.db.prepare("SELECT region, kind, level FROM ci_page_blocks WHERE evidence_id = ? ORDER BY ordinal LIMIT ?")
+        .bind(evidenceId, SKELETON_BLOCKS).all<{ region: string; kind: string; level: number }>()).results.map(blockToken as (block: { region: string; kind: string; level: number }) => string);
+      const skeleton = tokens.length > 0 ? skeletonHashOf(tokens) : String(row.oldSkeleton);
       const pathPattern = url ? urlPathPattern(url) : "";
-      const templateKey = url ? `${pathPattern}#${String(row.skeleton)}` : `#${String(row.skeleton)}`;
-      const resolved = await resolvePageType(this.db, String(row.companyId), templateKey, {
-        url: String(row.url ?? ""), title: String(row.title ?? ""), ogType: (row.ogType as string | null) ?? null,
+      const templateKey = url ? `${pathPattern}#${skeleton}` : `#${skeleton}`;
+      const resolveWith = async () => resolvePageType(this.db, companyId, templateKey, {
+        url, title: String(row.title ?? ""), ogType: (row.ogType as string | null) ?? null,
         jsonLdTypes: String(row.jsonLd ?? "").split(",").filter(Boolean), itemCount: Number(row.items), dateCount,
         blockCount: Number(row.blocks), primaryChars: Number(row.primaryChars),
       });
+      // A settled template moves with its pages; a heuristic one is simply recreated under the new key.
+      if (String(row.oldKey) !== templateKey) {
+        await this.db.prepare(`
+          INSERT OR IGNORE INTO ci_page_templates (
+            company_id, template_key, path_pattern, page_type, confidence, source, signals_json, rationale, model_id,
+            example_evidence_id, hit_count, first_seen_at, last_seen_at, classified_at
+          ) SELECT company_id, ?, ?, page_type, confidence, source, signals_json, rationale, model_id,
+                   example_evidence_id, hit_count, first_seen_at, last_seen_at, classified_at
+            FROM ci_page_templates WHERE company_id = ? AND template_key = ? AND source != 'heuristic'
+        `).bind(templateKey, pathPattern, companyId, String(row.oldKey)).run();
+      }
+      const resolved = await resolveWith();
       await this.db.batch([
-        this.db.prepare("UPDATE ci_page_structures SET page_type = ?, page_type_confidence = ?, page_type_source = ?, template_key = ?, path_pattern = ? WHERE evidence_id = ?")
-          .bind(resolved.type, resolved.confidence, resolved.source, templateKey, pathPattern, String(row.evidenceId)),
-        upsertTemplateStatement(this.db, {
-          companyId: String(row.companyId), templateKey, pathPattern,
-          resolved, evidenceId: String(row.evidenceId), now,
-        }),
+        this.db.prepare(`
+          UPDATE ci_page_structures SET page_type = ?, page_type_confidence = ?, page_type_source = ?,
+            template_key = ?, path_pattern = ?, skeleton_hash = ?, extractor_version = ? WHERE evidence_id = ?
+        `).bind(resolved.type, resolved.confidence, resolved.source, templateKey, pathPattern, skeleton, PAGE_STRUCTURE_VERSION, evidenceId),
+        upsertTemplateStatement(this.db, { companyId, templateKey, pathPattern, resolved, evidenceId, now }),
       ]);
     }
-    const left = await this.db.prepare("SELECT COUNT(*) AS n FROM ci_page_structures WHERE page_type IS NULL").first<{ n: number }>();
+    // Templates left without any page (merged away) are dropped; counts are refreshed for the rest.
+    await this.db.batch([
+      this.db.prepare(`
+        DELETE FROM ci_page_templates WHERE NOT EXISTS (
+          SELECT 1 FROM ci_page_structures s WHERE s.company_id = ci_page_templates.company_id AND s.template_key = ci_page_templates.template_key)
+      `),
+      this.db.prepare(`
+        UPDATE ci_page_templates SET hit_count = (
+          SELECT COUNT(*) FROM ci_page_structures s WHERE s.company_id = ci_page_templates.company_id AND s.template_key = ci_page_templates.template_key)
+      `),
+    ]);
+    const left = await this.db.prepare(`SELECT COUNT(*) AS n FROM ci_page_structures WHERE ${stale}`).bind(PAGE_STRUCTURE_VERSION).first<{ n: number }>();
     return { classified: results.length, remaining: Number(left?.n ?? 0) };
   }
 }

@@ -109,3 +109,13 @@ test("consent banners, hidden nodes and scripts never become blocks; broken HTML
   assert.ok(!/cookies|Hidden text|script text/.test(text));
   assert.ok(/Visible paragraph/.test(text));
 });
+
+test("the layout fingerprint ignores block counts and order but changes when a kind of block appears", () => {
+  const body = (extra: string) => chrome(`<main><h1>Reports</h1><p>First paragraph of the page.</p><p>Second paragraph of the page.</p>${extra}</main>`);
+  const base = parsePageStructure(body(""));
+  const more = parsePageStructure(body("<p>Third paragraph.</p><p>Fourth paragraph.</p>"));
+  const reordered = parsePageStructure(chrome(`<main><p>Second paragraph of the page.</p><h1>Reports</h1><p>First paragraph of the page.</p></main>`));
+  assert.equal(base.skeletonHash, more.skeletonHash);
+  assert.equal(base.skeletonHash, reordered.skeletonHash);
+  assert.notEqual(base.skeletonHash, parsePageStructure(body("<h3>A new heading level</h3>")).skeletonHash);
+});
