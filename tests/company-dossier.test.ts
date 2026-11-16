@@ -504,7 +504,7 @@ test("the register shows a grade and monitoring state for every configured sourc
     assert.equal(section(composed, "source_register").items.length, 4);
     const gaps = section(composed, "open_gaps").gaps;
     assert.ok(gaps.some((gap) => /li .*needs manual access/.test(gap)));
-    assert.ok(gaps.some((gap) => /youtube .*needs an adapter/.test(gap)));
+    assert.ok(gaps.some((gap) => /Video channel .*needs an adapter/.test(gap)));
     // Pure projection: a configured URL hides the matching candidate.
     const rows = buildSourceRegister({ sources: [], candidates: [{ id: "c", companyId: "acme", companyName: "Acme", companyStatus: "active", requestedUrl: "https://a.com/x", finalUrl: null, sourceClass: "blog", accessMode: "collectable", decision: "collect_once", evidenceId: null, createdAt: day(1) }] });
     same(rows.map((row) => [row.kind, row.grade.code, row.monitoringState]), [["candidate", "C2", "collect_once"]]);

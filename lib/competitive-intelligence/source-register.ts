@@ -1,4 +1,6 @@
-import { candidateOwnership, THIRD_PARTY_BY_NATURE, type CandidateOwnership } from "./candidate-identity";
+import { candidateOwnership, refinedSourceClass, THIRD_PARTY_BY_NATURE, type CandidateOwnership } from "./candidate-identity";
+import { CI_SOURCE_CLASS_LABELS } from "./onboarding-vocabulary";
+import { pageNameFromUrl } from "./site-structure";
 import { defaultGrade, effectiveGrade, explainGrade, formatGrade, type CiEffectiveGrade } from "./grades";
 import type { CiScanManifestEntry, CiSource, CiSourceClass, CiSourceMonitoringState } from "./types";
 
@@ -124,7 +126,10 @@ export function buildSourceRegister(input: {
     if (candidate.evidenceId) counts.set(key, (counts.get(key) ?? 0) + 1);
     if (!seen.has(key)) seen.set(key, candidate);
   }
-  for (const [key, candidate] of seen) {
+  for (const [key, stored] of seen) {
+    // Rows filed before the site-structure rules read "website page"; the URL says what they are.
+    const candidate = { ...stored, sourceClass: refinedSourceClass(stored.sourceClass, stored.finalUrl ?? stored.requestedUrl) };
+    const pageName = pageNameFromUrl(candidate.finalUrl ?? candidate.requestedUrl);
     const base = defaultGrade(candidate.sourceClass);
     const grade: CiEffectiveGrade = { grade: base, code: formatGrade(base), origin: "default", sourceClass: candidate.sourceClass, defaultGrade: base };
     rows.push({
@@ -133,7 +138,7 @@ export function buildSourceRegister(input: {
       companyId: candidate.companyId,
       companyName: candidate.companyName,
       companyStatus: candidate.companyStatus,
-      label: candidate.sourceClass.replaceAll("_", " "),
+      label: pageName ? `${CI_SOURCE_CLASS_LABELS[candidate.sourceClass]} · ${pageName}` : CI_SOURCE_CLASS_LABELS[candidate.sourceClass],
       url: candidate.finalUrl ?? candidate.requestedUrl,
       sourceClass: candidate.sourceClass,
       grade,

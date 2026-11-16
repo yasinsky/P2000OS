@@ -36,6 +36,7 @@ import {
   ReviewItemShell,
   ReviewToolbar,
   SettledLine,
+  scrollToNextReview,
   useDecisionState,
   useReviewFocus,
 } from "./shared";
@@ -146,6 +147,7 @@ export function ProfileReview({ company, review, position }: { company: CiCompan
       },
       {
         success: "Review applied and evidence history preserved.",
+        onSuccess: () => scrollToNextReview(ids),
         onFailure: (result) => {
           if (result.code !== "COMPANY_SCAN_REVIEW_CONFLICT" && result.code !== "COMPANY_PROPOSAL_REVIEW_CONFLICT") return false;
           setConflicted(true);

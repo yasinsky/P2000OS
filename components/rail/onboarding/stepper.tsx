@@ -1,6 +1,14 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ONBOARDING_STEPS, type OnboardingStatus } from "../../../lib/competitive-intelligence/onboarding";
+import { buttonClass } from "../primitives";
+
+/** Shown beside the Next button: what can wait until after setup. */
+const STEP_FOOTNOTES: Partial<Record<(typeof ONBOARDING_STEPS)[number]["id"], string>> = {
+  sources: "You can add more sources later on your company page.",
+  competitors: "Scans keep running in the background. You can add more competitors later in Dataset → Companies.",
+  validate: "Coverage can be reviewed again any time in Dataset → Sources.",
+};
 
 export function onboardingHref(step: number) {
   return `/onboarding?step=${step}`;
@@ -49,9 +57,14 @@ export function OnboardingStepper({ status, step, children }: { status: Onboardi
         <p className="text-xs text-ink-muted">Step {step} of {ONBOARDING_STEPS.length}</p>
         <h2 id="onboarding-step-title" className="mb-4 text-lg font-medium text-ink">{current.label}</h2>
         {children}
-        <div className="mt-6 flex flex-wrap justify-between gap-2 border-t border-line pt-4 text-sm">
-          {step > 1 ? <Link prefetch={false} href={onboardingHref(step - 1)} className="text-brand-ink hover:underline">← {ONBOARDING_STEPS[step - 2].label}</Link> : <span />}
-          {step < ONBOARDING_STEPS.length ? <Link prefetch={false} href={onboardingHref(step + 1)} className="text-brand-ink hover:underline">{ONBOARDING_STEPS[step].label} →</Link> : null}
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4 text-sm">
+          {step > 1 ? <Link prefetch={false} href={onboardingHref(step - 1)} className="text-brand-ink hover:underline">← Back to {ONBOARDING_STEPS[step - 2].label.toLowerCase()}</Link> : <span />}
+          <div className="flex flex-wrap items-center gap-3">
+            {STEP_FOOTNOTES[current.id] ? <span className="max-w-sm text-xs text-ink-muted">{STEP_FOOTNOTES[current.id]}</span> : null}
+            {step < ONBOARDING_STEPS.length
+              ? <Link prefetch={false} href={onboardingHref(step + 1)} className={buttonClass(status.checks[step - 1].met ? "filled" : "outlined")}>Next: {ONBOARDING_STEPS[step].label} →</Link>
+              : <Link prefetch={false} href="/onboarding?step=5&done=1#next-steps" className={buttonClass(status.allMet ? "filled" : "outlined")}>Finish setup →</Link>}
+          </div>
         </div>
       </section>
     </div>

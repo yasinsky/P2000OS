@@ -22,6 +22,7 @@ export const CI_PROFILE_PROPOSAL_INSTRUCTION_VERSION = "1.0.0";
 
 export const CI_SOURCE_CLASSES = [
   "corporate_website",
+  "product_pages",
   "product_documentation",
   "blog",
   "release_notes",

@@ -1090,6 +1090,8 @@ export const ciCompetitorCandidates = sqliteTable("ci_competitor_candidates", {
   operationId: text("operation_id").references(() => ciOperations.id),
   createdAt: text("created_at").notNull(),
   decidedAt: text("decided_at"),
+  relevanceScore: integer("relevance_score"),
+  relevanceReason: text("relevance_reason"),
 }, (table) => [
   uniqueIndex("ci_competitor_candidates_domain_idx").on(table.normalizedDomain),
   index("ci_competitor_candidates_state_idx").on(table.state, table.createdAt),
@@ -1101,6 +1103,7 @@ export const ciOnboardingState = sqliteTable("ci_onboarding_state", {
   stepsJson: text("steps_json").notNull().default("{}"),
   completedAt: text("completed_at"),
   updatedAt: text("updated_at").notNull(),
+  discoveryJson: text("discovery_json").notNull().default("{}"),
 });
 export const ciProfileProposalRuns = sqliteTable("ci_profile_proposal_runs", {
   id: text("id").primaryKey(),

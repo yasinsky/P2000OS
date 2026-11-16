@@ -37,6 +37,46 @@ export function normalizeEvidenceText(value: string) {
     .trim();
 }
 
+const CONSENT_MARKER = /\b(?:id|class|aria-label|data-testid|data-nosnippet)\s*=\s*["'][^"']*(?:onetrust|cookiebot|cybotcookiebot|usercentrics|didomi|truste|trustarc|osano|iubenda|klaro|termly|cookieyes|cky-consent|complianz|cmplz|borlabs|cmpbox|cmp-container|sp_message|qc-cmp|cc-window|cc-banner|cookie[-_ ]?(?:banner|consent|notice|bar|popup|pop-up|modal|dialog|law|policy-banner|disclaimer|settings|preferences|wall)|consent[-_ ]?(?:banner|modal|manager|popup|dialog|bar)|gdpr[-_ ]?(?:banner|consent|notice|popup|modal|bar)|newsletter[-_ ]?(?:popup|modal)|exit[-_ ]?intent)[^"']*["']/i;
+
+/**
+ * Removes cookie-consent banners and marketing pop-ups before text extraction, so their
+ * wording never becomes evidence. Nothing is clicked: a capture never gives consent, which
+ * is the same as rejecting optional cookies. Works on the element that carries a known
+ * consent-tool marker and everything nested inside it.
+ */
+export function stripConsentBanners(html: string) {
+  let output = html;
+  for (let pass = 0; pass < 12; pass += 1) {
+    const open = /<(div|section|aside|dialog|form|footer|header|span|ul)\b[^>]*>/gi;
+    let match: RegExpExecArray | null;
+    let removed = false;
+    while ((match = open.exec(output))) {
+      if (!CONSENT_MARKER.test(match[0])) continue;
+      const tag = match[1].toLowerCase();
+      const walker = new RegExp(`<(/?)${tag}\\b[^>]*>`, "gi");
+      walker.lastIndex = match.index + match[0].length;
+      let depth = 1;
+      let end = -1;
+      let step: RegExpExecArray | null;
+      while ((step = walker.exec(output))) {
+        depth += step[1] ? -1 : 1;
+        if (depth === 0) {
+          end = step.index + step[0].length;
+          break;
+        }
+      }
+      // An unclosed banner (cut-off HTML) is removed only up to a bounded length.
+      if (end === -1) end = Math.min(output.length, match.index + 20_000);
+      output = `${output.slice(0, match.index)} ${output.slice(end)}`;
+      removed = true;
+      break;
+    }
+    if (!removed) break;
+  }
+  return output;
+}
+
 export function extractHtmlDocument(html: string) {
   const title =
     html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] ??
@@ -45,7 +85,7 @@ export function extractHtmlDocument(html: string) {
   const language =
     html.match(/<html\b[^>]*\blang=["']?([^"'\s>]+)/i)?.[1]?.toLowerCase() ??
     null;
-  const withoutNoise = html
+  const withoutNoise = stripConsentBanners(html)
     .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/<(script|style|noscript|template|svg|nav|footer)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
     .replace(/<(br|p|div|section|article|header|main|h[1-6]|li|tr)\b[^>]*>/gi, "\n")

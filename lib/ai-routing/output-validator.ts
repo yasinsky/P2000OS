@@ -80,10 +80,13 @@ function valueLength(value: unknown) {
   }
 }
 
-function matchesType(value: unknown, expected: string) {
+function matchesType(value: unknown, expected: string | string[]): boolean {
+  // JSON Schema allows a list of types ("string" or "null" for a nullable field).
+  if (Array.isArray(expected)) return expected.some((type) => matchesType(value, type));
   if (expected === "array") return Array.isArray(value);
   if (expected === "null") return value === null;
   if (expected === "integer") return Number.isInteger(value);
+  if (expected === "number") return typeof value === "number" && Number.isFinite(value);
   if (expected === "object") return typeof value === "object" && value !== null && !Array.isArray(value);
   return typeof value === expected;
 }
@@ -95,7 +98,7 @@ function validateJsonSchema(
 ): string[] {
   if (!schema || typeof schema !== "object" || Array.isArray(schema)) return [];
   const definition = schema as {
-    type?: string;
+    type?: string | string[];
     required?: string[];
     properties?: Record<string, unknown>;
     items?: unknown;
@@ -129,7 +132,7 @@ function validateJsonSchema(
     }
   }
   if (definition.type && !matchesType(value, definition.type)) {
-    return [`${path} must be ${definition.type}`];
+    return [`${path} must be ${Array.isArray(definition.type) ? definition.type.join(" or ") : definition.type}`];
   }
   if ("const" in definition && !Object.is(definition.const, value)) {
     errors.push(`${path} is not the required value`);

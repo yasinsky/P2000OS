@@ -98,6 +98,7 @@ export interface OnboardingServiceOptions {
   service: CiServicePort;
   store: Pick<D1OnboardingRepository,
     | "listCompetitorCandidates" | "getCompetitorCandidate" | "upsertCompetitorCandidates" | "decideCompetitorCandidate"
+    | "rescoreSuggestionsAfterFeedback" | "getDiscoveryDirection" | "saveDiscoveryDirection"
     | "listCoverageManifest" | "setManifestDecisionForClass" | "getOnboardingCounts" | "getOnboardingState" | "saveOnboardingState">;
   ownCompany: OwnCompanyDependencies;
   /** Built per run so the provider adapters can tag telemetry with the operation id. */
@@ -212,8 +213,33 @@ export class OnboardingService {
     return { companyId, sourceClass, decision, manifestRows, sourcesUpdated: cell.sourceIds.length, createdSource };
   }
 
-  /** Step 3: one bounded discovery run, recorded as a competitor_discovery operation. */
-  async discover() {
+  /** Competitors the person names themselves: direction for discovery, at most five. */
+  async saveSeeds(input: Record<string, unknown>) {
+    const raw = Array.isArray(input.seeds) ? input.seeds : typeof input.seeds === "string" ? input.seeds.split(/[\n,;]/) : [];
+    const seeds = [...new Map(raw.map((value) => String(value ?? "").trim().slice(0, 80)).filter(Boolean).map((seed) => [seed.toLowerCase(), seed])).values()].slice(0, 5);
+    return this.options.store.saveDiscoveryDirection({ seeds }, this.now().toISOString());
+  }
+
+  /** Step 5 answer (regulated market or not) and, optionally, named competitors. */
+  async saveDirection(input: Record<string, unknown>) {
+    if (input.seeds !== undefined) await this.saveSeeds(input);
+    if (typeof input.regulated === "boolean") {
+      return this.options.store.saveDiscoveryDirection({ regulated: input.regulated }, this.now().toISOString());
+    }
+    return this.options.store.getDiscoveryDirection();
+  }
+
+  async discoveryDirection() {
+    return this.options.store.getDiscoveryDirection();
+  }
+
+  /**
+   * Step 3: one bounded discovery run, recorded as a competitor_discovery operation.
+   * Earlier decisions steer it: dismissed candidates are negative examples, added and
+   * named competitors define the category.
+   */
+  async discover(input: Record<string, unknown> = {}) {
+    if (input.seeds !== undefined) await this.saveSeeds(input);
     const companies = await this.options.repository.listCompanies({ includeArchived: true });
     const self = companies.find((company) => company.isSelf && company.status === "active");
     if (!self) {
@@ -251,7 +277,26 @@ export class OnboardingService {
     });
     let run: CiCompetitorDiscoveryRun;
     try {
-      run = await discoverCompetitors({ name: self.name, websiteUrl: self.websiteUrl }, this.options.discovery(operation.id));
+      const [direction, known] = await Promise.all([
+        this.options.store.getDiscoveryDirection(),
+        this.options.store.listCompetitorCandidates(),
+      ]);
+      const dismissed = known.filter((candidate) => candidate.state === "ignored");
+      const tracked = companies.filter((company) => !company.isSelf && company.status === "active" && company.category === "competitor");
+      run = await discoverCompetitors(
+        { name: self.name, websiteUrl: self.websiteUrl, description: self.notes },
+        this.options.discovery(operation.id),
+        {
+          feedback: {
+            dismissed: dismissed.map((candidate) => ({ name: candidate.name, domain: candidate.normalizedDomain })),
+            accepted: tracked.map((company) => ({ name: company.name, domain: normalizedOrganisationDomain(company.websiteUrl) ?? "" })),
+            seeds: direction.seeds,
+          },
+          dismissedCitationUrls: dismissed.flatMap((candidate) => candidate.citations.map((citation) => citation.url)),
+        },
+      );
+      const { category, summary, audience, searchPhrases, source } = run.profile;
+      await this.options.store.saveDiscoveryDirection({ profile: { category, summary, audience, searchPhrases, source } }, this.now().toISOString()).catch(() => undefined);
     } catch (error) {
       const completedAt = this.now().toISOString();
       await this.options.repository.updateOperation(operation.id, {
@@ -276,11 +321,16 @@ export class OnboardingService {
     const noProvider = !run.providerId;
     const completedAt = this.now().toISOString();
     const state: CiOperation["state"] = noProvider && !run.candidates.length ? "unresolved" : "succeeded";
+    // Nothing new to offer: the person knows their market better than the search does, so ask.
+    const needsManualInput = !suggestions.length || !stored.inserted && !stored.merged;
+    const basis = run.profile.category ? ` for “${run.profile.category}”` : "";
     const message = noProvider
       ? run.candidates.length
         ? `No search provider is configured. ${run.candidates.length} competitor${run.candidates.length === 1 ? "" : "s"} came from your own website; add others manually.`
         : "No search provider is configured, so there are no suggestions. Add competitors manually."
-      : `${suggestions.length} suggestion${suggestions.length === 1 ? "" : "s"} from ${run.queryCount} search${run.queryCount === 1 ? "" : "es"}.`;
+      : !suggestions.length
+        ? `No competitor could be recognised automatically${basis}. Name one to three competitors you already know and discovery will look for companies like them.`
+        : `${suggestions.length} suggestion${suggestions.length === 1 ? "" : "s"}${basis} from ${run.queryCount} search${run.queryCount === 1 ? "" : "es"}${stored.inserted ? `, ${stored.inserted} new` : ", none new"}.`;
     await this.options.repository.updateOperation(operation.id, {
       state, stage: state, completedUnits: 3, message,
       safeErrorCode: state === "unresolved" ? "SEARCH_PROVIDER_NOT_CONFIGURED" : null,
@@ -298,6 +348,9 @@ export class OnboardingService {
       methodsRun: run.methodsRun,
       methodsSkipped: run.methodsSkipped,
       unresolvedNames: run.unresolved,
+      profile: run.profile,
+      ranked: run.ranked,
+      needsManualInput,
       stored,
       suggestions,
       version: CI_COMPETITOR_DISCOVERY_VERSION,
@@ -337,7 +390,7 @@ export class OnboardingService {
       decision: "accept",
       comment: `Added ${candidate.name} (${candidate.normalizedDomain})`,
       policyVersions: { competitorDiscovery: CI_COMPETITOR_DISCOVERY_VERSION },
-      pattern: { host: candidate.normalizedDomain, methods: candidate.methods.join(","), corroboration: candidate.corroboration },
+      pattern: { host: candidate.normalizedDomain, methods: candidate.methods.join(","), corroboration: candidate.corroboration, relevance: candidate.relevanceScore },
     }, { id: this.id, now: this.now });
     let scan: unknown = null;
     if (input.scan === true || input.scan === "true") {
@@ -367,7 +420,40 @@ export class OnboardingService {
       policyVersions: { competitorDiscovery: CI_COMPETITOR_DISCOVERY_VERSION },
       pattern: { host: candidate.normalizedDomain, methods: candidate.methods.join(","), corroboration: candidate.corroboration },
     }, { id: this.id, now: this.now });
+    // The dismissal re-ranks what is left, so the next candidate shown is a different kind of company.
+    const rescored = await this.options.store.rescoreSuggestionsAfterFeedback().catch(() => 0);
+    const remaining = (await this.options.store.listCompetitorCandidates({ states: ["suggested"] })).length;
+    return { candidate: updated, rescored, remaining, needsManualInput: remaining === 0 };
+  }
+
+  /** Undo a dismissal: the candidate returns to the suggestions. */
+  async restoreCandidate(candidateId: string) {
+    const candidate = await this.requireCandidate(candidateId);
+    if (candidate.state !== "ignored") return { candidate };
+    const updated = await this.options.store.decideCompetitorCandidate(candidateId, { state: "suggested", now: this.now().toISOString() });
     return { candidate: updated };
+  }
+
+  /**
+   * Bulk add from the checklist. Each candidate goes through the normal create path, so
+   * the portfolio cap still applies; a failure on one never undoes the others. Scans are
+   * started separately by the caller, in the background.
+   */
+  async addCandidates(candidateIds: unknown) {
+    const ids = [...new Set(Array.isArray(candidateIds) ? candidateIds.map(String) : [])].slice(0, 20);
+    if (!ids.length) throw new CiValidationError("Choose at least one candidate.", "CANDIDATE_SELECTION_REQUIRED");
+    const added: Array<{ candidateId: string; companyId: string; name: string }> = [];
+    const failed: Array<{ candidateId: string; name: string; error: string }> = [];
+    for (const candidateId of ids) {
+      try {
+        const result = await this.addCandidate(candidateId);
+        added.push({ candidateId, companyId: result.companyId, name: result.candidate?.name ?? "" });
+      } catch (error) {
+        const candidate = await this.options.store.getCompetitorCandidate(candidateId).catch(() => null);
+        failed.push({ candidateId, name: candidate?.name ?? candidateId, error: error instanceof Error ? error.message : "Could not be added." });
+      }
+    }
+    return { added, failed };
   }
 
   /** The five checks, recomputed from stored records on every call. */

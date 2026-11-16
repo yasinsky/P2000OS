@@ -50,7 +50,7 @@ export interface AcquiredDocument {
   normalizedContent: string;
   originalHash: string;
   normalizedHash: string;
-  transport: "direct" | "firecrawl" | "search";
+  transport: "direct" | "firecrawl" | "search" | "browserless";
   providerCredits: number | null;
 }
 
@@ -909,6 +909,44 @@ export async function acquirePublicDocument(
     normalizedHash: await sha256(extracted.text),
     transport,
     providerCredits,
+  };
+}
+
+/**
+ * A page a browser-based capture tool returned for a URL the direct fetch could not
+ * read. Same extraction and hashing as a direct capture, so the evidence is equivalent.
+ */
+export async function acquiredDocumentFromHtml(input: {
+  requestedUrl: string;
+  finalUrl: string;
+  html: string;
+  httpStatus?: number;
+  contentType?: string | null;
+  transport: AcquiredDocument["transport"];
+  providerCredits?: number | null;
+}): Promise<AcquiredDocument> {
+  const originalContent = input.html.slice(0, CI_FETCH_LIMITS.maxResponseBytes);
+  const extracted = extractHtmlDocument(originalContent);
+  if (!extracted.text) {
+    throw new SourceAcquisitionError("No readable evidence text could be extracted.", "EMPTY_EXTRACTED_CONTENT", input.httpStatus ?? 200);
+  }
+  const finalUrl = normalizePublicFetchUrl(input.finalUrl);
+  return {
+    status: "captured",
+    requestedUrl: input.requestedUrl,
+    finalUrl,
+    httpStatus: input.httpStatus ?? 200,
+    contentType: input.contentType ?? "text/html; charset=utf-8",
+    etag: null,
+    lastModified: null,
+    title: extracted.title || new URL(finalUrl).hostname,
+    language: extracted.language,
+    originalContent,
+    normalizedContent: extracted.text,
+    originalHash: await sha256(originalContent),
+    normalizedHash: await sha256(extracted.text),
+    transport: input.transport,
+    providerCredits: input.providerCredits ?? null,
   };
 }
 

@@ -51,6 +51,7 @@ const files = [
   resolve(root, "drizzle/0043_pooled_spend.sql"),
   resolve(root, "drizzle/0044_persona_wizard.sql"),
   resolve(root, "drizzle/0045_slack_connector.sql"),
+  resolve(root, "drizzle/0046_onboarding_discovery.sql"),
 ];
 
 // Column-adding migrations cannot be re-run; skip each once its column exists.
@@ -69,6 +70,7 @@ const columnProbes = {
   "0038_host_capture_override.sql": ["ci_host_access", "override_until"],
   "0039_knowledge_relevance.sql": ["ci_company_knowledge_items", "relevance"],
   "0043_pooled_spend.sql": ["usage_events", "key_source"],
+  "0046_onboarding_discovery.sql": ["ci_competitor_candidates", "relevance_score"],
 };
 
 for (const file of files) {

@@ -196,6 +196,36 @@ export function scrollToItem(id: string | null | undefined) {
 }
 
 /**
+ * After a batch is applied the page refreshes and the settled set disappears, which used to
+ * leave the reviewer somewhere down an unrelated part of the page. This waits for the
+ * refresh, then brings the next set that still needs review into view; when nothing is
+ * left it returns to the top of the queue, where the way back (to setup, to the company)
+ * is. No click needed.
+ */
+export function scrollToNextReview(settledIds: string[]) {
+  let tries = 0;
+  const tick = () => {
+    const stillRendered = settledIds.some((id) => document.querySelector(`[data-review-item="${CSS.escape(id)}"]`));
+    if (stillRendered && tries < 24) {
+      tries += 1;
+      window.setTimeout(tick, 250);
+      return;
+    }
+    const next = [...document.querySelectorAll<HTMLElement>("[data-review-item]")].find((element) => !settledIds.includes(element.dataset.reviewItem ?? ""));
+    if (next) {
+      const group = next.closest<HTMLElement>(".ci-rq-group") ?? next;
+      group.scrollIntoView({ behavior: "smooth", block: "start" });
+      next.focus({ preventScroll: true });
+      return;
+    }
+    const anchor = document.querySelector<HTMLElement>("[data-review-anchor]") ?? document.getElementById("profile-review");
+    if (anchor) anchor.scrollIntoView({ behavior: "smooth", block: "start" });
+    else window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  window.setTimeout(tick, 250);
+}
+
+/**
  * Which item of a set is open. Reviews run one card at a time: by default the first item
  * that still needs something is open, and settling an item opens the next one.
  */

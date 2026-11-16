@@ -2,6 +2,7 @@ import { perWorkspace, workspaceDb } from "../workspace/server";
 import { D1UsageEventTelemetry } from "../ai-telemetry/d1-usage-telemetry";
 import { createBoundedPageFetcher, createOpenAiDiscoverySearch, createTavilyDiscoverySearch } from "./competitor-discovery-providers";
 import type { CiBusinessDatabaseProvider } from "./competitor-discovery";
+import { createCompetitorDiscoveryAi } from "./competitor-discovery-ai";
 import { OnboardingService } from "./onboarding";
 import { D1OnboardingRepository } from "./onboarding-repository";
 import { recognizeOrganisation } from "./recognition";
@@ -28,7 +29,18 @@ export function getOnboardingService() {
 
 function buildOnboardingService() {
   const telemetry = new D1UsageEventTelemetry(workspaceDb());
-  const fetchPage = createBoundedPageFetcher();
+  const direct = createBoundedPageFetcher();
+  // The person's own website: when it refuses the plain fetch, read it through the configured browser tool.
+  const fetchPage = async (url: string) => {
+    try {
+      return await direct(url);
+    } catch (error) {
+      const fallback = await import("./blocked-page-fallback-server").then((module) => module.createBlockedPageFallback({ ownCompany: true })).catch(() => null);
+      const document = fallback ? await fallback(url, "SOURCE_FETCH_FAILED").catch(() => null) : null;
+      if (!document) throw error;
+      return { finalUrl: document.finalUrl, html: document.originalContent };
+    }
+  };
   const ciRepository = getCiRepository();
   const recognize = (name: string) => recognizeOrganisation({ name, category: "competitor" }, { telemetry });
   return new OnboardingService({
@@ -60,6 +72,11 @@ function buildOnboardingService() {
             : null,
         recognize: tavilyKey ? recognize : null,
         fetchPage,
+        // Loaded lazily: the router pulls in every provider adapter.
+        ...createCompetitorDiscoveryAi({
+          operationId,
+          router: () => import("../ai-routing/service").then((module) => module.getServerAiRouter() ?? null).catch(() => null),
+        }),
         businessDatabase: configuredBusinessDatabase(),
       };
     },

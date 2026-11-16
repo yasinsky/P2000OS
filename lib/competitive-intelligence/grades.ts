@@ -35,6 +35,7 @@ export const CI_CLAIM_TYPE_LABELS: Record<CiClaimType, string> = {
 
 const DEFAULT_GRADES: Record<CiSourceClass, CiSourceGrade> = {
   corporate_website: { reliability: "C", claimType: 2 },
+  product_pages: { reliability: "C", claimType: 2 },
   product_documentation: { reliability: "C", claimType: 1 },
   blog: { reliability: "C", claimType: 2 },
   release_notes: { reliability: "C", claimType: 1 },

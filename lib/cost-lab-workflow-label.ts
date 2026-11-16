@@ -8,6 +8,7 @@ export function workflowActionLabel(workflow: string) {
   if (workflow.startsWith("ci-dossier-")) return "Company dossier composition";
   if (workflow.startsWith("ci-signals-")) return "Signal extraction";
   if (workflow.startsWith("ci-event-extraction-")) return "Timeline event extraction";
+  if (workflow.startsWith("ci-competitor-discovery-")) return "Competitor discovery ranking";
   if (workflow.startsWith("ci-trend-synthesis-")) return "Trend synthesis";
   if (workflow.startsWith("ci-positioning-")) return "Positioning assessment";
   if (workflow.startsWith("ci-company-profile-")) return "Company profile analysis";

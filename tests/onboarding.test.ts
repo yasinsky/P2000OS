@@ -239,7 +239,7 @@ test("storing candidates twice merges by domain, keeps decisions and respects th
       ["tracked.io", "added", ["review_site"], 1],
     ]);
     assert.equal(all.find((candidate) => candidate.normalizedDomain === "tracked.io")?.companyId, "tracked-company");
-    assert.equal(CI_COMPETITOR_SUGGESTION_CAP, 15);
+    assert.equal(CI_COMPETITOR_SUGGESTION_CAP, 30);
   } finally {
     await workspace.mf.dispose();
   }
@@ -605,4 +605,149 @@ test("scan seeds are fetched on the homepage's host and classified into source c
   const blog = collection.manifest.find((row) => row.requestedUrl === "https://www.acme.example/blog");
   assert.equal(blog?.sourceClass, "blog");
   assert.ok(!requested.some((url) => url.includes("careers.acme.example") || url.includes("other.example")));
+});
+
+// --- Discovery v2: product category, ranking, dismissal feedback ---------------
+
+const GIF_HOME = `<html lang="en"><head><title>Extrabite | Online GIF and motion graphics maker</title>
+  <meta name="description" content="Create animated GIFs and short motion graphics in the browser. Built for social media teams."></head>
+  <body><h1>Make GIFs in minutes</h1></body></html>`;
+
+function categorySearch(queries: string[]): NonNullable<CiCompetitorDiscoveryDependencies["search"]> {
+  return {
+    id: "fixture",
+    async run(planned, budget) {
+      const allowed = planned.slice(0, budget);
+      queries.push(...allowed.map((query) => query.query));
+      return {
+        queriesRun: allowed.length,
+        batches: allowed.map((query) => ({
+          query,
+          items: query.method === "category_search"
+            ? [
+              { title: "Free GIF Maker | Canva", url: "https://www.canva.com/create/gif-maker/", content: "Make an animated GIF online with Canva." },
+              { title: "10 best GIF makers", url: "https://techsite.example/blog/best-gif-makers", content: "1. Canva 2. Remotion 3. Backblaze" },
+            ]
+            : query.method === "comparison_search"
+              ? [{ title: "SEMrush vs Extrabite", url: "https://www.semrush.com/blog/extrabite", content: "SEMrush vs Extrabite for keyword research." }]
+              : [],
+        })),
+      };
+    },
+  };
+}
+
+test("discovery searches the product category the website states, not only the brand name", async () => {
+  const queries: string[] = [];
+  const run = await discoverCompetitors({ name: "Extrabite", websiteUrl: "https://gifgun.online/" }, {
+    search: categorySearch(queries),
+    recognize: null,
+    fetchPage: async (url) => ({ finalUrl: url, html: GIF_HOME }),
+  });
+  assert.equal(run.profile.source, "site_text");
+  assert.equal(run.profile.category, "online gif and motion graphics maker");
+  assert.ok(queries[0].includes("online gif and motion graphics maker"), "the first query is about the category");
+  assert.ok(!queries[0].includes("Extrabite"), "the category query does not carry the brand name");
+  assert.ok(queries.length <= CI_COMPETITOR_DISCOVERY_MAX_QUERIES);
+  const canva = run.candidates.find((candidate) => candidate.normalizedDomain === "canva.com");
+  assert.ok(canva, "a product's own page in a category search is a candidate");
+  assert.ok(canva!.methods.includes("category_search"));
+  assert.equal(run.ranked, false);
+});
+
+test("the ranking step scores candidates, drops keyword-only matches and adds listed products", async () => {
+  const run = await discoverCompetitors({ name: "Extrabite", websiteUrl: "https://gifgun.online/" }, {
+    search: categorySearch([]),
+    recognize: async (name) => ({ state: "matched", message: "", candidates: [{
+      id: name, name, officialWebsite: `https://${name.toLowerCase()}.dev/`, domain: `${name.toLowerCase()}.dev`, logoUrl: null, description: null, location: null,
+      organisationType: "Company", relationships: [], updateSources: [], confidence: 90, sourceUrls: [],
+    }] }),
+    fetchPage: async (url) => ({ finalUrl: url, html: GIF_HOME }),
+    profile: async () => ({ category: "online GIF maker", summary: "Makes GIFs.", audience: "social media teams", searchPhrases: ["online gif maker"], knownCompetitors: [{ name: "Adobe Express", domain: "adobe.com", reason: "Design suite with a GIF maker." }], source: "ai" }),
+    rank: async (input) => {
+      assert.ok(input.candidates.some((candidate) => candidate.name === "Canva"));
+      assert.ok(input.results.length > 0, "the ranking step reads the search results");
+      return [
+        { name: "Canva", domain: "canva.com", relevance: 92, reason: "Online design tool with a GIF maker for the same audience.", evidenceUrls: [] },
+        { name: "Remotion", domain: null, relevance: 78, reason: "Programmatic video and motion graphics.", evidenceUrls: ["https://techsite.example/blog/best-gif-makers"] },
+        { name: "SEMrush", domain: "semrush.com", relevance: 8, reason: "SEO software; unrelated to GIF creation.", evidenceUrls: [] },
+        { name: "Backblaze", domain: "backblaze.com", relevance: 5, reason: "Cloud storage; unrelated.", evidenceUrls: [] },
+      ];
+    },
+  });
+  assert.equal(run.ranked, true);
+  same(run.candidates.map((candidate) => [candidate.name, candidate.relevanceScore]), [["Canva", 92], ["Remotion", 78]]);
+  assert.equal(run.candidates[0].relevanceReason, "Online design tool with a GIF maker for the same audience.");
+  assert.ok(!run.candidates.some((candidate) => /semrush|backblaze/.test(candidate.normalizedDomain)), "unrelated companies are not suggested");
+  // The profiling step named Adobe Express, but the ranking step did not confirm it against the search results.
+  assert.ok(!run.candidates.some((candidate) => candidate.normalizedDomain === "adobe.com"));
+});
+
+test("dismissals are feedback: dismissed companies never return, similar ones drop, and an empty list asks for names", async () => {
+  const workspace = await openWorkspace();
+  try {
+    const db = workspace.db as unknown as D1Database;
+    await seedCompany(db, { id: "self", name: "Extrabite", website: "https://gifgun.online/", self: true });
+    const draft = (name: string, domain: string, url: string, relevanceScore: number): CiCompetitorCandidateDraft => ({
+      name, normalizedDomain: domain, websiteUrl: `https://${domain}/`, methods: ["comparison_search"], occurrenceCount: 1,
+      citations: [{ url, title: name, method: "comparison_search" }], relevanceScore, relevanceReason: null,
+    });
+    const context = { operationId: null, now: now.toISOString(), id: workspace.id, cap: 30, companyByDomain: new Map<string, string>() };
+    await workspace.store.upsertCompetitorCandidates([
+      draft("SEMrush", "semrush.com", "https://seo.example/list", 60),
+      draft("SEO Workflows", "seoworkflows.com", "https://seo.example/list", 58),
+      draft("Canva", "canva.com", "https://design.example/gif", 55),
+    ], context);
+    const service = onboarding(workspace);
+    const semrush = (await service.listCandidates()).find((candidate) => candidate.normalizedDomain === "semrush.com")!;
+    const ignored = await service.ignoreCandidate(semrush.id);
+    assert.equal(ignored.rescored, 1, "the candidate seen only on the same page as the dismissed one is re-ranked");
+    assert.equal(ignored.needsManualInput, false);
+    same((await workspace.store.listCompetitorCandidates({ states: ["suggested"] })).map((candidate) => [candidate.name, candidate.relevanceScore]), [["Canva", 55], ["SEO Workflows", 28]]);
+
+    // A later run never brings a dismissed company back, and passes dismissals on as negative examples.
+    let seen: { dismissed: string[]; seeds: string[] } | null = null;
+    const rerun = await onboarding(workspace, { discovery: {
+      search: categorySearch([]), recognize: null, fetchPage: async (url) => ({ finalUrl: url, html: GIF_HOME }),
+      rank: async (input) => {
+        seen = { dismissed: input.feedback.dismissed.map((item) => item.name), seeds: input.feedback.seeds };
+        return [{ name: "SEMrush", domain: "semrush.com", relevance: 90, reason: "x", evidenceUrls: [] }, { name: "Canva", domain: "canva.com", relevance: 91, reason: "Direct competitor.", evidenceUrls: [] }];
+      },
+    } }).discover({ seeds: ["Canva", "Remotion"] });
+    same(seen, { dismissed: ["SEMrush"], seeds: ["Canva", "Remotion"] });
+    assert.ok(!rerun.suggestions.some((candidate) => candidate.normalizedDomain === "semrush.com"));
+    assert.equal(rerun.suggestions[0].name, "Canva");
+    assert.equal(rerun.suggestions[0].relevanceScore, 91);
+    same((await service.discoveryDirection()).seeds, ["Canva", "Remotion"]);
+    assert.equal((await service.discoveryDirection()).profile?.category, "online gif and motion graphics maker");
+
+    // Restore undoes a dismissal; dismissing everything asks for manual input.
+    assert.equal((await service.restoreCandidate(semrush.id)).candidate?.state, "suggested");
+    let last = { needsManualInput: false };
+    for (const candidate of await workspace.store.listCompetitorCandidates({ states: ["suggested"] })) last = await service.ignoreCandidate(candidate.id);
+    assert.equal(last.needsManualInput, true);
+  } finally {
+    await workspace.mf.dispose();
+  }
+});
+
+test("bulk add creates each selected competitor and reports per-candidate failures", async () => {
+  const workspace = await openWorkspace();
+  try {
+    const db = workspace.db as unknown as D1Database;
+    await seedCompany(db, { id: "self", name: "Extrabite", website: "https://gifgun.online/", self: true });
+    const context = { operationId: null, now: now.toISOString(), id: workspace.id, cap: 30, companyByDomain: new Map<string, string>() };
+    await workspace.store.upsertCompetitorCandidates(["canva.com", "remotion.dev"].map((domain): CiCompetitorCandidateDraft => ({
+      name: domain.split(".")[0], normalizedDomain: domain, websiteUrl: `https://${domain}/`, methods: ["category_search"], occurrenceCount: 1, citations: [],
+    })), context);
+    const ids = (await workspace.store.listCompetitorCandidates()).map((candidate) => candidate.id);
+    const result = await onboarding(workspace).addCandidates([...ids, "missing"]);
+    assert.equal(result.added.length, 2);
+    same(result.failed.map((item) => item.candidateId), ["missing"]);
+    assert.equal(await countCompanies(db), 3);
+    const companies = await db.prepare("SELECT scan_state AS scanState FROM ci_companies WHERE is_self = 0").all<{ scanState: string }>();
+    assert.ok(companies.results.every((company) => company.scanState === "unscanned"), "bulk add does not scan; scans are started in the background");
+  } finally {
+    await workspace.mf.dispose();
+  }
 });
