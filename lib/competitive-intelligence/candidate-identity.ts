@@ -40,11 +40,17 @@ export function candidateOwnership(url: string, officialUrls: ReadonlyArray<stri
   return official ? "official" : "third_party";
 }
 
-/** Stored scan rows predate the news and press rules: upgrade them on read rather than rewriting history. */
+/**
+ * Stored scan rows predate later classification rules (news and press, then the site's own
+ * section structure): upgrade them on read rather than rewriting history. A row filed as a
+ * generic website page takes whatever its URL now says; a specific class is only changed
+ * by the news and press rules.
+ */
 export function refinedSourceClass(stored: CiSourceClass, url: string): CiSourceClass {
   try {
     const current = classifyDiscoverySource(url).sourceClass;
-    return current === "newsroom" || current === "press_release_service" ? current : stored;
+    if (current === "newsroom" || current === "press_release_service") return current;
+    return stored === "corporate_website" ? current : stored;
   } catch {
     return stored;
   }

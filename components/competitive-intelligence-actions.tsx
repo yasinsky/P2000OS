@@ -60,6 +60,8 @@ export function useApiAction() {
       onFailure?: (result: ActionResult) => boolean;
       /** One follow-up button on the status message, e.g. "Go to next review item". */
       toastAction?: (result: ActionResult) => ToastAction | undefined;
+      /** Runs after the page refresh is requested, e.g. to bring the next review set into view. */
+      onSuccess?: (result: ActionResult) => void;
     } = {},
   ) {
     setMessage(null);
@@ -106,6 +108,7 @@ export function useApiAction() {
         const redirect = options.redirect?.(result);
         if (redirect) router.push(redirect);
         router.refresh();
+        options.onSuccess?.(result);
       } catch (error) {
         const failure = error instanceof Error ? error.message : "The action could not be completed.";
         setTone("error");

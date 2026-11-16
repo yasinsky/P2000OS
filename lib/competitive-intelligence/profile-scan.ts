@@ -1,3 +1,4 @@
+import { conventionalSourceUrls, PROBE_CLASS_ORDER, siteLanguage, siteSectionOf } from "./site-structure";
 import { allowedSearchDomains } from "./regulator-chat";
 import type { AiReasoningRouter } from "../ai-routing/router";
 import { CI_PROFILE_SCAN_QUOTA_SCOPE } from "../ai-routing/quota-advisor";
@@ -74,6 +75,19 @@ const candidateTerms = [
   "events",
   "webinar",
   "newsletter",
+  "pricing",
+  "features",
+  "roadmap",
+  "nieuws",
+  "producten",
+  "oplossingen",
+  "aktuelles",
+  "produkte",
+  "presse",
+  "actualites",
+  "produits",
+  "noticias",
+  "productos",
 ] as const;
 
 const socialHosts = [
@@ -438,6 +452,11 @@ export function classifyDiscoverySource(url: string): {
   if (/archive|wayback/.test(host)) {
     return { sourceClass: "web_archive", accessMode: "collectable" };
   }
+  // The site's own section structure, in any supported language: "/products/…", "/nieuws/…".
+  const section = siteSectionOf(url);
+  if (section && !(section === "product_pages" && NEWS_PATH.test(path))) {
+    return { sourceClass: section, accessMode: "collectable" };
+  }
   // Before release notes: "/news-releases/" is press, not a product changelog.
   if (NEWS_PATH.test(path)) {
     return { sourceClass: "newsroom", accessMode: "collectable" };
@@ -465,6 +484,11 @@ export function classifyDiscoverySource(url: string): {
   }
   return { sourceClass: "corporate_website", accessMode: "collectable" };
 }
+
+/** Dated, structured sources carry the first timeline: releases, announcements, then the blog. */
+const CLASS_PRIORITY: Partial<Record<CiSourceClass, number>> = {
+  release_notes: 6, newsroom: 5, blog: 4, product_pages: 3, event_website: 2, product_documentation: 1,
+};
 
 function discoveryScore(url: URL, sourceClass: CiSourceClass) {
   const sourceClassMatch = sourceClass === "corporate_website" ? 12 : 25;
@@ -570,7 +594,23 @@ export function buildCompanyProfileScanInput(
   return bounded;
 }
 
-async function acquireOutcome(url: string, fetcher?: FetchLike) {
+/**
+ * Second attempt for a page the direct fetch could not read, through a browser-based
+ * capture tool (Browserless or Firecrawl). Returns null when no tool is configured, the
+ * spend cap is reached, or the site's robots rules disallow the page.
+ */
+export type BlockedPageFallback = (url: string, errorCode: string) => Promise<AcquiredDocument | null>;
+
+/** Failures a real browser can get past: bot walls, refused connections, timeouts. A robots Disallow is re-checked by the fallback itself. */
+export const BROWSER_RECOVERABLE_CODES = new Set([
+  "ROBOTS_BLOCKED", "ROBOTS_UNAVAILABLE", "AUTHENTICATION_REQUIRED", "SOURCE_FETCH_FAILED", "SOURCE_TIMEOUT",
+  "SOURCE_HTTP_ERROR", "EMPTY_EXTRACTED_CONTENT", "RENDERER_FAILED", "RENDERER_TIMEOUT",
+]);
+
+/** Browser captures per scan: enough for the homepage and the main source classes, bounded in cost. */
+const MAX_BROWSER_FALLBACKS_PER_SCAN = 6;
+
+async function acquireOutcome(url: string, fetcher?: FetchLike, fallback?: { run: BlockedPageFallback; budget: { left: number } } | null) {
   try {
     return {
       status: "fulfilled" as const,
@@ -578,15 +618,43 @@ async function acquireOutcome(url: string, fetcher?: FetchLike) {
       acquired: await acquirePublicDocument(url, { fetcher }),
     };
   } catch (error) {
+    const errorCode = error instanceof SourceAcquisitionError
+      ? error.code
+      : "PROFILE_PAGE_FETCH_FAILED";
+    if (fallback && fallback.budget.left > 0 && BROWSER_RECOVERABLE_CODES.has(errorCode)) {
+      fallback.budget.left -= 1;
+      try {
+        const acquired = await fallback.run(url, errorCode);
+        if (acquired) return { status: "fulfilled" as const, url, acquired };
+      } catch {
+        // The original failure is the one to report.
+      }
+    }
     return {
       status: "rejected" as const,
       url,
-      errorCode:
-        error instanceof SourceAcquisitionError
-          ? error.code
-          : "PROFILE_PAGE_FETCH_FAILED",
+      errorCode,
     };
   }
+}
+
+const NOT_FOUND_PAGE = /\b(?:404|not found|page (?:not|doesn['’]?t|does not|could not be|cannot be) (?:exist|found)|niet gevonden|nicht gefunden|introuvable|no encontrada|non trovata|n[aã]o encontrada)\b/i;
+
+/** Plain-language reason and next step when neither the homepage nor web search produced anything. */
+export function homepageFailureReason(homepageCode: string, searchCode: string) {
+  const why = homepageCode === "ROBOTS_BLOCKED"
+    ? "The website blocks automated access"
+    : homepageCode === "AUTHENTICATION_REQUIRED"
+      ? "The website asks for a sign-in or blocks automated visitors"
+      : homepageCode === "SOURCE_TIMEOUT"
+        ? "The website did not answer in time"
+        : "The homepage could not be read";
+  const search = searchCode === "SEARCH_PROVIDER_NOT_CONFIGURED" || /NOT_CONFIGURED/.test(searchCode)
+    ? "no web search provider is configured to look for its sources another way"
+    : /CAP|BUDGET|QUOTA/.test(searchCode)
+      ? "this month's spend allowance is used up, so web search could not look for its sources another way"
+      : "web search could not find its sources another way";
+  return `${why} (${homepageCode}), and ${search} (${searchCode}). You can still add source URLs yourself below; a browser-based capture tool (Browserless or Firecrawl) in Settings lets the scan read protected websites.`;
 }
 
 export async function collectCompanyProfileDocuments(
@@ -595,10 +663,16 @@ export async function collectCompanyProfileDocuments(
     fetcher?: FetchLike;
     productUrls?: string[];
     socialUrls?: string[];
+    blockedPageFallback?: BlockedPageFallback | null;
+    /** False turns off the conventional-path lookup (tests that count requests). */
+    probeConventionalPaths?: boolean;
   } = {},
 ): Promise<ProfileScanCollectionResult> {
   const homepageUrl = normalizePublicUrl(websiteUrl);
-  const homepage = await acquireOutcome(homepageUrl, options.fetcher);
+  const fallback = options.blockedPageFallback
+    ? { run: options.blockedPageFallback, budget: { left: MAX_BROWSER_FALLBACKS_PER_SCAN } }
+    : null;
+  const homepage = await acquireOutcome(homepageUrl, options.fetcher, fallback);
   if (homepage.status === "rejected") {
     throw new SourceAcquisitionError(
       "The configured company homepage could not be collected.",
@@ -634,10 +708,57 @@ export async function collectCompanyProfileDocuments(
       continue;
     }
   }
+  // Classes the homepage did not link to: try where a site of this language conventionally keeps them.
+  // A probe that does not answer is dropped silently; it was a guess, not a discovered source.
+  const linked = new Set([...seeded.values()].map((candidate) => candidate.sourceClass));
+  const probes = options.probeConventionalPaths === false ? [] : conventionalSourceUrls(
+    homepageCanonical,
+    siteLanguage(homepageCanonical, homepage.acquired.language),
+    PROBE_CLASS_ORDER.filter((sourceClass) => !linked.has(sourceClass)),
+  );
+  const probed = await Promise.all(probes.map(async (probe) => ({ probe, outcome: await acquireOutcome(probe.url, options.fetcher) })));
+  const probeOutcomes = new Map<string, Awaited<ReturnType<typeof acquireOutcome>>>();
+  for (const { probe, outcome } of probed) {
+    if (outcome.status !== "fulfilled") continue;
+    let finalUrl: string;
+    try {
+      finalUrl = normalizePublicUrl(outcome.acquired.finalUrl);
+    } catch {
+      continue;
+    }
+    // A redirect to the homepage or off the site means the section does not exist. So does a page with the
+    // homepage's own content: many sites answer 200 with the homepage (or one "not found" page) for any path.
+    if (finalUrl === homepageCanonical || bareHost(new URL(finalUrl).hostname) !== bareHost(homepageHost)) continue;
+    if (outcome.acquired.normalizedHash === homepage.acquired.normalizedHash) continue;
+    // A guessed address must hold a real page: not a stub, and not a "not found" page served with status 200.
+    const opening = `${outcome.acquired.title} ${outcome.acquired.normalizedContent.slice(0, 300)}`;
+    if (outcome.acquired.normalizedContent.length < 200 || NOT_FOUND_PAGE.test(opening)) continue;
+    if (probed.some((other) => other.probe.url !== probe.url && other.outcome.status === "fulfilled" && other.outcome.acquired.normalizedHash === outcome.acquired.normalizedHash)) continue;
+    if (seeded.has(probe.url) || [...seeded.values()].some((candidate) => candidate.sourceClass === probe.sourceClass)) continue;
+    const scoreComponents = discoveryScore(new URL(probe.url), probe.sourceClass);
+    seeded.set(probe.url, {
+      url: probe.url,
+      aliases: [probe.url],
+      score: Object.values(scoreComponents).reduce((sum, value) => sum + value, 0),
+      sourceClass: probe.sourceClass,
+      accessMode: "collectable",
+      scoreComponents,
+    });
+    probeOutcomes.set(probe.url, outcome);
+  }
   const rankedCandidates = [...seeded.values()]
     .sort((left, right) => right.score - left.score || left.url.localeCompare(right.url));
-  const selectedCandidates = rankedCandidates
-    .filter((candidate) => candidate.accessMode === "collectable")
+  // One page per high-value class first (release notes, news, blog, products), then the best of the rest:
+  // five product pages must not crowd out the only changelog.
+  const collectable = rankedCandidates.filter((candidate) => candidate.accessMode === "collectable");
+  const perClass = [...new Map(
+    [...collectable]
+      .filter((candidate) => CLASS_PRIORITY[candidate.sourceClass])
+      .sort((left, right) => left.url.split("/").length - right.url.split("/").length || right.score - left.score)
+      .map((candidate) => [candidate.sourceClass, candidate] as const)
+      .reverse(),
+  ).values()].sort((left, right) => (CLASS_PRIORITY[right.sourceClass] ?? 0) - (CLASS_PRIORITY[left.sourceClass] ?? 0));
+  const selectedCandidates = [...new Set([...perClass, ...collectable])]
     .slice(0, CI_PROFILE_SCAN_LIMITS.maxRelevantPages);
   const selectedUrls = new Set(selectedCandidates.map((candidate) => candidate.url));
   const outcomes: Awaited<ReturnType<typeof acquireOutcome>>[] = [];
@@ -649,7 +770,7 @@ export async function collectCompanyProfileDocuments(
     outcomes.push(...await Promise.all(
       selectedCandidates
         .slice(index, index + CI_PROFILE_SCAN_LIMITS.maxConcurrentFetches)
-        .map((candidate) => acquireOutcome(candidate.url, options.fetcher)),
+        .map((candidate) => probeOutcomes.get(candidate.url) ?? acquireOutcome(candidate.url, options.fetcher, fallback)),
     ));
   }
   const documents: ProfileScanCollectedDocument[] = [{
@@ -2288,6 +2409,8 @@ export async function runCompanyProfileScan(
     researchTopics?: string[];
     /** Pages already known on the company's site (onboarding lookup); candidates alongside homepage links. */
     seedUrls?: string[];
+    /** Browser-based second attempt for blocked pages. Omitted: the configured capture tool, unless a test fetcher is injected. */
+    blockedPageFallback?: BlockedPageFallback | null;
   } = {},
 ) {
   const repository: CompanyProfileScanRepository =
@@ -2377,8 +2500,16 @@ export async function runCompanyProfileScan(
       message: "Discovering and qualifying bounded source candidates.",
       scanId,
     });
+    const blockedPageFallback = dependencies.blockedPageFallback !== undefined
+      ? dependencies.blockedPageFallback
+      : dependencies.fetcher
+        ? null
+        : await import("./blocked-page-fallback-server")
+          .then((module) => module.createBlockedPageFallback({ ownCompany: company.isSelf }))
+          .catch(() => null);
     collection = await collectCompanyProfileDocuments(company.websiteUrl, {
       fetcher: dependencies.fetcher,
+      blockedPageFallback,
       productUrls: [
         ...company.productUrls,
         ...(company.category === "industry_governance"
@@ -2448,8 +2579,7 @@ export async function runCompanyProfileScan(
         await repository.updateCompanyProfileScanRun(scanId, {
           status: "failed",
           safeErrorCode: searchCode,
-          unresolvedReason:
-            `Direct homepage collection failed (${code}), and search-grounded discovery could not complete.`,
+          unresolvedReason: homepageFailureReason(code, searchCode),
           completedAt: now().toISOString(),
         });
         return { scanId, status: "failed" as const, idempotent: false };

@@ -1,7 +1,7 @@
 import { tableExists } from "../table-exists";
 import type { CoverageManifestRow, CiManifestDecision } from "./coverage";
-import type { CiCandidateCitation, CiCompetitorCandidateDraft, CiDiscoveryMethod } from "./competitor-discovery";
-import { CI_DISCOVERY_METHODS, rankCandidates } from "./competitor-discovery";
+import type { CiCandidateCitation, CiCompetitorCandidateDraft, CiDiscoveryMethod, CiOwnProductProfile } from "./competitor-discovery";
+import { CI_DISCOVERY_METHODS, deterministicRelevance, rankCandidates } from "./competitor-discovery";
 import type { CiSourceClass } from "./types";
 
 /**
@@ -29,6 +29,18 @@ export interface CiCompetitorCandidate {
   operationId: string | null;
   createdAt: string;
   decidedAt: string | null;
+  /** 0 to 100: how directly this company competes with the own product. Null for rows stored before ranking existed. */
+  relevanceScore: number | null;
+  relevanceReason: string | null;
+}
+
+/** What discovery knows about the own product, and what the person told it. */
+export interface CiDiscoveryDirection {
+  profile: Pick<CiOwnProductProfile, "category" | "summary" | "audience" | "searchPhrases" | "source"> | null;
+  /** Competitors the person named themselves. */
+  seeds: string[];
+  /** Step 5 answer: does the company work in a regulated market? Null until answered. */
+  regulated: boolean | null;
 }
 
 export interface CiOnboardingCounts {
@@ -74,6 +86,8 @@ function mapCandidate(row: Row): CiCompetitorCandidate {
     operationId: row.operationId == null ? null : String(row.operationId),
     createdAt: String(row.createdAt),
     decidedAt: row.decidedAt == null ? null : String(row.decidedAt),
+    relevanceScore: row.relevanceScore == null ? null : Number(row.relevanceScore),
+    relevanceReason: row.relevanceReason == null ? null : String(row.relevanceReason),
   };
 }
 
@@ -81,7 +95,8 @@ const candidateSelect = `
   SELECT id, name, normalized_domain AS normalizedDomain, website_url AS websiteUrl,
     methods_json AS methodsJson, occurrence_count AS occurrenceCount,
     citations_json AS citationsJson, state, company_id AS companyId,
-    operation_id AS operationId, created_at AS createdAt, decided_at AS decidedAt
+    operation_id AS operationId, created_at AS createdAt, decided_at AS decidedAt,
+    relevance_score AS relevanceScore, relevance_reason AS relevanceReason
   FROM ci_competitor_candidates`;
 
 export class D1OnboardingRepository {
@@ -137,9 +152,10 @@ export class D1OnboardingRepository {
           UPDATE ci_competitor_candidates SET
             methods_json = ?, occurrence_count = MAX(occurrence_count, ?), citations_json = ?,
             state = ?, company_id = COALESCE(company_id, ?),
-            decided_at = CASE WHEN state = 'suggested' AND ? = 'added' THEN ? ELSE decided_at END
+            decided_at = CASE WHEN state = 'suggested' AND ? = 'added' THEN ? ELSE decided_at END,
+            relevance_score = COALESCE(?, relevance_score), relevance_reason = COALESCE(?, relevance_reason)
           WHERE id = ?
-        `).bind(JSON.stringify(methods), draft.occurrenceCount, JSON.stringify(citations), linkState, companyId, linkState, context.now, previous.id));
+        `).bind(JSON.stringify(methods), draft.occurrenceCount, JSON.stringify(citations), linkState, companyId, linkState, context.now, draft.relevanceScore ?? null, draft.relevanceReason ?? null, previous.id));
         summary.merged += 1;
         if (linkState === "added" && previous.state === "suggested") {
           summary.linkedToCompany += 1;
@@ -154,8 +170,9 @@ export class D1OnboardingRepository {
       statements.push(this.db.prepare(`
         INSERT INTO ci_competitor_candidates (
           id, name, normalized_domain, website_url, methods_json, occurrence_count,
-          citations_json, state, company_id, operation_id, created_at, decided_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          citations_json, state, company_id, operation_id, created_at, decided_at,
+          relevance_score, relevance_reason
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(normalized_domain) DO NOTHING
       `).bind(
         context.id(),
@@ -170,6 +187,8 @@ export class D1OnboardingRepository {
         context.operationId,
         context.now,
         companyId ? context.now : null,
+        draft.relevanceScore ?? null,
+        draft.relevanceReason ?? null,
       ));
       summary.inserted += 1;
       if (companyId) summary.linkedToCompany += 1;
@@ -186,6 +205,47 @@ export class D1OnboardingRepository {
       WHERE id = ?
     `).bind(input.state, input.companyId ?? null, input.now, id).run();
     return this.getCompetitorCandidate(id);
+  }
+
+  /**
+   * A dismissal is feedback for the candidates still waiting: one seen only on the same
+   * pages as dismissed candidates drops in the ranking, so the next suggestion shown is a
+   * different kind of company. Scores set by the ranking step are lowered, never raised.
+   */
+  async rescoreSuggestionsAfterFeedback() {
+    const all = await this.listCompetitorCandidates();
+    const dismissed = new Set(all.filter((candidate) => candidate.state === "ignored").flatMap((candidate) => candidate.citations.map((citation) => citation.url)));
+    const statements: D1PreparedStatement[] = [];
+    for (const candidate of all.filter((item) => item.state === "suggested")) {
+      const urls = candidate.citations.map((citation) => citation.url);
+      const shared = urls.filter((url) => dismissed.has(url)).length;
+      if (!shared) continue;
+      const fallback = deterministicRelevance(candidate, dismissed);
+      const next = candidate.relevanceScore == null ? fallback : Math.min(candidate.relevanceScore, shared === urls.length ? Math.max(0, candidate.relevanceScore - 30) : candidate.relevanceScore - 10);
+      if (next === candidate.relevanceScore) continue;
+      statements.push(this.db.prepare("UPDATE ci_competitor_candidates SET relevance_score = ? WHERE id = ?").bind(Math.max(0, next), candidate.id));
+    }
+    if (statements.length) await this.db.batch(statements);
+    return statements.length;
+  }
+
+  async getDiscoveryDirection(): Promise<CiDiscoveryDirection> {
+    const row = await this.db.prepare("SELECT discovery_json AS discoveryJson FROM ci_onboarding_state WHERE id = 1").first<Row>().catch(() => null);
+    const stored = json<Partial<CiDiscoveryDirection>>(row?.discoveryJson, {});
+    return {
+      profile: stored.profile ?? null,
+      seeds: Array.isArray(stored.seeds) ? stored.seeds.filter((seed): seed is string => typeof seed === "string").slice(0, 5) : [],
+      regulated: typeof stored.regulated === "boolean" ? stored.regulated : null,
+    };
+  }
+
+  async saveDiscoveryDirection(update: Partial<CiDiscoveryDirection>, now: string) {
+    const next = { ...(await this.getDiscoveryDirection()), ...update };
+    await this.db.prepare(`
+      INSERT INTO ci_onboarding_state (id, steps_json, completed_at, updated_at, discovery_json) VALUES (1, '{}', NULL, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET discovery_json = excluded.discovery_json, updated_at = excluded.updated_at
+    `).bind(now, JSON.stringify(next)).run();
+    return next;
   }
 
   /** Manifest rows of each company's most recent scan that has a manifest. */

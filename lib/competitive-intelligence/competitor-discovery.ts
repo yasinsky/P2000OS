@@ -12,9 +12,11 @@ import { CI_DISCOVERY_METHODS, type CiDiscoveryMethod } from "./onboarding-vocab
  */
 
 export const CI_COMPETITOR_DISCOVERY_MAX_QUERIES = 8;
-export const CI_COMPETITOR_SUGGESTION_CAP = 15;
+export const CI_COMPETITOR_SUGGESTION_CAP = 30;
 export const CI_OWN_SITE_MAX_PAGES = 3;
-export const CI_COMPETITOR_DISCOVERY_VERSION = "1.0.0";
+export const CI_COMPETITOR_DISCOVERY_VERSION = "2.0.0";
+/** Candidates the ranking step scores below this are not suggested. */
+export const CI_COMPETITOR_MIN_RELEVANCE = 40;
 
 export { CI_DISCOVERY_METHODS, CI_DISCOVERY_METHOD_LABELS, type CiDiscoveryMethod } from "./onboarding-vocabulary";
 
@@ -52,6 +54,38 @@ export interface CiCompetitorCandidateDraft {
   methods: CiDiscoveryMethod[];
   occurrenceCount: number;
   citations: CiCandidateCitation[];
+  /** 0 to 100: how directly this company competes with the own product. Null before ranking. */
+  relevanceScore?: number | null;
+  /** One sentence on why it competes (or why the score is low). */
+  relevanceReason?: string | null;
+}
+
+/** What the own product is, read from its own website. Drives category-level searches. */
+export interface CiOwnProductProfile {
+  category: string | null;
+  summary: string | null;
+  audience: string | null;
+  /** Category-level search phrases without the brand name ("online GIF maker"). */
+  searchPhrases: string[];
+  /** Well-known direct competitors the profiling step named; verified by search before they are suggested as found. */
+  knownCompetitors: Array<{ name: string; domain: string | null; reason: string }>;
+  source: "ai" | "site_text" | "none";
+}
+
+/** A person's earlier decisions and stated competitors: direction for the next run. */
+export interface CiDiscoveryFeedback {
+  dismissed: Array<{ name: string; domain: string }>;
+  accepted: Array<{ name: string; domain: string }>;
+  /** Competitors the person named themselves. */
+  seeds: string[];
+}
+
+export interface CiRankedCompetitor {
+  name: string;
+  domain: string | null;
+  relevance: number;
+  reason: string;
+  evidenceUrls: string[];
 }
 
 /** A configured business-database provider (Crunchbase-style "similar companies"). None ships today. */
@@ -66,6 +100,7 @@ export const REVIEW_SITE_DOMAINS = ["g2.com", "capterra.com", "trustpilot.com", 
 const NON_COMPANY_HOSTS = [
   ...REVIEW_SITE_DOMAINS,
   "getapp.com", "softwareadvice.com", "gartner.com", "trustradius.com", "producthunt.com",
+  "alternativeto.net", "saashub.com", "slant.co", "stackshare.io",
   "reddit.com", "quora.com", "wikipedia.org", "youtube.com", "linkedin.com", "facebook.com",
   "x.com", "twitter.com", "medium.com", "forbes.com", "techradar.com", "pcmag.com", "zdnet.com",
   "crunchbase.com", "github.com", "google.com", "apple.com", "play.google.com",
@@ -201,16 +236,132 @@ function homepageOf(url: string) {
   return new URL("/", url).toString();
 }
 
-export function buildCompetitorDiscoveryQueries(ownName: string): CiDiscoveryQuery[] {
+/** Product catalogues and review sites where a category page lists the products in it. */
+export const CATALOG_DOMAINS = ["g2.com", "capterra.com", "producthunt.com", "alternativeto.net"] as const;
+
+function decodeBasic(value: string) {
+  return value.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&nbsp;/g, " ").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
+}
+
+/** The text a homepage states about its own product: title, descriptions, headings and the first body copy. */
+export function siteProfileText(html: string) {
+  const meta = (key: string) => {
+    for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
+      if (tag.match(/\b(?:property|name)\s*=\s*["']([^"']+)["']/i)?.[1]?.toLowerCase() !== key) continue;
+      const content = tag.match(/\bcontent\s*=\s*["']([^"']*)["']/i)?.[1];
+      if (content?.trim()) return decodeBasic(content);
+    }
+    return null;
+  };
+  const title = decodeBasic(html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? "") || null;
+  const description = meta("og:description") ?? meta("description") ?? meta("twitter:description");
+  const headings = [...html.matchAll(/<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/gi)].map((match) => decodeBasic(match[1])).filter(Boolean).slice(0, 24);
+  const body = decodeBasic(html.replace(/<(script|style|noscript|svg|nav|footer)\b[\s\S]*?<\/\1>/gi, " ")).slice(0, 2_500);
+  return { title, description, keywords: meta("keywords"), headings, body };
+}
+export type CiSiteProfileText = ReturnType<typeof siteProfileText>;
+
+const PHRASE_LEAD = /^(?:the|a|an|your|our|#?1|best|leading|ultimate|free|simple|easy|all[- ]in[- ]one|world'?s?(?: leading| best)?)\s+/i;
+
+function categoryPhrase(value: string | null | undefined, ownName: string) {
+  if (!value) return null;
+  const brand = new RegExp(ownName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig");
+  let phrase = value.replace(brand, " ").split(/[.!?|–—:]| - /).map((part) => part.trim()).filter((part) => part.split(/\s+/).length >= 2)[0] ?? "";
+  for (let pass = 0; pass < 3; pass += 1) phrase = phrase.replace(PHRASE_LEAD, "");
+  phrase = phrase.replace(/[^\p{L}\p{N}\s&+/-]/gu, " ").replace(/\s+/g, " ").trim();
+  const words = phrase.split(" ").slice(0, 8);
+  return words.length >= 2 ? words.join(" ").toLowerCase() : null;
+}
+
+/**
+ * Fallback profile without AI: the tagline in the title, then the meta description, then
+ * the first heading. Good enough to search the product category instead of the brand name.
+ */
+export function deterministicProductProfile(ownName: string, text: CiSiteProfileText | null, description?: string | null): CiOwnProductProfile {
+  const tagline = text?.title?.split(/\s+[|–—·:-]\s+/).filter((part) => compactName(part) !== compactName(ownName)).sort((left, right) => right.length - left.length)[0] ?? null;
+  const phrases = [categoryPhrase(tagline, ownName), categoryPhrase(text?.description ?? description, ownName), categoryPhrase(text?.headings[0], ownName)]
+    .filter((phrase): phrase is string => Boolean(phrase));
+  const searchPhrases = [...new Set(phrases)].slice(0, 2);
+  return {
+    category: searchPhrases[0] ?? null,
+    summary: text?.description ?? description ?? null,
+    audience: null,
+    searchPhrases,
+    knownCompetitors: [],
+    source: searchPhrases.length ? "site_text" : "none",
+  };
+}
+
+/**
+ * At most 8 queries. Category-level searches come first: an unknown brand name finds
+ * nothing useful, while "what the product is" finds the companies it competes with.
+ * Competitors the person named are searched next; the brand name comes last.
+ */
+export function buildCompetitorDiscoveryQueries(ownName: string, profile?: CiOwnProductProfile | null, feedback?: CiDiscoveryFeedback | null): CiDiscoveryQuery[] {
   const own = `"${ownName}"`;
-  return [
+  const phrases = (profile?.searchPhrases ?? []).map((phrase) => phrase.trim()).filter(Boolean).slice(0, 2);
+  const seeds = (feedback?.seeds ?? []).map((seed) => seed.trim()).filter(Boolean).slice(0, 2);
+  if (!phrases.length && !seeds.length) {
+    return [
+      { method: "comparison_search", query: `${own} alternatives` },
+      { method: "comparison_search", query: `${own} vs` },
+      { method: "comparison_search", query: `compare ${own} competitors` },
+      { method: "review_site", query: `${own} alternatives`, includeDomains: ["g2.com"] },
+      { method: "review_site", query: `${own} alternatives competitors`, includeDomains: ["capterra.com", "sourceforge.net"] },
+      { method: "review_site", query: `${own} reviews`, includeDomains: ["trustpilot.com"] },
+    ];
+  }
+  const queries: CiDiscoveryQuery[] = [];
+  if (phrases[0]) {
+    queries.push(
+      { method: "category_search", query: `best ${phrases[0]} tools` },
+      { method: "review_site", query: `${phrases[0]} software`, includeDomains: ["g2.com", "capterra.com"] },
+      { method: "category_search", query: `${phrases[0]} alternatives`, includeDomains: ["producthunt.com", "alternativeto.net"] },
+    );
+  }
+  for (const seed of seeds) queries.push({ method: "known_competitor", query: `"${seed}" alternatives competitors` });
+  if (phrases[1]) queries.push({ method: "category_search", query: `${phrases[1]} software comparison` });
+  queries.push(
     { method: "comparison_search", query: `${own} alternatives` },
-    { method: "comparison_search", query: `${own} vs` },
-    { method: "comparison_search", query: `compare ${own} competitors` },
-    { method: "review_site", query: `${own} alternatives`, includeDomains: ["g2.com"] },
-    { method: "review_site", query: `${own} alternatives competitors`, includeDomains: ["capterra.com", "sourceforge.net"] },
-    { method: "review_site", query: `${own} reviews`, includeDomains: ["trustpilot.com"] },
-  ];
+    { method: "review_site", query: `${own} reviews alternatives`, includeDomains: ["g2.com", "capterra.com", "trustpilot.com", "producthunt.com"] },
+  );
+  if (phrases[0]) queries.push({ method: "category_search", query: `${phrases[0]} vs` });
+  return queries.slice(0, CI_COMPETITOR_DISCOVERY_MAX_QUERIES);
+}
+
+const LISTICLE_TITLE = /^\s*(?:the\s+)?(?:top\s+)?\d{1,3}\+?\s+(?:best|top|free|great)|\bbest\b.*\b(?:tools|software|apps|alternatives|platforms)\b|\balternatives\b/i;
+const EDITORIAL_PATH = /\/(?:blog|blogs|articles?|news|learn|resources|guides?|insights|posts?|compare|comparison|reviews?|best|top|lists?)(?:\/|$)/i;
+
+/** "1. Canva", "2) Adobe Express": numbered product lists in a search snippet. */
+export function extractListedNames(text: string, ownName: string) {
+  const own = compactName(ownName);
+  const names: string[] = [];
+  for (const match of text.matchAll(/(?:^|[\s>])\d{1,2}[.)]\s+([A-Z0-9][\w.&'+-]*(?:\s+(?!\d+[.)])[A-Z][\w.&'+-]*){0,2})/g)) {
+    const name = cleanCandidateName(match[1], "right");
+    if (name && compactName(name) !== own) names.push(name);
+  }
+  return [...new Map(names.map((name) => [compactName(name), name])).values()].slice(0, 12);
+}
+
+/**
+ * A product's own page in a category search ("canva.com/create/gif-maker") is itself a
+ * sighting of that product. Editorial pages and listicles are not: they are mined for names.
+ */
+export function productPageSighting(item: CiDiscoverySearchItem, ownDomain: string | null): { name: string; domain: string; websiteUrl: string } | null {
+  let url: URL;
+  try {
+    url = new URL(normalizePublicUrl(item.url));
+  } catch {
+    return null;
+  }
+  const domain = normalizedOrganisationDomain(url.toString());
+  if (!domain || domain === ownDomain || isNonCompanyHost(domain)) return null;
+  if (EDITORIAL_PATH.test(url.pathname) || LISTICLE_TITLE.test(item.title)) return null;
+  if (url.pathname.split("/").filter(Boolean).length > 3) return null;
+  const label = hostLabel(domain.split(".").slice(-2).join("."));
+  const brand = item.title.split(/\s+[|–—·:-]\s+/).map((part) => part.trim()).find((part) => compactName(part) === label)
+    ?? item.title.split(/\s+/).find((word) => compactName(word) === label);
+  return { name: brand ?? label.charAt(0).toUpperCase() + label.slice(1), domain, websiteUrl: homepageOf(url.toString()) };
 }
 
 /** Sightings from one batch of search results. Result hosts become websites only when they match the name. */
@@ -233,8 +384,19 @@ export function sightingsFromSearchItems(input: {
     const method: CiDiscoveryMethod = host && REVIEW_SITE_DOMAINS.some((site) => host === site || host.endsWith(`.${site}`))
       ? "review_site"
       : input.method;
-    const names = extractCompetitorNames(`${item.title}\n${item.content}`, input.ownName);
+    const text = `${item.title}\n${item.content}`;
+    const names = [...new Map([...extractCompetitorNames(text, input.ownName), ...extractListedNames(text, input.ownName)].map((name) => [compactName(name), name])).values()];
+    // In a category search the product's own page is the sighting; brand searches only return pages about the brand.
+    const page = input.method === "category_search" ? productPageSighting(item, input.ownDomain) : null;
+    if (page && compactName(page.name) !== compactName(input.ownName)) {
+      sightings.push({
+        ...page,
+        method,
+        citation: { url, title: item.title.slice(0, 200) || page.domain, method, ...(input.query ? { query: input.query } : {}) },
+      });
+    }
     for (const name of names) {
+      if (page && compactName(page.name) === compactName(name)) continue;
       const ownsHost = host && !isNonCompanyHost(host) && host !== input.ownDomain && domainMatchesName(host, name);
       sightings.push({
         name,
@@ -314,11 +476,35 @@ export function mergeCandidateSightings(sightings: CiCandidateSighting[], ownDom
   };
 }
 
-export function rankCandidates<T extends Pick<CiCompetitorCandidateDraft, "methods" | "occurrenceCount" | "name">>(candidates: T[]) {
+export function rankCandidates<T extends Pick<CiCompetitorCandidateDraft, "methods" | "occurrenceCount" | "name"> & { relevanceScore?: number | null }>(candidates: T[]) {
   return [...candidates].sort((left, right) =>
-    right.methods.length - left.methods.length
+    (right.relevanceScore ?? -1) - (left.relevanceScore ?? -1)
+    || right.methods.length - left.methods.length
     || right.occurrenceCount - left.occurrenceCount
     || left.name.localeCompare(right.name));
+}
+
+const STRONG_METHODS: readonly CiDiscoveryMethod[] = ["category_search", "own_site", "known_competitor", "business_database"];
+
+/**
+ * Relevance without the AI ranking step: corroboration, how the candidate was found, and
+ * the person's dismissals. A candidate seen only on pages that also produced a dismissed
+ * candidate inherits part of that "no".
+ */
+export function deterministicRelevance(
+  candidate: Pick<CiCompetitorCandidateDraft, "methods" | "occurrenceCount" | "citations">,
+  dismissedCitationUrls: ReadonlySet<string> = new Set(),
+) {
+  let score = 30 + Math.min(36, candidate.methods.length * 12) + Math.min(15, candidate.occurrenceCount * 3);
+  if (candidate.methods.some((method) => STRONG_METHODS.includes(method))) score += 12;
+  if (candidate.methods.length === 1 && candidate.methods[0] === "ai_suggestion") score -= 10;
+  const urls = candidate.citations.map((citation) => citation.url);
+  if (urls.length && dismissedCitationUrls.size) {
+    const shared = urls.filter((url) => dismissedCitationUrls.has(url)).length;
+    if (shared === urls.length) score -= 30;
+    else if (shared) score -= 10;
+  }
+  return Math.max(0, Math.min(100, Math.round(score)));
 }
 
 /** Same-domain links on the own site that look like comparison or alternative pages. */
@@ -376,6 +562,16 @@ export interface CiCompetitorDiscoveryDependencies {
   /** Bounded collector page fetch for own-site mining. */
   fetchPage?: ((url: string) => Promise<{ finalUrl: string; html: string }>) | null;
   businessDatabase?: CiBusinessDatabaseProvider | null;
+  /** AI: what the product is, who it is for, and category search phrases. Null result falls back to the site text. */
+  profile?: ((input: { name: string; websiteUrl: string | null; description: string | null; site: CiSiteProfileText | null; seeds: string[] }) => Promise<CiOwnProductProfile | null>) | null;
+  /** AI: which of the found companies compete directly, with a 0-to-100 relevance and one reason each. */
+  rank?: ((input: {
+    own: { name: string; domain: string | null };
+    profile: CiOwnProductProfile;
+    results: Array<{ title: string; url: string; snippet: string }>;
+    candidates: Array<{ name: string; domain: string | null; occurrences: number }>;
+    feedback: CiDiscoveryFeedback;
+  }) => Promise<CiRankedCompetitor[] | null>) | null;
   maxQueries?: number;
 }
 
@@ -388,70 +584,37 @@ export interface CiCompetitorDiscoveryRun {
   providerId: string | null;
   methodsRun: CiDiscoveryMethod[];
   methodsSkipped: Array<{ method: CiDiscoveryMethod; reason: string }>;
+  profile: CiOwnProductProfile;
+  /** True when the AI ranking step scored the candidates; false when scores are the deterministic fallback. */
+  ranked: boolean;
 }
 
+const EMPTY_FEEDBACK: CiDiscoveryFeedback = { dismissed: [], accepted: [], seeds: [] };
+
 export async function discoverCompetitors(
-  own: { name: string; websiteUrl: string | null },
+  own: { name: string; websiteUrl: string | null; description?: string | null },
   dependencies: CiCompetitorDiscoveryDependencies,
+  context: { feedback?: CiDiscoveryFeedback | null; dismissedCitationUrls?: string[] } = {},
 ): Promise<CiCompetitorDiscoveryRun> {
   const maxQueries = Math.min(CI_COMPETITOR_DISCOVERY_MAX_QUERIES, Math.max(0, dependencies.maxQueries ?? CI_COMPETITOR_DISCOVERY_MAX_QUERIES));
+  const feedback = context.feedback ?? EMPTY_FEEDBACK;
   const ownDomain = own.websiteUrl ? normalizedOrganisationDomain(own.websiteUrl) : null;
   const sightings: CiCandidateSighting[] = [];
   const knownUrls: string[] = [];
   const queries: string[] = [];
+  const results: Array<{ title: string; url: string; snippet: string }> = [];
   const methodsRun = new Set<CiDiscoveryMethod>();
   const methodsSkipped: CiCompetitorDiscoveryRun["methodsSkipped"] = [];
   let queryCount = 0;
   let pagesFetched = 0;
 
-  // 1. Review-site and comparison mining through the configured search provider.
-  if (dependencies.search) {
-    const planned = buildCompetitorDiscoveryQueries(own.name);
-    const result = await dependencies.search.run(planned, maxQueries);
-    queryCount += Math.min(result.queriesRun, maxQueries);
-    for (const batch of result.batches) {
-      queries.push(batch.query.query);
-      methodsRun.add(batch.query.method);
-      knownUrls.push(...batch.items.map((item) => item.url));
-      sightings.push(...sightingsFromSearchItems({ items: batch.items, method: batch.query.method, query: batch.query.query, ownName: own.name, ownDomain }));
-    }
-  } else {
-    methodsSkipped.push(
-      { method: "comparison_search", reason: "No search provider is configured." },
-      { method: "review_site", reason: "No search provider is configured." },
-    );
-  }
-
-  // 2. Business database: only when a provider is configured; skipped silently otherwise.
-  if (dependencies.businessDatabase && own.websiteUrl && queryCount < maxQueries) {
-    try {
-      const similar = await dependencies.businessDatabase.similarCompanies({ name: own.name, websiteUrl: own.websiteUrl });
-      queryCount += 1;
-      methodsRun.add("business_database");
-      for (const item of similar.slice(0, 20)) {
-        try {
-          const websiteUrl = homepageOf(normalizePublicUrl(item.websiteUrl));
-          sightings.push({
-            name: item.name.trim().slice(0, 80),
-            domain: normalizedOrganisationDomain(websiteUrl),
-            websiteUrl,
-            method: "business_database",
-            citation: { url: item.sourceUrl, title: `${dependencies.businessDatabase.id}: similar to ${own.name}`, method: "business_database" },
-          });
-        } catch {
-          continue;
-        }
-      }
-    } catch {
-      methodsSkipped.push({ method: "business_database", reason: "The business database did not answer." });
-    }
-  }
-
-  // 3. Own-site mining: the own company's comparison and alternative pages.
+  // 1. The own website: what the product is, plus its compare and alternative pages.
+  let site: CiSiteProfileText | null = null;
   if (dependencies.fetchPage && own.websiteUrl) {
     try {
       const homepage = await dependencies.fetchPage(own.websiteUrl);
       pagesFetched += 1;
+      site = siteProfileText(homepage.html);
       const links = ownSiteComparisonLinks(homepage.html, homepage.finalUrl || own.websiteUrl);
       methodsRun.add("own_site");
       for (const link of links) {
@@ -484,12 +647,149 @@ export async function discoverCompetitors(
     }
   }
 
+  // 2. What the product is. AI when available; otherwise the tagline and description the site states.
+  let profile: CiOwnProductProfile | null = null;
+  if (dependencies.profile) {
+    profile = await dependencies.profile({ name: own.name, websiteUrl: own.websiteUrl, description: own.description ?? null, site, seeds: feedback.seeds }).catch(() => null);
+  }
+  const fallbackProfile = deterministicProductProfile(own.name, site, own.description);
+  if (!profile || !profile.searchPhrases.length) {
+    profile = { ...fallbackProfile, knownCompetitors: profile?.knownCompetitors ?? [], summary: profile?.summary ?? fallbackProfile.summary, audience: profile?.audience ?? null };
+  }
+
+  // 3. Category, review-site and comparison searches through the configured search provider.
+  if (dependencies.search) {
+    const planned = buildCompetitorDiscoveryQueries(own.name, profile, feedback);
+    // Keep two lookups in reserve: a competitor named without a website is worth more than an eighth search.
+    const searchBudget = dependencies.recognize && maxQueries > 4 ? maxQueries - 2 : maxQueries;
+    const result = await dependencies.search.run(planned, searchBudget);
+    queryCount += Math.min(result.queriesRun, maxQueries);
+    for (const batch of result.batches) {
+      queries.push(batch.query.query);
+      methodsRun.add(batch.query.method);
+      knownUrls.push(...batch.items.map((item) => item.url));
+      results.push(...batch.items.map((item) => ({ title: item.title.slice(0, 160), url: item.url, snippet: item.content.slice(0, 400) })));
+      sightings.push(...sightingsFromSearchItems({ items: batch.items, method: batch.query.method, query: batch.query.query, ownName: own.name, ownDomain }));
+    }
+  } else {
+    methodsSkipped.push(
+      { method: "category_search", reason: "No search provider is configured." },
+      { method: "comparison_search", reason: "No search provider is configured." },
+      { method: "review_site", reason: "No search provider is configured." },
+    );
+  }
+
+  // 4. Business database: only when a provider is configured; skipped silently otherwise.
+  if (dependencies.businessDatabase && own.websiteUrl && queryCount < maxQueries) {
+    try {
+      const similar = await dependencies.businessDatabase.similarCompanies({ name: own.name, websiteUrl: own.websiteUrl });
+      queryCount += 1;
+      methodsRun.add("business_database");
+      for (const item of similar.slice(0, 20)) {
+        try {
+          const websiteUrl = homepageOf(normalizePublicUrl(item.websiteUrl));
+          sightings.push({
+            name: item.name.trim().slice(0, 80),
+            domain: normalizedOrganisationDomain(websiteUrl),
+            websiteUrl,
+            method: "business_database",
+            citation: { url: item.sourceUrl, title: `${dependencies.businessDatabase.id}: similar to ${own.name}`, method: "business_database" },
+          });
+        } catch {
+          continue;
+        }
+      }
+    } catch {
+      methodsSkipped.push({ method: "business_database", reason: "The business database did not answer." });
+    }
+  }
+
+  // 5. Competitors the profiling step or the person named: suggestions to verify, never facts.
+  const named = [
+    ...profile.knownCompetitors.map((item) => ({ ...item, method: "ai_suggestion" as const })),
+    ...feedback.seeds.map((seed) => ({ name: seed, domain: null, reason: "You named this competitor.", method: "known_competitor" as const })),
+  ];
+  for (const item of named.slice(0, 14)) {
+    const name = item.name.trim().slice(0, 80);
+    if (!name || compactName(name) === compactName(own.name)) continue;
+    let domain: string | null = null;
+    try {
+      domain = item.domain ? normalizedOrganisationDomain(normalizePublicUrl(/^https?:/i.test(item.domain) ? item.domain : `https://${item.domain}`)) : null;
+    } catch {
+      domain = null;
+    }
+    // A model can misremember a website; only a host that matches the name is trusted without a lookup.
+    const trusted = domain && domainMatchesName(domain, name) && !isNonCompanyHost(domain) ? domain : null;
+    sightings.push({
+      name,
+      domain: trusted,
+      websiteUrl: trusted ? `https://${trusted}/` : null,
+      method: item.method,
+      citation: { url: own.websiteUrl ?? `https://${ownDomain ?? "example.com"}/`, title: item.reason.slice(0, 200) || `Named as a competitor of ${own.name}`, method: item.method },
+    });
+  }
+
   let resolved = resolveSightingDomains(sightings, knownUrls, ownDomain);
   let merged = mergeCandidateSightings(resolved, ownDomain);
 
-  // 4. Remaining budget: look up websites for names seen at least twice, most-seen first.
+  // 6. AI ranking: which of these compete directly. It may also name a company the snippets list but the patterns missed.
+  let ranking: CiRankedCompetitor[] | null = null;
+  if (dependencies.rank && (merged.candidates.length || merged.unresolved.length || results.length)) {
+    ranking = await dependencies.rank({
+      own: { name: own.name, domain: ownDomain },
+      profile,
+      results: results.slice(0, 40),
+      candidates: [
+        ...merged.candidates.map((candidate) => ({ name: candidate.name, domain: candidate.normalizedDomain, occurrences: candidate.occurrenceCount })),
+        ...merged.unresolved.slice(0, 15).map((entry) => ({ name: entry.name, domain: null, occurrences: entry.occurrences })),
+      ].slice(0, 45),
+      feedback,
+    }).catch(() => null);
+  }
+  const relevanceByKey = new Map<string, { relevance: number; reason: string }>();
+  if (ranking) {
+    const resultUrls = new Map(results.map((result) => [result.url, result]));
+    for (const item of ranking.slice(0, 25)) {
+      const name = item.name.trim().slice(0, 80);
+      if (!name || compactName(name) === compactName(own.name)) continue;
+      const relevance = Math.max(0, Math.min(100, Math.round(Number(item.relevance) || 0)));
+      const verdict = { relevance, reason: item.reason.trim().slice(0, 240) };
+      relevanceByKey.set(compactName(name), verdict);
+      let domain: string | null = null;
+      try {
+        domain = item.domain ? normalizedOrganisationDomain(normalizePublicUrl(/^https?:/i.test(item.domain) ? item.domain : `https://${item.domain}`)) : null;
+      } catch {
+        domain = null;
+      }
+      if (domain) relevanceByKey.set(domain, verdict);
+      const known = merged.candidates.some((candidate) => candidate.normalizedDomain === domain || compactName(candidate.name) === compactName(name));
+      if (known || relevance < CI_COMPETITOR_MIN_RELEVANCE) continue;
+      const evidence = item.evidenceUrls.map((url) => resultUrls.get(url)).filter((result): result is NonNullable<typeof result> => Boolean(result)).slice(0, 3);
+      const trusted = domain && domain !== ownDomain && !isNonCompanyHost(domain) && (domainMatchesName(domain, name) || knownUrls.some((url) => normalizedOrganisationDomain(url) === domain)) ? domain : null;
+      const method: CiDiscoveryMethod = evidence.length ? "category_search" : "ai_suggestion";
+      for (const citation of evidence.length ? evidence : [null]) {
+        resolved.push({
+          name,
+          domain: trusted,
+          websiteUrl: trusted ? `https://${trusted}/` : null,
+          method,
+          citation: citation
+            ? { url: citation.url, title: citation.title || citation.url, method }
+            : { url: own.websiteUrl ?? `https://${ownDomain ?? "example.com"}/`, title: verdict.reason || `Suggested as a competitor of ${own.name}`, method },
+        });
+      }
+    }
+    resolved = resolveSightingDomains(resolved, knownUrls, ownDomain);
+    merged = mergeCandidateSightings(resolved, ownDomain);
+  }
+
+  // 7. Remaining budget: look up websites for names without one. Ranked names first, then names seen at least twice.
   if (dependencies.recognize && queryCount < maxQueries) {
-    for (const entry of merged.unresolved.filter((item) => item.occurrences >= 2)) {
+    const wanted = merged.unresolved
+      .map((entry) => ({ ...entry, relevance: relevanceByKey.get(compactName(entry.name))?.relevance ?? null, named: named.some((item) => compactName(item.name) === compactName(entry.name)) }))
+      .filter((entry) => entry.relevance != null ? entry.relevance >= CI_COMPETITOR_MIN_RELEVANCE : entry.named || entry.occurrences >= 2)
+      .sort((left, right) => Number(right.named) - Number(left.named) || (right.relevance ?? 0) - (left.relevance ?? 0) || right.occurrences - left.occurrences);
+    for (const entry of wanted) {
       if (queryCount >= maxQueries) break;
       queryCount += 1;
       queries.push(`recognize: ${entry.name}`);
@@ -503,14 +803,30 @@ export async function discoverCompetitors(
     merged = mergeCandidateSightings(resolved, ownDomain);
   }
 
+  // 8. Score, apply the person's dismissals, and keep only plausible competitors.
+  const dismissedDomains = new Set(feedback.dismissed.map((item) => item.domain));
+  const dismissedCitations = new Set(context.dismissedCitationUrls ?? []);
+  const scored = merged.candidates.map((candidate): CiCompetitorCandidateDraft => {
+    const verdict = relevanceByKey.get(candidate.normalizedDomain) ?? relevanceByKey.get(compactName(candidate.name));
+    const fallback = deterministicRelevance(candidate, dismissedCitations);
+    if (verdict) return { ...candidate, relevanceScore: verdict.relevance, relevanceReason: verdict.reason || null };
+    // The ranking step saw this candidate and did not list it as a competitor.
+    if (ranking) return { ...candidate, relevanceScore: Math.min(fallback, CI_COMPETITOR_MIN_RELEVANCE - 5), relevanceReason: "Mentioned in search results, but not confirmed as a direct competitor." };
+    return { ...candidate, relevanceScore: fallback, relevanceReason: null };
+  });
+  const candidates = rankCandidates(scored.filter((candidate) =>
+    !dismissedDomains.has(candidate.normalizedDomain) && (candidate.relevanceScore ?? 0) >= CI_COMPETITOR_MIN_RELEVANCE));
+
   return {
-    candidates: merged.candidates,
+    candidates,
     unresolved: merged.unresolved.slice(0, 10),
     queries,
     queryCount,
     pagesFetched,
     providerId: dependencies.search?.id ?? null,
-    methodsRun: CI_DISCOVERY_METHODS.filter((method) => methodsRun.has(method)),
+    methodsRun: CI_DISCOVERY_METHODS.filter((method) => methodsRun.has(method) || candidates.some((candidate) => candidate.methods.includes(method))),
     methodsSkipped,
+    profile,
+    ranked: Boolean(ranking),
   };
 }

@@ -15,6 +15,8 @@ import {
 import { CompanyProfileReviewQueue } from "../../../../../components/rail/review-queue";
 import { evidenceHref } from "../../../../../lib/competitive-intelligence/evidence-link";
 import { CompanyLogo } from "../../../../../components/company-logo";
+import { CompanyProfileCard } from "../../../../../components/rail/company-profile-card";
+import { listCompanyProducts } from "../../../../../lib/competitive-intelligence/company-products";
 import { companyProfileReviewQueue } from "../../../../../lib/competitive-intelligence/profile-review-queue";
 import {
   EvidenceCard,
@@ -65,6 +67,8 @@ export default async function CompanyPage({
   const company = await repository.getCompany(companyId);
   if (!company) notFound();
   const isRegulator = company.category === "industry_governance";
+  // Products come from the site's own product section; a failure only hides the chips.
+  const products = isRegulator ? [] : await listCompanyProducts(repository.db, company).catch(() => []);
   const tab = resolveCompanyTab(query.tab);
   const [briefEvidence, briefInsights, scans, revisions, proposals, knowledgeItems] = await Promise.all([
     repository.listEvidence({ companyId, limit: 20 }),
@@ -182,19 +186,25 @@ export default async function CompanyPage({
       <div className="ci-two-column ci-two-column--wide">
         <Section
           title="Company profile"
-          description="Manual values are versioned and never overwritten by a scan."
+          description="What we know about this company. Press the pencil to edit; manual values are versioned and never overwritten by a scan."
         >
-          {company.status === "active"
-            ? (
+          <CompanyProfileCard
+            company={{ name: company.name, websiteUrl: company.websiteUrl, legalEntities: company.legalEntities, socialUrls: company.socialUrls, notes: company.notes }}
+            products={products}
+            editable={company.status === "active"}
+            lockedMessage="Archived · read-only. Configuration and history are retained; restore the company to edit its profile."
+            editor={(
               <CompanyEditGate
                 companyId={company.id}
                 lockedMessage="Manual edits are disabled until the running scan or analysis finishes, so it can't be overwritten mid-update."
               >
                 <CompanyProfileForm company={company} regulator={isRegulator} />
-                {isRegulator ? <div className="mt-6 border-t border-line pt-4"><DataSourcesEditor companyId={company.id} initial={company.dataSources} /></div> : <CompanyLogoForm company={company} />}
+                {isRegulator
+                  ? <div className="mt-6 border-t border-line pt-4"><DataSourcesEditor companyId={company.id} initial={company.dataSources} /></div>
+                  : <details className="mt-4 text-sm"><summary className="cursor-pointer text-ink-muted">Replace the logo manually</summary><div className="mt-3"><CompanyLogoForm company={company} /></div></details>}
               </CompanyEditGate>
-            )
-            : <div className="empty-state"><strong>Archived · read-only</strong><p>Configuration and history are retained. Restore the company to edit its profile.</p></div>}
+            )}
+          />
         </Section>
         <Section
           title="Collection & analysis status"

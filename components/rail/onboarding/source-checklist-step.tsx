@@ -13,6 +13,7 @@ import {
   type CiManifestDecision,
 } from "../../../lib/competitive-intelligence/onboarding-vocabulary";
 import type { CiCompanyCoverage } from "../../../lib/competitive-intelligence/coverage";
+import { conventionalSourceUrls, siteLanguage } from "../../../lib/competitive-intelligence/site-structure";
 import type { CiSourceClass } from "../../../lib/competitive-intelligence/types";
 import { Button, Pill, type PillTone } from "../primitives";
 import { SOURCE_HINTS_KEY } from "./own-company-step";
@@ -55,7 +56,7 @@ export function SourceChecklistStep({
   homepageError?: string | null;
   /** Where to stay after an action, so a refresh does not resume at a later step mid-task. */
   stepHref?: string;
-  company: { id: string; name: string; scanState: string };
+  company: { id: string; name: string; scanState: string; websiteUrl?: string | null };
   coverage: CiCompanyCoverage | null;
   scanStatus: string | null;
 }) {
@@ -91,6 +92,16 @@ export function SourceChecklistStep({
   }
 
   const scanned = Boolean(coverage?.scanned) || company.scanState === "active";
+  /** Where a site in this language usually keeps a class: shown as the example in an empty URL field. */
+  const example = (sourceClass: string) => {
+    if (!company.websiteUrl) return null;
+    try {
+      const probe = sourceClass as Parameters<typeof conventionalSourceUrls>[2][number];
+      return conventionalSourceUrls(company.websiteUrl, siteLanguage(company.websiteUrl), [probe], 1)[0]?.url ?? null;
+    } catch {
+      return null;
+    }
+  };
   const scanning = company.scanState === "scanning" || pending === "scan";
 
   return (
@@ -101,7 +112,7 @@ export function SourceChecklistStep({
             ? `Scanning ${company.name}: homepage validation, source discovery, candidate qualification. This can take a minute or two.`
             : scanned
               ? homepageError
-                ? `Latest scan: partial. The homepage could not be fetched (${homepageError}), so results come from web search only. Scan again, or add a URL for a class below.`
+                ? `Latest scan: partial. The website refused the automated visit (${homepageError}), so results come from web search only. Add a URL for a class below, or connect a browser-based capture tool (Browserless or Firecrawl) in Settings and scan again.`
                 : scanStatus === "unresolved"
                   ? "Latest scan: sources collected; the AI profile analysis did not finish (retry it from the company page). Choose what to do with each source class."
                   : `Latest scan: ${scanStatus?.replaceAll("_", " ") ?? "done"}. Choose what to do with each source class.`
@@ -154,7 +165,7 @@ export function SourceChecklistStep({
                     ) : null}
                   </div>
                 ) : (
-                  <p className="text-xs text-ink-muted">Not found on the public site. If you know where it is, add its URL to monitor it.</p>
+                  <p className="text-xs text-ink-muted">Not found, also not at the usual addresses for a site in this language. If you know where it is, add its URL.</p>
                 )}
                 {manualAllowed(cell) ? (
                   <form
@@ -169,7 +180,7 @@ export function SourceChecklistStep({
                       type="url"
                       value={manualUrls[key] ?? ""}
                       onChange={(event) => setManualUrls((current) => ({ ...current, [key]: event.target.value }))}
-                      placeholder="https://… URL to monitor"
+                      placeholder={example(key) ? `e.g. ${example(key)}` : "https://… URL to monitor"}
                       aria-label={`URL to monitor for ${CI_SOURCE_CLASS_LABELS[key as CiSourceClass]}`}
                       className="min-w-0 flex-1 rounded-md border border-line bg-surface px-2 py-1 text-xs text-ink"
                     />

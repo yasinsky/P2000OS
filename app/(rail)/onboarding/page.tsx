@@ -1,5 +1,3 @@
-import { RegulationCandidates } from "../../../components/rail/regulation-candidates";
-import { regulationCandidates, topRelationValues } from "../../../lib/competitive-intelligence/regulation-candidates";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CoverageGrid } from "../../../components/rail/coverage-grid";
@@ -13,7 +11,12 @@ import { getOnboardingService } from "../../../lib/competitive-intelligence/onbo
 import { CI_ACTIVE_ORGANISATION_LIMITS } from "../../../lib/competitive-intelligence/portfolio";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import { logFailure } from "../../../lib/monitoring";
-import ContextPage from "../context/page";
+import { FirstTimeline } from "../../../components/rail/onboarding/first-timeline";
+import { RegulatedMarket } from "../../../components/rail/onboarding/regulated-market";
+import type { CiEvent } from "../../../lib/competitive-intelligence/events";
+import { getEventRepository } from "../../../lib/competitive-intelligence/events-repository";
+import { classifyDiscoverySource } from "../../../lib/competitive-intelligence/profile-scan";
+import type { CiSourceClass } from "../../../lib/competitive-intelligence/types";
 import { providerKey } from "../../../lib/credentials/runtime";
 
 export const metadata: Metadata = { title: "Onboarding" };
@@ -56,7 +59,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: S
         {step === 2 ? <SourcesStepPanel status={status} /> : null}
         {step === 3 ? <CompetitorsStepPanel status={status} /> : null}
         {step === 4 ? <ValidateStepPanel status={status} /> : null}
-        {step === 5 ? <ContextualizeStepPanel status={status} /> : null}
+        {step === 5 ? <ContextualizeStepPanel status={status} done={(Array.isArray(params.done) ? params.done[0] : params.done) === "1"} /> : null}
       </OnboardingStepper>
     </>
   );
@@ -84,9 +87,9 @@ async function SourcesStepPanel({ status }: { status: OnboardingStatus }) {
   const latest = scans?.[0] ?? null;
   return (
     <>
-      <p className="mb-4 text-sm text-ink-muted">Which public sources exist for {company.name}? The scan validates the homepage, discovers sources and qualifies candidates. Then decide per source class. This step is done once at least one class is monitored.</p>
+      <p className="mb-4 text-sm text-ink-muted">Which public sources exist for {company.name}? The scan reads the homepage, recognises the site&apos;s sections (products, news, release notes, blog) and also checks the usual addresses for a site in its language, so the list below arrives pre-filled. Then decide per source class. This step is done once at least one class is monitored.</p>
       <SourceChecklistStep
-        company={{ id: company.id, name: company.name, scanState: company.scanState }}
+        company={{ id: company.id, name: company.name, scanState: company.scanState, websiteUrl: company.websiteUrl }}
         coverage={coverage?.find((item) => item.companyId === company.id) ?? null}
         scanStatus={latest?.status ?? null}
         homepageError={latest?.evidence.find((item) => item.collectionStatus === "failed" && item.canonicalUrl === company.websiteUrl)?.errorCode ?? null}
@@ -101,17 +104,19 @@ async function SourcesStepPanel({ status }: { status: OnboardingStatus }) {
 
 async function CompetitorsStepPanel({ status }: { status: OnboardingStatus }) {
   const service = getOnboardingService();
-  const [candidates, counts] = await Promise.all([
+  const [candidates, counts, direction] = await Promise.all([
     safe("candidates", () => service.listCandidates()),
     safe("counts", () => getCiRepository().countActiveCompaniesByCategory()),
+    safe("direction", () => service.discoveryDirection()),
   ]);
   const searchConfigured = Boolean(providerKey("tavily") || providerKey("openai"));
   return (
     <>
-      <p className="mb-4 text-sm text-ink-muted">Find the companies you compete with. Suggestions come from review-site and comparison searches and from your own site&apos;s compare pages, each with where it was seen. This step is done with at least two competitors.</p>
+      <p className="mb-4 text-sm text-ink-muted">Find the companies you compete with. Suggestions are ranked by how directly they compete with what your website says you do, each with where it was seen. Tick the right ones and add them together. This step is done with at least two competitors.</p>
       <CompetitorCandidates
         candidates={(candidates ?? []).filter((candidate) => candidate.state === "suggested")}
         ignored={(candidates ?? []).filter((candidate) => candidate.state === "ignored")}
+        direction={direction}
         activeCompetitors={counts?.competitor ?? 0}
         competitorLimit={CI_ACTIVE_ORGANISATION_LIMITS.competitor}
         searchConfigured={searchConfigured}
@@ -155,44 +160,100 @@ async function ValidateStepPanel({ status }: { status: OnboardingStatus }) {
   );
 }
 
-/** What the baseline says your market depends on, from accepted Signals. */
-async function MarketDependencies() {
+const STRONG_CONFIDENCE = 80;
+const FIRST_TIMELINE_LIMIT = 10;
+/** Dated, structured sources first: they carry the most reliable events. */
+const SOURCE_PRIORITY: Partial<Record<CiSourceClass, number>> = { release_notes: 5, newsroom: 4, press_release_service: 4, blog: 3, product_pages: 2, event_website: 2 };
+
+function eventSourceClass(event: CiEvent): CiSourceClass | null {
+  const url = event.citations.find((citation) => citation.sourceUrl)?.sourceUrl ?? event.sourceUrl;
+  if (!url) return null;
+  try {
+    return classifyDiscoverySource(url).sourceClass;
+  } catch {
+    return null;
+  }
+}
+
+async function ContextualizeStepPanel({ status, done }: { status: OnboardingStatus; done: boolean }) {
   const repository = getCiRepository();
-  const [signals, regulations] = await Promise.all([
-    repository.signals.listSignals({ limit: 200 }).catch(() => []),
-    repository.listRegulations().catch(() => []),
+  const [companies, direction] = await Promise.all([
+    safe("companies", () => repository.listCompanies()),
+    safe("direction", () => getOnboardingService().discoveryDirection()),
   ]);
-  const groups: [string, string[]][] = [
-    ["Personas", topRelationValues(signals, "persona").map((item) => `${item.value} (${item.count})`)],
-    ["Regions", topRelationValues(signals, "geography").map((item) => `${item.value} (${item.count})`)],
-  ];
+  const active = (companies ?? []).filter((company) => company.status === "active");
+  const regulators = active.filter((company) => company.category === "industry_governance");
+  const events = status.timelineAvailable && active.length
+    ? await safe("events", () => getEventRepository().listEvents({ companyIds: active.map((company) => company.id), states: ["accepted", "proposed"] }))
+    : null;
+  const current = (events ?? []).filter((event) => !event.supersededById).map((event) => ({ event, sourceClass: eventSourceClass(event) }));
+  const strong = current
+    .filter(({ event }) => event.state === "accepted" || (event.confidence ?? 0) >= STRONG_CONFIDENCE)
+    .sort((left, right) =>
+      (SOURCE_PRIORITY[right.sourceClass ?? "corporate_website"] ?? 0) - (SOURCE_PRIORITY[left.sourceClass ?? "corporate_website"] ?? 0)
+      || (right.event.confidence ?? 100) - (left.event.confidence ?? 100)
+      || right.event.eventDate.localeCompare(left.event.eventDate));
+  const shown = strong.slice(0, FIRST_TIMELINE_LIMIT).sort((left, right) => right.event.eventDate.localeCompare(left.event.eventDate));
+  const queue = current
+    .filter(({ event }) => event.state === "proposed")
+    .sort((left, right) => (right.event.confidence ?? 0) - (left.event.confidence ?? 0) || right.event.eventDate.localeCompare(left.event.eventDate))
+    .slice(0, 40);
+  const scanning = active.filter((company) => company.scanState === "scanning" || company.scanState === "unscanned");
   return (
-    <div className="mb-4 space-y-3 rounded-xl border border-line p-3 text-sm">
-      <h2 className="font-medium text-ink">Market dependencies</h2>
-      {groups.map(([label, values]) => <p key={label}><span className="text-ink-muted">{label}:</span> {values.join(", ") || "None linked yet"}</p>)}
-      <RegulationCandidates candidates={regulationCandidates(signals, new Set(regulations.map((item) => item.slug)))} tracked={regulations.filter((item) => item.state === "tracked").map((item) => item.name)} />
-    </div>
+    <>
+      <p className="mb-4 text-sm text-ink-muted">This is what your market view will look like. The timeline below is built from what the first scans found; review the candidates to make it yours. No event is required to finish setup.</p>
+      {scanning.length ? (
+        <p role="status" className="mb-4 rounded-lg bg-subtle px-3 py-2 text-xs text-ink-muted">
+          Still collecting: {scanning.map((company) => company.name).join(", ")}. Their events appear here when the scans finish; reload to see them.
+        </p>
+      ) : null}
+      {status.timelineAvailable
+        ? <FirstTimeline shown={shown} strongTotal={strong.length} queue={queue} hasRegulators={regulators.length > 0} />
+        : <Unavailable what="The event timeline (migration 0030 is not applied in this deployment)" />}
+      <div className="mt-6">
+        <RegulatedMarket
+          regulated={direction?.regulated ?? null}
+          regulators={regulators.map((company) => ({ id: company.id, name: company.name, websiteUrl: company.websiteUrl, scanState: company.scanState }))}
+          slotsLeft={Math.max(0, CI_ACTIVE_ORGANISATION_LIMITS.industry_governance - regulators.length)}
+        />
+      </div>
+      <NextSteps status={status} selfCompanyId={status.selfCompanyId} pendingEvents={queue.length} regulators={regulators.length} highlighted={done} />
+    </>
   );
 }
 
-function ContextualizeStepPanel({ status }: { status: OnboardingStatus }) {
-  const check = status.checks.find((item) => item.id === "contextualize");
+/** Where to go once the baseline exists. Shown on the last step and emphasised after Finish setup. */
+function NextSteps({ status, selfCompanyId, pendingEvents, regulators, highlighted }: {
+  status: OnboardingStatus; selfCompanyId: string | null; pendingEvents: number; regulators: number; highlighted: boolean;
+}) {
+  const steps: Array<{ title: string; detail: string; href: string }> = [
+    { title: "Review sources", detail: "Check what each company's scan found and decide what to keep collecting.", href: "/dataset?tab=sources" },
+    ...(pendingEvents ? [{ title: `Review ${pendingEvents} event candidate${pendingEvents === 1 ? "" : "s"}`, detail: "Accepted events form the real timeline.", href: "/competitive-intelligence/issues?category=review" }] : []),
+    { title: "Create personas", detail: "Describe who you sell to, so evidence is read from their point of view.", href: "/dataset?tab=personas" },
+    { title: "Validate regulations", detail: regulators ? "Confirm which rules and standards apply to your market." : "Add the organisations that govern your market, if any.", href: "/dataset?tab=regulators" },
+    { title: "Approve sources for regulatory updates", detail: "Choose which official sources may be checked in the background.", href: "/dataset?tab=regulators" },
+    ...(selfCompanyId ? [{ title: "Complete your company page", detail: "Add more sources, products and legal entities for your own company.", href: `/competitive-intelligence/companies/${selfCompanyId}` }] : []),
+  ];
   return (
-    <>
-      <div className="mb-4 space-y-2 text-sm text-ink-muted">
-        <p>Your first view of the market. {status.timelineAvailable
-          ? "The evolution timeline shows reviewed accepted dates per organisation and regulatory market context. Trends are optional and need at least three accepted events for an organisation."
-          : "The event timeline is not available in this deployment yet, so this shows the Context overview: positioning, the cross-competitor matrix and the latest evidence."}</p>
-        <p>Dataset collects and prepares material. Exploration derives exact source Statements and answers cited questions. Optional AI can propose Signals and dated events, but those remain proposals until reviewed. Context presents reviewed events and understanding; accepting a Signal does not automatically create an Insight or event.</p>
-        <p><Link prefetch={false} href="/dataset?tab=files" className="text-brand-ink underline">Add / review material</Link> → <Link prefetch={false} href="/exploration?tab=statements" className="text-brand-ink underline">Read Statements / ask a cited question</Link> → <Link prefetch={false} href="/competitive-intelligence/issues?category=review" className="text-brand-ink underline">Review saved proposals</Link> → <Link prefetch={false} href="/context?tab=timeline" className="text-brand-ink underline">Use accepted dates on Timeline</Link>.</p>
-        <p>No dated event, Signal or generated report is required to finish setup. An empty result can be correct.</p>
-        {check?.pending ? <p className="rounded-lg bg-subtle px-3 py-2 text-xs">Check pending: {check.detail}</p> : null}
-      </div>
-      <MarketDependencies />
-      <div className="rounded-xl border border-line p-3 md:p-4">
-        <ContextPage searchParams={Promise.resolve(status.timelineAvailable ? { tab: "timeline", embedded: "1" } : { embedded: "1" })} />
-      </div>
-    </>
+    <section id="next-steps" aria-labelledby="next-steps-title" className={`mt-6 scroll-mt-24 rounded-xl p-3 md:p-4 ${highlighted ? "bg-brand-tint/60 ring-1 ring-line-strong" : "border border-line"}`}>
+      <h3 id="next-steps-title" className="text-sm font-medium text-ink">{highlighted ? status.allMet ? "Setup complete. What to do next" : "What to do next" : "After setup"}</h3>
+      {highlighted && !status.allMet ? (
+        <p className="mt-1 text-xs text-ink-muted">
+          Setup is not complete yet: {status.checks.filter((check) => !check.optional && !check.met).map((check) => check.label.toLowerCase()).join("; ")}.{" "}
+          <Link prefetch={false} href={`/onboarding?step=${status.resumeStep}`} className="text-brand-ink hover:underline">Go to step {status.resumeStep}</Link>. You can still continue with the steps below.
+        </p>
+      ) : null}
+      <ol className="mt-3 grid gap-2 sm:grid-cols-2">
+        {steps.map((step, index) => (
+          <li key={step.title}>
+            <Link prefetch={false} href={step.href} className="flex h-full items-start gap-3 rounded-lg bg-surface px-3 py-2 ring-1 ring-line hover:ring-line-strong">
+              <span aria-hidden="true" className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-subtle text-[11px] font-medium text-ink-muted">{index + 1}</span>
+              <span className="min-w-0"><span className="block text-sm font-medium text-ink">{step.title} →</span><span className="block text-xs text-ink-muted">{step.detail}</span></span>
+            </Link>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 

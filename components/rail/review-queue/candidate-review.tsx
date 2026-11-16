@@ -35,6 +35,7 @@ import {
   ReviewToolbar,
   SettledLine,
   scrollToItem,
+  scrollToNextReview,
   useDecisionState,
   useReviewFocus,
 } from "./shared";
@@ -130,6 +131,7 @@ export function CandidateSetReview({ company, review, position }: { company: CiC
       { decisions: buildDecisionList(ids, { decisions: state.decisions, edits: state.edits, reasons: state.reasons, defaults, matches }) },
       {
         success: `${review.kind === "event" ? "Events" : "Signals"} reviewed: ${summary}.${tally.accept + tally.edit ? ` ${review.kind === "event" ? "They are on the timeline" : "They are in Exploration → Signals"}.` : ""}`,
+        onSuccess: () => scrollToNextReview(ids),
         toastAction: (): ToastAction => {
           const others = [...document.querySelectorAll<HTMLElement>("[data-review-item]")].filter((element) => !ids.includes(element.dataset.reviewItem ?? ""));
           if (others.length) return { label: "Next review item", onClick: () => scrollToItem(others[0].dataset.reviewItem) };
