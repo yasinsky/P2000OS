@@ -36,6 +36,8 @@ import { buildCascadeDelete, type ArchiveEntity, type ArchivedItem, type Foreign
 import { enforceActiveOrganisationLimit, latestSuccessfulUpdate } from "./portfolio";
 import { markProcessedStatements, type CiEvidenceProduct, type CiEvidenceProductLink } from "./evidence-products";
 import { D1SignalRepository } from "./signals-repository";
+import { D1PageStructureRepository } from "./page-structure-repository";
+import { recordPageStructureShadow } from "./page-structure-shadow";
 import { isScanCadence, type ScanCadence } from "../regulator-schedule";
 import type { PageOptions, ResultPage } from "../result-page";
 
@@ -449,6 +451,18 @@ export class D1CompetitiveIntelligenceRepository {
   get signals(): D1SignalRepository {
     this.signalRepository ??= new D1SignalRepository(this.db, this);
     return this.signalRepository;
+  }
+
+  private pageStructureRepository?: D1PageStructureRepository;
+  /** Derived page structure, shadow mode (migration 0047). */
+  get pageStructures(): D1PageStructureRepository {
+    this.pageStructureRepository ??= new D1PageStructureRepository(this.db);
+    return this.pageStructureRepository;
+  }
+
+  /** Observes a stored evidence row; never throws and never affects ingestion. */
+  recordPageStructureShadow(evidence: EvidenceInsert) {
+    return recordPageStructureShadow(this.pageStructures, evidence, evidence.retrievedAt);
   }
 
   async getDashboard() {
