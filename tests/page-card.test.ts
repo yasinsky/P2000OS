@@ -4,7 +4,7 @@ import test from "node:test";
 import { Miniflare } from "miniflare";
 import { loadServerModule } from "./helpers/server-module";
 import { buildCardInput, clip, contentFingerprint, leadsTo, pageCardSchema, validatePageCard } from "../lib/competitive-intelligence/page-card";
-import { writePageCards } from "../lib/competitive-intelligence/page-card-ai";
+import { CARD_OUTPUT_TOKENS, writePageCards } from "../lib/competitive-intelligence/page-card-ai";
 import { D1PageCardRepository } from "../lib/competitive-intelligence/page-card-repository";
 import { parsePageStructure } from "../lib/competitive-intelligence/page-structure";
 import { D1PageStructureRepository } from "../lib/competitive-intelligence/page-structure-repository";
@@ -117,13 +117,15 @@ async function capture(f: Awaited<ReturnType<typeof open>>, id: string, html: st
 
 function fakeRouter(answer: (prompt: Record<string, unknown>) => unknown) {
   const calls: Array<Record<string, unknown>> = [];
+  const budgets: number[] = [];
   const router = {
-    execute: async (request: { input: Record<string, unknown> }) => {
+    execute: async (request: { input: Record<string, unknown>; expectedOutputTokens?: number }) => {
       calls.push(request.input);
+      budgets.push(request.expectedOutputTokens ?? 0);
       return { status: "completed", output: answer(request.input), selectedModelId: "test-model", usage: { estimatedCostUsd: 0.01, latencyMs: 5 } };
     },
   } as unknown as AiReasoningRouter;
-  return { router, calls };
+  return { router, calls, budgets };
 }
 
 const goodAnswer = (prompt: Record<string, unknown>) => {
@@ -140,10 +142,12 @@ test("cards are written once per distinct content: an unchanged recapture reuses
     await capture(f, "v1", post());
     await capture(f, "v2", post());
     await capture(f, "v3", post("<p>A new paragraph announcing a second region for data storage.</p>"));
-    const { router, calls } = fakeRouter(goodAnswer);
+    const { router, calls, budgets } = fakeRouter(goodAnswer);
     const run = await writePageCards({ cards: f.cards, structures: f.structures, router, limit: 10, operationId: "op", now: () => new Date(now) });
     assert.deepEqual([run.examined, run.written, run.reused, run.rejected, run.failed.length], [3, 2, 1, 0, 0]);
     assert.equal(calls.length, 2, "the unchanged recapture made no model call");
+    // Production: a 1,400-token budget cut most cards off mid-JSON (the budget is the provider's output cap).
+    assert.ok(CARD_OUTPUT_TOKENS >= 3_000 && budgets.every((budget) => budget === CARD_OUTPUT_TOKENS));
     assert.equal(run.costUsd, 0.02);
     const saved = await f.cards.list(10);
     assert.deepEqual(saved.map((card) => card.status).sort(), ["ok", "ok", "reused"]);
