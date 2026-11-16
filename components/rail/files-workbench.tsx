@@ -7,6 +7,9 @@ import type { ImportableEmail, ImportResult } from "../../lib/dataset-files-impo
 import { Label, Modal, Select, Tabs } from "./interactive";
 import { ReviewCompare, type CompareStatus } from "./file-review-compare";
 import { Button, Card, CompanyChip, Pill, type PillTone } from "./primitives";
+import { StatusMessage, useApiAction } from "../competitive-intelligence-actions";
+import { stalledWorkHint } from "../../lib/problem-hints";
+import { WorkingContextLink } from "./working-context-link";
 
 type Company = { id: string; name: string; self?: boolean };
 type FileAsset = { size: number; contentType: string; name: string };
@@ -17,6 +20,30 @@ const statusTone: Record<DatasetFileRow["status"], PillTone> = {
   "Source stored": "neutral", "Text ready": "success", "Needs review": "warning",
   Unresolved: "warning", Processing: "info", Failed: "danger",
 };
+/** Offered on files whose AI analysis did not finish: retry in place, with the likely cause and where to fix it. */
+function RetryAnalysis({ id, primary }: { id: string; primary?: boolean }) {
+  const { act, pending, message, tone, fix } = useApiAction();
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <Button
+        variant={primary ? "filled" : "outlined"}
+        disabled={pending}
+        onClick={() => void act(`/api/v1/competitive-intelligence/evidence/${encodeURIComponent(id)}/process`, {}, { success: "Analysis finished. The file is now part of the knowledge base." })}
+      >{pending ? "Analyzing…" : "Retry analysis"}</Button>
+      <StatusMessage message={message} tone={tone} fix={fix} />
+    </div>
+  );
+}
+
+function StalledHint({ kind }: { kind: "analysis" }) {
+  const hint = stalledWorkHint(kind);
+  return (
+    <p className="mt-0.5 text-xs text-warning">
+      {hint.message}{hint.fix ? <>{" "}<WorkingContextLink prefetch={false} href={hint.fix.href} className="underline">{hint.fix.label} →</WorkingContextLink></> : null}
+    </p>
+  );
+}
+
 const typeOptions = [
   { value: "All", label: "All" },
   { value: "eml", label: "EML" },
@@ -940,6 +967,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
                             className="max-w-full rounded align-middle text-left text-brand-ink [overflow-wrap:anywhere] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
                             onClick={(event) => { event.stopPropagation(); void open(row.id, event.currentTarget); }}
                           >{row.name}</button>
+                          {row.status === "Unresolved" || row.status === "Failed" ? <StalledHint kind="analysis" /> : null}
                           {row.duplicateOf ? (
                             <p className="mt-0.5 text-xs text-warning" title={`Matches “${row.duplicateOf.title}”`}>
                               Possible duplicate of “{row.duplicateOf.title}”. Dismiss suggested.
@@ -955,7 +983,10 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
                           </div>
                         </td>
                         <td onClick={(event) => event.stopPropagation()} className="text-right">
-                          <Button variant={row.duplicateOf ? "outlined" : "text"} onClick={() => void archiveFiles([row.id])}>Dismiss</Button>
+                          <div className="flex flex-col items-end gap-1">
+                            {row.status === "Unresolved" || row.status === "Failed" ? <RetryAnalysis id={row.id} primary /> : null}
+                            <Button variant={row.duplicateOf ? "outlined" : "text"} onClick={() => void archiveFiles([row.id])}>Dismiss</Button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -983,6 +1014,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
                 else filesRegion.current?.focus();
               }}>Back to file list</Button>
               <h3 className="font-medium [overflow-wrap:anywhere]">{current.name}</h3>
+              {current.status === "Unresolved" || current.status === "Failed" ? <div className="space-y-2 rounded border border-warning p-2"><StalledHint kind="analysis" /><RetryAnalysis id={current.id} primary /></div> : null}
               <a href={`/competitive-intelligence/evidence/${encodeURIComponent(current.id)}`} className="text-sm text-brand-ink underline">Open evidence and processing details</a>
               <FileTile id={current.id} name={current.originalName ?? current.name} type={String(preview && typeof preview === "object" ? preview.metadata.type ?? current.type : current.type)} pages={Number(preview && typeof preview === "object" ? preview.metadata.pages ?? 1 : 1)} asset={preview && typeof preview === "object" ? preview.asset : null} />
               <Tabs label="Preview" tabs={(["Source", "Markdown", "Metadata"] as const).map((id) => ({ id, label: id }))} value={tab} onChange={setTab} />
