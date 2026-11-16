@@ -2287,6 +2287,16 @@ export class D1CompetitiveIntelligenceRepository {
     return new Set(result.results.map((row) => String(row.key)));
   }
 
+  /** Why the latest AI analysis of this evidence did not finish, or null when it never failed. */
+  async getLatestUnresolvedReason(evidenceId: string): Promise<string | null> {
+    const row = await this.db.prepare(`
+      SELECT unresolved_reason AS reason FROM ci_analyses
+      WHERE evidence_id = ? AND status = 'unresolved' AND unresolved_reason IS NOT NULL
+      ORDER BY generated_at DESC LIMIT 1
+    `).bind(evidenceId).first<Row>();
+    return text(row?.reason);
+  }
+
   async listAnnotations(entityType: string, entityId: string) {
     const result = await this.db.prepare(`
       SELECT id, body, created_at AS createdAt
