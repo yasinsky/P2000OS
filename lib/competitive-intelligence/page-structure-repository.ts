@@ -1,5 +1,6 @@
 import { tableExists } from "../table-exists";
 import { PAGE_STRUCTURE_VERSION, templateKey, urlPathPattern, type PageStructure } from "./page-structure";
+import { featuresOf, resolvePageType, templatesReady, upsertTemplateStatement } from "./page-template-repository";
 
 /**
  * Shadow persistence for derived page structure (migration 0047). Rows are rebuilt per
@@ -74,22 +75,25 @@ export class D1PageStructureRepository {
     ];
     // The structure row goes last: until it exists the evidence still counts as pending, so a
     // write that stops part-way is retried rather than mistaken for done.
-    const header = (
-      this.db.prepare(`
+    const key = url ? templateKey(url, page) : `#${page.skeletonHash}`;
+    const pattern = url ? urlPathPattern(url) : "";
+    // Page type needs migration 0048; before it is applied the row is written without one.
+    const typed = await templatesReady(this.db);
+    const resolved = typed ? await resolvePageType(this.db, input.companyId, key, featuresOf(url, page)) : null;
+    const header = this.db.prepare(`
         INSERT INTO ci_page_structures (
           evidence_id, company_id, canonical_url, extractor_version, template_key, path_pattern, skeleton_hash,
           title, language, og_type, json_ld_types, noindex, block_count, total_chars, primary_chars,
-          boilerplate_chars, link_count, item_count, dates_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          boilerplate_chars, link_count, item_count, dates_json, created_at${resolved ? ", page_type, page_type_confidence, page_type_source" : ""}
+        ) VALUES (${Array.from({ length: resolved ? 23 : 20 }, () => "?").join(", ")})
       `).bind(
-        evidenceId, input.companyId, input.canonicalUrl, PAGE_STRUCTURE_VERSION,
-        url ? templateKey(url, page) : `#${page.skeletonHash}`, url ? urlPathPattern(url) : "", page.skeletonHash,
+        evidenceId, input.companyId, input.canonicalUrl, PAGE_STRUCTURE_VERSION, key, pattern, page.skeletonHash,
         page.title.slice(0, 300), page.language, page.ogType, page.jsonLdTypes.join(","), page.noindex ? 1 : 0,
         page.stats.blockCount, page.stats.totalChars, page.stats.primaryChars, page.stats.boilerplateChars,
         page.stats.linkCount, page.stats.itemCount, JSON.stringify(page.dates.slice(0, 12)), input.now,
-      )
-    );
-    const all = [...statements, header];
+        ...(resolved ? [resolved.type, resolved.confidence, resolved.source] : []),
+      );
+    const all = [...statements, header, ...(resolved ? [upsertTemplateStatement(this.db, { companyId: input.companyId, templateKey: key, pathPattern: pattern, resolved, evidenceId, now: input.now })] : [])];
     // Small batches: a single batch of ~55 statements for a 1,500-block page was killed with
     // "Worker exceeded resource limits" in production, while parsing the same page was fine.
     for (let start = 0; start < all.length; start += PAGE_STRUCTURE_LIMITS.statementsPerBatch) {

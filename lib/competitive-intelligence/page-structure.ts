@@ -479,14 +479,26 @@ function skeletonOf(blocks: PageBlock[]) {
   return hex(hash53(tokens.join(">")), 12);
 }
 
-/** Replaces variable path segments (ids, dates, long slugs) so sibling pages share a pattern. */
+// Leaf pages that are fixed parts of a site, not one-per-item slugs.
+const FIXED_LEAVES = new Set(["pricing", "overview", "features", "security", "careers", "about", "contact", "faq", "integrations", "partners", "customers", "demo", "login", "signup", "platform", "legal", "privacy", "terms"]);
+
+/**
+ * Replaces variable path segments so sibling pages share one pattern: numbers, dates, ids, and the
+ * leaf under a section (/blog/some-post, /resources/company-profiles/acme). A page directly under
+ * the root keeps its name, and so do the fixed leaves above.
+ */
 export function urlPathPattern(url: string) {
   try {
     const parsed = new URL(url);
-    const segments = parsed.pathname.split("/").filter(Boolean).map((segment, index) => {
-      if (/^\d+$/.test(segment) || /^[0-9a-f]{8}-[0-9a-f-]{20,}$/i.test(segment) || /^\d{4}$/.test(segment)) return "*";
-      if (index > 0 && (segment.length > 28 || (segment.split("-").length >= 4))) return "*";
-      return segment.toLowerCase();
+    const raw = parsed.pathname.split("/").filter(Boolean).map((segment) => segment.toLowerCase());
+    const segments = raw.map((segment, index) => {
+      if (/^\d+$/.test(segment) || /^[0-9a-f]{8}-[0-9a-f-]{20,}$/i.test(segment)) return "*";
+      if (index > 0 && (segment.length > 28 || segment.split("-").length >= 4)) return "*";
+      const leaf = index === raw.length - 1;
+      // The first segment may be a locale prefix, so "/en/news" has its section at depth 2 and its leaf is "news".
+      const underSection = index >= (/^[a-z]{2}(-[a-z]{2})?$/.test(raw[0]) ? 2 : 1);
+      if (leaf && underSection && !FIXED_LEAVES.has(segment)) return "*";
+      return segment;
     });
     return `${parsed.hostname.replace(/^www\./, "")}/${segments.join("/")}`;
   } catch {

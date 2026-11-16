@@ -88,6 +88,11 @@ test("a small edit to a long block is an edit, not a new statement", () => {
 test("template keys collapse variable path segments", () => {
   assert.equal(urlPathPattern("https://www.acme.example/blog/2026/how-we-built-the-new-audit-trail-feature"), "acme.example/blog/*/*");
   assert.equal(urlPathPattern("https://acme.example/pricing"), "acme.example/pricing");
+  assert.equal(urlPathPattern("https://acme.example/blog/post-number-1"), "acme.example/blog/*");
+  assert.equal(urlPathPattern("https://acme.example/resources/company-profiles/workiva"), "acme.example/resources/company-profiles/*");
+  assert.equal(urlPathPattern("https://acme.example/product/pricing"), "acme.example/product/pricing");
+  assert.equal(urlPathPattern("https://acme.example/training-and-webinars"), "acme.example/training-and-webinars");
+  assert.equal(urlPathPattern("https://acme.example/en/news/"), "acme.example/en/news");
 });
 
 test("dates in text keep their precision and reject impossible values", () => {
