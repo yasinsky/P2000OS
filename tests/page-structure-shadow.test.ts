@@ -3,6 +3,7 @@ import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { Miniflare } from "miniflare";
 import { loadServerModule } from "./helpers/server-module";
+import { D1PageStructureRepository } from "../lib/competitive-intelligence/page-structure-repository";
 import { recordPageStructureShadow } from "../lib/competitive-intelligence/page-structure-shadow";
 
 const now = "2026-11-16T10:00:00.000Z";
@@ -89,5 +90,33 @@ test("non-HTML evidence, the kill switch and store failures are all silent no-op
     const broken = { chromeBlockIds: async () => { throw new Error("D1 unavailable"); }, record: async () => true };
     assert.equal(await recordPageStructureShadow(broken, html, now, {}), false);
     assert.equal((await f.all<{ n: number }>("SELECT COUNT(*) AS n FROM ci_page_structures"))[0].n, 0);
+  } finally { await f.mf.dispose(); }
+});
+
+test("a heavy page is written in small batches with the structure row last, so a failed write stays pending", async () => {
+  const f = await open();
+  try {
+    const paragraphs = Array.from({ length: 1_500 }, (_, index) => `<p>Release note paragraph number ${index} describing a change.</p>`).join("");
+    const evidence = await store(f, "heavy", "https://acme.com/release-notes", page(paragraphs));
+    const sizes: number[] = [];
+    const spy = {
+      prepare: (sql: string) => f.db.prepare(sql),
+      batch: async (statements: D1PreparedStatement[]) => { sizes.push(statements.length); return f.db.batch(statements); },
+    } as unknown as D1Database;
+    assert.equal(await recordPageStructureShadow(new D1PageStructureRepository(spy), evidence, now, {}), true);
+    assert.ok(sizes.length >= 3 && sizes.every((size) => size <= 10), `batch sizes ${sizes.join(",")}`);
+    assert.equal((await f.all<{ n: number }>("SELECT COUNT(*) AS n FROM ci_page_blocks WHERE evidence_id = 'heavy'"))[0].n, 200);
+
+    // A write that dies part-way leaves no structure row, so the evidence is still pending for a retry.
+    await f.db.prepare("DELETE FROM ci_page_structures").run();
+    let calls = 0;
+    const failing = {
+      prepare: (sql: string) => f.db.prepare(sql),
+      batch: async (statements: D1PreparedStatement[]) => { calls += 1; if (calls === 3) throw new Error("killed"); return f.db.batch(statements); },
+    } as unknown as D1Database;
+    assert.equal(await recordPageStructureShadow(new D1PageStructureRepository(failing), evidence, now, {}), false);
+    assert.equal((await f.all<{ n: number }>("SELECT COUNT(*) AS n FROM ci_page_structures"))[0].n, 0);
+    assert.equal(await recordPageStructureShadow(new D1PageStructureRepository(f.db as unknown as D1Database), evidence, now, {}), true);
+    assert.equal((await f.all<{ n: number }>("SELECT COUNT(*) AS n FROM ci_page_blocks WHERE evidence_id = 'heavy'"))[0].n, 200);
   } finally { await f.mf.dispose(); }
 });

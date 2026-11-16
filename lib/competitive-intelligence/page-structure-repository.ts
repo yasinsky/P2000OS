@@ -6,7 +6,7 @@ import { PAGE_STRUCTURE_VERSION, templateKey, urlPathPattern, type PageStructure
  * evidence, never read by the product yet, and never allowed to block evidence ingestion.
  */
 
-export const PAGE_STRUCTURE_LIMITS = { blocks: 400, items: 200, links: 120, previewChars: 160, chromeIds: 2_000, minPagesForChrome: 3 } as const;
+export const PAGE_STRUCTURE_LIMITS = { blocks: 200, items: 100, links: 80, previewChars: 160, chromeIds: 2_000, minPagesForChrome: 3, statementsPerBatch: 10 } as const;
 
 // D1 allows 100 bound parameters per statement.
 const MAX_PARAMS = 90;
@@ -49,21 +49,8 @@ export class D1PageStructureRepository {
     const { structure: page, evidenceId } = input;
     const url = input.canonicalUrl ?? "";
     const statements: D1PreparedStatement[] = [
-      ...["ci_page_blocks", "ci_page_items", "ci_page_links", "ci_page_structures"].map((table) =>
+      ...["ci_page_structures", "ci_page_blocks", "ci_page_items", "ci_page_links"].map((table) =>
         this.db.prepare(`DELETE FROM ${table} WHERE evidence_id = ?`).bind(evidenceId)),
-      this.db.prepare(`
-        INSERT INTO ci_page_structures (
-          evidence_id, company_id, canonical_url, extractor_version, template_key, path_pattern, skeleton_hash,
-          title, language, og_type, json_ld_types, noindex, block_count, total_chars, primary_chars,
-          boilerplate_chars, link_count, item_count, dates_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).bind(
-        evidenceId, input.companyId, input.canonicalUrl, PAGE_STRUCTURE_VERSION,
-        url ? templateKey(url, page) : `#${page.skeletonHash}`, url ? urlPathPattern(url) : "", page.skeletonHash,
-        page.title.slice(0, 300), page.language, page.ogType, page.jsonLdTypes.join(","), page.noindex ? 1 : 0,
-        page.stats.blockCount, page.stats.totalChars, page.stats.primaryChars, page.stats.boilerplateChars,
-        page.stats.linkCount, page.stats.itemCount, JSON.stringify(page.dates.slice(0, 12)), input.now,
-      ),
       ...this.multiInsert("ci_page_blocks",
         ["evidence_id", "ordinal", "block_id", "region", "kind", "level", "role", "simhash", "char_count", "preview"],
         page.blocks.slice(0, PAGE_STRUCTURE_LIMITS.blocks).map((block) => [
@@ -85,7 +72,29 @@ export class D1PageStructureRepository {
             link.sameSite === null ? null : link.sameSite ? 1 : 0, link.blockOrdinal, link.context.slice(0, 160),
           ])),
     ];
-    await this.db.batch(statements);
+    // The structure row goes last: until it exists the evidence still counts as pending, so a
+    // write that stops part-way is retried rather than mistaken for done.
+    const header = (
+      this.db.prepare(`
+        INSERT INTO ci_page_structures (
+          evidence_id, company_id, canonical_url, extractor_version, template_key, path_pattern, skeleton_hash,
+          title, language, og_type, json_ld_types, noindex, block_count, total_chars, primary_chars,
+          boilerplate_chars, link_count, item_count, dates_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        evidenceId, input.companyId, input.canonicalUrl, PAGE_STRUCTURE_VERSION,
+        url ? templateKey(url, page) : `#${page.skeletonHash}`, url ? urlPathPattern(url) : "", page.skeletonHash,
+        page.title.slice(0, 300), page.language, page.ogType, page.jsonLdTypes.join(","), page.noindex ? 1 : 0,
+        page.stats.blockCount, page.stats.totalChars, page.stats.primaryChars, page.stats.boilerplateChars,
+        page.stats.linkCount, page.stats.itemCount, JSON.stringify(page.dates.slice(0, 12)), input.now,
+      )
+    );
+    const all = [...statements, header];
+    // Small batches: a single batch of ~55 statements for a 1,500-block page was killed with
+    // "Worker exceeded resource limits" in production, while parsing the same page was fine.
+    for (let start = 0; start < all.length; start += PAGE_STRUCTURE_LIMITS.statementsPerBatch) {
+      await this.db.batch(all.slice(start, start + PAGE_STRUCTURE_LIMITS.statementsPerBatch));
+    }
     return true;
   }
 
