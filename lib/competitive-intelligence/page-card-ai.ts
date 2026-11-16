@@ -80,11 +80,11 @@ export async function writePageCards(options: {
           "mainBlocks: the blocks that carry the page's own information. secondaryBlocks: supporting or related material (asides, teasers of other pages, author boxes). Use block ids exactly as supplied.",
           "figures: numbers, prices, percentages, counts and limits stated on the page; value must be copied exactly as written in the cited block. dates: only dates the page states, as YYYY-MM-DD or YYYY-MM, with what each one means.",
           "ctas: up to six links (ids l1, l2, ...) that invite the reader to act, with the intent. For a listing page the items are the content: describe what they cover rather than quoting them.",
-          "If the page says very little, return fewer points rather than inventing any.",
+          "Length: purpose and takeaway under 200 characters, summary under 300, each key point under 200, at most eight keywords. Every field is required; use an empty list when there is nothing to report. If the page says very little, return fewer points rather than inventing any.",
         ].join(" "),
         outputSchema: pageCardSchema,
         expectedOutputTokens: 1_400,
-        maxCostUsd: 0.04,
+        maxCostUsd: 0.08,
         validation: { schema: pageCardSchema, requiredFields: ["purpose", "summary", "keyPoints"] },
         metadata: { operation_id: options.operationId, schema_version: PAGE_CARD_SCHEMA_VERSION, evidence_id: row.evidenceId },
       });
