@@ -4,11 +4,12 @@ import { WorkingContextLink } from "./working-context-link";
 
 export type ButtonVariant = "filled" | "outlined" | "text";
 
-const buttonBase = "inline-flex h-9 items-center justify-center gap-2 rounded-full px-4 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:pointer-events-none disabled:opacity-50";
+const buttonBase = "inline-flex h-9 items-center justify-center gap-2 rounded-full px-4 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:pointer-events-none";
 const buttonVariants: Record<ButtonVariant, string> = {
-  filled: "bg-brand text-on-brand hover:bg-brand-hover",
-  outlined: "border border-line-strong text-ink hover:bg-subtle",
-  text: "text-brand-ink hover:bg-brand-tint",
+  // Disabled is flat grey, not a faded blue: white text on pale blue is unreadable and still looks like a live call to action.
+  filled: "bg-brand text-on-brand hover:bg-brand-hover disabled:bg-subtle disabled:text-ink-muted",
+  outlined: "border border-line-strong text-ink hover:bg-subtle disabled:opacity-50",
+  text: "text-brand-ink hover:bg-brand-tint disabled:opacity-50",
 };
 
 export function buttonClass(variant: ButtonVariant = "filled", className = "") {
