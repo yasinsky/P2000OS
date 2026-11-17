@@ -50,14 +50,15 @@ export function accessVerdict(location) {
   }
 }
 
-/** Edge-side "try again" answers. A 500, a missing marker or a login redirect is never retried. */
+/** Edge-side "try again" answers. A 500, an error page or a login redirect is never retried. */
 const TRANSIENT_STATUSES = new Set([502, 503, 504]);
 
 class TransientSmokeError extends Error {}
 
 /**
  * Checks a page, retrying only a transient edge failure (502/503/504, a network error or a
- * timeout). Right after a deploy Cloudflare can briefly answer 503 while the new version
+ * timeout, or a normal HTML 200 that lacks the expected marker, as a page can briefly render
+ * incomplete while the new version warms up). Right after a deploy Cloudflare can briefly answer 503 while the new version
  * rolls out; that alone should not fail the run. A page that keeps failing still does.
  */
 export async function checkPageWithRetry(fetchPage, url, marker, headers, expectedRedirect, {
@@ -96,6 +97,10 @@ export async function checkPage(fetchPage, url, marker, headers, expectedRedirec
     throw new Error(`Smoke failed: ${new URL(url).pathname} (HTTP ${response.status}, expected redirect to ${target.pathname}).`);
   }
   const body = await response.text();
+  const isHtml200 = response.status === 200 && response.headers.get("content-type")?.includes("text/html");
+  if (isHtml200 && !/Worker threw exception|Error 1101|Internal Server Error/i.test(body) && !body.includes(marker)) {
+    throw new TransientSmokeError(`Smoke failed: ${new URL(url).pathname} (HTTP 200, expected page content missing).`);
+  }
   if (response.status !== 200 || !response.headers.get("content-type")?.includes("text/html") ||
       /Worker threw exception|Error 1101|Internal Server Error/i.test(body) || !body.includes(marker)) {
     const location = response.headers.get("location");

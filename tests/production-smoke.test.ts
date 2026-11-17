@@ -85,7 +85,7 @@ test("an Access login redirect reports whether the service token was validated",
   );
 });
 
-test("smoke retries a brief 503 after a deploy but still fails a page that stays broken", async () => {
+test("smoke retries a brief 503 or missing marker after a deploy but still fails a page that stays broken", async () => {
   const page = () => new Response("<h2>Cost &amp; currency</h2>", { headers: { "content-type": "text/html" } });
   const quiet = { sleep: async () => undefined, log: () => undefined };
   let calls = 0;
@@ -103,10 +103,21 @@ test("smoke retries a brief 503 after a deploy but still fails a page that stays
     "https://app.pmm.zone/settings", "Cost &amp; currency", {}, undefined, quiet);
   assert.equal(calls, 2);
 
-  // Real breakage is not retried: a 500, a missing marker, a login redirect.
+  // A normal HTML page that briefly lacks its marker is retried, and passes once the marker shows.
+  calls = 0;
+  await checkPageWithRetry(async () => (calls += 1) === 1
+    ? new Response("Shared shell only", { headers: { "content-type": "text/html" } }) : page(),
+  "https://app.pmm.zone/settings", "Cost &amp; currency", {}, undefined, quiet);
+  assert.equal(calls, 2);
+  calls = 0;
+  await assert.rejects(checkPageWithRetry(async () => { calls += 1; return new Response("Shared shell only", { headers: { "content-type": "text/html" } }); },
+    "https://app.pmm.zone/settings", "Cost &amp; currency", {}, undefined, quiet), /expected page content missing/);
+  assert.equal(calls, 3);
+
+  // Real breakage is not retried: a 500, an error page, a login redirect.
   for (const response of [
     new Response("Internal Server Error", { status: 500 }),
-    new Response("Shared shell only", { headers: { "content-type": "text/html" } }),
+    new Response("Worker threw exception", { headers: { "content-type": "text/html" } }),
     new Response("", { status: 302 }),
   ]) {
     calls = 0;
