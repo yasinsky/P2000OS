@@ -53,17 +53,17 @@ export function OnboardingStepper({ status, step, children }: { status: Onboardi
           {status.allMet ? "Setup is complete." : `Resumes at step ${status.resumeStep}: ${ONBOARDING_STEPS[status.resumeStep - 1].label.toLowerCase()}.`}
         </p>
       </nav>
-      <section aria-labelledby="onboarding-step-title" className="min-w-0 rounded-xl bg-surface p-4 shadow-sm ring-1 ring-line md:p-6">
+      <section aria-labelledby="onboarding-step-title" className="onboarding-step min-w-0 rounded-xl bg-surface p-4 shadow-sm ring-1 ring-line md:p-6">
         <p className="text-xs text-ink-muted">Step {step} of {ONBOARDING_STEPS.length}</p>
         <h2 id="onboarding-step-title" className="mb-4 text-lg font-medium text-ink">{current.label}</h2>
-        {children}
+        <div className="onboarding-step-body">{children}</div>
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4 text-sm">
           {step > 1 ? <Link prefetch={false} href={onboardingHref(step - 1)} className="text-brand-ink hover:underline">← Back to {ONBOARDING_STEPS[step - 2].label.toLowerCase()}</Link> : <span />}
           <div className="flex flex-wrap items-center gap-3">
             {STEP_FOOTNOTES[current.id] ? <span className="max-w-sm text-xs text-ink-muted">{STEP_FOOTNOTES[current.id]}</span> : null}
             {step < ONBOARDING_STEPS.length
-              ? <Link prefetch={false} href={onboardingHref(step + 1)} className={buttonClass(status.checks[step - 1].met ? "filled" : "outlined")}>Next: {ONBOARDING_STEPS[step].label} →</Link>
-              : <Link prefetch={false} href="/onboarding?step=5&done=1#next-steps" className={buttonClass(status.allMet ? "filled" : "outlined")}>Finish setup →</Link>}
+              ? <Link prefetch={false} href={onboardingHref(step + 1)} className={buttonClass(status.checks[step - 1].met ? "filled" : "outlined", "onboarding-next")}>Next: {ONBOARDING_STEPS[step].label} →</Link>
+              : <Link prefetch={false} href="/onboarding?step=5&done=1#next-steps" className={buttonClass(status.allMet ? "filled" : "outlined", "onboarding-next")}>Finish setup →</Link>}
           </div>
         </div>
       </section>
