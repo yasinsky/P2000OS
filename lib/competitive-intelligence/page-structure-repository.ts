@@ -107,6 +107,14 @@ export class D1PageStructureRepository {
     return this.db.prepare("SELECT * FROM ci_page_structures WHERE evidence_id = ?").bind(evidenceId).first<Record<string, unknown>>();
   }
 
+  /** Items found on a listing page, in page order. */
+  async items(evidenceId: string): Promise<Array<{ title: string; url: string | null; dateIso: string | null; datePrecision: "day" | "month" | null }>> {
+    if (!(await this.ready())) return [];
+    const { results } = await this.db.prepare("SELECT title, url, date_iso AS dateIso, date_precision AS datePrecision FROM ci_page_items WHERE evidence_id = ? ORDER BY ordinal")
+      .bind(evidenceId).all<{ title: string; url: string | null; dateIso: string | null; datePrecision: "day" | "month" | null }>();
+    return results;
+  }
+
   private multiInsert(table: string, columns: string[], rows: unknown[][]): D1PreparedStatement[] {
     const perStatement = Math.max(1, Math.floor(MAX_PARAMS / columns.length));
     const statements: D1PreparedStatement[] = [];
