@@ -17,6 +17,7 @@ import { readEconomyOrder } from "../../../lib/ai-routing/economy-order";
 import { ProviderKeysPanel } from "../../../components/rail/provider-keys-panel";
 import { clientCategories } from "../../../lib/credentials/catalog";
 import { listCredentials } from "../../../lib/credentials/store";
+import { pooledProviders } from "../../../lib/credentials/runtime";
 import { UsersPanel } from "../../../components/rail/users-panel";
 import { listUsers } from "../../../lib/users/store";
 import { SlackSettings } from "../../../components/rail/slack-settings";
@@ -58,7 +59,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
         {health ? <ModelsTab health={health} economyOrder={economyOrder} /> : null}
         {credentials ? (
           <Card title="Provider keys">
-            <ProviderKeysPanel categories={clientCategories()} initial={credentials} storageReady={typeof runtimeEnv().CREDENTIALS_MASTER_KEY === "string" && String(runtimeEnv().CREDENTIALS_MASTER_KEY).trim().length >= 32} />
+            <ProviderKeysPanel categories={clientCategories()} initial={credentials} shared={pooledProviders()} storageReady={typeof runtimeEnv().CREDENTIALS_MASTER_KEY === "string" && String(runtimeEnv().CREDENTIALS_MASTER_KEY).trim().length >= 32} />
           </Card>
         ) : null}
         {users ? (

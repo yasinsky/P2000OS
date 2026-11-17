@@ -59,6 +59,11 @@ export function resolveKey(provider: CredentialProvider): ResolvedKey | undefine
   return pooled ? { value: pooled, source: "pooled" } : undefined;
 }
 
+/** Providers that have a shared (Worker secret) key, so the settings page can say which keys already work. */
+export function pooledProviders(): CredentialProvider[] {
+  return (Object.keys(POOLED_ENV) as CredentialProvider[]).filter((provider) => Boolean(process.env[POOLED_ENV[provider]]?.trim()));
+}
+
 /** Just the key text, for call sites that only need to know whether and with what to call. */
 export function providerKey(provider: CredentialProvider): string | undefined {
   return resolveKey(provider)?.value;

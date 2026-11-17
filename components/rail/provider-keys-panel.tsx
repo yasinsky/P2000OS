@@ -11,7 +11,7 @@ interface Connected { provider: string; last4: string; status: string }
 const STATUS_TEXT: Record<string, string> = { valid: "connected and accepted", invalid: "rejected by the provider", unchecked: "saved, not yet checked" };
 
 // Per-category setup guidance and key entry. Keys are write-only: the page only ever sees the last four characters.
-export function ProviderKeysPanel({ categories, initial, storageReady }: { categories: ClientCategory[]; initial: Connected[]; storageReady: boolean }) {
+export function ProviderKeysPanel({ categories, initial, shared = [], storageReady }: { categories: ClientCategory[]; initial: Connected[]; shared?: string[]; storageReady: boolean }) {
   const [connected, setConnected] = useState(() => new Map(initial.map((item) => [item.provider, item])));
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -54,7 +54,7 @@ export function ProviderKeysPanel({ categories, initial, storageReady }: { categ
               <div key={guide.provider} className="rounded-lg border border-line p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-medium text-ink">{guide.label}</span>
-                  <span className="text-ink-muted">{current ? `Key ending ${current.last4} · ${STATUS_TEXT[current.status] ?? current.status}` : "Not connected"}</span>
+                  <span className="text-ink-muted">{current ? `Key ending ${current.last4} · ${STATUS_TEXT[current.status] ?? current.status}` : shared.includes(guide.provider) ? "Using the shared key set on the server" : "Not connected"}</span>
                 </div>
                 <p className="mt-1 text-ink-muted">{guide.freeTier}</p>
                 <details className="mt-2">
@@ -69,7 +69,7 @@ export function ProviderKeysPanel({ categories, initial, storageReady }: { categ
                   <input
                     id={`key-${guide.provider}`} type="password" autoComplete="off" spellCheck={false}
                     value={drafts[guide.provider] ?? ""} onChange={(event) => setDrafts((d) => ({ ...d, [guide.provider]: event.target.value }))}
-                    placeholder={current ? "Paste a new key to replace it" : guide.example}
+                    placeholder={current ? "Paste a new key to replace it" : shared.includes(guide.provider) ? "Optional: paste your own key to override the shared one" : guide.example}
                     className="min-w-0 flex-1 rounded border border-line px-2 py-1"
                   />
                   <button type="submit" disabled={!storageReady || busy === guide.provider || !(drafts[guide.provider] ?? "").trim()} className="rounded border border-line px-3 py-1 disabled:opacity-40">{current ? "Replace" : "Connect"}</button>
