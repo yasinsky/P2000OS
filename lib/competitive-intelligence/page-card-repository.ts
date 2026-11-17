@@ -109,6 +109,37 @@ export class D1PageCardRepository {
     };
   }
 
+  /** The card for one evidence page; a reused card points at the page it was copied from. Null when there is none. */
+  async forEvidence(evidenceId: string): Promise<SavedCard | null> {
+    if (!(await this.ready())) return null;
+    const read = async (id: string) => {
+      const { results } = await this.db.prepare(`
+        SELECT evidence_id AS evidenceId, status, canonical_url AS canonicalUrl, page_type AS pageType, content_fingerprint AS fingerprint,
+               card_json AS cardJson, dropped_json AS dropped, rejection_reason AS rejection, reused_from AS reusedFrom,
+               model_id AS modelId, cost_usd AS costUsd, created_at AS createdAt
+        FROM ci_page_cards WHERE evidence_id = ? LIMIT 1
+      `).bind(id).all<Row>();
+      return results[0] ? this.toSaved(results[0]) : null;
+    };
+    const own = await read(evidenceId);
+    if (own && !own.card && own.reusedFrom) {
+      const source = await read(own.reusedFrom);
+      return source ? { ...own, card: source.card, dropped: source.dropped } : own;
+    }
+    return own;
+  }
+
+  private toSaved(row: Row): SavedCard {
+    return {
+      evidenceId: String(row.evidenceId), status: row.status as SavedCard["status"], canonicalUrl: (row.canonicalUrl as string | null) ?? null,
+      pageType: (row.pageType as string | null) ?? null, fingerprint: String(row.fingerprint),
+      card: row.cardJson ? (JSON.parse(String(row.cardJson)) as PageCard) : null,
+      dropped: JSON.parse(String(row.dropped ?? "[]")) as string[], rejection: (row.rejection as string | null) ?? null,
+      reusedFrom: (row.reusedFrom as string | null) ?? null, modelId: (row.modelId as string | null) ?? null,
+      costUsd: row.costUsd === null || row.costUsd === undefined ? null : Number(row.costUsd), createdAt: String(row.createdAt),
+    };
+  }
+
   async list(limit: number): Promise<SavedCard[]> {
     if (!(await this.ready())) return [];
     const { results } = await this.db.prepare(`

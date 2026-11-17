@@ -20,6 +20,9 @@ import { RegulatoryKnowledgeLinks } from "../../../../../components/rail/regulat
 import { logFailure } from "../../../../../lib/monitoring";
 import { explainProblem, stalledWorkHint } from "../../../../../lib/problem-hints";
 import { readArrival } from "../../../../../lib/competitive-intelligence/evidence-link";
+import { workspaceDb } from "../../../../../lib/workspace/server";
+import { PageCardPanel } from "../../../../../components/rail/page-card-panel";
+import { D1PageCardRepository } from "../../../../../lib/competitive-intelligence/page-card-repository";
 
 export const metadata: Metadata = { title: "Evidence detail · Market dossier" };
 export const dynamic = "force-dynamic";
@@ -46,6 +49,7 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
     isGovernance ? null : repository.signals.getEvidenceStageView(evidenceId).catch(() => null),
     repository.listEvidenceProducts(evidenceId).catch(() => []),
   ]);
+  const pageCard = await new D1PageCardRepository(workspaceDb()).forEvidence(evidenceId).catch(() => null);
   const priorRule = CI_STAGE_PRIOR_RULES.find((rule) => rule.id === stage?.priorRule);
   const productScope = isGovernance ? scope : evidence.companyId;
   const productSelection = productScope ? `&scope=${encodeURIComponent(productScope)}` : "";
@@ -156,6 +160,7 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
         <div><span>Media type</span><strong>{evidence.mediaType}</strong></div>
         <div><span>Language</span><strong>{evidence.language ?? "Unknown"}</strong></div>
       </div>
+      {pageCard?.card ? <PageCardPanel saved={pageCard} /> : null}
       {isGovernance ? <RegulatoryKnowledgeLinks evidenceId={evidence.id} companyId={evidence.companyId} connections={connections} scope={scope} /> : null}
       <div className="ci-two-column ci-two-column--wide">
         <div id="read" className="scroll-mt-20">

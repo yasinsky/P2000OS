@@ -286,6 +286,9 @@ export interface CiEventCandidate extends CiReviewCandidateBase {
   eventType: string;
   description: string;
   context: string | null;
+  /** "update": a similar event is already stored, earlier or later in time. */
+  relation?: "new" | "update" | null;
+  relatedEventId?: string | null;
 }
 
 /** An extracted signal awaiting review (signals PRD, migration 0031). */

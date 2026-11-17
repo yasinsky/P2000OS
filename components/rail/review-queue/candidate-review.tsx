@@ -234,6 +234,7 @@ export function EventCandidateCard({ candidate, open, status, pending, decision,
           onChange={onEdit}
         />
         {candidate.context ? <p className="ci-form-help">{candidate.context}</p> : null}
+        {candidate.relation === "update" ? <p className="ci-form-help"><strong>Update:</strong> a similar event is already stored with a different date. Accept it to keep both, or reject it if this is the same event restated.</p> : null}
         <p className="ci-why"><strong>Why it was suggested:</strong> {candidate.rationale}</p>
       </section>
       <section className="ci-rq-section">
