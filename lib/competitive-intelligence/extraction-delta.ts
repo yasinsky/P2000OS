@@ -23,6 +23,8 @@ export interface DeltaSelection<T extends DeltaSpan> {
   freshUnitIds: string[];
   skippedProcessed: number;
   skippedChrome: number;
+  /** Short lines left behind because no substantial line was new (they never justify a model call alone). */
+  skippedShort: number;
 }
 
 /** Lines too short to carry a fact are not worth a ledger row or a skip decision. */
@@ -44,7 +46,17 @@ export function selectDelta<T extends DeltaSpan>(spans: T[], processed: Set<stri
     fresh.push(span);
     freshUnitIds.push(id);
   }
-  return { fresh, freshUnitIds, skippedProcessed, skippedChrome };
+  // Short lines (labels, button text) give context to a new passage on the same page but never
+  // justify a read on their own.
+  const substantial = new Set(fresh.filter((span) => span.text.length >= MIN_UNIT_CHARS).map((span) => span.evidenceId));
+  const keep = fresh.map((span) => span.text.length >= MIN_UNIT_CHARS || substantial.has(span.evidenceId));
+  return {
+    fresh: fresh.filter((_, index) => keep[index]),
+    freshUnitIds: freshUnitIds.filter((_, index) => keep[index]),
+    skippedProcessed,
+    skippedChrome,
+    skippedShort: keep.filter((flag) => !flag).length,
+  };
 }
 
 export function deltaEnabled(env: Record<string, string | undefined> = typeof process === "undefined" ? {} : process.env) {

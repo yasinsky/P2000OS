@@ -276,7 +276,7 @@ export class CiEventService {
       if (result.status !== "unresolved" && result.delta?.readUnits.length && result.attemptCount > 0) {
         try { await ledger.mark(company.id, EVENT_DELTA_TASK, CI_EVENT_EXTRACTION_VERSION, result.delta.readUnits, this.now().toISOString()); } catch { /* the lines are simply read again next time */ }
       }
-      const skipped = result.delta ? result.delta.skippedProcessed + result.delta.skippedChrome : 0;
+      const skipped = result.delta ? result.delta.skippedProcessed + result.delta.skippedChrome + result.delta.skippedShort : 0;
       const skippedNote = skipped ? ` Skipped ${skipped} line${skipped === 1 ? "" : "s"} already read or repeated on every page.` : "";
       if (result.status === "none" && result.attemptCount === 0 && result.delta) {
         await this.finish(operation.id, { state: "succeeded", stage: "no_new_content", message: `Nothing new to read since the last run.${skippedNote}` });
