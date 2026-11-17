@@ -52,7 +52,7 @@ const EVENT_SELECT = `
     e.event_date AS eventDate, e.date_precision AS datePrecision, e.event_type AS eventType,
     e.appearance_role AS appearanceRole, e.description, e.context, e.state, e.origin,
     e.manual_note AS manualNote, e.source_url AS sourceUrl, e.confidence, e.rationale,
-    e.supersedes_id AS supersedesId,
+    e.supersedes_id AS supersedesId, e.relation, e.related_event_id AS relatedEventId,
     (SELECT s.id FROM ci_events s WHERE s.supersedes_id = e.id ORDER BY s.created_at DESC, s.id LIMIT 1) AS supersededById,
     e.operation_id AS operationId, e.task_id AS taskId, e.schema_version AS schemaVersion,
     e.rejection_reason AS rejectionReason, e.created_at AS createdAt, e.reviewed_at AS reviewedAt
@@ -86,6 +86,8 @@ function mapEvent(row: Row, citations: CiEventCitation[]): CiEvent {
     rationale: str(row.rationale),
     supersedesId: str(row.supersedesId),
     supersededById: str(row.supersededById),
+    relation: row.relation === "update" ? "update" : row.relation === "new" ? "new" : null,
+    relatedEventId: str(row.relatedEventId),
     operationId: str(row.operationId),
     taskId: str(row.taskId),
     schemaVersion: str(row.schemaVersion),
@@ -187,11 +189,13 @@ export class D1EventRepository {
         INSERT INTO ci_events (
           id, company_id, event_date, date_precision, event_type, appearance_role, description,
           context, state, origin, manual_note, source_url, confidence, rationale, supersedes_id,
-          operation_id, task_id, schema_version, rejection_reason, created_at, reviewed_at
-        ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          operation_id, task_id, schema_version, rejection_reason, created_at, reviewed_at,
+          claim_key, relation, related_event_id
+        ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         ${deduplicate ? `WHERE NOT EXISTS (
           SELECT 1 FROM ci_events existing WHERE existing.company_id = ?
             AND existing.event_type = ? AND existing.event_date = ? AND existing.date_precision = ?
+            AND (? IS NULL OR existing.claim_key IS NULL OR existing.claim_key = ?)
             AND existing.state IN ('accepted', 'proposed')
             AND NOT EXISTS (SELECT 1 FROM ci_events replacement WHERE replacement.supersedes_id = existing.id)
         )` : ""}
@@ -201,7 +205,8 @@ export class D1EventRepository {
         event.description, event.context, event.state, event.origin, event.manualNote, event.sourceUrl,
         event.confidence, event.rationale, event.supersedesId, event.operationId, event.taskId,
         event.schemaVersion, event.rejectionReason, event.createdAt, event.reviewedAt,
-        ...(deduplicate ? [event.companyId, event.eventType, event.eventDate, event.datePrecision] : []),
+        event.claimKey ?? null, event.relation ?? null, event.relatedEventId ?? null,
+        ...(deduplicate ? [event.companyId, event.eventType, event.eventDate, event.datePrecision, event.claimKey ?? null, event.claimKey ?? null] : []),
         ...(reviewOf ? [reviewOf] : []),
       ),
       ...event.citations.map((citation) => this.db.prepare(`
