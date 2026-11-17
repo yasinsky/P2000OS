@@ -15,6 +15,9 @@ import { CI_MODULE_ID } from "./types";
 
 type RouterSource = AiReasoningRouter | (() => Promise<AiReasoningRouter | null | undefined>);
 
+/** Output budget for one card, including a reasoning model's thinking tokens. */
+export const CARD_OUTPUT_TOKENS = 4_000;
+
 export interface PageCardRun {
   examined: number;
   written: number;
@@ -70,7 +73,8 @@ export async function writePageCards(options: {
         // Public web pages only.
         dataSensitivity: "public",
         requiresJsonSchema: true,
-        maxLatencyMs: 90_000,
+        // The tier caps this at 30 s whatever is asked.
+        maxLatencyMs: 30_000,
         input: input.prompt,
         instructions: [
           "Describe one page of a company's public website objectively, as a neutral analyst would. Use only the supplied blocks, items and links; never use outside knowledge about the company.",
@@ -83,7 +87,10 @@ export async function writePageCards(options: {
           "Length: purpose and takeaway under 200 characters, summary under 300, each key point under 200, at most eight keywords. Every field is required; use an empty list when there is nothing to report. If the page says very little, return fewer points rather than inventing any.",
         ].join(" "),
         outputSchema: pageCardSchema,
-        expectedOutputTokens: 1_400,
+        // This is also the provider's output cap, and a reasoning model spends part of it thinking: 1,400
+        // truncated most cards mid-JSON in production. The standard tier allows 30 s per task, so one
+        // attempt has to succeed; a page that does not stays pending and is retried.
+        expectedOutputTokens: CARD_OUTPUT_TOKENS,
         maxCostUsd: 0.08,
         validation: { schema: pageCardSchema, requiredFields: ["purpose", "summary", "keyPoints"] },
         metadata: { operation_id: options.operationId, schema_version: PAGE_CARD_SCHEMA_VERSION, evidence_id: row.evidenceId },
