@@ -294,7 +294,7 @@ export function CompetitorCandidates({
               id="competitor-seeds"
               value={seeds}
               onChange={(event) => setSeeds(event.target.value)}
-              placeholder="e.g. Canva, Adobe Express, Remotion"
+              placeholder="Try company name or official website address"
               className="min-w-0 flex-1 rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink"
             />
             <Button type="submit" variant={needsManualInput ? "filled" : "outlined"} disabled={Boolean(pending) || !seeds.trim()}>

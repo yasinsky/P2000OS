@@ -517,6 +517,8 @@ code, pre { font-family: "SFMono-Regular", Consolas, monospace; }
 .rail-app .button:focus-visible { outline: 2px solid var(--rl-brand); outline-offset: 2px; }
 .rail-app .button.primary { background: var(--rl-brand); border-color: var(--rl-brand); color: var(--rl-on-brand); box-shadow: none; }
 .rail-app .button.primary:hover { background: var(--rl-brand-hover); border-color: var(--rl-brand-hover); }
+/* A disabled primary is flat grey: white on a faded blue is unreadable and still looks like a live call to action. */
+.rail-app .button.primary:disabled { background: var(--rl-subtle); border-color: var(--rl-line); color: var(--rl-ink-muted); opacity: 1; }
 .rail-app .button.secondary { background: transparent; border-color: var(--rl-line-strong); color: var(--rl-ink); }
 .rail-app .button.secondary:hover { background: var(--rl-subtle); }
 .rail-app .button.quiet { background: transparent; border-color: transparent; color: var(--rl-brand-ink); }
