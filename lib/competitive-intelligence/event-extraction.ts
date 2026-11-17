@@ -1,5 +1,6 @@
 import type { AiReasoningRouter } from "../ai-routing/router";
 import { normalizeEvidenceText } from "./content";
+import { selectDelta, type DeltaSelection } from "./extraction-delta";
 import {
   CI_APPEARANCE_ROLES,
   CI_EVENT_DESCRIPTION_MAX,
@@ -245,9 +246,18 @@ export function summarizeRejections(rejections: EventRejection[]) {
   return [...counts].map(([code, count]) => `${code.toLowerCase().replaceAll("_", " ")} ${count}`).join(", ");
 }
 
+/** What delta extraction did: lines read, lines skipped, and the units to record once the model completed. */
+export interface EventDeltaReport {
+  sent: number;
+  skippedProcessed: number;
+  skippedChrome: number;
+  /** Lines the model read, to mark as processed (only after a completed run). */
+  readUnits: Array<{ unitId: string; evidenceId: string }>;
+}
+
 export type EventExtractionResult =
-  | { status: "proposed" | "none"; events: CiEventInsert[]; rejections: EventRejection[]; taskId: string; providerId: string | null; modelId: string | null; attemptCount: number }
-  | { status: "unresolved"; events: []; rejections: EventRejection[]; taskId: string; reason: string; safeErrorCode: string; attemptCount: number };
+  | { status: "proposed" | "none"; events: CiEventInsert[]; rejections: EventRejection[]; taskId: string; providerId: string | null; modelId: string | null; attemptCount: number; delta?: EventDeltaReport }
+  | { status: "unresolved"; events: []; rejections: EventRejection[]; taskId: string; reason: string; safeErrorCode: string; attemptCount: number; delta?: EventDeltaReport };
 
 /**
  * Runs extraction for one company over a bounded evidence set and returns proposed
@@ -267,6 +277,8 @@ export async function extractEventCandidates(input: {
   dataSensitivity?: "public" | "confidential";
   chatQuestion?: string;
   evidenceSpans?: ProfileScanEvidenceSpan[];
+  /** Lines already read (and page chrome) are not sent again. Omit to read everything. */
+  delta?: { processed: Set<string>; chrome: Set<string> };
 }): Promise<EventExtractionResult> {
   const bounded = input.chatQuestion !== undefined ? input.evidence : buildCompanyProfileScanInput(input.evidence) as EventExtractionEvidence[];
   const spans = input.evidenceSpans ?? buildCompanyProfileEvidenceSpans(bounded);
@@ -274,6 +286,23 @@ export async function extractEventCandidates(input: {
   if (!bounded.length) {
     return { status: "none", events: [], rejections: [], taskId, providerId: null, modelId: null, attemptCount: 0 };
   }
+  let selection: DeltaSelection<ProfileScanEvidenceSpan> | null = null;
+  let report: EventDeltaReport | undefined;
+  if (input.delta) {
+    selection = selectDelta(spans, input.delta.processed, input.delta.chrome);
+    report = {
+      sent: selection.fresh.length,
+      skippedProcessed: selection.skippedProcessed,
+      skippedChrome: selection.skippedChrome,
+      readUnits: selection.fresh.map((span, index) => ({ unitId: selection!.freshUnitIds[index], evidenceId: span.evidenceId })),
+    };
+    // Nothing new to read: no model call, no cost.
+    if (!selection.fresh.length) {
+      return { status: "none", events: [], rejections: [], taskId, providerId: null, modelId: null, attemptCount: 0, delta: report };
+    }
+  }
+  const modelSpans = selection ? selection.fresh : spans;
+  const modelEvidence = selection ? bounded.filter((item) => modelSpans.some((span) => span.evidenceId === item.id)) : bounded;
   let result;
   try {
     const router = input.router ?? (await import("../ai-routing/service").then((module) => module.getServerAiRouter()))!;
@@ -289,12 +318,12 @@ export async function extractEventCandidates(input: {
         ...(input.chatQuestion ? { readingQuestion: input.chatQuestion } : {}),
         allowedEventTypes: CI_EVENT_TYPES,
         existingEvents: input.existing.slice(0, 40).map((event) => ({ eventDate: event.eventDate, datePrecision: event.datePrecision, eventType: event.eventType, description: event.description })),
-        evidence: bounded.map((item) => ({
+        evidence: modelEvidence.map((item) => ({
           evidenceId: item.id,
           title: item.title,
           sourceUrl: item.canonicalUrl,
           publishedAt: item.publishedAt,
-          spans: spans.filter((span) => span.evidenceId === item.id).map(({ evidenceSpanId, text }) => ({ evidenceSpanId, text })),
+          spans: modelSpans.filter((span) => span.evidenceId === item.id).map(({ evidenceSpanId, text }) => ({ evidenceSpanId, text })),
         })),
       },
       instructions: [
@@ -328,7 +357,7 @@ export async function extractEventCandidates(input: {
       },
     });
   } catch {
-    return { status: "unresolved", events: [], rejections: [], taskId, reason: "The AI Reasoning Router could not run the event extraction task.", safeErrorCode: "EVENT_ROUTING_FAILED", attemptCount: 0 };
+    return { status: "unresolved", events: [], rejections: [], taskId, reason: "The AI Reasoning Router could not run the event extraction task.", safeErrorCode: "EVENT_ROUTING_FAILED", attemptCount: 0, delta: report };
   }
   if (result.status !== "completed" && result.status !== "completed_with_warnings") {
     return {
@@ -339,6 +368,7 @@ export async function extractEventCandidates(input: {
       reason: result.unresolvedReason ?? "No eligible AI model could complete the event extraction.",
       safeErrorCode: result.failureCode ?? "EVENT_EXTRACTION_UNRESOLVED",
       attemptCount: result.attempts?.length ?? 0,
+      delta: report,
     };
   }
   const { candidates, rejections } = validateEventCandidates(result.output, { evidence: bounded, spans, existing: input.existing });
@@ -375,5 +405,6 @@ export async function extractEventCandidates(input: {
     providerId: result.selectedProviderId ?? null,
     modelId: result.selectedModelId ?? null,
     attemptCount: result.attempts?.length ?? 0,
+    delta: report,
   };
 }
