@@ -73,6 +73,10 @@ export async function fileNewEvidence(deps: AutoFilingDependencies, now = new Da
         if (!shouldFileEvent(event)) { flagged += 1; continue; }
         if (await deps.fileEvent(event.id)) eventsFiled += 1;
       }
+      // Like signals: once nothing is left to review, the set is done. Otherwise it stays "awaiting review" with an empty queue.
+      if (events.status !== "unresolved" && (await deps.listProposedEvents(companyId, events.operationId)).length === 0) {
+        await deps.completeOperation(events.operationId, "Events filed automatically; nothing left to review.");
+      }
     } catch { failed += 1; }
   }
   return { status: "completed", companies: companies.length, signalsFiled, eventsFiled, flagged, failed };
