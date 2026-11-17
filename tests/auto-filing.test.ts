@@ -68,3 +68,10 @@ test("filing rules and the unreviewed label", () => {
   assert.equal(isAutoFiled({ state: "edited", reviewedAt: null }), false);
   assert.equal(isAutoFiled({ state: "accepted", reviewedAt: null, origin: "manual" }), false);
 });
+
+test("an event set with nothing left to review is completed, not left awaiting review", async () => {
+  const run = deps(db(10_000_000));
+  let calls = 0;
+  await fileNewEvidence({ ...run.value, listProposedEvents: async () => (calls++ === 0 ? [{ id: "event", confidence: 80 }] : []) } as unknown as AutoFilingDependencies, now);
+  assert.deepEqual(run.completed, ["ev"]);
+});
