@@ -42,7 +42,7 @@ function event(patch: Partial<CiEvent> & Pick<CiEvent, "id">): CiEvent {
     companyId: "acme", companyName: "Acme", companyCategory: "competitor", companyIsSelf: false, companyArchived: false,
     eventDate: "2026-03-12", datePrecision: "day", eventType: "release", appearanceRole: null, description: "Shipped Atlas 4",
     context: null, state: "accepted", origin: "manual", manualNote: "Seen at launch", sourceUrl: null, confidence: null,
-    rationale: null, supersedesId: null, supersededById: null, operationId: null, taskId: null, schemaVersion: null,
+    rationale: null, supersedesId: null, supersededById: null, relation: null, relatedEventId: null, operationId: null, taskId: null, schemaVersion: null,
     rejectionReason: null, createdAt: "2026-03-12T00:00:00.000Z", reviewedAt: null, citations: [], ...patch,
   };
 }
@@ -190,7 +190,7 @@ test("extraction rejects unknown types, uncited dates and spans that do not belo
       candidate({ evidence: [{ evidenceId: "ev-2", evidenceSpanId: "ev-1:span-001" }] }),
       candidate({ evidence: [ref("ev-1", 99)] }),
       candidate({ eventType: "partnership", eventDate: "2026-04-02", description: "Globex partnership", evidence: [ref("ev-1", 3)] }),
-      candidate({ eventDate: "2026-03-12", description: "Same release again" }),
+      candidate({ eventDate: "2026-03-12", description: "Atlas 4 shipped again" }),
       candidate({ eventDate: "2026-02-30" }),
     ],
   };
@@ -574,7 +574,7 @@ test("chat-selected excerpts persist confidential cited proposals, partial revie
     assert.equal(stored.length, 3);
     const layout = buildTimelineLayout({ now, companies, events: stored, filters: filters() });
     assert.equal(layout.lanes.flatMap((lane) => lane.points).some((point) => point.id === effective.id && point.future), true);
-    output = { events: [candidate({ eventType: "regulation_effective", eventDate: "2027-01-01", evidence: [{ evidenceId: "chat-1", evidenceSpanId: `${selected[1].id}:chat` }] })] };
+    output = { events: [candidate({ eventType: "regulation_effective", eventDate: "2027-01-01", description: "Regulation takes effect", evidence: [{ evidenceId: "chat-1", evidenceSpanId: `${selected[1].id}:chat` }] })] };
     const repeated = await service.extractChatEvents("acme", resolved.statements, "Same dates?");
     assert.equal(repeated.candidates.length, 0);
     same(repeated.rejections.map((item) => item.code), ["DUPLICATE_EVENT"]);

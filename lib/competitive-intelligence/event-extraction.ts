@@ -1,5 +1,6 @@
 import type { AiReasoningRouter } from "../ai-routing/router";
 import { normalizeEvidenceText } from "./content";
+import { classifyClaim, claimKey } from "./claim-key";
 import { selectDelta, type DeltaSelection } from "./extraction-delta";
 import {
   CI_APPEARANCE_ROLES,
@@ -148,10 +149,10 @@ export interface EventCandidateDraft {
   rationale: string;
   dateSource: "excerpt" | "metadata";
   citations: Array<{ evidenceId: string; evidenceSpanId: string; excerpt: string }>;
-}
-
-function eventKey(event: { eventType: string; eventDate: string; datePrecision: string }) {
-  return `${event.eventType}|${event.datePrecision === "month" ? event.eventDate.slice(0, 7) : event.eventDate}`;
+  claimKey: string;
+  /** "update": a similar claim is already stored well apart in time. Linked, not dropped. */
+  relation: "new" | "update";
+  relatedEventId: string | null;
 }
 
 /**
@@ -170,7 +171,8 @@ export function validateEventCandidates(
 ) {
   const spans = new Map(context.spans.map((span) => [span.evidenceSpanId, span]));
   const evidence = new Map(context.evidence.map((item) => [item.id, item]));
-  const seen = new Set((context.existing ?? []).map(eventKey));
+  // Stored claims plus candidates accepted so far in this run, so two near-identical candidates collapse too.
+  const known: Array<{ id?: string; eventType: string; eventDate: string; datePrecision: string; description: string }> = [...(context.existing ?? [])];
   const candidates: EventCandidateDraft[] = [];
   const rejections: EventRejection[] = [];
   const items = output && typeof output === "object" && Array.isArray((output as { events?: unknown }).events)
@@ -213,12 +215,12 @@ export function validateEventCandidates(
     if (!inExcerpt && !inMetadata) {
       return reject("DATE_NOT_IN_EVIDENCE", `The date ${eventDate} appears neither in a cited excerpt nor in the cited evidence's published date.`);
     }
-    const key = eventKey({ eventType: item.eventType, eventDate, datePrecision: precision });
-    if (seen.has(key)) {
-      rejections.push({ index, code: "DUPLICATE_EVENT", message: `An event of this type on ${eventDate} already exists.`, existingEventId: context.existing?.find((event) => eventKey(event) === key)?.id });
+    const claim = classifyClaim({ eventType: item.eventType, eventDate, datePrecision: precision, description, dateSource: inExcerpt ? "excerpt" : "metadata" }, known);
+    if (claim.relation === "repeat") {
+      rejections.push({ index, code: "DUPLICATE_EVENT", message: `A similar ${item.eventType.replace(/_/g, " ")} around ${eventDate} already exists.`, ...(claim.relatedId ? { existingEventId: claim.relatedId } : {}) });
       return;
     }
-    seen.add(key);
+    known.push({ eventType: item.eventType, eventDate, datePrecision: precision, description });
     const role = item.eventType === "event_appearance" && typeof item.appearanceRole === "string" && (CI_APPEARANCE_ROLES as readonly string[]).includes(item.appearanceRole)
       ? item.appearanceRole as CiAppearanceRole
       : null;
@@ -235,6 +237,9 @@ export function validateEventCandidates(
       rationale: typeof item.rationale === "string" ? item.rationale.trim().slice(0, 400) : "",
       dateSource: inExcerpt ? "excerpt" : "metadata",
       citations,
+      claimKey: claimKey(item.eventType, description),
+      relation: claim.relation === "update" ? "update" : "new",
+      relatedEventId: claim.relation === "update" ? claim.relatedId : null,
     });
   });
   return { candidates, rejections };
@@ -392,6 +397,9 @@ export async function extractEventCandidates(input: {
     operationId: input.operationId,
     taskId: result.taskId ?? taskId,
     schemaVersion: CI_EVENT_CANDIDATES_SCHEMA_VERSION,
+    claimKey: candidate.claimKey,
+    relation: candidate.relation,
+    relatedEventId: candidate.relatedEventId,
     rejectionReason: null,
     createdAt,
     reviewedAt: null,

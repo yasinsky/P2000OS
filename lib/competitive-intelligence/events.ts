@@ -83,6 +83,9 @@ export interface CiEvent {
   rationale: string | null;
   supersedesId: string | null;
   supersededById: string | null;
+  /** "update": a similar claim was already stored well apart in time (see claim-key.ts). */
+  relation: "new" | "update" | null;
+  relatedEventId: string | null;
   operationId: string | null;
   taskId: string | null;
   schemaVersion: string | null;
@@ -94,8 +97,13 @@ export interface CiEvent {
 
 export type CiEventInsert = Omit<
   CiEvent,
-  "companyName" | "companyCategory" | "companyIsSelf" | "companyArchived" | "supersededById" | "citations"
-> & { citations: Array<Pick<CiEventCitation, "evidenceId" | "excerpt" | "evidenceSpanId">> };
+  "companyName" | "companyCategory" | "companyIsSelf" | "companyArchived" | "supersededById" | "citations" | "relation" | "relatedEventId"
+> & {
+  citations: Array<Pick<CiEventCitation, "evidenceId" | "excerpt" | "evidenceSpanId">>;
+  claimKey?: string | null;
+  relation?: CiEvent["relation"];
+  relatedEventId?: string | null;
+};
 
 export function isEventType(value: unknown): value is CiEventType {
   return typeof value === "string" && (CI_EVENT_TYPES as readonly string[]).includes(value);
