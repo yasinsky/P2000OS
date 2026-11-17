@@ -2,6 +2,7 @@ import { siteProfileText } from "./competitor-discovery";
 import { refinedSourceClass } from "./candidate-identity";
 import { pageNameFromUrl } from "./site-structure";
 import type { CiSourceClass } from "./types";
+import { listProductOverrides, productUrlKey, isExcludedUrl, type ProductExclusionReason, type ProductOverride } from "./company-product-overrides";
 
 /**
  * A company's products, read from its website structure: every page under its product
@@ -17,6 +18,21 @@ export interface CompanyProduct {
   tagline: string | null;
   /** True when a person listed this URL on the profile; false when the scan found it. */
   declared: boolean;
+  /** True when a person corrected the name or description. */
+  edited?: boolean;
+  /** True when a person added this product by hand. */
+  manual?: boolean;
+}
+
+export interface ExcludedProduct {
+  url: string;
+  name: string;
+  reason: ProductExclusionReason | null;
+}
+
+export interface CompanyProducts {
+  products: CompanyProduct[];
+  excluded: ExcludedProduct[];
 }
 
 const MAX_PRODUCTS = 24;
@@ -45,12 +61,58 @@ function nameFromTitle(title: string | null | undefined, companyName: string) {
   return part && part.length <= 60 ? part : null;
 }
 
+export function deriveCompanyProductSet(input: {
+  companyName: string;
+  productUrls: string[];
+  manifest: Array<{ url: string; sourceClass: CiSourceClass }>;
+  evidence: Array<{ url: string; title: string | null; html: string | null }>;
+  overrides?: ProductOverride[];
+}): CompanyProducts {
+  const overrides = input.overrides ?? [];
+  const excludedKeys = new Set(overrides.filter((item) => item.state === "excluded").map((item) => item.urlKey));
+  const byKey = new Map(overrides.map((item) => [item.urlKey, item]));
+  const manual = overrides.filter((item) => item.state === "added");
+  // Scanned candidates minus exclusions (a hidden page hides everything below it), plus manual additions.
+  const all = deriveCompanyProducts({
+    ...input,
+    productUrls: [...manual.map((item) => item.url), ...input.productUrls],
+  }, Number.POSITIVE_INFINITY);
+  const products: CompanyProduct[] = [];
+  const excluded: ExcludedProduct[] = [];
+  for (const product of all) {
+    const override = byKey.get(productUrlKey(product.url));
+    if (override?.state === "excluded" || isExcludedUrl(excludedKeys, product.url)) {
+      excluded.push({ url: product.url, name: override?.name ?? product.name, reason: override?.reason ?? null });
+      continue;
+    }
+    products.push({
+      ...product,
+      name: override?.name ?? product.name,
+      tagline: override ? override.tagline ?? (override.name ? null : product.tagline) : product.tagline,
+      edited: override?.state === "edited" || undefined,
+      manual: override?.state === "added" || undefined,
+    });
+  }
+  for (const item of manual) {
+    if (!products.some((entry) => productUrlKey(entry.url) === item.urlKey) && !excludedKeys.has(item.urlKey)) {
+      products.push({ url: item.url, name: item.name ?? item.url, tagline: item.tagline, declared: true, manual: true });
+    }
+  }
+  // A hidden product the scan no longer finds is still listed, so it can be restored.
+  for (const item of overrides) {
+    if (item.state === "excluded" && !excluded.some((entry) => productUrlKey(entry.url) === item.urlKey)) {
+      excluded.push({ url: item.url, name: item.name ?? pageNameFromUrl(item.url) ?? item.url, reason: item.reason });
+    }
+  }
+  return { products: products.slice(0, MAX_PRODUCTS), excluded };
+}
+
 export function deriveCompanyProducts(input: {
   companyName: string;
   productUrls: string[];
   manifest: Array<{ url: string; sourceClass: CiSourceClass }>;
   evidence: Array<{ url: string; title: string | null; html: string | null }>;
-}): CompanyProduct[] {
+}, limit = MAX_PRODUCTS): CompanyProduct[] {
   const pages = new Map(input.evidence.map((item) => [key(item.url), item]));
   const products = new Map<string, CompanyProduct>();
   const add = (url: string, declared: boolean) => {
@@ -79,12 +141,13 @@ export function deriveCompanyProducts(input: {
   return [...products.values()]
     .map((product) => (product.tagline?.toLowerCase() === product.name.toLowerCase() ? { ...product, tagline: null } : product))
     .sort((left, right) => Number(right.declared) - Number(left.declared) || left.url.split("/").length - right.url.split("/").length || left.name.localeCompare(right.name))
-    .slice(0, MAX_PRODUCTS);
+    .slice(0, limit);
 }
 
 /** Stored rows for one company: its declared product URLs, every scanned URL and the head of each collected page. */
-export async function listCompanyProducts(db: D1Database, company: { id: string; name: string; productUrls: string[] }): Promise<CompanyProduct[]> {
-  const [manifest, evidence] = await Promise.all([
+export async function listCompanyProducts(db: D1Database, company: { id: string; name: string; productUrls: string[] }): Promise<CompanyProducts> {
+  const [overrides, manifest, evidence] = await Promise.all([
+    listProductOverrides(db, company.id),
     db.prepare(`
       SELECT DISTINCT COALESCE(m.final_url, m.requested_url) AS url, m.source_class AS sourceClass
       FROM ci_scan_manifest m JOIN ci_company_profile_scan_runs r ON r.id = m.scan_id
@@ -96,7 +159,8 @@ export async function listCompanyProducts(db: D1Database, company: { id: string;
       ORDER BY e.retrieved_at DESC LIMIT 80
     `).bind(company.id).all<{ url: string | null; title: string | null; html: string | null }>().catch(() => ({ results: [] as Array<{ url: string | null; title: string | null; html: string | null }> })),
   ]);
-  return deriveCompanyProducts({
+  return deriveCompanyProductSet({
+    overrides,
     companyName: company.name,
     productUrls: company.productUrls,
     manifest: manifest.results,

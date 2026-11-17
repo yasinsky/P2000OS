@@ -174,7 +174,7 @@ function ThinkingPoints({ data, lens, evidenceTotal }: { data: ContextData; lens
         <h2 className="text-sm font-medium text-ink">Thinking points</h2>
         <AddThinkingPoint />
       </header>
-      <div className="max-h-[32rem] overflow-y-auto p-4">
+      <div className="p-4">
         <p className="mb-3 text-xs text-ink-muted">Your added notes are workspace-wide; company selection filters the evidence-backed insights below.</p>
         <ul className="space-y-2">
           {data.thinkingPoints.map((point) => <li key={point.id} className="rounded-lg border border-line p-3"><ManualPoint point={point} /></li>)}

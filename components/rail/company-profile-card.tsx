@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import type { CompanyProduct } from "../../lib/competitive-intelligence/company-products";
+import type { CompanyProduct, ExcludedProduct } from "../../lib/competitive-intelligence/company-products";
+import { useApiAction } from "../competitive-intelligence-actions";
 
 function host(url: string) {
   try {
@@ -36,15 +37,111 @@ function PencilIcon() {
   );
 }
 
+function ProductTile({ product, companyId, editable }: { product: CompanyProduct; companyId: string; editable: boolean }) {
+  const { act, pending, message } = useApiAction();
+  const [mode, setMode] = useState<"view" | "edit" | "hide">("view");
+  const endpoint = `/api/v1/competitive-intelligence/companies/${companyId}/products`;
+  const send = (body: Record<string, unknown>, success: string) => act(endpoint, { url: product.url, ...body }, { success, onSuccess: () => setMode("view") });
+  if (mode === "edit") {
+    return (
+      <form
+        className="min-w-0 space-y-2 rounded-2xl bg-subtle px-3 py-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          void send({ action: "edit", name: form.get("name"), tagline: form.get("tagline") }, "Product updated. Scans will not overwrite it.");
+        }}
+      >
+        <input name="name" required maxLength={80} defaultValue={product.name} aria-label="Product name" className="w-full text-sm" />
+        <textarea name="tagline" rows={2} maxLength={200} defaultValue={product.tagline ?? ""} aria-label="Product description" placeholder="One-line description" className="w-full text-xs" />
+        <div className="flex gap-3 text-xs">
+          <button type="submit" disabled={pending} className="font-medium text-brand-ink hover:underline">{pending ? "Saving…" : "Save"}</button>
+          <button type="button" className="text-ink-muted hover:underline" onClick={() => setMode("view")}>Cancel</button>
+        </div>
+      </form>
+    );
+  }
+  return (
+    <div className="min-w-0 rounded-2xl bg-subtle px-3 py-2 hover:ring-1 hover:ring-line-strong">
+      <a href={product.url} target="_blank" rel="noreferrer" title={product.url} className="block min-w-0">
+        <span className="block truncate text-sm font-medium text-ink">{product.name} <span aria-hidden="true" className="text-xs font-normal text-ink-muted">↗</span></span>
+        {product.tagline ? <span className="mt-0.5 line-clamp-2 block text-xs text-ink-muted">{product.tagline}</span> : null}
+      </a>
+      {product.edited || product.manual ? <span className="mt-1 block text-[11px] text-ink-muted">{product.manual ? "Added manually" : "Edited manually"}</span> : null}
+      {editable && mode === "hide" ? (
+        <div className="mt-2 space-y-1 text-xs">
+          <p className="text-ink-muted">Hide this product and keep it out of discovery:</p>
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            <button type="button" disabled={pending} className="font-medium text-brand-ink hover:underline" onClick={() => void send({ action: "exclude", reason: "wrong_company" }, "Product hidden: not this company.")}>Not this company</button>
+            <button type="button" disabled={pending} className="font-medium text-brand-ink hover:underline" onClick={() => void send({ action: "exclude", reason: "not_relevant" }, "Product hidden: not relevant to the analysis.")}>Not relevant</button>
+            <button type="button" className="text-ink-muted hover:underline" onClick={() => setMode("view")}>Cancel</button>
+          </div>
+        </div>
+      ) : editable ? (
+        <div className="mt-1.5 flex gap-3 text-xs">
+          <button type="button" className="text-brand-ink hover:underline" onClick={() => setMode("edit")}>Edit</button>
+          <button type="button" className="text-brand-ink hover:underline" onClick={() => setMode("hide")}>Hide…</button>
+        </div>
+      ) : null}
+      {message ? <p className="mt-1 text-xs text-danger" role="status">{message}</p> : null}
+    </div>
+  );
+}
+
+function HiddenProducts({ items, companyId }: { items: ExcludedProduct[]; companyId: string }) {
+  const { act, pending } = useApiAction();
+  if (!items.length) return null;
+  return (
+    <details className="mt-2 text-sm">
+      <summary className="cursor-pointer text-xs text-ink-muted">Hidden products ({items.length}) · kept out of discovery and analysis</summary>
+      <ul className="mt-2 space-y-1">
+        {items.map((item) => (
+          <li key={item.url} className="flex items-center justify-between gap-3 text-xs">
+            <span className="min-w-0 truncate" title={item.url}>{item.name} <span className="text-ink-muted">· {item.reason === "wrong_company" ? "not this company" : "not relevant"}</span></span>
+            <button type="button" disabled={pending} className="shrink-0 text-brand-ink hover:underline" onClick={() => void act(`/api/v1/competitive-intelligence/companies/${companyId}/products`, { action: "restore", url: item.url }, { success: "Product restored." })}>Restore</button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function AddProduct({ companyId }: { companyId: string }) {
+  const { act, pending, message } = useApiAction();
+  const [open, setOpen] = useState(false);
+  if (!open) return <button type="button" className="mt-2 text-xs text-brand-ink hover:underline" onClick={() => setOpen(true)}>+ Add a product</button>;
+  return (
+    <form
+      className="mt-2 grid gap-2 sm:grid-cols-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        void act(`/api/v1/competitive-intelligence/companies/${companyId}/products`, { action: "add", url: form.get("url"), name: form.get("name"), tagline: form.get("tagline") }, { success: "Product added.", onSuccess: () => setOpen(false) });
+      }}
+    >
+      <input name="name" required maxLength={80} placeholder="Product name" aria-label="Product name" className="text-sm" />
+      <input name="url" type="url" required placeholder="https://… product page" aria-label="Product page URL" className="text-sm" />
+      <input name="tagline" maxLength={200} placeholder="One-line description (optional)" aria-label="Product description" className="text-sm sm:col-span-2" />
+      <div className="flex gap-3 text-xs sm:col-span-2">
+        <button type="submit" disabled={pending} className="font-medium text-brand-ink hover:underline">{pending ? "Adding…" : "Add product"}</button>
+        <button type="button" className="text-ink-muted hover:underline" onClick={() => setOpen(false)}>Cancel</button>
+        {message ? <span className="text-danger" role="status">{message}</span> : null}
+      </div>
+    </form>
+  );
+}
+
 /**
  * The company profile, read first. Identity (name, website, legal entities) and products
  * are shown as chips; products come from the site's own product section, each with the
  * page's tagline. Nothing here is a text field until the pencil is pressed, so the page
  * reads as a profile, not as a form. Fields without a value are left out.
  */
-export function CompanyProfileCard({ company, products, editable, lockedMessage, editor }: {
+export function CompanyProfileCard({ company, products, excludedProducts = [], companyId, editable, lockedMessage, editor }: {
   company: { name: string; websiteUrl: string | null; legalEntities: string[]; socialUrls: string[]; notes: string | null };
   products: CompanyProduct[];
+  excludedProducts?: ExcludedProduct[];
+  companyId: string;
   /** False for archived companies: the profile is read-only. */
   editable: boolean;
   lockedMessage?: string;
@@ -86,16 +183,17 @@ export function CompanyProfileCard({ company, products, editable, lockedMessage,
             {company.legalEntities.map((entity) => <span key={entity} className={chip}>{entity}</span>)}
           </Field>
         ) : null}
-        {products.length ? (
+        {products.length || excludedProducts.length || editable ? (
           <div className="min-w-0">
-            <dt className="mb-1.5 text-xs font-medium text-ink-muted">Products · from the website&apos;s product section</dt>
-            <dd className="grid items-start gap-2 sm:grid-cols-2">
-              {products.map((product) => (
-                <a key={product.url} href={product.url} target="_blank" rel="noreferrer" title={product.url} className="block min-w-0 rounded-2xl bg-subtle px-3 py-2 hover:ring-1 hover:ring-line-strong">
-                  <span className="block truncate text-sm font-medium text-ink">{product.name} <span aria-hidden="true" className="text-xs font-normal text-ink-muted">↗</span></span>
-                  {product.tagline ? <span className="mt-0.5 line-clamp-2 block text-xs text-ink-muted">{product.tagline}</span> : null}
-                </a>
-              ))}
+            <dt className="mb-1.5 text-xs font-medium text-ink-muted">Products · from the website&apos;s product section; hide any that do not belong</dt>
+            <dd>
+              {products.length ? (
+                <div className="grid items-start gap-2 sm:grid-cols-2">
+                  {products.map((product) => <ProductTile key={product.url} product={product} companyId={companyId} editable={editable} />)}
+                </div>
+              ) : <p className="text-xs text-ink-muted">No products listed.</p>}
+              {editable ? <AddProduct companyId={companyId} /> : null}
+              <HiddenProducts items={excludedProducts} companyId={companyId} />
             </dd>
           </div>
         ) : null}

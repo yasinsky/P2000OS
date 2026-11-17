@@ -68,7 +68,7 @@ export default async function CompanyPage({
   if (!company) notFound();
   const isRegulator = company.category === "industry_governance";
   // Products come from the site's own product section; a failure only hides the chips.
-  const products = isRegulator ? [] : await listCompanyProducts(repository.db, company).catch(() => []);
+  const { products, excluded: excludedProducts } = isRegulator ? { products: [], excluded: [] } : await listCompanyProducts(repository.db, company).catch(() => ({ products: [], excluded: [] }));
   const tab = resolveCompanyTab(query.tab);
   const [briefEvidence, briefInsights, scans, revisions, proposals, knowledgeItems] = await Promise.all([
     repository.listEvidence({ companyId, limit: 20 }),
@@ -191,6 +191,8 @@ export default async function CompanyPage({
           <CompanyProfileCard
             company={{ name: company.name, websiteUrl: company.websiteUrl, legalEntities: company.legalEntities, socialUrls: company.socialUrls, notes: company.notes }}
             products={products}
+            excludedProducts={excludedProducts}
+            companyId={company.id}
             editable={company.status === "active"}
             lockedMessage="Archived · read-only. Configuration and history are retained; restore the company to edit its profile."
             editor={(
