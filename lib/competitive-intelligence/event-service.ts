@@ -386,6 +386,8 @@ export class CiEventService {
           eventType: event.eventType,
           description: event.description,
           context: event.context,
+          relation: event.relation,
+          relatedEventId: event.relatedEventId,
         })).sort((a, b) => b.confidence - a.confidence),
       });
     }

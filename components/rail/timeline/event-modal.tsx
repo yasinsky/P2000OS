@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { CI_EVENT_TYPE_LABELS, formatEventDate, type CiEvent } from "../../../lib/competitive-intelligence/events";
 import { StatusMessage, useApiAction } from "../../competitive-intelligence-actions";
 import { Modal } from "../interactive";
+import { EventThread } from "./event-thread";
 import { Pill, type PillTone } from "../primitives";
 import { WorkingContextLink } from "../working-context-link";
 
@@ -41,12 +42,12 @@ export function EventModal({ ids, events, readOnlyCompanyIds, onClose, onPick }:
             </li>
           ))}
         </ul>
-      ) : single ? <EventDetail key={single.id} event={single} readOnly={readOnlyCompanyIds.includes(single.companyId)} /> : null}
+      ) : single ? <EventDetail key={single.id} event={single} events={events} onPick={onPick} readOnly={readOnlyCompanyIds.includes(single.companyId)} /> : null}
     </Modal>
   );
 }
 
-function EventDetail({ event, readOnly }: { event: CiEvent; readOnly: boolean }) {
+function EventDetail({ event, events, onPick, readOnly }: { event: CiEvent; events: Map<string, CiEvent>; onPick: (id: string) => void; readOnly: boolean }) {
   const [chain, setChain] = useState<CiEvent[] | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -103,6 +104,8 @@ function EventDetail({ event, readOnly }: { event: CiEvent; readOnly: boolean })
           <Attribute label="Recorded">{event.createdAt.slice(0, 16).replace("T", " ")}{event.reviewedAt ? ` · reviewed ${event.reviewedAt.slice(0, 10)}` : ""}</Attribute>
         </dl>
       </section>
+
+      <EventThread event={event} events={events} onPick={onPick} />
 
       <section>
         <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-muted">Versions</h3>
