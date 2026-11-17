@@ -12,7 +12,9 @@ import { CI_EVENT_DESCRIPTION_MAX, isEventType, normalizeEventDate, parseManualE
 import { listEvidenceForEvents, type D1EventRepository } from "./events-repository";
 import { markProcessed } from "./evidence-products";
 import { recordDecision } from "./feedback";
-import { buildCompanyProfileEvidenceSpans } from "./profile-scan";
+import { D1ExtractionLedger, deltaEnabled, unitIdFor } from "./extraction-delta";
+import { D1PageStructureRepository } from "./page-structure-repository";
+import { buildCompanyProfileEvidenceSpans, buildCompanyProfileScanInput } from "./profile-scan";
 import { isDecisionListComplete } from "./profile-review-queue";
 import type { D1CompetitiveIntelligenceRepository } from "./repository";
 import { CI_TREND_SCHEMA_VERSION, synthesizeTrends } from "./trend-synthesis";
@@ -31,6 +33,8 @@ import {
  * trend synthesis. Storage goes through D1EventRepository; operations, feedback and
  * evidence-product links go through the main repository.
  */
+
+const EVENT_DELTA_TASK = "event_extraction";
 
 export interface SourceCollector {
   /** Collects one public URL through the bounded collector; returns the evidence it produced. */
@@ -251,9 +255,33 @@ export class CiEventService {
         return { operationId: operation.id, status: "none" as const, proposed: 0, rejected: 0, rejections: [] };
       }
       const existing = await this.deps.events.listEvents({ companyIds: [company.id], states: ["proposed", "accepted"], includeArchived: true });
+      // Delta: lines already read at this extraction version, and page chrome, are not sent again.
+      // Any failure here falls back to reading everything, as before.
+      const ledger = new D1ExtractionLedger(this.deps.events.db);
+      let delta: { processed: Set<string>; chrome: Set<string> } | undefined;
+      if (deltaEnabled()) {
+        try {
+          const units = buildCompanyProfileEvidenceSpans(buildCompanyProfileScanInput(evidence)).map((span) => unitIdFor(span.text));
+          delta = {
+            processed: await ledger.processed(company.id, EVENT_DELTA_TASK, CI_EVENT_EXTRACTION_VERSION, units),
+            chrome: await new D1PageStructureRepository(this.deps.events.db).chromeBlockIds(company.id),
+          };
+        } catch {
+          delta = undefined;
+        }
+      }
       const result = await extractEventCandidates({
-        company, evidence, existing, operationId: operation.id, router: this.deps.router, now: this.now, id: this.id,
+        company, evidence, existing, operationId: operation.id, router: this.deps.router, now: this.now, id: this.id, delta,
       });
+      if (result.status !== "unresolved" && result.delta?.readUnits.length && result.attemptCount > 0) {
+        try { await ledger.mark(company.id, EVENT_DELTA_TASK, CI_EVENT_EXTRACTION_VERSION, result.delta.readUnits, this.now().toISOString()); } catch { /* the lines are simply read again next time */ }
+      }
+      const skipped = result.delta ? result.delta.skippedProcessed + result.delta.skippedChrome : 0;
+      const skippedNote = skipped ? ` Skipped ${skipped} line${skipped === 1 ? "" : "s"} already read or repeated on every page.` : "";
+      if (result.status === "none" && result.attemptCount === 0 && result.delta) {
+        await this.finish(operation.id, { state: "succeeded", stage: "no_new_content", message: `Nothing new to read since the last run.${skippedNote}` });
+        return { operationId: operation.id, status: "none" as const, proposed: 0, rejected: 0, rejections: [] };
+      }
       if (result.status === "unresolved") {
         await this.finish(operation.id, {
           state: "unresolved", stage: "event_extraction", message: `${result.reason} Manual and earlier accepted events still show on the timeline.`,
@@ -266,11 +294,11 @@ export class CiEventService {
       if (result.events.length) {
         await this.finish(operation.id, {
           state: "awaiting_review", stage: "review", attemptCount: result.attemptCount,
-          message: `${result.events.length} event candidate${result.events.length === 1 ? "" : "s"} await review.${rejectedNote}`,
+          message: `${result.events.length} event candidate${result.events.length === 1 ? "" : "s"} await review.${rejectedNote}${skippedNote}`,
           resultRoute: `${route}?event=${operation.id}#profile-review`,
         });
       } else {
-        await this.finish(operation.id, { state: "succeeded", stage: "no_events", attemptCount: result.attemptCount, message: `No dated events found in ${evidence.length} evidence item${evidence.length === 1 ? "" : "s"}.${rejectedNote}` });
+        await this.finish(operation.id, { state: "succeeded", stage: "no_events", attemptCount: result.attemptCount, message: `No dated events found in ${evidence.length} evidence item${evidence.length === 1 ? "" : "s"}.${rejectedNote}${skippedNote}` });
       }
       return { operationId: operation.id, status: result.status, proposed: result.events.length, rejected: result.rejections.length, rejections: result.rejections };
     } catch (error) {
