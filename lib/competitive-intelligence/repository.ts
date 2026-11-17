@@ -1,4 +1,5 @@
 import { workspaceDb, perWorkspace } from "../workspace/server";
+import { listProductOverrides } from "./company-product-overrides";
 import { ANSWER_ENTITY_TYPE, type UnsureItem } from "./assistant-questions";
 import { AUTO_FILE_MIN_CONFIDENCE } from "./auto-filing";
 import { sourceClassOf } from "./grades";
@@ -1636,6 +1637,10 @@ export class D1CompetitiveIntelligenceRepository {
     return privateIds;
   }
 
+  async listProductOverrides(companyId: string) {
+    return listProductOverrides(this.db, companyId);
+  }
+
   async listCompanyKnowledgeItems(companyId: string) {
     const result = await this.db.prepare(`
       SELECT id, company_id AS companyId, topic, statement, confidence,
@@ -3181,6 +3186,8 @@ export class D1CompetitiveIntelligenceRepository {
 
   async listOperations(options: {
     active?: boolean;
+    /** Only work that is executing now (queued or running); a scan waiting for a person's review is not. */
+    working?: boolean;
     history?: boolean;
     companyId?: string;
     limit?: number;
@@ -3189,6 +3196,10 @@ export class D1CompetitiveIntelligenceRepository {
     const values: unknown[] = [];
     if (options.active) {
       where.push("o.state IN ('queued','running','awaiting_review')");
+      where.push("(o.company_id IS NULL OR c.status = 'active')");
+    }
+    if (options.working) {
+      where.push("o.state IN ('queued','running')");
       where.push("(o.company_id IS NULL OR c.status = 'active')");
     }
     if (options.history) {

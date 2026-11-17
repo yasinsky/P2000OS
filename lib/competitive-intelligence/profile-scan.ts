@@ -10,6 +10,7 @@ import {
 } from "./collection";
 import { normalizeEvidenceText, sha256 } from "./content";
 import type { EvidenceInsert } from "./repository";
+import { isExcludedUrl, type ProductOverride } from "./company-product-overrides";
 import {
   type CompanySearchDiscoverer,
   type CompanySearchDiscoveryResult,
@@ -137,6 +138,8 @@ export interface ProfileScanEvidenceDocument {
 
 export interface CompanyProfileScanRepository {
   getCompany(id: string): Promise<CiCompany | null>;
+  /** Manual product decisions; absent in test doubles, which means none. */
+  listProductOverrides?(companyId: string): Promise<ProductOverride[]>;
   getInitialCompanyProfileScan(companyId: string): Promise<CiCompanyProfileScan | null>;
   createCompanyProfileScanRun(scan: CiCompanyProfileScan): Promise<void>;
   updateCompanyProfileScanRun(
@@ -664,6 +667,8 @@ export async function collectCompanyProfileDocuments(
   options: {
     fetcher?: FetchLike;
     productUrls?: string[];
+    /** Products a person excluded from the profile: never seeded, never collected. */
+    excludedProductKeys?: ReadonlySet<string>;
     socialUrls?: string[];
     blockedPageFallback?: BlockedPageFallback | null;
     /** False turns off the conventional-path lookup (tests that count requests). */
@@ -749,6 +754,7 @@ export async function collectCompanyProfileDocuments(
     probeOutcomes.set(probe.url, outcome);
   }
   const rankedCandidates = [...seeded.values()]
+    .filter((candidate) => !isExcludedUrl(options.excludedProductKeys ?? new Set(), candidate.url))
     .sort((left, right) => right.score - left.score || left.url.localeCompare(right.url));
   // One page per high-value class first (release notes, news, blog, products), then the best of the rest:
   // five product pages must not crowd out the only changelog.
@@ -2512,11 +2518,16 @@ export async function runCompanyProfileScan(
         : await import("./blocked-page-fallback-server")
           .then((module) => module.createBlockedPageFallback({ ownCompany: company.isSelf }))
           .catch(() => null);
+    const productOverrides = (await repository.listProductOverrides?.(company.id).catch(() => [])) ?? [];
+    const excludedKeys = new Set(productOverrides.filter((item) => item.state === "excluded").map((item) => item.urlKey));
+    const manualProductUrls = productOverrides.filter((item) => item.state === "added").map((item) => item.url);
     collection = await collectCompanyProfileDocuments(company.websiteUrl, {
       fetcher: dependencies.fetcher,
       blockedPageFallback,
+      excludedProductKeys: excludedKeys,
       productUrls: [
         ...company.productUrls,
+        ...manualProductUrls,
         ...(company.category === "industry_governance"
           ? company.updateSources.map((source) => source.url)
           : []),

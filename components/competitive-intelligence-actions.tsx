@@ -342,6 +342,7 @@ export function CompanyEditGate({
   children: ReactNode;
 }) {
   const [locked, setLocked] = useState(false);
+  const [what, setWhat] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -352,13 +353,18 @@ export function CompanyEditGate({
       let active = false;
       try {
         const response = await fetch(
-          `/api/v1/competitive-intelligence/operations?state=active&companyId=${companyId}`,
+          `/api/v1/competitive-intelligence/operations?state=working&companyId=${companyId}`,
           { cache: "no-store" },
         );
         if (response.ok) {
-          const result = await response.json() as { operations?: unknown[] };
+          // Only work that is executing now locks edits; a scan waiting for review does not.
+          const result = await response.json() as { operations?: Array<{ message?: string | null; stage?: string | null; state?: string }> };
           active = Boolean(result.operations?.length);
-          if (!cancelled) setLocked(active);
+          const first = result.operations?.[0];
+          if (!cancelled) {
+            setLocked(active);
+            setWhat(first ? `${first.state === "queued" ? "Queued" : "Running"}: ${first.message || first.stage?.replaceAll("_", " ") || "task in progress"}` : null);
+          }
         }
       } catch {
         // Leave the current lock state unchanged on a transient poll failure.
@@ -388,6 +394,7 @@ export function CompanyEditGate({
       <div className="empty-state">
         <strong>A task is running for this company</strong>
         <p>{lockedMessage} Other companies and pages remain fully available.</p>
+        {what ? <p className="text-xs text-ink-muted">{what}</p> : null}
       </div>
     );
   }

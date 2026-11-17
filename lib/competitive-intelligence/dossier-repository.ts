@@ -1,4 +1,5 @@
 import { tableExists } from "../table-exists";
+import { excludedProductKeys, isExcludedUrl } from "./company-product-overrides";
 import { normalizeEvidenceText } from "./content";
 import { defaultGrade, effectiveGrade } from "./grades";
 import { refinedSourceClass } from "./candidate-identity";
@@ -388,6 +389,7 @@ export class D1DossierRepository {
       (await this.db.prepare("SELECT ar.evidence_id AS id FROM ci_evidence_archive ar JOIN ci_evidence e ON e.id = ar.evidence_id WHERE e.company_id = ?").bind(company.id).all<Row>())
         .results.map((row) => String(row.id)),
     );
+    const excludedProducts = await excludedProductKeys(this.db, company.id);
     const dossierCompany: DossierCompany = {
       id: company.id,
       name: company.name,
@@ -397,7 +399,7 @@ export class D1DossierRepository {
       organisationType: company.organisationType ?? null,
       notes: company.notes,
       legalEntities: company.legalEntities,
-      productUrls: company.productUrls,
+      productUrls: company.productUrls.filter((url) => !isExcludedUrl(excludedProducts, url)),
       socialUrls: company.socialUrls,
       isSelf: company.isSelf,
     };
