@@ -1261,3 +1261,59 @@ test("mock providers receive idempotency keys and never require paid API calls",
   await router.execute(task({ taskId: "idempotency-test" }));
   assert.match(seen[0].idempotencyKey, /^idempotency-test:1:primary$/);
 });
+
+function twoProviderRouter(
+  google: ConstructorParameters<typeof DeterministicMockProvider>[1],
+  openaiResponses: ConstructorParameters<typeof DeterministicMockProvider>[1],
+  keys: Record<string, string> = { GEMINI_API_KEY: "test", OPENAI_API_KEY: "test" },
+) {
+  const googleAdapter = new DeterministicMockProvider("google", google);
+  const openaiAdapter = new DeterministicMockProvider("openai", openaiResponses);
+  const router = new SharedAiReasoningRouter({
+    policy: routingPolicyV1,
+    models: new StaticModelRegistry(createProviderModelProfiles(keys)),
+    modulePolicies: new ModulePolicyRegistry(),
+    adapters: new ProviderAdapterRegistry([googleAdapter, openaiAdapter]),
+    repository: new InMemoryRoutingRepository(),
+    telemetry: new TelemetrySpy(),
+    now: () => new Date("2026-08-31T12:00:00Z"),
+  });
+  return { router, googleAdapter, openaiAdapter };
+}
+
+test("an economy Competitive Intelligence task falls through to a paid model when the free tier is rate limited", async () => {
+  const { router, googleAdapter, openaiAdapter } = twoProviderRouter(
+    [{ status: "provider_error", errorCode: "PROVIDER_RATE_LIMIT", errorMessage: "429" }],
+    [{ status: "success", rawOutput: { ok: true } }],
+  );
+  const result = await router.execute(task({ taskId: "economy-rate-limit", qualityTier: "economy" }));
+  assert.equal(result.status, "completed");
+  assert.deepEqual(result.attempts.map((a) => [a.providerId, a.attemptType]), [
+    ["google", "primary"],
+    ["openai", "fallback"],
+  ]);
+  assert.equal(googleAdapter.invocations.length, 1);
+  assert.equal(openaiAdapter.invocations.length, 1);
+});
+
+test("economy tasks outside Competitive Intelligence still make a single attempt", () => {
+  const costLab = normalizeTaskRequest(
+    task({ taskId: "cost-lab-single", moduleId: "ai-cost-lab", qualityTier: "economy" }),
+    routingPolicyV1,
+    new ModulePolicyRegistry().get("ai-cost-lab"),
+  );
+  assert.equal(costLab.retryPolicy.allowFallbackModel, false);
+});
+
+test("a refused credential takes the provider out of the rest of the run", async () => {
+  const { router, openaiAdapter } = twoProviderRouter(
+    [{ status: "provider_error", errorCode: "PROVIDER_AUTH_ERROR", errorMessage: "401" }],
+    [{ status: "success", rawOutput: { ok: true } }],
+    { OPENAI_API_KEY: "test", ANTHROPIC_API_KEY: "test", GEMINI_API_KEY: "test" },
+  );
+  const result = await router.execute(task({ taskId: "auth-drops-provider", qualityTier: "economy" }));
+  assert.equal(result.status, "completed");
+  assert.equal(result.attempts[0].providerId, "google");
+  assert.notEqual(result.attempts[1].providerId, "google");
+  assert.equal(openaiAdapter.invocations.length, 1);
+});

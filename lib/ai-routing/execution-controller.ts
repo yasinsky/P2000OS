@@ -231,6 +231,8 @@ export class ExecutionController {
     let lastOutput: unknown;
     let limitReason: string | undefined;
     let limitFailureCode: FailureCode | undefined;
+    // A provider whose credentials were refused fails every model it serves; skip it for the rest of this run.
+    const deadProviders = new Set<string>();
 
     const maxTotalAttempts = Math.min(
       this.dependencies.policy.hardMaxTotalAttempts,
@@ -240,8 +242,10 @@ export class ExecutionController {
       const hasAttemptBudget = (providerId: string, modelId: string) =>
         (attemptsByModel.get(`${providerId}/${modelId}`) ?? 0) <
         plan.retryPolicy.maxAttemptsPerModel;
+      const usable = (providerId: string, modelId: string) =>
+        !deadProviders.has(providerId) && hasAttemptBudget(providerId, modelId);
       let queued = fallbackQueue.shift();
-      while (queued && !hasAttemptBudget(queued.providerId, queued.modelId)) {
+      while (queued && !usable(queued.providerId, queued.modelId)) {
         queued = fallbackQueue.shift();
       }
       if (queued) return queued;
@@ -249,7 +253,7 @@ export class ExecutionController {
       // A fallback may have been borrowed for a repair attempt. That repair must
       // not consume the model's only fallback-labelled execution opportunity.
       return plannedFallbackCandidates.find((candidate) =>
-        hasAttemptBudget(candidate.providerId, candidate.modelId) &&
+        usable(candidate.providerId, candidate.modelId) &&
         !attempts.some(
           (attempt) =>
             attempt.providerId === candidate.providerId &&
@@ -398,6 +402,7 @@ export class ExecutionController {
         .findLast((check) => !check.passed && check.message)
         ?.message;
       lastOutput = validation.output ?? invocation.rawOutput;
+      if (validation.failureType === "authentication_failure") deadProviders.add(next.providerId);
       const measuredCost = actualEstimatedCost(invocation, model);
       const estimatedCost = measuredCost ?? candidate?.estimatedCostUsd ?? 0;
       attemptTrace.end({ invocation, estimatedCostUsd: measuredCost, validation });

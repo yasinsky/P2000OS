@@ -10,6 +10,8 @@ export const defaultModulePolicies: ModuleAiPolicy[] = [
       maxTotalAttempts: 3,
       maxAttemptsPerModel: 2,
       maxDistinctModels: 2,
+      // Economy tasks try the free tier first; without this a rate-limited call had no paid model to fall to.
+      allowFallbackModel: true,
     },
     scoreWeightOverrides: {
       expectedQuality: 0.24,
