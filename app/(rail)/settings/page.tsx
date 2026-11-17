@@ -70,6 +70,13 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
         {intake ? <EmailIntakeSettings {...intake} verification={verification} /> : null}
         {slack ? <SlackSettings view={slack} flash={typeof params.slack === "string" ? params.slack : undefined} /> : null}
       </div>
+      <div className="mt-10 border-t border-line pt-6">
+        {/* Cloudflare Access owns the session; this endpoint ends it. A plain
+            anchor so the browser does a full navigation to the edge path. */}
+        <a href="/cdn-cgi/access/logout" className="inline-flex items-center rounded-lg border border-line px-4 py-2 text-sm font-medium text-ink hover:bg-subtle">
+          Log out
+        </a>
+      </div>
     </>
   );
 }
