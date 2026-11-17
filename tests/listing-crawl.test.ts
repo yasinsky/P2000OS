@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
+import test from "node:test";
+import { Miniflare } from "miniflare";
+import { loadCiService, loadServerModule } from "./helpers/server-module";
+import { comparableUrl, selectListingItems, type ListingItem } from "../lib/competitive-intelligence/listing-crawl";
+
+const now = new Date("2026-11-17T10:00:00.000Z");
+const item = (path: string, dateIso: string | null = null, precision: "day" | "month" | null = dateIso ? "day" : null, title = path): ListingItem => ({ title, url: path.startsWith("http") ? path : `https://acme.com${path}`, dateIso, datePrecision: precision });
+
+test("comparableUrl folds trailing slash, fragment, tracking parameters and www", () => {
+  assert.equal(comparableUrl("https://www.acme.com/blog/a/?utm_source=x#top"), "https://acme.com/blog/a");
+  assert.equal(comparableUrl("https://acme.com/blog/a?page=2"), "https://acme.com/blog/a?page=2");
+  assert.equal(comparableUrl("mailto:a@b.c"), null);
+});
+
+test("selectListingItems keeps unseen in-section items, newest first, with honest dates", () => {
+  const out = selectListingItems([
+    item("/blog/old", "2026-01-05"),
+    item("/blog/new", "2026-10-30"),
+    item("/blog/month-only", "2026-09", "month"),
+    item("/blog/undated"),
+    item("/blog/stored/", "2026-10-01"),
+    item("/blog/new/", "2026-10-30"),
+    item("/pricing", "2026-10-01"),
+    item("https://other.com/blog/x", "2026-10-01"),
+    item("/blog"),
+    item("/blog/ancient", "2022-01-01"),
+    item("/blog/future", "2027-05-01"),
+    { title: "no link", url: null, dateIso: null, datePrecision: null },
+  ], { listingUrl: "https://acme.com/blog", storedUrls: ["https://acme.com/blog/stored"], now });
+  assert.deepEqual(out.pages.map((page) => page.url), [
+    "https://acme.com/blog/new", "https://acme.com/blog/month-only", "https://acme.com/blog/old", "https://acme.com/blog/undated",
+  ]);
+  assert.equal(out.pages[0].publishedAt, "2026-10-30T00:00:00.000Z");
+  assert.equal(out.pages[1].publishedAt, null, "a month is never turned into a day");
+  assert.deepEqual(out.skipped, { alreadyStored: 1, outsideSection: 3, noLink: 1, outOfRange: 2, duplicate: 1 });
+});
+
+test("selectListingItems limits a batch and reports the total", () => {
+  const items = Array.from({ length: 12 }, (_, i) => item(`/blog/p${i}`, `2026-10-${String(i + 1).padStart(2, "0")}`));
+  const out = selectListingItems(items, { listingUrl: "https://acme.com/blog", storedUrls: [], now, limit: 5 });
+  assert.equal(out.total, 12);
+  assert.equal(out.pages.length, 5);
+  assert.equal(out.pages[0].url, "https://acme.com/blog/p11");
+});
+
+// --- Real D1 + service ----------------------------------------------------------
+
+const html = (main: string, title = "Acme") => `<!doctype html><html lang="en"><head><title>${title}</title></head><body><header><nav><a href="/product">Product</a></nav></header><main>${main}</main><footer><p>© Acme</p></footer></body></html>`;
+const card = (n: number) => `<article><h2><a href="/blog/p${n}">Post number ${n}</a></h2><time datetime="2026-10-0${n}">Oct ${n}</time><p>Teaser for post number ${n}.</p></article>`;
+const body = (n: number) => html(`<h1>Post number ${n}</h1><p>${`Acme announced something notable in post ${n}. `.repeat(12)}</p>`, `Post number ${n}`);
+
+async function open(listing: string) {
+  const mf = new Miniflare({ modules: true, script: "export default { fetch() { return new Response('ok'); } }", d1Databases: ["DB"] });
+  const db = (await mf.getD1Database("DB")) as unknown as D1Database;
+  for (const file of (await readdir("drizzle")).filter((name) => name.endsWith(".sql")).sort()) {
+    if (file.startsWith("0019")) continue;
+    for (const sql of (await readFile(`drizzle/${file}`, "utf8")).split("--> statement-breakpoint")) if (sql.trim()) await db.prepare(sql).run();
+  }
+  const { D1CompetitiveIntelligenceRepository } = loadServerModule<typeof import("../lib/competitive-intelligence/repository")>(
+    "lib/competitive-intelligence/repository.ts", { "cloudflare:workers": { env: {} } },
+  );
+  const repository = new D1CompetitiveIntelligenceRepository(db);
+  await db.prepare("INSERT INTO ci_companies (id, name, slug, category, website_url, product_urls_json, social_urls_json, is_self) VALUES ('acme', 'Acme', 'acme', 'competitor', 'https://acme.com/', '[]', '[]', 0)").run();
+  const requested: string[] = [];
+  const fetcher = async (input: unknown) => {
+    const url = String(input);
+    requested.push(url);
+    if (url.endsWith("/robots.txt")) return new Response("User-agent: *\nAllow: /");
+    const path = new URL(url).pathname;
+    const post = /^\/blog\/p(\d)$/.exec(path);
+    return new Response(path === "/blog" ? listing : post ? body(Number(post[1])) : "not found", { status: path === "/blog" || post ? 200 : 404, headers: { "content-type": "text/html" } });
+  };
+  let counter = 0;
+  const Service = loadCiService();
+  const service = new Service({ repository, fetcher: fetcher as never, now: () => new Date("2026-11-17T10:00:00.000Z"), id: () => `id-${++counter}` });
+  const source = await service.createSource("acme", { url: "https://acme.com/blog", label: "Blog" });
+  return { mf, db, service, source, requested };
+}
+
+test("a captured blog root yields its unseen posts; they are fetched once, then nothing is left", async () => {
+  const listing = html(`<h1>Blog</h1>${[1, 2, 3].map(card).join("")}`);
+  const f = await open(listing);
+  try {
+    const scan = await f.service.scanSource(f.source.id);
+    assert.equal(scan.status, "captured");
+
+    const preview = await f.service.previewListingItems(f.source.id);
+    assert.equal(preview.unseen, 3);
+    assert.equal(f.requested.filter((url) => url.includes("/blog/p")).length, 0, "previewing fetches nothing");
+
+    const run = await f.service.collectListingItems(f.source.id);
+    assert.deepEqual([run.captured, run.failed], [3, 0]);
+    const stored = (await f.db.prepare("SELECT canonical_url AS url, published_at AS publishedAt FROM ci_evidence WHERE company_id = 'acme' AND source_id IS NULL ORDER BY canonical_url").all<{ url: string; publishedAt: string }>()).results;
+    assert.deepEqual(stored.map((row) => row.url), ["https://acme.com/blog/p1", "https://acme.com/blog/p2", "https://acme.com/blog/p3"]);
+    assert.equal(stored[0].publishedAt, "2026-10-01T00:00:00.000Z");
+
+    const fetchedBefore = f.requested.length;
+    const again = await f.service.collectListingItems(f.source.id);
+    assert.deepEqual([again.unseen, again.captured], [0, 0]);
+    assert.equal(f.requested.length, fetchedBefore, "a second run fetches nothing");
+  } finally {
+    await f.mf.dispose();
+  }
+});
+
+test("a source whose latest page is not a listing is refused with a reason", async () => {
+  const f = await open(html(`<h1>Blog</h1><p>${"Plain page with prose and no repeated items. ".repeat(20)}</p>`));
+  try {
+    await f.service.scanSource(f.source.id);
+    const preview = await f.service.previewListingItems(f.source.id);
+    assert.equal(preview.unseen, 0);
+    assert.ok("reason" in preview && preview.reason);
+  } finally {
+    await f.mf.dispose();
+  }
+});

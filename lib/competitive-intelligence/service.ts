@@ -1,6 +1,8 @@
 import { perWorkspace } from "../workspace/server";
 import { ANSWER_ENTITY_TYPE, questionCompanyId } from "./assistant-questions";
 import { selectBackfillEntries } from "./backfill";
+import { selectListingItems } from "./listing-crawl";
+import { PAGE_TYPES, isListingType } from "./page-type";
 import { parseFeed, type FeedEntry } from "./feed-adapter";
 import { detectFeedLinks } from "./source-discovery";
 import { isAutoFiled } from "./auto-filing";
@@ -2229,6 +2231,72 @@ export class CompetitiveIntelligenceService {
       }
     }
     return { total, captured, failed };
+  }
+
+  /** Items on a source's latest listing capture whose pages are not stored yet. */
+  private async listingItemsOf(source: CiSource) {
+    const latest = await this.repository.latestEvidenceForSource(source.id);
+    if (!latest) return { reason: "This source has no captured page yet." as const };
+    const structure = await this.repository.pageStructures.get(latest.id);
+    if (!structure) return { reason: "The latest capture has no stored structure yet." as const };
+    const pageType = PAGE_TYPES.find((type) => type === structure.page_type) ?? null;
+    if (pageType && !isListingType(pageType)) return { reason: `The latest capture is a ${pageType.replace(/_/g, " ")}, not a listing.` as const };
+    const items = await this.repository.pageStructures.items(latest.id);
+    if (!items.length) return { reason: "No repeated items were found on the latest capture." as const };
+    return {
+      selection: selectListingItems(items, {
+        listingUrl: typeof structure.canonical_url === "string" && structure.canonical_url ? structure.canonical_url : source.canonicalUrl,
+        storedUrls: await this.repository.storedEvidenceUrls(source.companyId),
+        now: this.now(),
+      }),
+      itemCount: items.length,
+    };
+  }
+
+  async previewListingItems(sourceId: string) {
+    const found = await this.listingItemsOf(await this.backfillSourceOf(sourceId));
+    if ("reason" in found) return { items: 0, unseen: 0, batch: [], reason: found.reason };
+    return { items: found.itemCount, unseen: found.selection.total, batch: found.selection.pages, skipped: found.selection.skipped };
+  }
+
+  /** Fetches one batch of unseen listing items. Each is stored as its own evidence page, dated only when the listing states a day. */
+  async collectListingItems(sourceId: string) {
+    const source = await this.backfillSourceOf(sourceId);
+    const found = await this.listingItemsOf(source);
+    if ("reason" in found) return { unseen: 0, captured: 0, failed: 0, reason: found.reason };
+    let captured = 0;
+    let failed = 0;
+    for (const entry of found.selection.pages) {
+      try {
+        const acquired = await acquirePublicDocument(entry.url, { fetcher: this.fetcher });
+        await this.persistAndProcessEvidence({
+          id: this.id(),
+          companyId: source.companyId,
+          sourceId: null,
+          versionNumber: 1,
+          previousEvidenceId: null,
+          duplicateOfId: await this.repository.findEvidenceByHash(source.companyId, acquired.normalizedHash, source.id),
+          originalUrl: acquired.requestedUrl,
+          canonicalUrl: acquired.finalUrl,
+          title: acquired.title || entry.title,
+          author: null,
+          language: acquired.language,
+          mediaType: acquired.contentType?.split(";")[0] ?? "text/html",
+          publishedAt: entry.publishedAt,
+          retrievedAt: this.now().toISOString(),
+          originalContent: acquired.originalContent,
+          normalizedContent: acquired.normalizedContent,
+          originalHash: acquired.originalHash,
+          normalizedHash: acquired.normalizedHash,
+          isOfficialSource: source.isOfficialSource,
+          metadata: { acquisition: "listing_item", listing_source_id: source.id, transport: acquired.transport, provider_credits: acquired.providerCredits },
+        });
+        captured += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    return { unseen: found.selection.total, captured, failed, remaining: Math.max(0, found.selection.total - captured - failed) };
   }
 
   async analyzeEvidence(evidenceId: string) {
