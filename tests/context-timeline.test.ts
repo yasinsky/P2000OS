@@ -411,8 +411,15 @@ test("extraction proposes cited candidates into the review queue; review accepts
     assert.equal((await repository.getOperation(run.operationId))?.state, "succeeded");
     assert.equal((await service.listEventCandidateSets("acme")).length, 0);
 
-    const again = await make(completed({ events: [candidate({})] })).extractEvents("acme");
-    same([again.status, again.rejections.map((item) => item.code)], ["none", ["DUPLICATE_EVENT"]], "an accepted event is not proposed twice");
+    // Unchanged evidence is not read again, so the model is not asked at all.
+    const unread = await make(completed({ events: [candidate({})] })).extractEvents("acme");
+    same([unread.status, unread.rejections.length], ["none", 0], "nothing new to read");
+    // With delta extraction off the model does re-propose it, and validation refuses the duplicate.
+    process.env.EVENT_DELTA_EXTRACTION = "off";
+    try {
+      const again = await make(completed({ events: [candidate({})] })).extractEvents("acme");
+      same([again.status, again.rejections.map((item) => item.code)], ["none", ["DUPLICATE_EVENT"]], "an accepted event is not proposed twice");
+    } finally { delete process.env.EVENT_DELTA_EXTRACTION; }
   } finally {
     await mf.dispose();
   }

@@ -16,6 +16,14 @@ test("selectDelta drops read lines and page chrome, keeps short lines and origin
   assert.deepEqual(out.fresh.map((item) => item.evidenceSpanId), ["e:span-003", "e:span-004"], "short lines are never skipped");
   assert.deepEqual([out.skippedProcessed, out.skippedChrome], [1, 1]);
   assert.equal(out.freshUnitIds[1], unitIdFor(spans[3].text));
+
+  // With nothing substantial new, short lines alone are not worth a model call.
+  const onlyShort = selectDelta([span("e", 1, read), span("e", 2, "Pricing"), span("e", 3, "Contact us")], new Set([unitIdFor(read)]), new Set());
+  assert.deepEqual([onlyShort.fresh.length, onlyShort.skippedShort, onlyShort.skippedProcessed], [0, 2, 1]);
+  // A short line travels only with a new substantial line from its own page.
+  const mixed = selectDelta([span("a", 1, "Pricing"), span("b", 1, "Contact us"), span("b", 2, "Acme raised a Series C in October 2026, led by Northwind.")], new Set(), new Set());
+  assert.deepEqual(mixed.fresh.map((item) => item.evidenceSpanId), ["b:span-001", "b:span-002"]);
+  assert.equal(mixed.skippedShort, 1);
 });
 
 async function open() {
@@ -65,7 +73,7 @@ async function open() {
   return { mf, db, service, calls, addEvidence, ledgerCount, setMode: (value: typeof mode) => { mode = value; } };
 }
 
-const NEWS = ["Atlas 4 ships on 12 March 2026 with a new reporting engine.", "Our customers include banks, insurers and regulators across Europe."];
+const NEWS = ["Atlas 4 ships on 12 March 2026 with a new reporting engine.", "Our customers include banks, insurers and regulators across Europe.", "Pricing"];
 const FUNDING = "Acme raised a Series C on 5 October 2026, led by Northwind Capital.";
 
 test("a re-run reads only lines it has not read: no model call when nothing changed, only the new line when a page grew", async () => {
@@ -75,24 +83,24 @@ test("a re-run reads only lines it has not read: no model call when nothing chan
     const first = await f.service.extractEvents("acme");
     assert.equal(first.status, "none");
     assert.equal(f.calls.length, 1);
-    assert.equal(f.calls[0].length, 2);
-    assert.equal(await f.ledgerCount(), 2);
+    assert.equal(f.calls[0].length, 3);
+    assert.equal(await f.ledgerCount(), 3);
 
-    // Unchanged evidence: nothing to read, so no model call at all.
+    // Unchanged evidence: nothing to read, so no model call at all, even though a short line ("Pricing") is never "processed".
     const second = await f.service.extractEvents("acme");
     assert.equal(second.status, "none");
     assert.equal(f.calls.length, 1, "no model call");
     const op = await f.db.prepare("SELECT stage, message FROM ci_operations WHERE id = ?").bind(second.operationId).first<{ stage: string; message: string }>();
     assert.equal(op?.stage, "no_new_content");
-    assert.match(op?.message ?? "", /Skipped 2 lines/);
+    assert.match(op?.message ?? "", /Skipped 3 lines/);
 
-    // A new capture repeats the old lines and adds one: only the new line is sent, and its citation resolves.
+    // A new capture repeats the old lines and adds one: only the new line (plus the short label next to it) is sent, and its citation resolves.
     await f.addEvidence("ev-2", [...NEWS, FUNDING]);
     const third = await f.service.extractEvents("acme");
     assert.equal(third.status, "proposed");
     assert.equal(third.proposed, 1);
-    assert.deepEqual(f.calls[1], ["ev-2:span-003"], "only the unseen line reached the model");
-    assert.equal(await f.ledgerCount(), 3);
+    assert.deepEqual(f.calls[1], ["ev-2:span-003", "ev-2:span-004"], "only the unseen line and a short label reached the model");
+    assert.equal(await f.ledgerCount(), 4);
   } finally {
     await f.mf.dispose();
   }
@@ -109,12 +117,12 @@ test("a failed run marks nothing as read, and the kill switch reads everything a
 
     f.setMode("events");
     await f.service.extractEvents("acme");
-    assert.equal(await f.ledgerCount(), 2);
+    assert.equal(await f.ledgerCount(), 3);
 
     process.env.EVENT_DELTA_EXTRACTION = "off";
     try {
       await f.service.extractEvents("acme");
-      assert.equal(f.calls.at(-1)?.length, 2, "kill switch: everything is sent again");
+      assert.equal(f.calls.at(-1)?.length, 3, "kill switch: everything is sent again");
     } finally {
       delete process.env.EVENT_DELTA_EXTRACTION;
     }

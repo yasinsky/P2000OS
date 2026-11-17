@@ -256,6 +256,7 @@ export interface EventDeltaReport {
   sent: number;
   skippedProcessed: number;
   skippedChrome: number;
+  skippedShort: number;
   /** Lines the model read, to mark as processed (only after a completed run). */
   readUnits: Array<{ unitId: string; evidenceId: string }>;
 }
@@ -299,6 +300,7 @@ export async function extractEventCandidates(input: {
       sent: selection.fresh.length,
       skippedProcessed: selection.skippedProcessed,
       skippedChrome: selection.skippedChrome,
+      skippedShort: selection.skippedShort,
       readUnits: selection.fresh.map((span, index) => ({ unitId: selection!.freshUnitIds[index], evidenceId: span.evidenceId })),
     };
     // Nothing new to read: no model call, no cost.
