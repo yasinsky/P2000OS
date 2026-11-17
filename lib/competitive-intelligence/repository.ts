@@ -1637,6 +1637,15 @@ export class D1CompetitiveIntelligenceRepository {
     return privateIds;
   }
 
+  /** Soft removal of an accepted knowledge item: kept for audit, skipped by every reader. */
+  async removeKnowledgeItem(id: string, companyId: string | null, removedAt = new Date().toISOString()) {
+    const result = await this.db.prepare(`
+      UPDATE ci_company_knowledge_items SET removed_at = ?
+      WHERE id = ? AND removed_at IS NULL ${companyId ? "AND company_id = ?" : ""}
+    `).bind(...[removedAt, id, ...(companyId ? [companyId] : [])]).run();
+    return Number(result.meta.changes ?? 0) > 0;
+  }
+
   async listProductOverrides(companyId: string) {
     return listProductOverrides(this.db, companyId);
   }
@@ -1649,7 +1658,7 @@ export class D1CompetitiveIntelligenceRepository {
         created_at AS createdAt, updated_at AS updatedAt,
         relevance, relevance_source AS relevanceSource
       FROM ci_company_knowledge_items
-      WHERE company_id = ? ORDER BY created_at DESC, id
+      WHERE company_id = ? AND removed_at IS NULL ORDER BY created_at DESC, id
     `).bind(companyId).all<Row>();
     return Promise.all(result.results.map(async (row): Promise<CiCompanyKnowledgeItem> => {
       const sources = await this.db.prepare(`

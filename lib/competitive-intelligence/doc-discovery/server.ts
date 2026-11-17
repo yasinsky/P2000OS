@@ -224,7 +224,7 @@ export function getDocDiscoveryServices() {
     loadReadingInputs: async (companyId) => {
       const repository = getCiRepository();
       const company = await repository.getCompany(companyId);
-      const own = await db.prepare("SELECT k.id, k.topic, k.statement FROM ci_company_knowledge_items k JOIN ci_companies c ON c.id = k.company_id WHERE c.is_self = 1 ORDER BY k.created_at DESC LIMIT 80").all<{ id: string; topic: string; statement: string }>().catch(() => ({ results: [] as Array<{ id: string; topic: string; statement: string }> }));
+      const own = await db.prepare("SELECT k.id, k.topic, k.statement FROM ci_company_knowledge_items k JOIN ci_companies c ON c.id = k.company_id WHERE c.is_self = 1 AND k.removed_at IS NULL ORDER BY k.created_at DESC LIMIT 80").all<{ id: string; topic: string; statement: string }>().catch(() => ({ results: [] as Array<{ id: string; topic: string; statement: string }> }));
       const evidence = await db.prepare("SELECT e.id, e.title FROM ci_evidence e JOIN ci_sources s ON s.id = e.source_id WHERE e.company_id = ? AND s.source_type IN ('website','corporate_website','product_page') ORDER BY e.retrieved_at DESC LIMIT 40").bind(companyId).all<{ id: string; title: string }>().catch(() => ({ results: [] as Array<{ id: string; title: string }> }));
       return {
         ownFeatures: own.results.map((row) => ({ id: row.id, label: `${row.topic}: ${row.statement}`.slice(0, 160) })),

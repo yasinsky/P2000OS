@@ -1,3 +1,4 @@
+import { RemoveKnowledgeButton } from "../../../../../components/rail/remove-knowledge-button";
 import { FeatureRelevanceSelect } from "../../../../../components/rail/feature-relevance-select";
 import type { Metadata } from "next";
 import { WorkingContextLink as Link } from "../../../../../components/rail/working-context-link";
@@ -362,6 +363,7 @@ export default async function CompanyPage({
                 </div>
                 <strong>{item.statement}</strong>
                 {item.topic === "product" && !company.isSelf ? <FeatureRelevanceSelect itemId={item.id} relevance={item.relevance} source={item.relevanceSource} /> : null}
+                {company.status === "active" ? <div className="mt-1"><RemoveKnowledgeButton itemId={item.id} /></div> : null}
               </div>
               <div className="ci-knowledge-sources">
                 <small>Why we know this</small>
@@ -445,18 +447,26 @@ export default async function CompanyPage({
 function EventHistory({ events }: { events: CiEvent[] }) {
   if (!events.length) return <p className="text-sm text-ink-muted">No events yet.</p>;
   const sorted = [...events].sort((left, right) => right.eventDate.localeCompare(left.eventDate) || right.createdAt.localeCompare(left.createdAt));
+  const isSet = (event: CiEvent) => event.state === "rejected" || Boolean(event.supersededById);
+  const row = (event: CiEvent) => (
+    <li key={event.id} className={`flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 text-sm ${isSet(event) ? "text-ink-muted" : "text-ink"}`}>
+      <span className="w-24 shrink-0 font-mono text-xs">{formatEventDate(event)}</span>
+      <span className="min-w-0 flex-1">{event.description}</span>
+      <span className="text-xs text-ink-muted">{CI_EVENT_TYPE_LABELS[event.eventType]} · {event.origin === "manual" ? "manual" : "extracted"} · {event.supersededById ? "corrected" : event.state}{event.rejectionReason ? ` (${event.rejectionReason})` : ""}{event.citations.length ? ` · ${event.citations.length} citation${event.citations.length === 1 ? "" : "s"}` : ""}</span>
+    </li>
+  );
+  const current = sorted.filter((event) => !isSet(event));
+  const set = sorted.filter(isSet);
   return (
     <div>
-      <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-muted">Event history · all states</h3>
-      <ul className="divide-y divide-line">
-        {sorted.map((event) => (
-          <li key={event.id} className={`flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 text-sm ${event.state === "rejected" || event.supersededById ? "text-ink-muted" : "text-ink"}`}>
-            <span className="w-24 shrink-0 font-mono text-xs">{formatEventDate(event)}</span>
-            <span className="min-w-0 flex-1">{event.description}</span>
-            <span className="text-xs text-ink-muted">{CI_EVENT_TYPE_LABELS[event.eventType]} · {event.origin === "manual" ? "manual" : "extracted"} · {event.supersededById ? "corrected" : event.state}{event.rejectionReason ? ` (${event.rejectionReason})` : ""}{event.citations.length ? ` · ${event.citations.length} citation${event.citations.length === 1 ? "" : "s"}` : ""}</span>
-          </li>
-        ))}
-      </ul>
+      <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-muted">Event history</h3>
+      {current.length ? <ul className="divide-y divide-line">{current.map(row)}</ul> : null}
+      {set.length ? (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-xs text-ink-muted">Rejected or corrected ({set.length}) · already excluded from the timeline and analysis; kept as a record</summary>
+          <ul className="divide-y divide-line">{set.map(row)}</ul>
+        </details>
+      ) : null}
     </div>
   );
 }
