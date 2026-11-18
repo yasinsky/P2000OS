@@ -50,6 +50,16 @@ export function accessVerdict(location) {
   }
 }
 
+// The app answers access and workspace refusals with {"error":"CODE"}; naming it shows which check refused.
+export function errorCodeVerdict(body) {
+  try {
+    const code = JSON.parse(body)?.error;
+    return typeof code === "string" && /^[A-Z0-9_]{3,64}$/.test(code) ? ` App reported error=${code}.` : "";
+  } catch {
+    return "";
+  }
+}
+
 /** Edge-side "try again" answers. A 500, an error page or a login redirect is never retried. */
 const TRANSIENT_STATUSES = new Set([502, 503, 504]);
 
@@ -104,7 +114,7 @@ export async function checkPage(fetchPage, url, marker, headers, expectedRedirec
   if (response.status !== 200 || !response.headers.get("content-type")?.includes("text/html") ||
       /Worker threw exception|Error 1101|Internal Server Error/i.test(body) || !body.includes(marker)) {
     const location = response.headers.get("location");
-    const verdict = location?.includes("cloudflareaccess.com") ? accessVerdict(location) : "";
+    const verdict = (location?.includes("cloudflareaccess.com") ? accessVerdict(location) : "") + errorCodeVerdict(body);
     throw new Error(`Smoke failed: ${new URL(url).pathname} (HTTP ${response.status}, expected page content missing or error). Login redirects do not count as success.${verdict}`);
   }
 }

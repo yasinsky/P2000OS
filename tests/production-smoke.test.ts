@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { accessVerdict, checkPage, checkPageWithRetry, smokeRoutes } from "../scripts/smoke-production.mjs";
+import { accessVerdict, errorCodeVerdict, checkPage, checkPageWithRetry, smokeRoutes } from "../scripts/smoke-production.mjs";
 
 test("production smoke requires real detail records and covers all affected routes", () => {
   assert.throws(() => smokeRoutes({}), /SMOKE_COMPANY_ID/);
@@ -125,4 +125,10 @@ test("smoke retries a brief 503 or missing marker after a deploy but still fails
       "https://app.pmm.zone/settings", "Cost &amp; currency", {}, undefined, quiet), /Smoke failed/);
     assert.equal(calls, 1);
   }
+});
+
+test("an app error code is named in the smoke failure, other bodies are not", () => {
+  assert.equal(errorCodeVerdict('{"error":"ACCESS_ASSERTION_REJECTED"}'), " App reported error=ACCESS_ASSERTION_REJECTED.");
+  assert.equal(errorCodeVerdict('{"error":"anything <script> goes"}'), "");
+  assert.equal(errorCodeVerdict("<html>Forbidden</html>"), "");
 });
