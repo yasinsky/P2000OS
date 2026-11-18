@@ -1,4 +1,4 @@
-import { workspaceDb } from "./workspace/server";
+import { currentWorkspace, workspaceDb } from "./workspace/server";
 import { and, desc, eq, gte, isNull, lte, or } from "drizzle-orm";
 import { getDb } from "../db";
 import {
@@ -603,18 +603,28 @@ function mapWorkflowBreakdown(row: WorkflowBreakdownRow, countLabel: "usage even
   };
 }
 
+/**
+ * Links a usage row to the record its workflow names. Each join compares the record's primary key
+ * with the id cut out of `u.workflow`, so SQLite looks the record up by key. The earlier form
+ * (`u.workflow = 'prefix-' || scan.id`) cannot use an index and scanned the whole table for every
+ * usage row, which cost millions of rows read per dashboard view.
+ */
+function workflowId(prefix: string) {
+  return `CASE WHEN u.workflow GLOB '${prefix}*' THEN substr(u.workflow, length('${prefix}') + 1) END`;
+}
+
 function workflowContextJoins() {
   return `
     LEFT JOIN ci_company_profile_scan_runs scan
-      ON u.workflow = 'ci-company-profile-' || scan.id
+      ON scan.id = ${workflowId("ci-company-profile-")}
     LEFT JOIN ci_companies scan_company ON scan_company.id = scan.company_id
     LEFT JOIN ci_evidence evidence
-      ON u.workflow = 'ci-evidence-' || evidence.id
+      ON evidence.id = ${workflowId("ci-evidence-")}
     LEFT JOIN ci_companies evidence_company ON evidence_company.id = evidence.company_id
     LEFT JOIN ci_profile_proposal_runs proposal
-      ON u.workflow = 'ci-evidence-profile-proposal-' || proposal.id
+      ON proposal.id = ${workflowId("ci-evidence-profile-proposal-")}
     LEFT JOIN ci_companies proposal_company ON proposal_company.id = proposal.company_id
-    LEFT JOIN ci_dossiers dossier ON u.workflow = 'ci-dossier-' || dossier.id
+    LEFT JOIN ci_dossiers dossier ON dossier.id = ${workflowId("ci-dossier-")}
     LEFT JOIN ci_companies dossier_company ON dossier_company.id = dossier.company_id
     LEFT JOIN ci_operations workflow_operation ON workflow_operation.id = CASE
       WHEN u.workflow GLOB 'ci-signals-*' THEN substr(u.workflow, length('ci-signals-') + 1)
@@ -997,7 +1007,23 @@ export async function getCostLabOverview(input: Date | CostPeriod = new Date(), 
 
 /** Aggregates used by the full cost-analysis page without returning event rows. */
 /** Rows for the company and task totals: every workflow in the period, priced or not, including search and capture. */
-export async function getSpendTotalRows(period: { start: Date; endExclusive: Date }): Promise<SpendTotalRow[]> {
+const SPEND_TOTALS_TTL_MS = 120_000;
+const spendTotalsCache = new Map<string, { at: number; rows: Promise<SpendTotalRow[]> }>();
+
+/** The dashboard and every deploy smoke check load this; repeat views within two minutes reuse one read. */
+export function getSpendTotalRows(period: { start: Date; endExclusive: Date }): Promise<SpendTotalRow[]> {
+  const key = `${currentWorkspace().id}|${period.start.toISOString()}|${period.endExclusive.toISOString()}`;
+  const cached = spendTotalsCache.get(key);
+  if (cached && Date.now() - cached.at < SPEND_TOTALS_TTL_MS) return cached.rows;
+  const rows = readSpendTotalRows(period);
+  spendTotalsCache.set(key, { at: Date.now(), rows });
+  // A failed read must not be served again; drop it so the next view retries.
+  rows.catch(() => { if (spendTotalsCache.get(key)?.rows === rows) spendTotalsCache.delete(key); });
+  if (spendTotalsCache.size > 50) spendTotalsCache.delete(spendTotalsCache.keys().next().value!);
+  return rows;
+}
+
+async function readSpendTotalRows(period: { start: Date; endExclusive: Date }): Promise<SpendTotalRow[]> {
   const result = await measureDbQuery("cost_lab.costs.spend_totals", () => workspaceDb().prepare(`
     SELECT u.workflow,
       COALESCE(metadata_company.name, scan_company.name, evidence_company.name, proposal_company.name, dossier_company.name, operation_company.name) AS companyName,
