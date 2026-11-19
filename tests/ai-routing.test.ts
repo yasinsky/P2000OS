@@ -1317,3 +1317,29 @@ test("a refused credential takes the provider out of the rest of the run", async
   assert.notEqual(result.attempts[1].providerId, "google");
   assert.equal(openaiAdapter.invocations.length, 1);
 });
+
+test("providers get headroom beyond the planned answer size, and a repair after a cut-off gets more and thinks less", async () => {
+  const seen: Array<{ maxOutputTokens?: number; reasoningEffort?: string }> = [];
+  const adapter = new DeterministicMockProvider("mock", [
+    { status: "invalid_response", errorCode: "PROVIDER_RESPONSE_INCOMPLETE", rawOutput: '{"ok":' },
+    { status: "success", rawOutput: { ok: true } },
+  ]);
+  const original = adapter.invoke.bind(adapter);
+  adapter.invoke = async (request) => {
+    seen.push({ maxOutputTokens: request.maxOutputTokens, reasoningEffort: request.reasoningEffort });
+    return original(request);
+  };
+  const router = new SharedAiReasoningRouter({
+    policy: routingPolicyV1,
+    models: new StaticModelRegistry(profiles()),
+    modulePolicies: new ModulePolicyRegistry(),
+    adapters: new ProviderAdapterRegistry([adapter]),
+    repository: new InMemoryRoutingRepository(),
+    telemetry: new TelemetrySpy(),
+    now: () => new Date("2026-07-26T12:00:00Z"),
+  });
+  const result = await router.execute(task({ taskId: "cutoff-repair", taskKind: "research_synthesis", expectedOutputTokens: 1_000 }));
+  assert.equal(result.status, "completed");
+  assert.deepEqual(seen.map((item) => item.maxOutputTokens), [2_000, 3_000]);
+  assert.deepEqual(seen.map((item) => item.reasoningEffort), [undefined, "low"]);
+});

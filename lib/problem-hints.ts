@@ -18,7 +18,7 @@ const BY_CODE: Record<string, ProblemHint> = {
     fix: AI_KEYS_FIX,
   },
   PROVIDER_UNAVAILABLE: {
-    message: "The AI provider could not be reached or no AI key is connected. Connect or check a key, then retry.",
+    message: "No AI attempt produced a usable answer. The provider may have been unreachable or over its limits, or no key is connected. Retry; if it repeats, check keys and models.",
     fix: AI_KEYS_FIX,
   },
   PROVIDER_AUTH_ERROR: {
@@ -71,7 +71,7 @@ export function explainProblem(input: { code?: string | null; message?: string |
 export function stalledWorkHint(kind: "analysis" | "scan"): ProblemHint {
   return kind === "analysis"
     ? {
-        message: "AI analysis did not finish, so this file is stored but not yet in the knowledge base or timeline. Retry the analysis; if it keeps failing, connect or check an AI key.",
+        message: "AI analysis did not finish, so this file is stored but not yet in the knowledge base or timeline. Retry the analysis; if it keeps failing, check the keys and models in Settings.",
         fix: AI_KEYS_FIX,
       }
     : {
