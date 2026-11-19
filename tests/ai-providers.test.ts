@@ -339,3 +339,13 @@ test("confidential provider approval requires a complete explicit attestation", 
     },
   });
 });
+
+test("Anthropic schema preparation turns a nullable enum into a union", () => {
+  const prepared = prepareAnthropicOutputSchema({
+    type: "object",
+    properties: { complianceType: { type: ["string", "null"], enum: ["mandatory", "guidance", null] } },
+  }) as { properties: { complianceType: unknown } };
+  assert.deepEqual(prepared.properties.complianceType, {
+    anyOf: [{ type: "string", enum: ["mandatory", "guidance"] }, { type: "null" }],
+  });
+});

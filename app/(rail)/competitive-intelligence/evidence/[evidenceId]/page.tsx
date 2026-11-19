@@ -98,7 +98,7 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
         </>}
         title={evidence.title}
         description={`Immutable evidence ${evidence.id} · version ${evidence.versionNumber}`}
-        actions={evidence.companyStatus !== "archived" && !searchGrounded ? <ApiActionButton
+        actions={evidence.companyStatus !== "archived" ? <ApiActionButton
           endpoint={`/api/v1/competitive-intelligence/evidence/${evidence.id}/process`}
           pendingLabel="Analyzing… (up to a minute)"
           success="Evidence processing finished."

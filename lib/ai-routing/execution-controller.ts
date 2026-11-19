@@ -329,6 +329,8 @@ export class ExecutionController {
         1,
         remainingLatencyMs - fallbackReserveMs,
       );
+      // A repair that follows a cut-off answer gets more room and less thinking.
+      const afterIncomplete = next.type === "repair" && next.retryReason === "incomplete_output";
       const request: ModelInvocationRequest = {
         model,
         systemInstructions:
@@ -352,8 +354,13 @@ export class ExecutionController {
             : task.input,
         outputSchema: task.outputSchema ?? task.validation.schema,
         outputFormat: task.outputFormat,
-        maxOutputTokens: task.expectedOutputTokens,
-        reasoningEffort: task.taskKind === "extraction" ? "low" : undefined,
+        // Reasoning models spend part of this cap on thinking, so the planned answer size alone ran out
+        // ("max_output_tokens") on long structured outputs. The cap is a limit, not a charge.
+        maxOutputTokens: Math.min(
+          model.maxOutputTokens ?? Number.POSITIVE_INFINITY,
+          Math.ceil(task.expectedOutputTokens * (afterIncomplete ? 3 : 2)),
+        ),
+        reasoningEffort: task.taskKind === "extraction" || afterIncomplete ? "low" : undefined,
         timeoutMs: Math.min(
           model.operationalProfile.timeoutMs,
           plan.retryPolicy.maxAttemptLatencyMs ?? Number.POSITIVE_INFINITY,

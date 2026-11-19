@@ -56,6 +56,22 @@ export function prepareAnthropicOutputSchema(value: unknown): unknown {
   if (!value || typeof value !== "object") return value;
 
   const input = value as Record<string, unknown>;
+  // Anthropic rejects an enum under a `type` list that includes "null" ("Enum value ... does not
+  // match declared type"). Spell the nullable enum as a union, which it accepts.
+  if (Array.isArray(input.type) && input.type.includes("null") && Array.isArray(input.enum)) {
+    const { type, enum: values, ...rest } = input;
+    const concrete = (type as unknown[]).filter((item) => item !== "null");
+    return {
+      anyOf: [
+        prepareAnthropicOutputSchema({
+          ...rest,
+          type: concrete.length === 1 ? concrete[0] : concrete,
+          enum: (values as unknown[]).filter((item) => item !== null),
+        }),
+        { type: "null" },
+      ],
+    };
+  }
   const output: Record<string, unknown> = {};
   const enforcedAfterGeneration: string[] = [];
   for (const [key, item] of Object.entries(input)) {
