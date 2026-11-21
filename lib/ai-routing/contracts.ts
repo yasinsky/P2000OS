@@ -35,6 +35,7 @@ export type FailureType =
   | "timeout"
   | "rate_limit"
   | "temporary_provider_failure"
+  | "subrequest_limit"
   | "authentication_failure"
   | "request_rejected"
   | "refusal"

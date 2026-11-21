@@ -19,6 +19,7 @@ export interface OutputValidationResult {
     | "timeout"
     | "rate_limit"
     | "temporary_provider_failure"
+    | "subrequest_limit"
     | "authentication_failure"
     | "request_rejected"
     | "refusal"
@@ -34,6 +35,11 @@ export interface OutputValidationResult {
 export function normalizeProviderFailure(result: ModelInvocationResult) {
   if (result.status === "timeout" || result.errorCode === "PROVIDER_TIMEOUT") {
     return { failureType: "timeout" as const, responseCategory: "transient_timeout" };
+  }
+  // The Worker ran out of outbound calls for this invocation. Every later call fails the same
+  // way whichever provider it goes to, so this is not a provider fault and retrying is futile.
+  if (/too many subrequests/i.test(result.errorMessage ?? "")) {
+    return { failureType: "subrequest_limit" as const, responseCategory: "worker_subrequest_limit" };
   }
   switch (result.errorCode) {
     case "PROVIDER_RATE_LIMIT":

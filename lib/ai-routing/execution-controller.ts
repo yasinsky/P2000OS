@@ -109,6 +109,8 @@ function failureCode(failureType?: string) {
       return "PROVIDER_TIMEOUT";
     case "rate_limit":
       return "PROVIDER_RATE_LIMIT";
+    case "subrequest_limit":
+      return "WORKER_SUBREQUEST_LIMIT";
     case "authentication_failure":
       return "PROVIDER_AUTH_ERROR";
     case "request_rejected":
@@ -131,6 +133,8 @@ function publicFailureReason(failureType?: string) {
       return "The provider timed out and the retry policy was exhausted.";
     case "rate_limit":
       return "The provider rate limit prevented a successful attempt.";
+    case "subrequest_limit":
+      return "This request used up its allowance of outbound calls, so no further model call could be made.";
     case "authentication_failure":
       return "Provider authentication or authorization failed.";
     case "request_rejected":
@@ -397,7 +401,10 @@ export class ExecutionController {
       } finally {
         if (acquired) this.dependencies.concurrency?.release(model);
       }
-      this.dependencies.providerHealthMonitor?.record(invocation);
+      // An exhausted Worker says nothing about the provider's health.
+      if (!/too many subrequests/i.test(invocation.errorMessage ?? "")) {
+        this.dependencies.providerHealthMonitor?.record(invocation);
+      }
       const validation = validateOutput(
         invocation,
         task,

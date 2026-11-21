@@ -35,6 +35,7 @@ const reasons: Record<string, string> = {
   PROVIDER_RATE_LIMIT: "the provider was rate limiting requests",
   PROVIDER_AUTH_ERROR: "a provider key was refused",
   PROVIDER_REQUEST_REJECTED: "the provider rejected the request",
+  WORKER_SUBREQUEST_LIMIT: "the app used up its per-request allowance of outbound calls",
   PROVIDER_UNAVAILABLE: "the provider was unavailable or gave an unusable reply",
   OUTPUT_PARSE_FAILED: "the reply was not valid JSON",
   OUTPUT_SCHEMA_FAILED: "the reply did not match the expected format",
