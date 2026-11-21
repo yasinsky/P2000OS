@@ -266,6 +266,8 @@ export interface ProviderHealth {
   recentRateLimitRate?: number;
   averageLatencyMs?: number;
   lastSuccessfulRequestAt?: string;
+  /** After a rate limit, routing prefers other providers until this time (ISO). */
+  rateLimitedUntil?: string;
   checkedAt: string;
 }
 

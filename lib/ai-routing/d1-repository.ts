@@ -304,6 +304,8 @@ export class D1RoutingRepository implements RoutingRepository {
   /**
    * Evidence for every model of one (module, task kind, format, tier) in a single grouped
    * query over a bounded window, cached briefly. Replaces one 500-row join per model per task.
+   * Success, acceptance and quality are credited only to the attempt whose output passed
+   * validation, so a fallback's success is not credited to the primary that failed.
    */
   private evidenceForTask(task: NormalizedAiTaskRequest) {
     const key = [task.moduleId, task.taskKind, task.outputFormat, task.qualityTier].join("|");
@@ -331,11 +333,12 @@ export class D1RoutingRepository implements RoutingRepository {
         .prepare(
           `SELECT a.provider_id AS providerId, a.model_id AS modelId,
             COUNT(DISTINCT r.task_id) AS sampleCount,
-            COUNT(DISTINCT CASE WHEN r.final_status IN ('completed','completed_with_warnings')
+            COUNT(DISTINCT CASE WHEN a.validation_passed
+              AND r.final_status IN ('completed','completed_with_warnings')
               THEN r.task_id END) AS successCount,
             SUM(CASE WHEN a.validation_passed THEN 1 ELSE 0 END) AS schemaPassCount,
-            COUNT(DISTINCT CASE WHEN f.outcome = 'accepted' THEN r.task_id END) AS acceptedCount,
-            COUNT(DISTINCT CASE WHEN f.outcome = 'rejected' THEN r.task_id END) AS rejectedCount,
+            COUNT(DISTINCT CASE WHEN a.validation_passed AND f.outcome = 'accepted' THEN r.task_id END) AS acceptedCount,
+            COUNT(DISTINCT CASE WHEN a.validation_passed AND f.outcome = 'rejected' THEN r.task_id END) AS rejectedCount,
             SUM(CASE WHEN a.provider_result_status = 'timeout' THEN 1 ELSE 0 END) AS timeoutCount,
             SUM(CASE WHEN a.provider_result_status = 'provider_error' THEN 1 ELSE 0 END)
               AS providerErrorCount,
@@ -356,7 +359,7 @@ export class D1RoutingRepository implements RoutingRepository {
           FROM ai_task_feedback f
           JOIN ai_task_runs r ON r.task_id = f.task_id
           JOIN ai_task_attempts a ON a.task_id = r.task_id
-          WHERE ${filter} AND f.scores_json IS NOT NULL`,
+          WHERE ${filter} AND f.scores_json IS NOT NULL AND a.validation_passed`,
         )
         .bind(...binds)
         .all<Record<string, unknown>>(),

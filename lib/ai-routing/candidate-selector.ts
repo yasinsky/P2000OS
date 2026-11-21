@@ -401,6 +401,20 @@ export async function evaluateCandidates(
     const rank = task.qualityTier === "economy" ? dependencies.economyOrder?.indexOf(providerId) ?? -1 : -1;
     return rank < 0 ? Number.POSITIVE_INFINITY : rank;
   };
+  // Skip a provider that just rate limited, but only while another eligible model remains.
+  const coolingDown = (providerId: string) => {
+    const until = dependencies.providerHealth?.get(providerId)?.rateLimitedUntil;
+    return until != null && Date.parse(until) > now.getTime();
+  };
+  const hasAlternative = candidates.some((item) => item.eligible && !coolingDown(item.providerId));
+  if (hasAlternative) {
+    for (const item of candidates) {
+      if (item.eligible && coolingDown(item.providerId)) {
+        item.eligible = false;
+        item.exclusionReasons = [...item.exclusionReasons, "PROVIDER_RATE_LIMIT_COOLDOWN"];
+      }
+    }
+  }
   return candidates.sort((left, right) => {
     if (left.eligible !== right.eligible) return left.eligible ? -1 : 1;
     const rankDifference = economyRank(left.providerId) - economyRank(right.providerId);
