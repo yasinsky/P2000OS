@@ -1343,3 +1343,34 @@ test("providers get headroom beyond the planned answer size, and a repair after 
   assert.deepEqual(seen.map((item) => item.maxOutputTokens), [2_000, 3_000]);
   assert.deepEqual(seen.map((item) => item.reasoningEffort), [undefined, "low"]);
 });
+
+test("a provider that just rate limited is skipped while another is eligible, then returns after the cooldown", async () => {
+  const at = new Date("2026-08-31T12:00:00Z");
+  const monitor = new ProviderHealthMonitor();
+  monitor.record(
+    { providerId: "google", modelId: "gemini-3.1-flash-lite", status: "provider_error", errorCode: "PROVIDER_RATE_LIMIT", latencyMs: 5 } as never,
+    at,
+  );
+  const build = (nowIso: string) => {
+    const google = new DeterministicMockProvider("google", [{ status: "success", rawOutput: { ok: true } }]);
+    const openai = new DeterministicMockProvider("openai", [{ status: "success", rawOutput: { ok: true } }]);
+    const router = new SharedAiReasoningRouter({
+      policy: routingPolicyV1,
+      models: new StaticModelRegistry(createProviderModelProfiles({ GEMINI_API_KEY: "test", OPENAI_API_KEY: "test" })),
+      modulePolicies: new ModulePolicyRegistry(),
+      adapters: new ProviderAdapterRegistry([google, openai]),
+      repository: new InMemoryRoutingRepository(),
+      telemetry: new TelemetrySpy(),
+      providerHealth: monitor.values,
+      now: () => new Date(nowIso),
+    });
+    return { router, google, openai };
+  };
+  const during = build("2026-08-31T12:00:30Z");
+  const first = await during.router.execute(task({ taskId: "cooldown-1", qualityTier: "economy" }));
+  assert.equal(first.attempts[0].providerId, "openai");
+  assert.equal(during.google.invocations.length, 0);
+  const after = build("2026-08-31T12:05:00Z");
+  const second = await after.router.execute(task({ taskId: "cooldown-2", qualityTier: "economy" }));
+  assert.equal(second.attempts[0].providerId, "google");
+});

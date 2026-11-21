@@ -8,9 +8,13 @@ type Observation = {
   at: string;
 };
 
+/** How long a provider that just rate limited is deprioritised. */
+export const RATE_LIMIT_COOLDOWN_MS = 90_000;
+
 export class ProviderHealthMonitor {
   readonly values = new Map<string, ProviderHealth>();
   private readonly observations = new Map<string, Observation[]>();
+  private readonly cooldowns = new Map<string, number>();
 
   constructor(private readonly windowSize = 50) {}
 
@@ -22,6 +26,11 @@ export class ProviderHealthMonitor {
       latencyMs: result.latencyMs,
       at: at.toISOString(),
     });
+    if (result.status !== "success" && result.errorCode?.toLowerCase().includes("rate")) {
+      this.cooldowns.set(result.providerId, at.getTime() + RATE_LIMIT_COOLDOWN_MS);
+    } else if (result.status === "success") {
+      this.cooldowns.delete(result.providerId);
+    }
     if (providerObservations.length > this.windowSize) providerObservations.shift();
     this.observations.set(result.providerId, providerObservations);
 
@@ -50,6 +59,9 @@ export class ProviderHealthMonitor {
       lastSuccessfulRequestAt: providerObservations
         .filter((item) => item.status === "success")
         .at(-1)?.at,
+      rateLimitedUntil: this.cooldowns.has(result.providerId)
+        ? new Date(this.cooldowns.get(result.providerId)!).toISOString()
+        : undefined,
       checkedAt: at.toISOString(),
     });
   }
