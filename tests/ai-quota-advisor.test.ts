@@ -130,3 +130,25 @@ test("task estimates use reported cost first and estimated cost as fallback", as
     sampleSize: 0,
   });
 });
+
+test("quota checks share one snapshot per scope within the TTL and refresh after it", async () => {
+  const repository = new InMemoryAiQuotaAdvisorRepository();
+  for (let index = 0; index < 4; index += 1) repository.addAttempt(attempt(index));
+  let clock = new Date(NOW);
+  const advisor = new AiQuotaAdvisor(repository, 2, () => clock);
+  await advisor.recordDecision("task_kind", scopeId, "accept");
+  let usageReads = 0;
+  const original = repository.getScopeUsage.bind(repository);
+  repository.getScopeUsage = async (...args) => {
+    usageReads += 1;
+    return original(...args);
+  };
+  await Promise.all([0.001, 0.002, 0.003].map((cost) => advisor.checkQuota("task_kind", scopeId, cost)));
+  const afterFirst = usageReads;
+  assert.ok(afterFirst > 0);
+  await advisor.checkQuota("task_kind", scopeId, 0.004);
+  assert.equal(usageReads, afterFirst, "a second check inside the TTL reads nothing");
+  clock = new Date(Date.parse(NOW) + 31_000);
+  await advisor.checkQuota("task_kind", scopeId, 0.004);
+  assert.ok(usageReads > afterFirst, "the snapshot refreshes after the TTL");
+});

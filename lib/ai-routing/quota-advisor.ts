@@ -177,7 +177,21 @@ function toUsd(value: number | null) {
   return value == null ? null : value / MICROS_PER_USD;
 }
 
+const QUOTA_SNAPSHOT_TTL_MS = 30_000;
+
+interface QuotaSnapshot {
+  enforced: boolean;
+  quotaUsd?: number;
+  spentUsd?: number;
+  windowHours: number;
+}
+
 export class AiQuotaAdvisor implements QuotaChecker {
+  private readonly snapshots = new Map<
+    string,
+    { expiresAt: number; value: Promise<QuotaSnapshot> }
+  >();
+
   constructor(
     private readonly repository: AiQuotaAdvisorRepository,
     private readonly absoluteMaxCostUsd: number,
@@ -310,6 +324,7 @@ export class AiQuotaAdvisor implements QuotaChecker {
     customAmountUsd?: number,
   ) {
     const scope = { scopeType, scopeId } satisfies AiQuotaScopeRef;
+    this.snapshots.delete(`${scopeType}:${scopeId}`);
     const current = await this.refresh(scope);
     const updatedAt = this.now().toISOString();
     if (decision === "accept") {
@@ -349,23 +364,54 @@ export class AiQuotaAdvisor implements QuotaChecker {
     return this.refresh(scope);
   }
 
+  /**
+   * One snapshot per scope, reused for QUOTA_SNAPSHOT_TTL_MS. Routing asks about the same
+   * scope once per candidate model and again for every task of a workflow; each uncached
+   * check costs several D1 queries. Spend can lag by at most the TTL.
+   */
+  private async quotaSnapshot(scope: AiQuotaScopeRef): Promise<QuotaSnapshot> {
+    const key = `${scope.scopeType}:${scope.scopeId}`;
+    const nowMs = this.now().getTime();
+    const cached = this.snapshots.get(key);
+    if (cached && cached.expiresAt > nowMs) return cached.value;
+    const pending = (async (): Promise<QuotaSnapshot> => {
+      const view = await this.refresh(scope);
+      if (
+        view.sampleSize < MIN_SAMPLE
+        || (view.calibrationState !== "accepted" && view.calibrationState !== "custom")
+        || view.quotaUsd == null
+      ) {
+        return { enforced: false, windowHours: view.windowHours };
+      }
+      const usage = await this.usage(scope, view.windowHours);
+      return {
+        enforced: true,
+        quotaUsd: view.quotaUsd,
+        windowHours: view.windowHours,
+        spentUsd: usage.trailingWindowCostMicros / MICROS_PER_USD,
+      };
+    })();
+    // Cache the promise so concurrent candidates share one lookup; drop it on failure.
+    const entry = { expiresAt: nowMs + QUOTA_SNAPSHOT_TTL_MS, value: pending };
+    this.snapshots.set(key, entry);
+    try {
+      return await pending;
+    } catch (error) {
+      this.snapshots.delete(key);
+      throw error;
+    }
+  }
+
   async checkQuota(
     scopeType: AiQuotaScopeType,
     scopeId: string,
     estimatedCostUsd: number,
   ): Promise<QuotaCheckResult> {
-    const scope = { scopeType, scopeId } satisfies AiQuotaScopeRef;
-    const view = await this.refresh(scope);
-    if (
-      view.sampleSize < MIN_SAMPLE
-      || (view.calibrationState !== "accepted" && view.calibrationState !== "custom")
-      || view.quotaUsd == null
-    ) {
+    const view = await this.quotaSnapshot({ scopeType, scopeId });
+    if (!view.enforced || view.quotaUsd == null || view.spentUsd == null) {
       return { allowed: true };
     }
-    const row = await this.repository.getScope(scope);
-    const usage = await this.usage(scope, row?.windowHours ?? 24);
-    const spentUsd = usage.trailingWindowCostMicros / MICROS_PER_USD;
+    const spentUsd = view.spentUsd;
     if (spentUsd + estimatedCostUsd <= view.quotaUsd) return { allowed: true };
     const failureCategory = scopeType === "framework"
       ? "WORKFLOW_BUDGET_EXCEEDED"
@@ -449,10 +495,23 @@ function rowToScope(row: Record<string, unknown>): AiQuotaScopeRecord {
   };
 }
 
-function scopeSql(scopeType: AiQuotaScopeType) {
-  return scopeType === "framework"
-    ? "r.framework_id = ?"
-    : "r.framework_id IS NULL AND (r.module_id || ':' || r.task_kind) = ?";
+/**
+ * Index-friendly scope predicate: `ai_task_runs_module_kind_idx` serves task_kind scopes and
+ * `ai_task_runs_framework_idx` serves framework scopes. A concatenated `module_id || ':' ||
+ * task_kind` comparison cannot use an index and read the whole runs table on every check.
+ * Task kinds never contain ':', so the id splits at the last one.
+ */
+function scopeSql(scope: AiQuotaScopeRef): { where: string; binds: string[] } {
+  if (scope.scopeType === "framework") {
+    return { where: "r.framework_id = ?", binds: [scope.scopeId] };
+  }
+  const split = scope.scopeId.lastIndexOf(":");
+  const moduleId = split < 0 ? scope.scopeId : scope.scopeId.slice(0, split);
+  const taskKind = split < 0 ? "" : scope.scopeId.slice(split + 1);
+  return {
+    where: "r.framework_id IS NULL AND r.module_id = ? AND r.task_kind = ?",
+    binds: [moduleId, taskKind],
+  };
 }
 
 export class D1AiQuotaAdvisorRepository implements AiQuotaAdvisorRepository {
@@ -508,7 +567,7 @@ export class D1AiQuotaAdvisorRepository implements AiQuotaAdvisorRepository {
     options: { now: string; windowHours: number; sampleSince: string; sampleLimit: number },
   ): Promise<ScopeUsageSnapshot> {
     const cutoff = addHours(new Date(options.now), -options.windowHours).toISOString();
-    const where = scopeSql(scope.scopeType);
+    const { where, binds } = scopeSql(scope);
     const [aggregate, sample] = await Promise.all([
       this.db.prepare(
         `SELECT COUNT(*) AS completedCount, MIN(a.completed_at) AS earliestCompletedAt,
@@ -519,7 +578,7 @@ export class D1AiQuotaAdvisorRepository implements AiQuotaAdvisorRepository {
         FROM ai_task_attempts a
         JOIN ai_task_runs r ON r.task_id = a.task_id
         WHERE ${where} AND a.completed_at <= ?`,
-      ).bind(cutoff, cutoff, scope.scopeId, options.now).first<Record<string, unknown>>(),
+      ).bind(cutoff, cutoff, ...binds, options.now).first<Record<string, unknown>>(),
       this.db.prepare(
         `SELECT COALESCE(a.reported_cost_usd_micros, a.estimated_cost_usd_micros) AS costMicros
         FROM ai_task_attempts a
@@ -527,7 +586,7 @@ export class D1AiQuotaAdvisorRepository implements AiQuotaAdvisorRepository {
         WHERE ${where} AND a.completed_at >= ? AND a.completed_at <= ?
           AND COALESCE(a.reported_cost_usd_micros, a.estimated_cost_usd_micros) IS NOT NULL
         ORDER BY a.completed_at DESC, a.id DESC LIMIT ?`,
-      ).bind(scope.scopeId, options.sampleSince, options.now, options.sampleLimit)
+      ).bind(...binds, options.sampleSince, options.now, options.sampleLimit)
         .all<Record<string, unknown>>(),
     ]);
     return {
