@@ -1374,3 +1374,31 @@ test("a provider that just rate limited is skipped while another is eligible, th
   const second = await after.router.execute(task({ taskId: "cooldown-2", qualityTier: "economy" }));
   assert.equal(second.attempts[0].providerId, "google");
 });
+
+test("an exhausted Worker call allowance fails fast: no retry, no fallback, and it does not hurt provider health", async () => {
+  const exhausted = {
+    status: "provider_error" as const,
+    errorCode: "PROVIDER_NETWORK_ERROR",
+    errorMessage: "Too many subrequests by single Worker invocation.",
+  };
+  const monitor = new ProviderHealthMonitor();
+  const google = new DeterministicMockProvider("google", [exhausted]);
+  const openai = new DeterministicMockProvider("openai", [{ status: "success", rawOutput: { ok: true } }]);
+  const router = new SharedAiReasoningRouter({
+    policy: routingPolicyV1,
+    models: new StaticModelRegistry(createProviderModelProfiles({ GEMINI_API_KEY: "test", OPENAI_API_KEY: "test" })),
+    modulePolicies: new ModulePolicyRegistry(),
+    adapters: new ProviderAdapterRegistry([google, openai]),
+    repository: new InMemoryRoutingRepository(),
+    telemetry: new TelemetrySpy(),
+    providerHealth: monitor.values,
+    providerHealthMonitor: monitor,
+    now: () => new Date("2026-08-31T12:00:00Z"),
+  });
+  const result = await router.execute(task({ taskId: "subrequests", qualityTier: "economy" }));
+  assert.equal(result.status, "unresolved");
+  assert.equal(result.attempts.length, 1);
+  assert.equal(result.attempts[0].failureCategory, "WORKER_SUBREQUEST_LIMIT");
+  assert.equal(openai.invocations.length, 0);
+  assert.equal(monitor.values.size, 0);
+});
