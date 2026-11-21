@@ -6,6 +6,7 @@ import { getRoutingSummary } from "../../../lib/ai-routing/usage-summary";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import { aggregateFeedback, renderFeedbackReportMarkdown } from "../../../lib/competitive-intelligence/feedback-aggregation";
 import { currentWorkspace, runtimeEnv, workspaceDb } from "../../../lib/workspace/server";
+import { getMemberUsage } from "../../../lib/member-usage";
 import { CONSUMPTION_SORTS, getUserConsumption, type ConsumptionSort, type UserConsumptionRow } from "../../../lib/user-consumption";
 import { getCostLabCostOverview, getSpendTotalRows } from "../../../lib/cost-lab-data";
 import { spendTotals, type SpendTotal } from "../../../lib/cost-lab-metrics";
@@ -22,7 +23,7 @@ export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const viewLabels: Record<DashboardView, string> = { spend: "Spend & usage", routing: "Routing", operations: "Operations", policy: "Policy review", users: "Per user" };
+const viewLabels: Record<DashboardView, string> = { spend: "Spend & usage", routing: "Routing", operations: "Operations", policy: "Policy review", users: "Per user", mine: "My usage" };
 const ranges = [{ id: "14d", label: "14 days" }, { id: "30d", label: "30 days" }, { id: "3m", label: "3 months" }] as const;
 
 async function safe<T>(name: string, load: () => Promise<T>): Promise<T | null> {
@@ -43,7 +44,9 @@ function href(view: DashboardView, range: string, scope?: string) {
 export default async function DashboardsPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
   const admin = currentWorkspace().role === "admin";
-  const views = DASHBOARD_VIEWS.filter((id) => id !== "users" || admin);
+  // Members land on their own usage; the admin keeps spend first and sees "My usage" last.
+  const views = DASHBOARD_VIEWS.filter((id) => id !== "mine" && (id !== "users" || admin));
+  views.splice(admin ? views.length : 0, 0, "mine");
   const view = resolveView(views, params.view);
   const sort = CONSUMPTION_SORTS.find((item) => item === params.sort) ?? "spend";
   const selection = resolveCostPeriodSelection({ range: params.range });
@@ -53,12 +56,14 @@ export default async function DashboardsPage({ searchParams }: { searchParams: S
     <>
       <PageHeader
         title="Dashboards"
-        description={view === "operations"
+        description={view === "mine"
+          ? "Your own spend this calendar month (UTC) against your allowance, what it went on, and your latest AI tasks. Only your data is shown."
+          : view === "operations"
           ? "Workspace operations across all dates: current work (up to 200), latest 50 history records by creation time, and latest 50 open issues. Company selection and spend date ranges do not filter this view."
           : view === "policy"
             ? "Read-only policy review from the latest 5,000 recorded decisions across all dates. Company selection and spend date ranges do not filter this view; proposals are not applied here."
             : `How PMM OS uses AI and what it costs, ${selection.current.label} (UTC). ${view === "routing" ? "Task and attempt metrics use this period; quota state uses its own rolling window. " : ""}Prompts and responses are not stored in usage telemetry.`}
-        actions={view !== "operations" && view !== "policy" ? ranges.map((item) => (
+        actions={view !== "operations" && view !== "policy" && view !== "mine" ? ranges.map((item) => (
           <ButtonLink key={item.id} href={href(view, item.id, scope)} variant={item.id === range ? "filled" : "outlined"}>{item.label}</ButtonLink>
         )) : undefined}
       />
@@ -66,6 +71,7 @@ export default async function DashboardsPage({ searchParams }: { searchParams: S
       <div className="mt-6 space-y-6">
         {view === "spend" ? <SpendView period={selection.current} /> : null}
         {view === "routing" ? <RoutingView period={selection.current} /> : null}
+        {view === "mine" ? <MineView /> : null}
         {view === "users" ? <UsersView period={selection.current} range={range} sort={sort} /> : null}
         {view === "operations" ? <OperationsView /> : null}
         {view === "policy" ? <PolicyReviewView /> : null}
@@ -181,6 +187,48 @@ async function RoutingView({ period }: { period: { start: Date; endExclusive: Da
             rows={quotas.map((scope) => [scope.scopeId, scope.calibrationState, scope.quotaUsd != null ? `${formatUsd(scope.quotaUsd)} / ${scope.windowHours}h` : "Calibrating"])}
           />
         )}
+      </Card>
+    </>
+  );
+}
+
+async function MineView() {
+  const usage = await safe("mine", () => getMemberUsage(workspaceDb()));
+  if (!usage) return <Unavailable what="Your usage" />;
+  const { cap } = usage;
+  const percent = cap.capUsd ? Math.min(100, Math.round((cap.spentUsd / cap.capUsd) * 100)) : null;
+  const label = (value: string) => value.replaceAll("-", " ").replaceAll("_", " ");
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <StatTile label={`Spent this month (${usage.month})`} value={formatUsd(cap.spentUsd)} hint={cap.capUsd != null ? `of ${formatUsd(cap.capUsd)} ${cap.fixedByAdmin ? "allowance set by the admin" : "monthly cap"}` : "No monthly cap set"} />
+        <StatTile label="Left this month" value={cap.capUsd != null ? formatUsd(Math.max(0, cap.capUsd - cap.spentUsd)) : "–"} hint={cap.exceeded ? "Allowance reached: AI tasks that use the shared keys are paused" : percent != null ? `${percent}% used` : undefined} />
+        <StatTile label="Spent on your own keys" value={formatUsd(usage.ownKeySpendUsd)} hint="Does not count toward the allowance" />
+      </div>
+      {percent != null ? (
+        <div role="img" aria-label={`${percent}% of this month's allowance used`} className="h-2 rounded-full bg-subtle">
+          <div className={`h-2 rounded-full ${cap.exceeded ? "bg-danger" : "bg-brand"}`} style={{ width: `${percent}%` }} />
+        </div>
+      ) : null}
+      <Card title="What you used it on this month">
+        <DataTable
+          columns={["Module / task", "Calls", "Failed", "Spend"]}
+          empty="No usage recorded this month."
+          rows={usage.byTask.map((row) => [`${label(row.module)} / ${label(row.task)}`, row.calls.toLocaleString("en-GB"), row.failed.toLocaleString("en-GB"), formatUsd(row.costUsd)])}
+        />
+      </Card>
+      <Card title="Recent AI tasks">
+        <DataTable
+          columns={["When (UTC)", "Task", "What happened", "Model", "Cost"]}
+          empty="No AI tasks yet."
+          rows={usage.recent.map((run) => [
+            <time key={run.taskId} dateTime={run.at}>{run.at.slice(0, 16).replace("T", " ")}</time>,
+            `${label(run.module)} / ${label(run.taskKind)}`,
+            <Pill key="o" tone={run.tone}>{run.outcome}</Pill>,
+            run.model ?? "–",
+            formatUsd(run.costUsd),
+          ])}
+        />
       </Card>
     </>
   );

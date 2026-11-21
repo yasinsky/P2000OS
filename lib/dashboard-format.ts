@@ -1,6 +1,6 @@
 // Pure helpers for the Dashboards views (no I/O, unit-tested).
 
-export const DASHBOARD_VIEWS = ["spend", "routing", "operations", "policy", "users"] as const;
+export const DASHBOARD_VIEWS = ["mine", "spend", "routing", "operations", "policy", "users"] as const;
 export type DashboardView = (typeof DASHBOARD_VIEWS)[number];
 
 export const SETTINGS_TABS = ["budgets", "models", "keys", "intake", "slack", "users"] as const;
