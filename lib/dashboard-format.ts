@@ -1,7 +1,16 @@
 // Pure helpers for the Dashboards views (no I/O, unit-tested).
 
-export const DASHBOARD_VIEWS = ["spend", "routing", "operations", "policy", "users"] as const;
+export const DASHBOARD_VIEWS = ["mine", "spend", "routing", "operations", "policy", "users"] as const;
 export type DashboardView = (typeof DASHBOARD_VIEWS)[number];
+
+/**
+ * Tabs a person may open, in order. Routing (models, quotas) and per-user views are admin only;
+ * members start on their own usage and the admin sees it last.
+ */
+export function availableDashboardViews(admin: boolean): DashboardView[] {
+  const shared = DASHBOARD_VIEWS.filter((id) => id !== "mine" && (admin || (id !== "users" && id !== "routing")));
+  return admin ? [...shared, "mine"] : ["mine", ...shared];
+}
 
 export const SETTINGS_TABS = ["budgets", "models", "keys", "intake", "slack", "users"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
