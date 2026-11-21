@@ -25,25 +25,28 @@ export function BarList({ rows, format }: { rows: { id?: string; label: string; 
   );
 }
 
+/** Width of one day's column; the chart scrolls sideways instead of squeezing long ranges. */
+const COLUMN_WIDTH_PX = 48;
+
 export function ColumnChart({ points, format, label }: { points: { label: string; date?: string; value: number }[]; format: (value: number) => string; label: string }) {
   const max = Math.max(0, ...points.map((point) => point.value));
-  const labelEvery = Math.max(1, Math.ceil(points.length / 8));
   return (
     <figure aria-label={label} className="min-w-0">
-      <div aria-hidden="true">
-        <div className="flex h-40 items-end gap-0.5">
-          {points.map((point) => (
-            <div key={point.date ?? point.label} className="flex h-full min-w-0 flex-1 items-end" title={`${point.date ?? point.label}: ${format(point.value)}`}>
-              <div className="w-full rounded-t-sm bg-brand" style={{ height: `${barPercent(point.value, max)}%`, minHeight: point.value > 0 ? 2 : 0 }} />
-            </div>
-          ))}
+      {points.length ? (
+        <div role="region" aria-label={`${label}, scrolls sideways; every value is also in the table below`} tabIndex={0} className="overflow-x-auto rounded pb-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
+          <div aria-hidden="true" className="flex items-end gap-1" style={{ minWidth: points.length * COLUMN_WIDTH_PX }}>
+            {points.map((point) => (
+              <div key={point.date ?? point.label} className="flex min-w-0 flex-1 flex-col items-center" title={`${point.date ?? point.label}: ${format(point.value)}`}>
+                <span className="mb-1 text-[11px] tabular-nums leading-none text-ink">{format(point.value)}</span>
+                <div className="flex h-32 w-full items-end">
+                  <div className="w-full rounded-t-sm bg-brand" style={{ height: `${barPercent(point.value, max)}%`, minHeight: point.value > 0 ? 2 : 0 }} />
+                </div>
+                <span className="mt-1 whitespace-nowrap text-[11px] leading-none text-ink-muted">{point.label}</span>
+              </div>
+            ))}
+          </div>
         </div>
-        <div className="mt-1 flex gap-0.5 text-[10px] text-ink-muted">
-          {points.map((point, index) => (
-            <span key={point.date ?? point.label} className="min-w-0 flex-1 overflow-hidden whitespace-nowrap">{index % labelEvery === 0 ? point.label : ""}</span>
-          ))}
-        </div>
-      </div>
+      ) : null}
       <details className="mt-4">
         <summary className="w-fit cursor-pointer rounded text-sm font-medium text-brand-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">View all values as a table</summary>
         <div role="region" aria-label={`${label} data`} tabIndex={0} className="relative mt-2 max-h-80 overflow-auto rounded focus-visible:outline-2 focus-visible:outline-brand">
