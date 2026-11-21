@@ -40,3 +40,9 @@ test("member usage reads only the given workspace database and maps the rows", a
   assert.match(usage.recent[0].outcome, /too long/);
   assert.ok(sqls.every((sql) => !sql.includes("app_users")), "no other people's data");
 });
+
+test("members get My usage first and never the routing or per-user tabs", async () => {
+  const { availableDashboardViews } = await import("../lib/dashboard-format");
+  assert.deepEqual(availableDashboardViews(false), ["mine", "spend", "operations", "policy"]);
+  assert.deepEqual(availableDashboardViews(true), ["spend", "routing", "operations", "policy", "users", "mine"]);
+});

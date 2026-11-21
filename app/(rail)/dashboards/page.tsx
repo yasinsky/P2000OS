@@ -12,7 +12,7 @@ import { getCostLabCostOverview, getSpendTotalRows } from "../../../lib/cost-lab
 import { spendTotals, type SpendTotal } from "../../../lib/cost-lab-metrics";
 import { readCreditRows, type CreditRow } from "../../../lib/provider-credits";
 import { resolveCostPeriodSelection } from "../../../lib/cost-periods";
-import { DASHBOARD_VIEWS, formatMicros, formatMs, formatPercent, formatUsd, resolveView, type DashboardView } from "../../../lib/dashboard-format";
+import { DASHBOARD_VIEWS, availableDashboardViews, formatMicros, formatMs, formatPercent, formatUsd, resolveView, type DashboardView } from "../../../lib/dashboard-format";
 import { logFailure } from "../../../lib/monitoring";
 import Link from "next/link";
 import { operationHref } from "../../../lib/competitive-intelligence/operation-navigation";
@@ -44,9 +44,7 @@ function href(view: DashboardView, range: string, scope?: string) {
 export default async function DashboardsPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
   const admin = currentWorkspace().role === "admin";
-  // Members land on their own usage; the admin keeps spend first and sees "My usage" last.
-  const views = DASHBOARD_VIEWS.filter((id) => id !== "mine" && (id !== "users" || admin));
-  views.splice(admin ? views.length : 0, 0, "mine");
+  const views = availableDashboardViews(admin);
   const view = resolveView(views, params.view);
   const sort = CONSUMPTION_SORTS.find((item) => item === params.sort) ?? "spend";
   const selection = resolveCostPeriodSelection({ range: params.range });
