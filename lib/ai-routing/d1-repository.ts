@@ -33,6 +33,10 @@ function parseJson<T>(value: unknown, fallback: T): T {
   }
 }
 
+/** Evidence window and cache lifetime; routing reads this on every AI task. */
+const EVIDENCE_WINDOW_DAYS = 14;
+const EVIDENCE_CACHE_TTL_MS = 60_000;
+
 export class D1RoutingRepository implements RoutingRepository {
   constructor(private readonly db: D1Database) {}
 
@@ -284,68 +288,107 @@ export class D1RoutingRepository implements RoutingRepository {
     };
   }
 
+  private readonly evidenceCache = new Map<
+    string,
+    { expiresAt: number; value: Promise<Map<string, PerformanceEvidence>> }
+  >();
+
   async getPerformanceEvidence(
     task: NormalizedAiTaskRequest,
     model: ModelProfile,
   ): Promise<PerformanceEvidence | null> {
-    const rows = await this.db
-      .prepare(
-        `SELECT r.task_id AS taskId, r.final_status AS finalStatus,
-          r.completed_at AS completedAt, a.provider_result_status AS attemptStatus,
-          a.validation_passed AS validationPassed, a.estimated_cost_usd_micros AS costMicros,
-          a.latency_ms AS latencyMs, f.outcome AS feedbackOutcome, f.scores_json AS scoresJson
-        FROM ai_task_runs r
-        JOIN ai_task_attempts a ON a.task_id = r.task_id
-        LEFT JOIN ai_task_feedback f ON f.task_id = r.task_id
-        WHERE r.module_id = ? AND r.task_kind = ? AND r.output_format = ?
-          AND r.quality_tier = ? AND a.provider_id = ? AND a.model_id = ?
-        ORDER BY r.created_at DESC LIMIT 500`,
-      )
-      .bind(
-        task.moduleId,
-        task.taskKind,
-        task.outputFormat,
-        task.qualityTier,
-        model.providerId,
-        model.modelId,
-      )
-      .all<Record<string, unknown>>();
-    if (!rows.results.length) return null;
-    const taskRows = new Map<string, Record<string, unknown>>();
-    for (const row of rows.results) taskRows.set(String(row.taskId), row);
-    const qualityScores = rows.results.flatMap((row) =>
-      Object.values(parseJson<Record<string, number>>(row.scoresJson, {})).filter(
+    const all = await this.evidenceForTask(task);
+    return all.get(`${model.providerId}/${model.modelId}`) ?? null;
+  }
+
+  /**
+   * Evidence for every model of one (module, task kind, format, tier) in a single grouped
+   * query over a bounded window, cached briefly. Replaces one 500-row join per model per task.
+   */
+  private evidenceForTask(task: NormalizedAiTaskRequest) {
+    const key = [task.moduleId, task.taskKind, task.outputFormat, task.qualityTier].join("|");
+    const nowMs = Date.now();
+    const cached = this.evidenceCache.get(key);
+    if (cached && cached.expiresAt > nowMs) return cached.value;
+    const value = this.queryEvidence(task, new Date(nowMs - EVIDENCE_WINDOW_DAYS * 86_400_000));
+    this.evidenceCache.set(key, { expiresAt: nowMs + EVIDENCE_CACHE_TTL_MS, value });
+    value.catch(() => this.evidenceCache.delete(key));
+    return value;
+  }
+
+  private async queryEvidence(task: NormalizedAiTaskRequest, since: Date) {
+    const filter = `r.module_id = ? AND r.task_kind = ? AND r.output_format = ?
+          AND r.quality_tier = ? AND r.created_at >= ?`;
+    const binds = [
+      task.moduleId,
+      task.taskKind,
+      task.outputFormat,
+      task.qualityTier,
+      since.toISOString(),
+    ];
+    const [aggregates, scores] = await Promise.all([
+      this.db
+        .prepare(
+          `SELECT a.provider_id AS providerId, a.model_id AS modelId,
+            COUNT(DISTINCT r.task_id) AS sampleCount,
+            COUNT(DISTINCT CASE WHEN r.final_status IN ('completed','completed_with_warnings')
+              THEN r.task_id END) AS successCount,
+            SUM(CASE WHEN a.validation_passed THEN 1 ELSE 0 END) AS schemaPassCount,
+            COUNT(DISTINCT CASE WHEN f.outcome = 'accepted' THEN r.task_id END) AS acceptedCount,
+            COUNT(DISTINCT CASE WHEN f.outcome = 'rejected' THEN r.task_id END) AS rejectedCount,
+            SUM(CASE WHEN a.provider_result_status = 'timeout' THEN 1 ELSE 0 END) AS timeoutCount,
+            SUM(CASE WHEN a.provider_result_status = 'provider_error' THEN 1 ELSE 0 END)
+              AS providerErrorCount,
+            AVG(a.estimated_cost_usd_micros) AS avgCostMicros,
+            AVG(a.latency_ms) AS avgLatencyMs,
+            MAX(r.completed_at) AS lastAt
+          FROM ai_task_runs r
+          JOIN ai_task_attempts a ON a.task_id = r.task_id
+          LEFT JOIN ai_task_feedback f ON f.task_id = r.task_id
+          WHERE ${filter}
+          GROUP BY a.provider_id, a.model_id`,
+        )
+        .bind(...binds)
+        .all<Record<string, unknown>>(),
+      this.db
+        .prepare(
+          `SELECT a.provider_id AS providerId, a.model_id AS modelId, f.scores_json AS scoresJson
+          FROM ai_task_feedback f
+          JOIN ai_task_runs r ON r.task_id = f.task_id
+          JOIN ai_task_attempts a ON a.task_id = r.task_id
+          WHERE ${filter} AND f.scores_json IS NOT NULL`,
+        )
+        .bind(...binds)
+        .all<Record<string, unknown>>(),
+    ]);
+    const qualityByModel = new Map<string, number[]>();
+    for (const row of scores.results) {
+      const key = `${row.providerId}/${row.modelId}`;
+      const values = Object.values(parseJson<Record<string, number>>(row.scoresJson, {})).filter(
         (value): value is number => typeof value === "number",
-      ),
-    );
-    const average = (values: number[]) =>
-      values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : undefined;
-    const uniqueRows = [...taskRows.values()];
-    return {
-      sampleCount: uniqueRows.length,
-      successCount: uniqueRows.filter(
-        (row) => row.finalStatus === "completed" || row.finalStatus === "completed_with_warnings",
-      ).length,
-      schemaPassCount: rows.results.filter((row) => Boolean(row.validationPassed)).length,
-      acceptedWithoutEditsCount: uniqueRows.filter(
-        (row) => row.feedbackOutcome === "accepted",
-      ).length,
-      rejectionCount: uniqueRows.filter((row) => row.feedbackOutcome === "rejected").length,
-      averageQualityScore: average(qualityScores),
-      timeoutCount: rows.results.filter((row) => row.attemptStatus === "timeout").length,
-      providerErrorCount: rows.results.filter(
-        (row) => row.attemptStatus === "provider_error",
-      ).length,
-      averageCostUsd: average(
-        rows.results.flatMap((row) =>
-          row.costMicros == null ? [] : [Number(row.costMicros) / 1_000_000],
-        ),
-      ),
-      averageLatencyMs: average(rows.results.map((row) => Number(row.latencyMs))),
-      mostRecentObservationAt: uniqueRows
-        .flatMap((row) => (row.completedAt ? [String(row.completedAt)] : []))
-        .sort()
-        .at(-1),
-    };
+      );
+      qualityByModel.set(key, [...(qualityByModel.get(key) ?? []), ...values]);
+    }
+    const result = new Map<string, PerformanceEvidence>();
+    for (const row of aggregates.results) {
+      const key = `${row.providerId}/${row.modelId}`;
+      const quality = qualityByModel.get(key) ?? [];
+      result.set(key, {
+        sampleCount: Number(row.sampleCount),
+        successCount: Number(row.successCount),
+        schemaPassCount: Number(row.schemaPassCount ?? 0),
+        acceptedWithoutEditsCount: Number(row.acceptedCount),
+        rejectionCount: Number(row.rejectedCount),
+        averageQualityScore: quality.length
+          ? quality.reduce((sum, value) => sum + value, 0) / quality.length
+          : undefined,
+        timeoutCount: Number(row.timeoutCount ?? 0),
+        providerErrorCount: Number(row.providerErrorCount ?? 0),
+        averageCostUsd: row.avgCostMicros == null ? undefined : Number(row.avgCostMicros) / 1_000_000,
+        averageLatencyMs: row.avgLatencyMs == null ? undefined : Number(row.avgLatencyMs),
+        mostRecentObservationAt: row.lastAt ? String(row.lastAt) : undefined,
+      });
+    }
+    return result;
   }
 }
