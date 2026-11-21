@@ -29,18 +29,16 @@ export interface MemberUsage {
   recent: MemberRecentRun[];
 }
 
+/** Keyed by the codes the router stores in `failure_category` (see `failureCode` in the execution controller). */
 const reasons: Record<string, string> = {
-  timeout: "the model took too long",
-  rate_limit: "the provider was rate limiting requests",
-  temporary_provider_failure: "the provider had a temporary problem",
-  authentication_failure: "a provider key was refused",
-  request_rejected: "the provider rejected the request",
-  refusal: "the model declined to answer",
-  invalid_provider_response: "the provider returned an unusable reply",
-  invalid_json: "the reply was not valid JSON",
-  schema_validation: "the reply did not match the expected format",
-  incomplete_output: "the reply was cut off",
-  module_validation: "the reply failed a content check",
+  PROVIDER_TIMEOUT: "the model took too long",
+  PROVIDER_RATE_LIMIT: "the provider was rate limiting requests",
+  PROVIDER_AUTH_ERROR: "a provider key was refused",
+  PROVIDER_REQUEST_REJECTED: "the provider rejected the request",
+  PROVIDER_UNAVAILABLE: "the provider was unavailable or gave an unusable reply",
+  OUTPUT_PARSE_FAILED: "the reply was not valid JSON",
+  OUTPUT_SCHEMA_FAILED: "the reply did not match the expected format",
+  OUTPUT_QUALITY_FAILED: "the reply was cut off or failed a content check",
   TASK_BUDGET_EXCEEDED: "a spend limit would have been exceeded",
   WORKFLOW_BUDGET_EXCEEDED: "a spend limit would have been exceeded",
 };
