@@ -4,10 +4,10 @@ import { describeRunOutcome, getMemberUsage } from "../lib/member-usage";
 
 test("run outcomes are plain language and never echo raw error text", () => {
   assert.deepEqual(describeRunOutcome("completed", 1, null), { text: "Done", tone: "success" });
-  const retried = describeRunOutcome("completed", 2, "rate_limit");
+  const retried = describeRunOutcome("completed", 2, "PROVIDER_RATE_LIMIT");
   assert.equal(retried.tone, "warning");
   assert.match(retried.text, /rate limiting/);
-  const failed = describeRunOutcome("failed", 3, "schema_validation");
+  const failed = describeRunOutcome("failed", 3, "OUTPUT_SCHEMA_FAILED");
   assert.equal(failed.tone, "danger");
   assert.match(failed.text, /3 tries/);
   assert.match(describeRunOutcome("failed", 1, "SOMETHING_NEW").text, /unexpected problem/);
@@ -22,7 +22,7 @@ test("member usage reads only the given workspace database and maps the rows", a
       const rows = sql.includes("FROM usage_events") && sql.includes("GROUP BY module")
         ? [{ module: "competitor-intelligence", task: "extract", calls: 3, failed: 1, micros: 1_500_000 }]
         : sql.includes("FROM ai_task_runs")
-          ? [{ taskId: "t1", at: "2026-11-20T10:00:00Z", module: "competitor-intelligence", taskKind: "extraction", finalStatus: "completed", attempts: 2, micros: 20_000, model: "gpt-5-mini", failure: "timeout" }]
+          ? [{ taskId: "t1", at: "2026-11-20T10:00:00Z", module: "competitor-intelligence", taskKind: "extraction", finalStatus: "completed", attempts: 2, micros: 20_000, model: "gpt-5-mini", failure: "PROVIDER_TIMEOUT" }]
           : [];
       return {
         bind() { return this; },
