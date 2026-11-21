@@ -114,3 +114,11 @@ test("spend overview supplies full UTC dates and zero days without changing stor
   assert.equal(result.summary.estimated, 0.0004);
   assert.ok(bounds.every(([start, end]) => start === "2025-12-31T00:00:00.000Z" && end === "2026-01-03T00:00:00.000Z"));
 });
+
+test("column chart scrolls sideways, is keyboard reachable, and prints every value as visible text", () => {
+  const points = Array.from({ length: 60 }, (_, index) => ({ label: `D${index}`, date: `2026-01-${String((index % 28) + 1).padStart(2, "0")}-${index}`, value: index / 10 }));
+  const html = renderToStaticMarkup(createElement(ColumnChart, { points, format: formatUsd, label: "Daily spend" }));
+  assert.match(html, /role="region"[^>]*tabindex="0"[^>]*class="overflow-x-auto/);
+  assert.match(html, /min-width:2880px/);
+  for (const point of points) assert.ok(html.includes(`>${formatUsd(point.value)}</span>`), `label for ${point.label}`);
+});

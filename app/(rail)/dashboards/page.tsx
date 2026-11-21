@@ -5,7 +5,8 @@ import { getServerAiQuotaAdvisor } from "../../../lib/ai-routing/service";
 import { getRoutingSummary } from "../../../lib/ai-routing/usage-summary";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import { aggregateFeedback, renderFeedbackReportMarkdown } from "../../../lib/competitive-intelligence/feedback-aggregation";
-import { workspaceDb } from "../../../lib/workspace/server";
+import { currentWorkspace, runtimeEnv, workspaceDb } from "../../../lib/workspace/server";
+import { CONSUMPTION_SORTS, getUserConsumption, type ConsumptionSort, type UserConsumptionRow } from "../../../lib/user-consumption";
 import { getCostLabCostOverview, getSpendTotalRows } from "../../../lib/cost-lab-data";
 import { spendTotals, type SpendTotal } from "../../../lib/cost-lab-metrics";
 import { readCreditRows, type CreditRow } from "../../../lib/provider-credits";
@@ -21,7 +22,7 @@ export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const viewLabels: Record<DashboardView, string> = { spend: "Spend & usage", routing: "Routing", operations: "Operations", policy: "Policy review" };
+const viewLabels: Record<DashboardView, string> = { spend: "Spend & usage", routing: "Routing", operations: "Operations", policy: "Policy review", users: "Per user" };
 const ranges = [{ id: "14d", label: "14 days" }, { id: "30d", label: "30 days" }, { id: "3m", label: "3 months" }] as const;
 
 async function safe<T>(name: string, load: () => Promise<T>): Promise<T | null> {
@@ -41,7 +42,10 @@ function href(view: DashboardView, range: string, scope?: string) {
 
 export default async function DashboardsPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
-  const view = resolveView(DASHBOARD_VIEWS, params.view);
+  const admin = currentWorkspace().role === "admin";
+  const views = DASHBOARD_VIEWS.filter((id) => id !== "users" || admin);
+  const view = resolveView(views, params.view);
+  const sort = CONSUMPTION_SORTS.find((item) => item === params.sort) ?? "spend";
   const selection = resolveCostPeriodSelection({ range: params.range });
   const range = selection.preset === "custom" ? "30d" : selection.preset;
   const scope = typeof params.scope === "string" ? params.scope : undefined;
@@ -58,10 +62,11 @@ export default async function DashboardsPage({ searchParams }: { searchParams: S
           <ButtonLink key={item.id} href={href(view, item.id, scope)} variant={item.id === range ? "filled" : "outlined"}>{item.label}</ButtonLink>
         )) : undefined}
       />
-      <TabLinks label="Dashboard views" tabs={DASHBOARD_VIEWS.map((id) => ({ href: href(id, range, scope), label: viewLabels[id], active: id === view }))} />
+      <TabLinks label="Dashboard views" tabs={views.map((id) => ({ href: href(id, range, scope), label: viewLabels[id], active: id === view }))} />
       <div className="mt-6 space-y-6">
         {view === "spend" ? <SpendView period={selection.current} /> : null}
         {view === "routing" ? <RoutingView period={selection.current} /> : null}
+        {view === "users" ? <UsersView period={selection.current} range={range} sort={sort} /> : null}
         {view === "operations" ? <OperationsView /> : null}
         {view === "policy" ? <PolicyReviewView /> : null}
       </div>
@@ -178,6 +183,42 @@ async function RoutingView({ period }: { period: { start: Date; endExclusive: Da
         )}
       </Card>
     </>
+  );
+}
+
+const sortLabels: Record<ConsumptionSort, string> = { spend: "Spend", calls: "Calls", failures: "Failed calls", name: "Name" };
+
+async function UsersView({ period, range, sort }: { period: { start: Date; endExclusive: Date }; range: string; sort: ConsumptionSort }) {
+  const rows = await safe("users", () => getUserConsumption(currentWorkspace(), runtimeEnv(), period, sort));
+  if (!rows) return <Unavailable what="Per-user consumption" />;
+  const failureRate = (row: UserConsumptionRow) => formatPercent(row.failedCalls, row.calls);
+  const fallbackRate = (row: UserConsumptionRow) => formatPercent(row.tasksWithFallback, row.aiTasks);
+  return (
+    <Card title="Consumption per person" actions={<ButtonLink href={`/api/v1/admin/consumption?range=${range}&sort=${sort}`} variant="text">Download CSV</ButtonLink>}>
+      <p className="mb-3 text-xs text-ink-muted">
+        Each person works in their own database, so every figure is that person&apos;s own. Pooled spend uses your shared keys and counts toward their monthly allowance; own-key spend is paid from their own keys and does not. Sorted by {sortLabels[sort].toLowerCase()}.
+      </p>
+      <nav aria-label="Sort people by" className="mb-4 flex flex-wrap gap-2">
+        {CONSUMPTION_SORTS.map((item) => (
+          <ButtonLink key={item} href={href("users", range) + `&sort=${item}`} variant={item === sort ? "filled" : "outlined"}>{sortLabels[item]}</ButtonLink>
+        ))}
+      </nav>
+      <DataTable
+        columns={["Person", "Pooled spend", "Allowance / month", "Own-key spend", "Calls", "Failed", "Tokens", "AI tasks", "Used a fallback"]}
+        empty="No people are registered yet."
+        rows={rows.map((row) => [
+          <div key={row.email}><p>{row.displayName ?? row.email}{row.disabled ? " · disabled" : ""}</p><p className="text-xs text-ink-muted">{row.displayName ? `${row.email} · ` : ""}{row.role}{row.error ? ` · could not read: ${row.error}` : ""}</p></div>,
+          formatUsd(row.pooledSpendUsd),
+          row.allowanceUsd == null ? "–" : formatUsd(row.allowanceUsd),
+          formatUsd(row.ownKeySpendUsd),
+          row.calls.toLocaleString("en-GB"),
+          `${row.failedCalls.toLocaleString("en-GB")} (${failureRate(row)})`,
+          row.tokens.toLocaleString("en-GB"),
+          row.aiTasks.toLocaleString("en-GB"),
+          `${row.tasksWithFallback.toLocaleString("en-GB")} (${fallbackRate(row)})`,
+        ])}
+      />
+    </Card>
   );
 }
 
