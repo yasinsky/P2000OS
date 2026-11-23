@@ -1,5 +1,6 @@
 import type { AiReasoningRouter } from "../ai-routing/router";
 import { CI_PROFILE_SCAN_QUOTA_SCOPE } from "../ai-routing/quota-advisor";
+import { wordingMateriality } from "../text-diff";
 import { recordDecision, type FeedbackSink } from "./feedback";
 import { markProcessed, type EvidenceProductStore } from "./evidence-products";
 import {
@@ -267,12 +268,14 @@ export interface AutoLinkedSignal {
   signalId: string;
   statement: string;
   refs: SignalEvidenceRef[];
+  /** True when the model proposed the match and the wording differs only cosmetically. */
+  reworded?: boolean;
 }
 
 export interface SignalValidationResult {
   /** New candidates for the review queue (batch duplicates already merged). */
   candidates: SignalInsert[];
-  /** Exact-normalized matches of accepted signals: occurrences added without a review. */
+  /** Exact-normalized matches of accepted signals, and rewordings of them: occurrences added without a review. */
   autoLinked: AutoLinkedSignal[];
   /** Candidates dropped deterministically, with the reason. Reported, never silent. */
   rejected: SignalRejection[];
@@ -307,6 +310,8 @@ export function validateSignalCandidates(
     id: () => string;
     createdAt: string;
     provider?: { providerId: string | null; modelId: string | null };
+    /** Link a model-proposed match without review when only the wording differs. On unless switched off. */
+    absorbRewordings?: boolean;
   },
 ): SignalValidationResult {
   const result: SignalValidationResult = { candidates: [], autoLinked: [], rejected: [] };
@@ -449,6 +454,17 @@ export function validateSignalCandidates(
     const matchId = typeof candidate.matchesSignalId === "string" && acceptedById.has(candidate.matchesSignalId)
       ? candidate.matchesSignalId
       : null;
+    // A proposed match that only rewords the accepted signal (a proofread, an inflection) adds
+    // evidence to it instead of asking a person to compare the two.
+    const matched = matchId ? acceptedById.get(matchId) : undefined;
+    if (matched && input.absorbRewordings !== false && wordingMateriality(matched.statement, statement).verdict !== "changed") {
+      const existing = autoLinked.get(matched.id) ?? { signalId: matched.id, statement: matched.statement, refs: [], reworded: true };
+      for (const ref of refs) {
+        if (!existing.refs.some((known) => known.evidenceId === ref.evidenceId && known.spanId === ref.spanId)) existing.refs.push(ref);
+      }
+      autoLinked.set(matched.id, existing);
+      continue;
+    }
     const first = evidenceById.get(refs[0]!.evidenceId)!;
     const prior = stagePrior({ url: first.canonicalUrl, title: first.title });
     batch.set(normalized, {
@@ -545,6 +561,8 @@ export interface SignalSettleResult {
   status: "awaiting_review" | "succeeded" | "unresolved";
   candidateCount: number;
   autoLinkedCount: number;
+  /** Of the auto-linked, how many were rewordings of an accepted signal rather than exact repeats. */
+  rewordedCount: number;
   occurrencesAdded: number;
   rejected: SignalRejection[];
 }
@@ -578,6 +596,7 @@ export async function settleSignalExtraction(
     id: input.id,
     createdAt,
     provider: input.provider,
+    absorbRewordings: globalThis.process?.env?.SIGNAL_REWORDING_ABSORB?.trim().toLowerCase() !== "off",
   });
   let occurrencesAdded = 0;
   for (const link of validated.autoLinked) {
@@ -589,8 +608,9 @@ export async function settleSignalExtraction(
   const rejectedNote = validated.rejected.length
     ? ` ${validated.rejected.length} candidate${validated.rejected.length === 1 ? " was" : "s were"} dropped by validation.`
     : "";
+  const rewordedCount = validated.autoLinked.filter((link) => link.reworded).length;
   const linkedNote = validated.autoLinked.length
-    ? ` ${validated.autoLinked.length} matched an accepted signal and gained ${occurrencesAdded} occurrence${occurrencesAdded === 1 ? "" : "s"}.`
+    ? ` ${validated.autoLinked.length} matched an accepted signal and gained ${occurrencesAdded} occurrence${occurrencesAdded === 1 ? "" : "s"}${rewordedCount ? ` (${rewordedCount} only reworded it)` : ""}.`
     : "";
   const queued = validated.candidates.length;
   await store.updateOperation(input.operationId, {
@@ -608,6 +628,7 @@ export async function settleSignalExtraction(
     status: queued ? "awaiting_review" : "succeeded",
     candidateCount: queued,
     autoLinkedCount: validated.autoLinked.length,
+    rewordedCount,
     occurrencesAdded,
     rejected: validated.rejected,
   };
@@ -645,7 +666,7 @@ export async function runSignalExtraction(
   const operationId = await beginSignalOperation(store, { companyId, id, now, initiator: dependencies.initiator ?? "user" });
   const unresolved = async (code: string, reason: string): Promise<SignalSettleResult> => {
     await failSignalOperation(store, operationId, { code, reason, now });
-    return { operationId, status: "unresolved", candidateCount: 0, autoLinkedCount: 0, occurrencesAdded: 0, rejected: [] };
+    return { operationId, status: "unresolved", candidateCount: 0, autoLinkedCount: 0, rewordedCount: 0, occurrencesAdded: 0, rejected: [] };
   };
   try {
     const documents = buildCompanyProfileScanInput(

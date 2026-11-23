@@ -139,11 +139,11 @@ test("the vocabularies mirror the SQL that seeds and constrains them", async () 
 const personas = [{ id: "persona-cfo", title: "Chief Financial Officer" }];
 const baseContext: SignalContext = { acceptedSignals: [], personas, eventIds: new Set(["event-1"]) };
 
-function validate(candidates: unknown[], context: SignalContext = baseContext) {
+function validate(candidates: unknown[], context: SignalContext = baseContext, options: { absorbRewordings?: boolean } = {}) {
   const page = { id: "p1", canonicalUrl: "https://acme.com/pricing", title: "Pricing", normalizedContent: `${PRICE}\nEnterprise plans include SSO.` };
   let counter = 0;
   return validateSignalCandidates(candidates, {
-    evidence: [page], companyId: "acme", operationId: "op-1", context, id: () => `sig-${++counter}`, createdAt: now.toISOString(),
+    evidence: [page], companyId: "acme", operationId: "op-1", context, id: () => `sig-${++counter}`, createdAt: now.toISOString(), ...options,
   });
 }
 
@@ -226,6 +226,21 @@ test("exact-normalized matches auto-link, an invented match id is dropped, and r
   assert.equal(other.candidates.length, 1, "the same claim twice in one run is one candidate");
   assert.equal(other.candidates[0]!.matchesSignalId, null);
   assert.equal(other.candidates[0]!.evidence.length, 2);
+});
+
+test("a proposed match that only rewords an accepted signal links without review; a real change stays in the queue", () => {
+  const statement = "The Academy offers a resources hub with guides and video tutorials.";
+  const context: SignalContext = { ...baseContext, acceptedSignals: [{ id: "sig-old", statement, normalizedStatement: normalizeSignalStatement(statement) }] };
+  const propose = (text: string, options?: { absorbRewordings?: boolean }) => validate([candidate({ statement: text, matchesSignalId: "sig-old" })], context, options);
+  const reworded = propose("The Academy is a resources hub offering guides and video tutorials.");
+  assert.equal(reworded.candidates.length, 0, "a proofread is not a review item");
+  assert.equal(reworded.autoLinked[0]?.signalId, "sig-old");
+  assert.equal(reworded.autoLinked[0]?.reworded, true);
+  const changed = propose("The Academy offers a resources hub with guides, video tutorials and live training.");
+  assert.equal(changed.candidates.length, 1, "new material still reaches a person");
+  assert.equal(changed.candidates[0]!.matchesSignalId, "sig-old");
+  const off = propose("The Academy is a resources hub offering guides and video tutorials.", { absorbRewordings: false });
+  assert.equal(off.candidates.length, 1, "the kill switch restores the old behaviour");
 });
 
 // --- Corroboration: five pages, one signal ---------------------------------------------
