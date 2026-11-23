@@ -116,6 +116,66 @@ export class D1EntityRepository {
     ]);
   }
 
+  /**
+   * Everything of one company that can mention a product or partner: accepted and edited
+   * signals, accepted events and the knowledge items still on its profile.
+   */
+  async listLinkSubjects(companyId: string): Promise<Array<{ type: PartnerStatementType; id: string; text: string }>> {
+    const { results } = await this.db.prepare(`
+      SELECT 'signal' AS type, id, statement AS text FROM ci_signals WHERE company_id = ? AND state IN ('accepted','edited')
+      UNION ALL SELECT 'event', id, description FROM ci_events WHERE company_id = ? AND state = 'accepted'
+      UNION ALL SELECT 'knowledge_item', id, statement FROM ci_company_knowledge_items WHERE company_id = ? AND removed_at IS NULL
+    `).bind(companyId, companyId, companyId).all<Row>();
+    return results.map((row) => ({ type: String(row.type) as PartnerStatementType, id: String(row.id), text: String(row.text) }));
+  }
+
+  /**
+   * Replaces every rule-made link of one company's signals, events and knowledge items with the
+   * given matches, in one pass. Links a person added are kept. Returns how many links were written.
+   */
+  async replaceCompanyRuleLinks(
+    companyId: string,
+    matches: Array<{ subject: { type: PartnerStatementType; id: string }; match: EntityMatch }>,
+    now: string,
+  ): Promise<number> {
+    if (!(await this.ready())) return 0;
+    const clear = this.db.prepare(`
+      DELETE FROM ci_entity_links WHERE origin = 'rule' AND (
+        (subject_type = 'signal' AND subject_id IN (SELECT id FROM ci_signals WHERE company_id = ?))
+        OR (subject_type = 'event' AND subject_id IN (SELECT id FROM ci_events WHERE company_id = ?))
+        OR (subject_type = 'knowledge_item' AND subject_id IN (SELECT id FROM ci_company_knowledge_items WHERE company_id = ?)))
+    `).bind(companyId, companyId, companyId);
+    const inserts = matches.map(({ subject, match }) => this.db.prepare(`
+      INSERT OR IGNORE INTO ci_entity_links (subject_type, subject_id, entity_kind, entity_id, entity_name, origin, matched_text, created_at)
+      VALUES (?, ?, ?, ?, ?, 'rule', ?, ?)
+    `).bind(subject.type, subject.id, match.kind, match.id, match.name, match.matchedText, now));
+    // Small batches, as elsewhere: one large batch can exceed a Worker's resource limits.
+    await this.db.batch([clear, ...inserts.slice(0, 40)]);
+    for (let start = 40; start < inserts.length; start += 40) await this.db.batch(inserts.slice(start, start + 40));
+    return matches.length;
+  }
+
+  /** How many statements each product or partner of a company is linked from. */
+  async linkCounts(companyId: string): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    if (!(await this.ready())) return counts;
+    const { results } = await this.db.prepare(`
+      SELECT entity_kind AS kind, entity_id AS id, COUNT(*) AS n FROM ci_entity_links l
+      WHERE (l.subject_type = 'signal' AND l.subject_id IN (SELECT id FROM ci_signals WHERE company_id = ?))
+        OR (l.subject_type = 'event' AND l.subject_id IN (SELECT id FROM ci_events WHERE company_id = ?))
+        OR (l.subject_type = 'knowledge_item' AND l.subject_id IN (SELECT id FROM ci_company_knowledge_items WHERE company_id = ?))
+      GROUP BY entity_kind, entity_id
+    `).bind(companyId, companyId, companyId).all<Row>();
+    for (const row of results) counts.set(`${row.kind}:${row.id}`, Number(row.n));
+    return counts;
+  }
+
+  async getPartnerCompany(partnerId: string): Promise<string | null> {
+    if (!(await this.ready())) return null;
+    const row = await this.db.prepare("SELECT company_id AS companyId FROM ci_company_partners WHERE id = ?").bind(partnerId).first<Row>();
+    return row ? String(row.companyId) : null;
+  }
+
   async listLinks(type: PartnerStatementType, subjectIds: string[]): Promise<EntityLink[]> {
     if (!(await this.ready()) || !subjectIds.length) return [];
     const { results } = await this.db.prepare("SELECT * FROM ci_entity_links WHERE subject_type = ? AND subject_id IN (SELECT value FROM json_each(?)) ORDER BY subject_id, entity_kind, entity_name")

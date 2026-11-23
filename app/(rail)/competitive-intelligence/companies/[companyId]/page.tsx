@@ -97,6 +97,7 @@ export default async function CompanyPage({
   ]);
   // Partners need migration 0055; without it the section is simply not shown.
   const partners = isRegulator ? null : await repository.entities.listPartners(companyId, ["proposed", "accepted"]).then((rows) => rows).catch((error) => { logFailure("page", "company.partners", error); return null; });
+  const linkCounts = partners ? await repository.entities.linkCounts(companyId).then((counts) => Object.fromEntries(counts)).catch(() => ({})) : {};
   const reviews = companyProfileReviewQueue(scans, proposals, query, { events: eventSets ?? [], signals: signalSets ?? [] });
   const pendingSuggestions = reviews.reduce((count, review) => count + review.pendingCount, 0);
   const collectedCount = latestScan?.evidence.filter((item) => item.evidenceId).length ?? 0;
@@ -315,7 +316,7 @@ export default async function CompanyPage({
           <FunnelCoverageBar coverage={funnel} />
         </Section>
       ) : null}
-      {partners ? <CompanyPartners companyId={company.id} partners={partners} canEdit={company.status === "active"} /> : null}
+      {partners ? <CompanyPartners companyId={company.id} partners={partners} canEdit={company.status === "active"} linkCounts={linkCounts} /> : null}
       <Section
         title={`Events · ${eventHistory?.filter((event) => event.state === "accepted" && !event.supersededById).length ?? 0} on the timeline`}
         description="Dated moments for the Context timeline. Extracted events wait for review; your own entries need a note on where they come from."
