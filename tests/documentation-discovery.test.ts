@@ -4,6 +4,7 @@ import type { AiReasoningRouter } from "../lib/ai-routing/router";
 import { AccessPolicy, captureWithLadder, MemoryHostLedger, type EscalationEvent } from "../lib/competitive-intelligence/doc-discovery/access-policy";
 import {
   assertSelectable, captureAvailability, createBrowserlessCaptureTransport, createFirecrawlCaptureTransport,
+  withProviderFallback,
   type CaptureTransport, type MapOutcome, type PageOutcome,
 } from "../lib/competitive-intelligence/doc-discovery/capture-transport";
 import { DOC_LIMITS, DocDiscoveryError, redactSecrets, registrableDomain, relatedHostVerdict, type StructureNode, type StructureSnapshot } from "../lib/competitive-intelligence/doc-discovery/domain";
@@ -238,6 +239,40 @@ test("Browserless /map sends the documented body and reads success/links; target
   assert.equal((await blocked.fetchPage(ROOT, { level: 0 })).httpStatus, 403, "a target 403 reaches the ladder as a block");
   const noPlan = createBrowserlessCaptureTransport({ token: "tok-123456", fetcher: async () => new Response("{}", { status: 403 }) });
   await assert.rejects(noPlan.mapStructure(ROOT, { level: 0, limit: 5 }), (e: { code: string }) => e.code === "CAPTURE_PROVIDER_FAILED");
+});
+
+test("Browserless 402/429 on the provider call fall back to Firecrawl; target statuses and other errors do not", async () => {
+  const page = (transport: "firecrawl" | "browserless", httpStatus = 200): PageOutcome => ({ httpStatus, finalUrl: ROOT, contentType: "text/html", body: "<html/>", transport, credits: null, retryAfterMs: null });
+  const firecrawl: CaptureTransport & { calls: number } = { provider: "firecrawl", calls: 0, mapStructure: async () => ({ entries: [], structureSource: "sitemap", transport: "firecrawl", httpStatus: 200, body: "", retryAfterMs: null }), fetchPage: async () => { firecrawl.calls += 1; return page("firecrawl"); } };
+  for (const status of [402, 429]) {
+    firecrawl.calls = 0;
+    const browserless = createBrowserlessCaptureTransport({ token: "tok-123456", fetcher: async () => new Response("{}", { status }) });
+    await assert.rejects(browserless.fetchPage(ROOT, { level: 0 }), (e: { code: string; message: string }) => e.code === "CAPTURE_PROVIDER_LIMIT" && !e.message.includes("tok-123456"));
+    const wrapped = withProviderFallback(browserless, firecrawl);
+    assert.equal(wrapped.provider, "browserless");
+    assert.equal((await wrapped.fetchPage(ROOT, { level: 0 })).transport, "firecrawl", `HTTP ${status} is served by Firecrawl and recorded as such`);
+    assert.equal((await wrapped.mapStructure(ROOT, { level: 0, limit: 5 })).transport, "firecrawl");
+  }
+  // A target 429/403 inside a successful provider response stays a block signal for the ladder.
+  firecrawl.calls = 0;
+  const targetBlock = createBrowserlessCaptureTransport({ token: "tok-123456", fetcher: async () => new Response(JSON.stringify({ ok: false, statusCode: 429, content: null }), { status: 200 }) });
+  assert.equal((await withProviderFallback(targetBlock, firecrawl).fetchPage(ROOT, { level: 0 })).httpStatus, 429); assert.equal(firecrawl.calls, 0);
+  // A credential problem is reported, not hidden behind the other tool.
+  const badToken = createBrowserlessCaptureTransport({ token: "tok-123456", fetcher: async () => new Response("{}", { status: 401 }) });
+  await assert.rejects(withProviderFallback(badToken, firecrawl).fetchPage(ROOT, { level: 0 }), (e: { code: string }) => e.code === "CAPTURE_PROVIDER_FAILED"); assert.equal(firecrawl.calls, 0);
+});
+
+test("after a Browserless limit the primary is skipped for the cooldown, then retried", async () => {
+  let clock = 1_000; let primaryCalls = 0; let fallbackCalls = 0;
+  const outcome = (transport: "firecrawl" | "browserless"): PageOutcome => ({ httpStatus: 200, finalUrl: ROOT, contentType: "text/html", body: "x", transport, credits: null, retryAfterMs: null });
+  const limited = { value: true };
+  const primary: CaptureTransport = { provider: "browserless", mapStructure: async () => { throw new Error("unused"); }, fetchPage: async () => { primaryCalls += 1; if (limited.value) throw new DocDiscoveryError("limit", "CAPTURE_PROVIDER_LIMIT", 502); return outcome("browserless"); } };
+  const fallback: CaptureTransport = { provider: "firecrawl", mapStructure: async () => { throw new Error("unused"); }, fetchPage: async () => { fallbackCalls += 1; return outcome("firecrawl"); } };
+  const wrapped = withProviderFallback(primary, fallback, { cooldownMs: 5_000, now: () => clock });
+  await wrapped.fetchPage(ROOT, { level: 0 }); await wrapped.fetchPage(ROOT, { level: 0 });
+  assert.equal(primaryCalls, 1, "the second call skips the limited tool"); assert.equal(fallbackCalls, 2);
+  clock += 5_001; limited.value = false;
+  assert.equal((await wrapped.fetchPage(ROOT, { level: 0 })).transport, "browserless");
 });
 
 test("Firecrawl maps provider statuses to block signals instead of throwing", async () => {

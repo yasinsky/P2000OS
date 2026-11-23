@@ -356,7 +356,7 @@ An `insufficient` or `blocked` map never reaches AI reading; the manual link fee
 offered instead and works with no model configured.
 
 Capture tool: one workspace-level choice (Firecrawl or Browserless, `GET/PUT .../doc-discovery/settings`);
-an unconfigured tool cannot be selected, there is no automatic cross-provider fallback, the choice
+an unconfigured tool cannot be selected, there is no automatic cross-provider fallback except that a Browserless plan or rate limit (HTTP 402/429 on the provider call, not a target-site status) is served by Firecrawl when it is configured (60 s cooldown before Browserless is retried; each snapshot records the transport that served it), the choice
 applies to jobs started afterwards, and every snapshot/evidence record stores the transport used.
 Browserless needs `BROWSERLESS_API_TOKEN` (optional `COMPETITIVE_INTELLIGENCE_BROWSERLESS_BASE_URL`);
 the token is redacted from errors, logs and Cost Lab. Request shapes follow docs.browserless.io

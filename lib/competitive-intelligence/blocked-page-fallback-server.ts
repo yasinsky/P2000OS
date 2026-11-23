@@ -37,7 +37,8 @@ export function createBlockedPageFallback(options: { ownCompany: boolean }): Blo
   return async (url) => {
     const target = new URL(url);
     try {
-      await assertWithinMonthlyCap(db, new Date(), [transport.provider]);
+      // Browserless may hand over to Firecrawl on a limit, so both keys count towards the cap check.
+      await assertWithinMonthlyCap(db, new Date(), tools.browserless && tools.firecrawl ? ["browserless", "firecrawl"] : [transport.provider]);
     } catch {
       return null;
     }

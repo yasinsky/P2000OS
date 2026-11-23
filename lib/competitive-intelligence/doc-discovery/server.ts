@@ -10,7 +10,7 @@ import { getCiRepository } from "../repository";
 import { getCompetitiveIntelligenceService } from "../service";
 import { AccessPolicy, captureWithLadder } from "./access-policy";
 import {
-  createBrowserlessCaptureTransport, createFirecrawlCaptureTransport, resolveJobTransport,
+  createBrowserlessCaptureTransport, createFirecrawlCaptureTransport, resolveJobTransport, withProviderFallback,
   type CaptureToolRegistry, type CaptureTransport, type FirecrawlMapClient,
 } from "./capture-transport";
 import { DocDiscoveryError, hostOf, normalizeNodeUrl, redactSecrets, type CaptureProvider } from "./domain";
@@ -63,7 +63,9 @@ export function configuredCaptureTools(): CaptureToolRegistry {
   }
   const browserlessToken = providerKey("browserless");
   if (browserlessToken) {
-    registry.browserless = withUsage(createBrowserlessCaptureTransport({ token: browserlessToken, baseUrl: process.env.COMPETITIVE_INTELLIGENCE_BROWSERLESS_BASE_URL?.trim() || undefined }), db, [browserlessToken]);
+    const browserless = withUsage(createBrowserlessCaptureTransport({ token: browserlessToken, baseUrl: process.env.COMPETITIVE_INTELLIGENCE_BROWSERLESS_BASE_URL?.trim() || undefined }), db, [browserlessToken]);
+    // A Browserless plan/rate limit (402/429) moves to Firecrawl when it is configured; each tool still records its own usage.
+    registry.browserless = registry.firecrawl ? withProviderFallback(browserless, registry.firecrawl) : browserless;
   }
   return registry;
 }

@@ -10,8 +10,13 @@ import {
 
 /**
  * One internal transport interface for both capture tools. The loop never branches on
- * provider. Neither implementation falls back to the other; failures are reported.
+ * provider. Implementations never fall back to each other; the one exception is
+ * `withProviderFallback`, which moves to Firecrawl only when Browserless itself reports
+ * a plan or rate limit (HTTP 402/429 on the provider call, never a target-site status).
  */
+
+/** Code of the error a transport throws when the provider (not the target site) refuses for plan or rate reasons. */
+export const CAPTURE_PROVIDER_LIMIT = "CAPTURE_PROVIDER_LIMIT";
 
 export interface MappedEntry {
   url: string;
@@ -157,8 +162,12 @@ export function createBrowserlessCaptureTransport(options: BrowserlessOptions): 
     } catch (error) {
       return fail(`Browserless request failed${error instanceof Error ? `: ${error.message}` : ""}`);
     }
-    // 401/402/403/404 on the provider call itself are credential, plan or endpoint problems, never a target block.
-    if ([401, 402, 403, 404].includes(response.status)) fail(`Browserless rejected the ${path} request (HTTP ${response.status}); check the token and plan.`);
+    // 402/429 on the provider call itself mean the plan or rate limit is hit, not that the target blocked us.
+    if (response.status === 402 || response.status === 429) {
+      throw new DocDiscoveryError(redactSecrets(`Browserless ${response.status === 402 ? "plan limit reached" : "rate limit reached"} on ${path} (HTTP ${response.status}).`, [options.token]), CAPTURE_PROVIDER_LIMIT, 502);
+    }
+    // 401/403/404 on the provider call itself are credential, plan or endpoint problems, never a target block.
+    if ([401, 403, 404].includes(response.status)) fail(`Browserless rejected the ${path} request (HTTP ${response.status}); check the token and plan.`);
     const retryAfter = Number(response.headers.get("retry-after"));
     return { response, retryAfterMs: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : null };
   };
@@ -189,6 +198,41 @@ export function createBrowserlessCaptureTransport(options: BrowserlessOptions): 
       const httpStatus = typeof data.statusCode === "number" ? data.statusCode : response.ok ? (data.ok === false ? 502 : 200) : response.status;
       return { httpStatus, finalUrl: url, contentType: data.contentType ?? "text/html; charset=utf-8", body: content, transport: "browserless", credits: null, retryAfterMs };
     },
+  };
+}
+
+// --- Limit fallback ---------------------------------------------------------------
+
+const DEFAULT_LIMIT_COOLDOWN_MS = 60_000;
+
+/**
+ * Uses `fallback` for a call when `primary` throws CAPTURE_PROVIDER_LIMIT. After a limit the
+ * primary is skipped for a cooldown so one exhausted plan does not add a failed call to every page.
+ * Other errors, and target-site statuses, are never redirected. Outcomes keep the `transport`
+ * of the tool that actually served them, so stored evidence records the real source.
+ */
+export function withProviderFallback(
+  primary: CaptureTransport,
+  fallback: CaptureTransport,
+  options: { cooldownMs?: number; now?: () => number } = {},
+): CaptureTransport {
+  const now = options.now ?? Date.now;
+  const cooldownMs = options.cooldownMs ?? DEFAULT_LIMIT_COOLDOWN_MS;
+  let skipUntil = 0;
+  const run = async <T>(call: (transport: CaptureTransport) => Promise<T>): Promise<T> => {
+    if (now() < skipUntil) return call(fallback);
+    try {
+      return await call(primary);
+    } catch (error) {
+      if (!(error instanceof DocDiscoveryError) || error.code !== CAPTURE_PROVIDER_LIMIT) throw error;
+      skipUntil = now() + cooldownMs;
+      return call(fallback);
+    }
+  };
+  return {
+    provider: primary.provider,
+    mapStructure: (rootUrl, opts) => run((transport) => transport.mapStructure(rootUrl, opts)),
+    fetchPage: (url, opts) => run((transport) => transport.fetchPage(url, opts)),
   };
 }
 
