@@ -256,6 +256,13 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
     const byCompany = await Promise.all([...new Set(visible.map((signal) => signal.companyId))].map((companyId) => repository.signals.listSignalOccurrences(companyId)));
     return new Map(byCompany.flatMap((occurrences) => [...occurrences.entries()]).map(([id, items]) => [id, signalAge(items, now)] as const));
   });
+  // Products and accepted partners each signal names; a failure only drops the chips.
+  const links = await safe("signal_links", async () => {
+    const found = await repository.entities.listLinks("signal", visible.map((signal) => signal.id));
+    const bySignal = new Map<string, typeof found>();
+    for (const link of found) bySignal.set(link.subjectId, [...(bySignal.get(link.subjectId) ?? []), link]);
+    return bySignal;
+  });
   const relation = single(params.relation);
   return (
     <>
@@ -305,6 +312,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                   {signal.stageAi || signal.stagePrior ? <StageBadge slug={signal.stageAi ?? signal.stagePrior} muted /> : null}
                   <Pill tone={signal.occurrenceCount > 1 ? "success" : "neutral"}>{signal.occurrenceCount} occurrence{signal.occurrenceCount === 1 ? "" : "s"}</Pill>
                   {ages?.get(signal.id)?.datedBy ? <Pill tone={ages.get(signal.id)?.status === "missing" ? "warning" : "neutral"}>{describeSignalAge(ages.get(signal.id)!)}</Pill> : null}
+                  {(links?.get(signal.id) ?? []).map((link) => <Pill key={`${link.entityKind}:${link.entityId}`} tone={link.entityKind === "partner" ? "success" : "info"}>{link.entityKind === "partner" ? "Partner" : "Product"} · {link.entityName}</Pill>)}
                   {signal.state === "edited" ? <Pill>Edited by a reviewer</Pill> : null}
                   {isAutoFiled(signal) ? <AutoFiledControls entity="signal" id={signal.id} /> : null}
                 </div>
