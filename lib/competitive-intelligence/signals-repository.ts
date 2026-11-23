@@ -655,6 +655,24 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
     return bySignal;
   }
 
+  /**
+   * Earliest publication date per company and taxonomy topic over accepted signals. Signals whose
+   * evidence has no publication date are left out: a first fetch is not when something was said.
+   */
+  async listTopicDates(companyIds: string[]): Promise<Array<{ companyId: string; topic: string; publishedAt: string }>> {
+    if (!companyIds.length) return [];
+    const { results } = await this.db.prepare(`
+      SELECT s.company_id AS companyId, r.value AS topic, MIN(e.published_at) AS publishedAt
+      FROM ci_signals s
+      JOIN ci_signal_relations r ON r.signal_id = s.id AND r.relation_type = 'taxonomy_term'
+      JOIN ci_signal_evidence se ON se.signal_id = s.id
+      JOIN ci_evidence e ON e.id = se.evidence_id AND e.published_at IS NOT NULL
+      WHERE s.state IN ('accepted','edited') AND s.company_id IN (SELECT value FROM json_each(?))
+      GROUP BY s.company_id, r.value
+    `).bind(JSON.stringify(companyIds)).all<Row>();
+    return results.map((row) => ({ companyId: String(row.companyId), topic: String(row.topic), publishedAt: String(row.publishedAt) }));
+  }
+
   /** Feedback events for the aggregation report, newest first. Read-only. */
   async listFeedbackEvents(options: { limit?: number } = {}): Promise<CiFeedbackRecord[]> {
     const result = await this.db.prepare(`
