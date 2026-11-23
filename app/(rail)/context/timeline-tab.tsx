@@ -4,6 +4,8 @@ import type { TrendCompany } from "../../../components/rail/timeline/trends-pane
 import { Card, EmptyState, Unavailable } from "../../../components/rail/primitives";
 import { CI_EVENT_TYPES, CI_EVENT_TYPE_LABELS, type CiEvent } from "../../../lib/competitive-intelligence/events";
 import { NarrativeCard } from "../../../components/rail/timeline/narrative-card";
+import { RhythmCard, type RhythmCompany } from "../../../components/rail/timeline/rhythm-card";
+import { companyCadence } from "../../../lib/competitive-intelligence/company-cadence";
 import { isAutoFiled } from "../../../lib/competitive-intelligence/auto-filing";
 import { buildNarrative } from "../../../lib/competitive-intelligence/narrative";
 import { getEventRepository, type CiTrend } from "../../../lib/competitive-intelligence/events-repository";
@@ -45,6 +47,25 @@ async function repositoryNarrative(companyIds: string[], events: CiEvent[]) {
     logFailure("page", "context.timeline.narrative", error);
     return null;
   }
+}
+
+/** Publishing rhythm per company in scope; a company whose dates cannot be read is left out, not the card. */
+async function repositoryRhythm(companies: TimelineCompany[], now: Date): Promise<RhythmCompany[]> {
+  const repository = getCiRepository();
+  const rows = await Promise.all(companies
+    .filter((company) => company.category !== "industry_governance" && !company.archived)
+    .map(async (company) => {
+      try {
+        const rhythm = companyCadence(await repository.listPublishingRows(company.id), now);
+        return { id: company.id, name: company.name, isSelf: company.isSelf, rhythm };
+      } catch (error) {
+        logFailure("page", "context.timeline.rhythm", error);
+        return null;
+      }
+    }));
+  const order = { silent: 0, burst: 1, regular: 2, insufficient: 3 } as const;
+  return rows.filter((row): row is RhythmCompany => row !== null)
+    .sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || order[a.rhythm.company.status] - order[b.rhythm.company.status] || a.name.localeCompare(b.name));
 }
 
 export async function TimelineTab({ params }: { params: Params }) {
@@ -101,7 +122,10 @@ export async function TimelineTab({ params }: { params: Params }) {
       acceptedEvents: loaded.events.filter((event) => event.companyId === company.id && event.state === "accepted" && !event.supersededById).length,
     }))
     .sort((left, right) => right.acceptedEvents - left.acceptedEvents || left.name.localeCompare(right.name));
-  const narrative = await repositoryNarrative(loaded.companies.map((company) => company.id), loaded.events);
+  const [narrative, rhythm] = await Promise.all([
+    repositoryNarrative(loaded.companies.map((company) => company.id), loaded.events),
+    repositoryRhythm(loaded.companies, now),
+  ]);
   const proposedCount = loaded.events.filter((event) => event.state === "proposed").length;
   const anyEvents = loaded.events.some((event) => event.state === "accepted") || (filters.state === "all" && proposedCount > 0);
   return (
@@ -142,6 +166,7 @@ export async function TimelineTab({ params }: { params: Params }) {
         </EmptyState>
       ) : null}
       {narrative ? <NarrativeCard narrative={narrative} /> : null}
+      <RhythmCard companies={rhythm} />
       <TimelineCanvas key={`${scope ?? "all"}:${filters.marketContext}:${requestedEventId ?? "timeline"}`} layout={layout} events={loaded.events} trends={loaded.trends} trendCompanies={trendCompanies} readOnlyCompanyIds={readOnly} initialEventId={focusedEvent?.id} />
       <p className="text-xs text-ink-muted">
         Positions come from stored event dates; nothing on this view is scored by AI. Rejected and corrected events are kept in each company&apos;s event history.

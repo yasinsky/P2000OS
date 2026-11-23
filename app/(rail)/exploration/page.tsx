@@ -10,6 +10,7 @@ import { StatementsWorkbench } from "../../../components/rail/statements-workben
 import { Button, Card, PageHeader, Pill, TabLinks, Unavailable, type PillTone } from "../../../components/rail/primitives";
 import { StageBadge } from "../../../components/rail/stage-badge";
 import { CI_BUYING_STAGES } from "../../../lib/competitive-intelligence/stage-prior";
+import { describeSignalAge, signalAge } from "../../../lib/competitive-intelligence/signal-age";
 import { CI_SIGNAL_CLAIM_TYPES, CI_SIGNAL_RELATION_LABELS, CI_SIGNAL_RELATION_TYPES, claimTypeLabel } from "../../../lib/competitive-intelligence/signals-vocabulary";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import { CI_EVIDENCE_LIBRARY_TAXONOMY } from "../../../lib/competitive-intelligence/types";
@@ -249,6 +250,12 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
   }));
   if (!signals) return <Unavailable what="Signals (apply migration 0031 first)" />;
   const visible = signals;
+  // Age and whether the cited pages still say it; a failure only drops the age line.
+  const ages = await safe("signal_ages", async () => {
+    const now = new Date();
+    const byCompany = await Promise.all([...new Set(visible.map((signal) => signal.companyId))].map((companyId) => repository.signals.listSignalOccurrences(companyId)));
+    return new Map(byCompany.flatMap((occurrences) => [...occurrences.entries()]).map(([id, items]) => [id, signalAge(items, now)] as const));
+  });
   const relation = single(params.relation);
   return (
     <>
@@ -297,6 +304,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                   <Pill>Claim type {signal.claimType} · {claimTypeLabel(signal.claimType)}</Pill>
                   {signal.stageAi || signal.stagePrior ? <StageBadge slug={signal.stageAi ?? signal.stagePrior} muted /> : null}
                   <Pill tone={signal.occurrenceCount > 1 ? "success" : "neutral"}>{signal.occurrenceCount} occurrence{signal.occurrenceCount === 1 ? "" : "s"}</Pill>
+                  {ages?.get(signal.id)?.datedBy ? <Pill tone={ages.get(signal.id)?.status === "missing" ? "warning" : "neutral"}>{describeSignalAge(ages.get(signal.id)!)}</Pill> : null}
                   {signal.state === "edited" ? <Pill>Edited by a reviewer</Pill> : null}
                   {isAutoFiled(signal) ? <AutoFiledControls entity="signal" id={signal.id} /> : null}
                 </div>
