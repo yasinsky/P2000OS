@@ -16,6 +16,7 @@ import { CI_BUYING_STAGES } from "./stage-prior";
 import type { TimelineSignalItem, TimelineStageItem } from "./timeline";
 import type { CiSignalRelationType } from "./signals-vocabulary";
 import type { CiCompany, CiOperation, CiSignalCandidateSet } from "./types";
+import type { SignalOccurrence, SignalPresence } from "./signal-age";
 
 /**
  * Persistence for signals, signal evidence, relations and the buying-stage record
@@ -617,6 +618,41 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
         evidenceId: String(row.evidenceId), companyId: String(row.companyId), date: String(row.date), stage: String(row.stage),
       })),
     };
+  }
+
+  /**
+   * Every occurrence of a company's accepted signals with the dates of the cited version and
+   * whether the newest capture of the same page (company and canonical URL, so evidence without a source row
+   * is included) still contains the quoted text. Read-only.
+   */
+  async listSignalOccurrences(companyId: string): Promise<Map<string, SignalOccurrence[]>> {
+    const result = await this.db.prepare(`
+      SELECT se.signal_id AS signalId, se.evidence_id AS evidenceId, e.published_at AS publishedAt, e.retrieved_at AS retrievedAt,
+        n.id AS newestId, n.retrieved_at AS newestRetrievedAt,
+        CASE WHEN n.id IS NULL OR n.id = e.id THEN NULL
+          WHEN length(trim(se.excerpt)) < 8 THEN -1
+          WHEN instr(lower(n.normalized_content), lower(se.excerpt)) > 0 THEN 1 ELSE 0 END AS stillThere
+      FROM ci_signal_evidence se
+      JOIN ci_signals s ON s.id = se.signal_id AND s.state IN ('accepted','edited') AND s.company_id = ?
+      JOIN ci_evidence e ON e.id = se.evidence_id
+      LEFT JOIN ci_evidence n ON e.canonical_url IS NOT NULL AND n.id = (
+        SELECT x.id FROM ci_evidence x WHERE x.company_id = e.company_id AND x.canonical_url = e.canonical_url
+        ORDER BY x.retrieved_at DESC, x.version_number DESC, x.id DESC LIMIT 1)
+    `).bind(companyId).all<Row>();
+    const bySignal = new Map<string, SignalOccurrence[]>();
+    for (const row of result.results) {
+      const stillThere = row.stillThere === null ? null : num(row.stillThere);
+      const presence: SignalPresence = row.newestId === null || row.newestId === undefined
+        ? "unknown" // no source to compare with
+        : String(row.newestId) === String(row.evidenceId) ? "latest"
+        : stillThere === 1 ? "still_present" : stillThere === 0 ? "gone" : "unknown";
+      const occurrence: SignalOccurrence = {
+        evidenceId: String(row.evidenceId), publishedAt: text(row.publishedAt) || null, retrievedAt: String(row.retrievedAt), presence,
+        confirmedAt: presence === "latest" ? String(row.retrievedAt) : presence === "still_present" ? String(row.newestRetrievedAt) : null,
+      };
+      bySignal.set(String(row.signalId), [...(bySignal.get(String(row.signalId)) ?? []), occurrence]);
+    }
+    return bySignal;
   }
 
   /** Feedback events for the aggregation report, newest first. Read-only. */
