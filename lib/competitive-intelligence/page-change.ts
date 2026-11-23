@@ -27,20 +27,32 @@ export interface PageChange {
 const MAX_UNITS = 2_000;
 const MAX_PAIRING = 150;
 const MAX_UNIT_CHARS = 1_500;
-const MIN_OVERLAP = 0.5;
+// Two paragraphs are the same paragraph, edited, only when they share most of their words.
+const MIN_SHARED_WORDS = 3;
+const MIN_SIMILARITY = 0.6;
 
 const unitKey = (text: string) => text.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 const words = (text: string) => new Set(unitKey(text).replace(/[^\p{L}\p{N}$%]+/gu, " ").split(" ").filter((word) => word.length > 2));
+
+const hasNumber = (text: string) => /\d/.test(text);
 
 function units(text: string) {
   return text.split(/\n+/).map((line) => line.trim()).filter((line) => line.length > 0);
 }
 
-function overlap(a: Set<string>, b: Set<string>) {
-  if (!a.size || !b.size) return 0;
+/** Shared words, and their share of all words used by either paragraph (Jaccard). */
+function similarity(a: Set<string>, b: Set<string>) {
   let shared = 0;
   for (const word of a) if (b.has(word)) shared += 1;
-  return shared / Math.min(a.size, b.size);
+  const union = a.size + b.size - shared;
+  return { shared, score: union ? shared / union : 0 };
+}
+
+/** Share of a page's paragraphs that changed: a one-line tweak and a rewrite read differently. */
+export function changedShare(change: Pick<PageChange, "unchanged" | "cosmetic" | "substantive" | "added" | "removed">) {
+  const changed = change.cosmetic + change.substantive + change.added + change.removed;
+  const total = change.unchanged + changed;
+  return total ? changed / total : 0;
 }
 
 export function classifyPageChange(previous: string, next: string): PageChange {
@@ -68,23 +80,27 @@ export function classifyPageChange(previous: string, next: string): PageChange {
   let cosmetic = 0;
   let substantive = 0;
   let added = Math.max(0, fresh.length - MAX_PAIRING);
+  // A new or dropped line carrying a number (a price, a date, a count) is news, not layout.
+  let numeric = 0;
   for (const unit of fresh.slice(0, MAX_PAIRING)) {
     const own = words(unit);
     let best: (typeof candidates)[number] | null = null;
     let bestScore = 0;
     for (const candidate of candidates) {
       if (candidate.taken) continue;
-      const score = overlap(own, candidate.words);
-      if (score > bestScore) { best = candidate; bestScore = score; }
+      const { shared, score } = similarity(own, candidate.words);
+      if (shared >= MIN_SHARED_WORDS && score > bestScore) { best = candidate; bestScore = score; }
     }
-    if (!best || bestScore < MIN_OVERLAP) { added += 1; continue; }
+    if (!best || bestScore < MIN_SIMILARITY) { added += 1; if (hasNumber(unit)) numeric += 1; continue; }
     best.taken = true;
     if (unit.length > MAX_UNIT_CHARS || best.unit.length > MAX_UNIT_CHARS) { substantive += 1; truncated = true; continue; }
     if (wordingMateriality(best.unit, unit).verdict === "changed") substantive += 1;
     else cosmetic += 1;
   }
-  const removed = candidates.filter((candidate) => !candidate.taken).length + Math.max(0, gone.length - MAX_PAIRING);
-  const materiality: PageChangeMateriality = substantive ? "substantive"
+  const dropped = candidates.filter((candidate) => !candidate.taken);
+  numeric += dropped.filter((candidate) => hasNumber(candidate.unit)).length;
+  const removed = dropped.length + Math.max(0, gone.length - MAX_PAIRING);
+  const materiality: PageChangeMateriality = substantive || numeric ? "substantive"
     : added || removed ? "structural"
     : cosmetic ? "cosmetic"
     : "none";
