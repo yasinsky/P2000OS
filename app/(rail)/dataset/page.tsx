@@ -10,6 +10,8 @@ import { FilesWorkbench } from "../../../components/rail/files-workbench";
 import { CaptureToolControl } from "../../../components/rail/capture-tool-control";
 import { BackfillButton } from "../../../components/rail/backfill-button";
 import { SourceRegisterTable } from "../../../components/rail/source-register-table";
+import { ScanFrequencyCard } from "../../../components/rail/scan-frequency-card";
+import { loadScanRecommendations } from "../../../lib/competitive-intelligence/scan-recommendation-server";
 import { CoverageGrid } from "../../../components/rail/coverage-grid";
 import { OnboardingChecklistCard } from "../../../components/rail/onboarding/checklist-card";
 import { SelfToggle } from "../../../components/rail/self-toggle";
@@ -289,6 +291,7 @@ async function SourcesTab({ showArchived, scope, scopeCompanies, view, params }:
         <p className="text-sm text-ink-muted">Archived-company sources are suspended and hidden by default.</p>
         <Link prefetch={false} href={datasetHref({ tab: "sources", showArchived: !showArchived, scope })} className={buttonClass("outlined")}>{showArchived ? "Hide archived" : "Show archived"}</Link>
       </div>
+      <ScanFrequencyCard items={(await safe("scan_recommendations", () => loadScanRecommendations())) ?? []} />
       <Card title="Source register">
         <CaptureToolControl />
         <form action="/dataset" className="mb-4 flex flex-wrap items-end gap-3 text-sm">
