@@ -45,13 +45,14 @@ export function normalizeEntityName(name: string): string {
   return words(name).join(" ");
 }
 
-/** Whether a name is specific enough to match on: one distinctive word of four letters or more, or several words with one distinctive. */
+/** Whether a name is specific enough to match on: one distinctive word of four letters or more (or a three-letter capitalised acronym), or several words with one distinctive. */
 export function isMatchableName(name: string): boolean {
   const tokens = words(name);
   if (!tokens.length) return false;
   // A long number in a name is a catalogue or order number scraped from a page, not a name.
   if (tokens.some((token) => /^\d{5,}$/.test(token))) return false;
-  if (tokens.length === 1) return tokens[0].length >= 4 && !GENERIC.has(tokens[0]);
+  // An acronym written in capitals (KPN, SAP, IBM, ING) is a name even at three letters.
+  if (tokens.length === 1) return (tokens[0].length >= 4 || /^\p{Lu}{3}$/u.test(name.trim())) && !GENERIC.has(tokens[0]);
   return tokens.some((token) => !GENERIC.has(token) && token.length >= 3);
 }
 

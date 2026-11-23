@@ -60,18 +60,18 @@ export class D1EntityRepository {
   /**
    * Statements that can name another organisation: knowledge items about partnerships,
    * acquisitions, affiliations, funding and customers, and accepted partnership, acquisition and
-   * funding events. Statements a proposal was already made from are skipped.
+   * funding events. A statement is read again on every run: one statement can name several
+   * organisations, and names already on record are dropped by the validator, so re-reading adds
+   * nothing but cost, which a run's cap bounds.
    */
   async listPartnerStatements(company: { id: string; name: string }, limit = 40): Promise<PartnerStatement[]> {
     if (!(await this.ready())) return [];
     const { results } = await this.db.prepare(`
       SELECT 'knowledge_item' AS type, k.id AS id, k.statement AS text FROM ci_company_knowledge_items k
       WHERE k.company_id = ? AND k.removed_at IS NULL AND k.topic IN ('partnership','acquisition','affiliation','related-entity','funding','customer-story')
-        AND NOT EXISTS (SELECT 1 FROM ci_company_partners p WHERE p.statement_type = 'knowledge_item' AND p.statement_id = k.id)
       UNION ALL
       SELECT 'event', ev.id, ev.description FROM ci_events ev
       WHERE ev.company_id = ? AND ev.state = 'accepted' AND ev.event_type IN ('partnership','m_and_a','funding')
-        AND NOT EXISTS (SELECT 1 FROM ci_company_partners p WHERE p.statement_type = 'event' AND p.statement_id = ev.id)
       LIMIT ?
     `).bind(company.id, company.id, limit).all<Row>();
     return results.map((row) => ({ type: String(row.type) as PartnerStatementType, id: String(row.id), companyId: company.id, companyName: company.name, text: String(row.text) }));
