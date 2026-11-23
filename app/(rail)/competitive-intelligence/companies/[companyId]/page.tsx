@@ -31,6 +31,7 @@ import { DocDiscoveryPanel } from "../../../../../components/rail/doc-discovery-
 import { DetailHeader, Pill, TabLinks, Unavailable } from "../../../../../components/rail/primitives";
 import { CompanyDossier } from "../../../../../components/rail/company-dossier";
 import { FunnelCoverageBar } from "../../../../../components/rail/funnel-coverage";
+import { CompanyPartners } from "../../../../../components/rail/company-partners";
 import { SourceRegisterTable } from "../../../../../components/rail/source-register-table";
 import { getCiRepository } from "../../../../../lib/competitive-intelligence/repository";
 import { getEventService } from "../../../../../lib/competitive-intelligence/event-service-server";
@@ -94,6 +95,8 @@ export default async function CompanyPage({
     isRegulator ? Promise.resolve(null) : repository.signals.funnelCoverage(companyId).catch(() => null),
     repository.signals.listAcceptedSignalsForReadiness(companyId).catch((error) => { logFailure("page", "company.accepted_signals", error); return null; }),
   ]);
+  // Partners need migration 0055; without it the section is simply not shown.
+  const partners = isRegulator ? null : await repository.entities.listPartners(companyId, ["proposed", "accepted"]).then((rows) => rows).catch((error) => { logFailure("page", "company.partners", error); return null; });
   const reviews = companyProfileReviewQueue(scans, proposals, query, { events: eventSets ?? [], signals: signalSets ?? [] });
   const pendingSuggestions = reviews.reduce((count, review) => count + review.pendingCount, 0);
   const collectedCount = latestScan?.evidence.filter((item) => item.evidenceId).length ?? 0;
@@ -312,6 +315,7 @@ export default async function CompanyPage({
           <FunnelCoverageBar coverage={funnel} />
         </Section>
       ) : null}
+      {partners ? <CompanyPartners companyId={company.id} partners={partners} canEdit={company.status === "active"} /> : null}
       <Section
         title={`Events · ${eventHistory?.filter((event) => event.state === "accepted" && !event.supersededById).length ?? 0} on the timeline`}
         description="Dated moments for the Context timeline. Extracted events wait for review; your own entries need a note on where they come from."
