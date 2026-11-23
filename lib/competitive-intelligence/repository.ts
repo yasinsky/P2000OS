@@ -39,6 +39,7 @@ import { markProcessedStatements, type CiEvidenceProduct, type CiEvidenceProduct
 import { D1SignalRepository } from "./signals-repository";
 import { D1PageStructureRepository } from "./page-structure-repository";
 import { recordPageStructureShadow } from "./page-structure-shadow";
+import { recordEvidenceChangeShadow } from "./page-change-shadow";
 import { isScanCadence, type ScanCadence } from "../regulator-schedule";
 import type { PageOptions, ResultPage } from "../result-page";
 
@@ -464,6 +465,11 @@ export class D1CompetitiveIntelligenceRepository {
   /** Observes a stored evidence row; never throws and never affects ingestion. */
   recordPageStructureShadow(evidence: EvidenceInsert) {
     return recordPageStructureShadow(this.pageStructures, evidence, evidence.retrievedAt);
+  }
+
+  /** Observes how a new version differs from the previous one; never throws and never affects ingestion. */
+  recordEvidenceChangeShadow(evidence: EvidenceInsert) {
+    return recordEvidenceChangeShadow(this.db, evidence, evidence.retrievedAt);
   }
 
   async getDashboard() {
