@@ -40,6 +40,7 @@ import { D1SignalRepository } from "./signals-repository";
 import { D1PageStructureRepository } from "./page-structure-repository";
 import { recordPageStructureShadow } from "./page-structure-shadow";
 import { recordEvidenceChangeShadow } from "./page-change-shadow";
+import { D1EntityRepository } from "./entity-repository";
 import type { PublishingRow } from "./company-cadence";
 import { tableExists } from "../table-exists";
 import { isScanCadence, type ScanCadence } from "../regulator-schedule";
@@ -455,6 +456,13 @@ export class D1CompetitiveIntelligenceRepository {
   get signals(): D1SignalRepository {
     this.signalRepository ??= new D1SignalRepository(this.db, this);
     return this.signalRepository;
+  }
+
+  private entityRepository?: D1EntityRepository;
+  /** Partners and links from changes to products and partners (migration 0055). */
+  get entities(): D1EntityRepository {
+    this.entityRepository ??= new D1EntityRepository(this.db);
+    return this.entityRepository;
   }
 
   private pageStructureRepository?: D1PageStructureRepository;

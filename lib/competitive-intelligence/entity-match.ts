@@ -1,0 +1,81 @@
+/**
+ * Finds the products and accepted partners a piece of text mentions. Rules only: a name is
+ * matched as whole words, case-insensitively, and names too generic to identify anything
+ * ("platform", "annual reporting") never match. A single-word name (a product called "Processes"
+ * or "Banking") must also be written with a capital letter in mid-sentence, as a name is, so the
+ * ordinary word does not match. No model is called here.
+ */
+
+export type EntityKind = "product" | "partner";
+
+export interface MatchEntity {
+  kind: EntityKind;
+  /** A product's URL key, or a partner's id. */
+  id: string;
+  name: string;
+}
+
+export interface EntityMatch extends MatchEntity {
+  /** The words in the text that matched, as written there. */
+  matchedText: string;
+}
+
+/** Company-form words that do not distinguish one organisation from another. */
+const COMPANY_FORMS = new Set(["inc", "incorporated", "ltd", "limited", "llc", "gmbh", "ag", "ab", "plc", "bv", "sa", "corp", "corporation", "co"]);
+
+/** Words a product page is often named after; a name made only of these identifies nothing. */
+const GENERIC = new Set([
+  "a", "an", "and", "the", "of", "for", "with", "to", "in", "on", "by", "or",
+  "product", "products", "platform", "platforms", "solution", "solutions", "software", "service", "services", "suite", "tool", "tools",
+  "reporting", "report", "reports", "annual", "digital", "data", "management", "planning", "control", "compliance", "financial", "finance",
+  "sustainability", "esg", "csrd", "esef", "xbrl", "ixbrl", "ai", "assisted", "cloud", "integration", "integrations", "features", "overview",
+  "home", "about", "pricing", "blog", "news", "customers", "resources", "support", "learn", "contact", "demo",
+]);
+
+const WORD = /[\p{L}\p{N}]+/gu;
+
+function words(name: string): string[] {
+  const found = name.normalize("NFKC").toLowerCase().match(WORD) ?? [];
+  while (found.length > 1 && COMPANY_FORMS.has(found[found.length - 1])) found.pop();
+  return found;
+}
+
+/** The comparison form of a name: lower case, punctuation and company forms removed. */
+export function normalizeEntityName(name: string): string {
+  return words(name).join(" ");
+}
+
+/** Whether a name is specific enough to match on: one distinctive word of four letters or more, or several words with one distinctive. */
+export function isMatchableName(name: string): boolean {
+  const tokens = words(name);
+  if (!tokens.length) return false;
+  // A long number in a name is a catalogue or order number scraped from a page, not a name.
+  if (tokens.some((token) => /^\d{5,}$/.test(token))) return false;
+  if (tokens.length === 1) return tokens[0].length >= 4 && !GENERIC.has(tokens[0]);
+  return tokens.some((token) => !GENERIC.has(token) && token.length >= 3);
+}
+
+/** A capital letter that is not just the start of a sentence. */
+function looksLikeName(text: string, start: number): boolean {
+  if (!/\p{Lu}/u.test(text.charAt(start))) return false;
+  const before = text.slice(0, start).trimEnd();
+  return before.length > 0 && !/[.!?:;]$/.test(before);
+}
+
+export function matchEntities(text: string, entities: MatchEntity[]): EntityMatch[] {
+  const spans = [...text.normalize("NFKC").matchAll(WORD)].map((match) => ({ word: match[0].toLowerCase(), start: match.index ?? 0, end: (match.index ?? 0) + match[0].length }));
+  const source = text.normalize("NFKC");
+  const found = new Map<string, EntityMatch>();
+  for (const entity of entities) {
+    if (!isMatchableName(entity.name)) continue;
+    const target = words(entity.name);
+    for (let i = 0; i + target.length <= spans.length; i += 1) {
+      if (target.every((word, offset) => spans[i + offset].word === word)) {
+        if (target.length === 1 && entity.kind === "product" && !looksLikeName(source, spans[i].start)) continue;
+        found.set(`${entity.kind}:${entity.id}`, { ...entity, matchedText: source.slice(spans[i].start, spans[i + target.length - 1].end) });
+        break;
+      }
+    }
+  }
+  return [...found.values()];
+}
