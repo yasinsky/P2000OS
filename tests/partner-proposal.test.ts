@@ -40,15 +40,16 @@ function fakeRouter(output: unknown, status = "completed") {
   return { router: router as never, calls };
 }
 
-const deps = (f: Fixture, router: unknown) => {
-  let counter = 0;
-  return { store: f.ci.entities, getCompany: (id: string) => f.ci.getCompany(id), router: router as never, now: () => new Date(now), id: () => `id-${++counter}` };
-};
+// One counter for the whole file, so a second run in a test never reuses an id from the first.
+let counter = 0;
+const deps = (f: Fixture, router: unknown) => ({
+  store: f.ci.entities, getCompany: (id: string) => f.ci.getCompany(id), router: router as never, now: () => new Date(now), id: () => `id-${++counter}`,
+});
 
 test("statements are read, names are checked against the text, and valid ones are stored as proposals only", async () => {
   const f = await open();
   try {
-    await addEvent(f, "ev1", "partnership", "Acme announced a partnership with ARKK Solutions on UKSEF reporting.");
+    await addEvent(f, "ev1", "partnership", "Acme announced a partnership with ARKK Solutions; clients include KPN.");
     await addEvent(f, "ev2", "funding", "Acme raised a round led by Hg Capital.");
     await addEvent(f, "ev3", "release", "Acme shipped version 4 with Globex.");
     await addEvent(f, "ev4", "partnership", "Acme and Initech announced a partnership.", "proposed");
@@ -68,10 +69,13 @@ test("statements are read, names are checked against the text, and valid ones ar
     assert.deepEqual((await f.ci.entities.listPartners("acme")).map((partner) => partner.name), [], "a proposal is not a partner");
     assert.deepEqual((await f.ci.entities.listPartners("acme", ["proposed"])).map((partner) => [partner.name, partner.relationship, partner.statementId]).sort(), [["ARKK Solutions", "partner", "ev1"], ["Hg Capital", "investor", "ev2"]]);
 
-    // A second run does not read the statements it already proposed from, and does not call the model with nothing.
-    const again = fakeRouter({ partners: [] });
-    assert.equal((await runPartnerProposal("acme", deps(f, again.router))).status, "nothing_to_read");
-    assert.equal(again.calls.length, 0);
+    // A second run reads the statements again (one can name several organisations) but adds nothing for names on record.
+    const again = fakeRouter({ partners: [
+      { name: "ARKK Solutions", relationship: "partner", statementType: "event", statementId: "ev1", confidence: 92, rationale: "Named partner." },
+      { name: "KPN", relationship: "customer", statementType: "event", statementId: "ev1", confidence: 85, rationale: "Missed the first time." },
+    ] });
+    const second = await runPartnerProposal("acme", deps(f, again.router));
+    assert.deepEqual([second.statementsRead, second.proposed, second.rejected.map((item) => [item.name, item.code])], [2, 1, [["ARKK Solutions", "ALREADY_KNOWN"]]]);
   } finally { await f.mf.dispose(); }
 });
 

@@ -54,6 +54,10 @@ test("names too generic to identify anything never match", () => {
   assert.equal(isMatchableName("AI assisted reporting"), false);
   assert.equal(isMatchableName("Platform"), false);
   assert.equal(isMatchableName("Hg"), false, "too short on its own");
+  assert.equal(isMatchableName("KPN"), true, "a three-letter acronym in capitals is a name");
+  assert.equal(isMatchableName("SAP"), true);
+  assert.equal(isMatchableName("kpn"), false, "but three lower-case letters are not");
+  assert.equal(isMatchableName("ESG"), false, "and a generic acronym still is not");
   assert.equal(isMatchableName("Atlas"), true);
   assert.equal(isMatchableName("Hg Capital"), true);
   assert.deepEqual(matchEntities("Our annual reporting platform", entities), []);
