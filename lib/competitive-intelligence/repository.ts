@@ -40,6 +40,8 @@ import { D1SignalRepository } from "./signals-repository";
 import { D1PageStructureRepository } from "./page-structure-repository";
 import { recordPageStructureShadow } from "./page-structure-shadow";
 import { recordEvidenceChangeShadow } from "./page-change-shadow";
+import type { PublishingRow } from "./company-cadence";
+import { tableExists } from "../table-exists";
 import { isScanCadence, type ScanCadence } from "../regulator-schedule";
 import type { PageOptions, ResultPage } from "../result-page";
 
@@ -465,6 +467,34 @@ export class D1CompetitiveIntelligenceRepository {
   /** Observes a stored evidence row; never throws and never affects ingestion. */
   recordPageStructureShadow(evidence: EvidenceInsert) {
     return recordPageStructureShadow(this.pageStructures, evidence, evidence.retrievedAt);
+  }
+
+  /**
+   * Dated items per place for one company: items listed on listing pages (blog roots, newsrooms,
+   * release notes) and evidence with a publication date, each with when its place was last
+   * fetched. Read-only input for lib/competitive-intelligence/company-cadence.ts.
+   */
+  async listPublishingRows(companyId: string): Promise<PublishingRow[]> {
+    const lastCheck = (address: string) => `(
+      SELECT MAX(c.checked_at) FROM ci_source_checks c JOIN ci_sources watched ON watched.id = c.source_id
+      WHERE watched.company_id = ? AND watched.canonical_url = ${address} AND c.status IN ('unchanged','captured'))`;
+    const listing = (await tableExists(this.db, "ci_page_items") && await tableExists(this.db, "ci_page_structures"))
+      ? `SELECT s.canonical_url AS section, i.title AS item, i.date_iso AS date, ${lastCheck("s.canonical_url")} AS checkedAt
+         FROM ci_page_items i JOIN ci_page_structures s ON s.evidence_id = i.evidence_id
+         WHERE s.company_id = ? AND s.canonical_url IS NOT NULL AND i.date_iso IS NOT NULL
+         UNION ALL `
+      : "";
+    const result = await this.db.prepare(`${listing}
+      SELECT COALESCE(k.canonical_url, e.canonical_url) AS section, e.title AS item, substr(e.published_at, 1, 10) AS date,
+        ${lastCheck("COALESCE(k.canonical_url, e.canonical_url)")} AS checkedAt
+      FROM ci_evidence e LEFT JOIN ci_sources k ON k.id = e.source_id
+      WHERE e.company_id = ? AND e.published_at IS NOT NULL AND e.duplicate_of_id IS NULL
+        AND COALESCE(k.canonical_url, e.canonical_url) IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
+    `).bind(...(listing ? [companyId, companyId, companyId, companyId] : [companyId, companyId])).all<Row>();
+    return result.results.map((row) => ({
+      section: String(row.section), item: String(row.item ?? ""), date: String(row.date), checkedAt: typeof row.checkedAt === "string" ? row.checkedAt : null,
+    }));
   }
 
   /** Observes how a new version differs from the previous one; never throws and never affects ingestion. */
