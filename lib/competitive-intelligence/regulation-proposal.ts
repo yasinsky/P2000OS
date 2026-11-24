@@ -161,7 +161,8 @@ export async function runRegulationProposal(dependencies: {
       instructions: REGULATION_INSTRUCTIONS,
       outputFormat: "structured",
       outputSchema: regulationOutputSchema,
-      qualityTier: "standard",
+      // The standard tier stops at 30 s, which 60 statements outrun; the cost cap below still bounds the call.
+      qualityTier: "high",
       expectedOutputTokens: 1_500,
       latencyPreference: "background",
       dataSensitivity: "public",

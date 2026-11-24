@@ -87,6 +87,8 @@ test("statements about compliance are read, valid names are stored as proposals 
     assert.deepEqual(result.rejected.map((entry) => [entry.name, entry.code]), [["Invented Act", "NAME_NOT_IN_STATEMENT"]]);
     const sent = (calls[0] as { input: { statements: Array<{ statementId: string }> } }).input.statements.map((entry) => entry.statementId).sort();
     assert.deepEqual(sent, ["s1", "s2"]);
+    const request = calls[0] as { qualityTier: string; maxCostUsd: number };
+    assert.deepEqual([request.qualityTier, request.maxCostUsd], ["high", 0.05], "a long read needs the tier with room to finish, and the cost stays capped");
     assert.deepEqual((await f.all<{ slug: string }>("SELECT slug FROM ci_regulations")).length, 0, "a proposal is not a tracked regulation");
     assert.deepEqual((await f.ci.entities.listRegulationProposals(new Set())).map((entry) => entry.name).sort(), ["ISAE 3402", "KVK"]);
     assert.deepEqual((await f.ci.entities.listRegulationProposals(new Set(["kvk"]))).map((entry) => entry.name), ["ISAE 3402"], "a decided name drops out of the list");
