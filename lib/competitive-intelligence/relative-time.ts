@@ -36,8 +36,28 @@ export function resolveTimePhrase(phrase: string, anchor: string | null): TimeIn
   if ((match = /^since (\d{4})$/.exec(text))) return { start: `${match[1]}-01-01`, end: null, precision: "year", relative: false };
   if ((match = /^(?:by|until|before) (?:the end of )?(\d{4})$/.exec(text))) return { start: null, end: `${match[1]}-12-31`, precision: "year", relative: false };
 
+  const M = MONTHS.join("|");
+  const day = (y: number, m: number, d: number, relative = false): TimeInterval | null => {
+    const date = utc(y, m, d);
+    if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m || date.getUTCDate() !== d) return null;
+    return { start: iso(date), end: iso(date), precision: "day", relative };
+  };
+  if ((match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text))) return day(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  if ((match = new RegExp(`^(\\d{1,2}) (${M}),? (\\d{4})$`).exec(text))) return day(Number(match[3]), MONTHS.indexOf(match[2]), Number(match[1]));
+  if ((match = new RegExp(`^(${M}) (\\d{1,2}),? (\\d{4})$`).exec(text))) return day(Number(match[3]), MONTHS.indexOf(match[1]), Number(match[2]));
+  if ((match = new RegExp(`^from (\\d{1,2}) (${M}) (\\d{4})$`).exec(text))) {
+    const from = day(Number(match[3]), MONTHS.indexOf(match[2]), Number(match[1]));
+    return from ? { ...from, end: null } : null;
+  }
+  if ((match = /^(\d{4}) onwards$/.exec(text))) return { start: `${match[1]}-01-01`, end: null, precision: "year", relative: false };
+  // Financial years are read as calendar years: precise enough to place a statement in a window, never to order two.
+  if ((match = /^(?:fy ?|(?:financial|fiscal) year |founded |in )(\d{4})$/.exec(text))) return span(Number(match[1]), 0, 12, "year", false);
+  if ((match = /^(spring|summer|autumn|fall) (\d{4})$/.exec(text))) return span(Number(match[2]), { spring: 2, summer: 5, autumn: 8, fall: 8 }[match[1]]!, 3, "quarter", false);
+
   if (year === undefined || month === undefined) return null;
   const quarter = Math.floor(month / 3);
+  if (text === "now" || text === "current" || text === "today") return day(year, month, base!.getUTCDate(), true);
+  if ((match = new RegExp(`^(${M}) (\\d{1,2})$`).exec(text))) return day(year, MONTHS.indexOf(match[1]), Number(match[2]), true);
   if (text === "this year") return span(year, 0, 12, "year", true);
   if (text === "last year") return span(year - 1, 0, 12, "year", true);
   if (text === "next year") return span(year + 1, 0, 12, "year", true);

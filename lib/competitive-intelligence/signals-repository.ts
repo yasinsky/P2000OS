@@ -350,12 +350,13 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
   }
 
   /** Accepted and edited signals with relations, evidence spans and occurrence counts (Exploration → Signals). */
-  /** Per company and topic: accepted signals on the topic and the earliest date any of their evidence was published. */
+  /** Every accepted signal on the given topics, with the facts a date is worked out from. */
   async listTopicPeers(topics: string[]): Promise<TopicPeerRow[]> {
     if (!topics.length || !(await this.tableExists("ci_signal_relations"))) return [];
     const { results } = await this.db.prepare(`
-      SELECT r.value AS topic, s.company_id AS companyId, c.name AS companyName,
-        COUNT(DISTINCT s.id) AS signals, MIN(e.published_at) AS firstPublishedAt
+      SELECT r.value AS topic, s.id AS signalId, s.company_id AS companyId, c.name AS companyName,
+        MIN(e.published_at) AS publishedAt, MIN(e.retrieved_at) AS firstSeenAt,
+        (SELECT json_group_array(t.value) FROM ci_signal_relations t WHERE t.signal_id = s.id AND t.relation_type = 'time_context') AS timePhrases
       FROM ci_signal_relations r
       JOIN ci_signals s ON s.id = r.signal_id
       JOIN ci_companies c ON c.id = s.company_id
@@ -363,11 +364,13 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
       LEFT JOIN ci_evidence e ON e.id = se.evidence_id
       WHERE r.relation_type = 'taxonomy_term' AND r.value IN (SELECT value FROM json_each(?))
         AND s.state IN ('accepted','edited') AND c.status = 'active'
-      GROUP BY r.value, s.company_id
+      GROUP BY r.value, s.id
+      LIMIT 5000
     `).bind(JSON.stringify(topics)).all<Row>();
     return results.map((row) => ({
-      topic: String(row.topic), companyId: String(row.companyId), companyName: String(row.companyName),
-      signals: Number(row.signals), firstPublishedAt: (row.firstPublishedAt as string | null) ?? null,
+      topic: String(row.topic), signalId: String(row.signalId), companyId: String(row.companyId), companyName: String(row.companyName),
+      publishedAt: (row.publishedAt as string | null) ?? null, firstSeenAt: (row.firstSeenAt as string | null) ?? null,
+      timePhrases: (() => { try { const parsed = JSON.parse(String(row.timePhrases ?? "[]")); return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : []; } catch { return []; } })(),
     }));
   }
 
