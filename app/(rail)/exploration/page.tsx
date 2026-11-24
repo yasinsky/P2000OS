@@ -11,7 +11,7 @@ import { Button, Card, PageHeader, Pill, TabLinks, Unavailable, type PillTone } 
 import { StageBadge } from "../../../components/rail/stage-badge";
 import { CI_BUYING_STAGES } from "../../../lib/competitive-intelligence/stage-prior";
 import { describeSignalAge, signalAge } from "../../../lib/competitive-intelligence/signal-age";
-import { buildChangeBrief, isBriefEmpty } from "../../../lib/competitive-intelligence/change-brief";
+import { buildChangeBrief, describeSignalDate, isBriefEmpty, MOVE_WINDOW_DAYS } from "../../../lib/competitive-intelligence/change-brief";
 import { CI_SIGNAL_CLAIM_TYPES, CI_SIGNAL_RELATION_LABELS, CI_SIGNAL_RELATION_TYPES, claimTypeLabel } from "../../../lib/competitive-intelligence/signals-vocabulary";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import { CI_EVIDENCE_LIBRARY_TAXONOMY } from "../../../lib/competitive-intelligence/types";
@@ -269,7 +269,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
     [...new Set(visible.flatMap((signal) => signal.relations.filter((item) => item.relationType === "taxonomy_term").map((item) => item.value)))]));
   const selfId = companies.find((company) => company.isSelf)?.id ?? null;
   const briefs = new Map(visible.map((signal) => [signal.id, buildChangeBrief(
-    { companyId: signal.companyId, claimType: signal.claimType, relations: signal.relations, links: links?.get(signal.id) ?? [] }, peers ?? [], selfId)] as const));
+    { id: signal.id, companyId: signal.companyId, claimType: signal.claimType, relations: signal.relations, links: links?.get(signal.id) ?? [] }, peers ?? [], selfId)] as const));
   const relation = single(params.relation);
   return (
     <>
@@ -343,7 +343,8 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                   return (
                     <dl className="mt-3 space-y-1 rounded-md bg-subtle px-3 py-2 text-sm text-ink-muted">
                       {brief.forWhom.length ? <div><dt className="inline font-medium text-ink">For: </dt><dd className="inline">{brief.forWhom.join(", ")}</dd></div> : null}
-                      <div><dt className="inline font-medium text-ink">It is: </dt><dd className="inline">{brief.whatItIs}</dd></div>
+                      {brief.names ? <div><dt className="inline font-medium text-ink">Names: </dt><dd className="inline">{brief.names}</dd></div> : null}
+                      {brief.dated ? <div><dt className="inline font-medium text-ink">Date: </dt><dd className="inline">{describeSignalDate(brief.dated)}{brief.move ? `, compared with moves within ${MOVE_WINDOW_DAYS} days` : ", no day to compare moves on"}</dd></div> : null}
                       {brief.compares.map((item) => (
                         <div key={item.topic}>
                           <dt className="inline font-medium text-ink">{item.topic}: </dt>

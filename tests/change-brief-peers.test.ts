@@ -26,7 +26,7 @@ async function open() {
 }
 
 
-test("listTopicPeers counts accepted signals per company and topic and finds the earliest publication", async () => {
+test("listTopicPeers returns each accepted signal with its publication, first capture and time phrases", async () => {
   const f = await open();
   try {
     await f.db.prepare(`INSERT INTO ci_companies (id, name, slug, category, website_url, product_urls_json, social_urls_json, created_at, updated_at)
@@ -41,8 +41,12 @@ test("listTopicPeers counts accepted signals per company and topic and finds the
     await evidence("e1", "acme", "2026-03-10"); await evidence("e2", "acme", "2026-02-01"); await evidence("e3", "beta", "2026-03-01");
     await signal("s1", "acme", "accepted", "ESG", "e1"); await signal("s2", "acme", "edited", "ESG", "e2");
     await signal("s3", "beta", "accepted", "ESG", "e3"); await signal("s4", "beta", "proposed", "ESG", "e3"); await signal("s5", "beta", "accepted", "Other", "e3");
-    const rows = (await f.ci.signals.listTopicPeers(["ESG"])).sort((a, b) => a.companyId.localeCompare(b.companyId));
-    assert.deepEqual(rows.map((row) => [row.companyId, row.signals, row.firstPublishedAt]), [["acme", 2, "2026-02-01"], ["beta", 1, "2026-03-01"]]);
+    await f.db.prepare("INSERT INTO ci_signal_relations (signal_id, relation_type, value) VALUES ('s1', 'time_context', '15 October 2026')").run();
+    const rows = (await f.ci.signals.listTopicPeers(["ESG"])).sort((a, b) => a.signalId.localeCompare(b.signalId));
+    assert.deepEqual(rows.map((row) => [row.signalId, row.companyId, row.publishedAt, row.timePhrases]), [
+      ["s1", "acme", "2026-03-10", ["15 October 2026"]], ["s2", "acme", "2026-02-01", []], ["s3", "beta", "2026-03-01", []],
+    ]);
+    assert.ok(rows.every((row) => row.firstSeenAt));
     assert.deepEqual(await f.ci.signals.listTopicPeers([]), []);
   } finally { await f.mf.dispose(); }
 });

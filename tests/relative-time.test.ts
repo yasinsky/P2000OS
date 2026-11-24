@@ -30,3 +30,23 @@ test("no anchor or no understanding means no interval, never a guess", () => {
   assert.equal(r("soon"), null);
   assert.equal(r("sometime in the near future"), null);
 });
+
+test("exact dates in the formats statements use resolve to a single day", () => {
+  const day = (date: string, relative = false) => ({ start: date, end: date, precision: "day", relative });
+  for (const phrase of ["2026-10-15", "15 October 2026", "15 October, 2026", "October 15, 2026", "October 15 2026"]) assert.deepEqual(r(phrase, null), day("2026-10-15"), phrase);
+  assert.deepEqual(r("3 November, 2026", null), day("2026-11-03"));
+  assert.equal(r("31 February 2026", null), null);
+  assert.deepEqual(r("October 14"), day("2026-10-14", true));
+  assert.equal(r("October 14", null), null);
+  assert.deepEqual(r("now"), day("2026-02-14", true));
+  assert.equal(r("current", null), null);
+});
+
+test("open spans, financial years and seasons resolve to ranges", () => {
+  assert.deepEqual(r("from 1 July 2027", null), { start: "2027-07-01", end: null, precision: "day", relative: false });
+  assert.deepEqual(r("2027 onwards", null), { start: "2027-01-01", end: null, precision: "year", relative: false });
+  for (const phrase of ["FY2023", "FY 2023", "financial year 2023", "fiscal year 2023", "founded 2023"]) assert.deepEqual(r(phrase, null), { start: "2023-01-01", end: "2023-12-31", precision: "year", relative: false }, phrase);
+  assert.deepEqual(r("Spring 2025", null), { start: "2025-03-01", end: "2025-05-31", precision: "quarter", relative: false });
+  assert.equal(r("Amplify 2026", null), null);
+  assert.equal(r("almost a year"), null);
+});

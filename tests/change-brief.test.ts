@@ -1,52 +1,83 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildChangeBrief, isBriefEmpty, type BriefSignal, type TopicPeerRow } from "../lib/competitive-intelligence/change-brief";
+import { buildChangeBrief, describeSignalDate, isBriefEmpty, type BriefSignal, type TopicPeerRow } from "../lib/competitive-intelligence/change-brief";
+import { canOrder, signalDate } from "../lib/competitive-intelligence/signal-date";
 
+const NOW = new Date("2026-11-20T00:00:00Z");
 const signal = (over: Partial<BriefSignal> = {}): BriefSignal => ({
-  companyId: "acme", claimType: 2, relations: [{ relationType: "taxonomy_term", value: "ESG reporting" }], links: [], ...over,
+  id: "s-acme", companyId: "acme", claimType: 2, relations: [{ relationType: "taxonomy_term", value: "ESG" }], links: [], ...over,
 });
-const peer = (over: Partial<TopicPeerRow>): TopicPeerRow => ({ topic: "ESG reporting", companyId: "acme", companyName: "Acme", signals: 1, firstPublishedAt: null, ...over });
+const peer = (over: Partial<TopicPeerRow>): TopicPeerRow => ({
+  topic: "ESG", signalId: "s-acme", companyId: "acme", companyName: "Acme", publishedAt: null, firstSeenAt: null, timePhrases: [], ...over,
+});
+const brief = (s: BriefSignal, rows: TopicPeerRow[], selfId: string | null = null) => buildChangeBrief(s, rows, selfId, NOW);
 
-test("audience comes from persona, role, segment and geography relations only", () => {
-  const brief = buildChangeBrief(signal({ relations: [
+test("audience comes from persona and role relations only", () => {
+  const result = brief(signal({ relations: [
     { relationType: "persona", value: "CFO" }, { relationType: "role", value: "CFO" }, { relationType: "segment", value: "Banks" },
-    { relationType: "buying_stage", value: "awareness" },
-  ] }), [], null);
-  assert.deepEqual(brief.forWhom, ["CFO", "Banks"]);
+    { relationType: "geography", value: "Finland" }, { relationType: "role", value: "Controller" }, { relationType: "buying_stage", value: "awareness" },
+  ] }), []);
+  assert.deepEqual(result.forWhom, ["CFO", "Controller"]);
 });
 
-test("the statement line names the claim type, products and partners", () => {
-  const brief = buildChangeBrief(signal({ links: [{ entityKind: "product", entityName: "Platform" }, { entityKind: "partner", entityName: "ARKK" }] }), [], null);
-  assert.equal(brief.whatItIs, "Self-description; names product Platform and partner ARKK");
+test("the brief names the products and partners a statement mentions, and nothing otherwise", () => {
+  const result = brief(signal({ links: [{ entityKind: "product", entityName: "Platform" }, { entityKind: "partner", entityName: "ARKK" }] }), []);
+  assert.equal(result.names, "product Platform and partner ARKK");
+  assert.equal(brief(signal(), []).names, null);
 });
 
-test("a topic lists the other companies and whether your own company has it", () => {
-  const rows = [peer({}), peer({ companyId: "b", companyName: "Beta", signals: 3 }), peer({ companyId: "me", companyName: "Us" })];
-  const [item] = buildChangeBrief(signal(), rows, "me").compares;
-  assert.deepEqual(item.others.map((other) => other.name), ["Beta"]);
-  assert.equal(item.selfHas, true);
-  const none = buildChangeBrief(signal(), [peer({}), peer({ companyId: "b", companyName: "Beta" })], "me").compares[0];
-  assert.equal(none.selfHas, false);
+test("a statement's own date beats the publication date, and a first capture never orders", () => {
+  const stated = signalDate({ timePhrases: ["3 November, 2026"], publishedAt: "2026-11-10", firstSeenAt: "2026-11-12", now: NOW });
+  assert.deepEqual(stated, { date: "2026-11-03", kind: "stated" });
+  assert.deepEqual(signalDate({ timePhrases: ["Q2 2026"], publishedAt: "2026-07-01T09:00:00Z", firstSeenAt: null, now: NOW }), { date: "2026-07-01", kind: "published" });
+  const seen = signalDate({ timePhrases: [], publishedAt: null, firstSeenAt: "2026-11-12T05:00:00Z", now: NOW });
+  assert.deepEqual(seen, { date: "2026-11-12", kind: "seen_by" });
+  assert.equal(canOrder(seen), false);
+  assert.equal(canOrder(stated), true);
+  assert.equal(signalDate({ timePhrases: [], publishedAt: null, firstSeenAt: null, now: NOW }), null);
+  assert.equal(describeSignalDate(stated!), "2026-11-03 (stated in the text)");
 });
 
-test("the position in time needs publication dates and says who was first", () => {
-  const rows = [peer({ firstPublishedAt: "2026-03-10" }), peer({ companyId: "b", companyName: "Beta", firstPublishedAt: "2026-03-01" })];
-  assert.equal(buildChangeBrief(signal(), rows, null).compares[0].position, "9 days after Beta");
-  assert.equal(buildChangeBrief(signal({ companyId: "b" }), rows, null).compares[0].position, "First of the companies you watch to say this");
-  const undated = buildChangeBrief(signal(), [peer({}), peer({ companyId: "b", companyName: "Beta" })], null).compares[0];
-  assert.equal(undated.position, null);
+test("a date after today is a plan, not a move; a year or quarter cannot date a move", () => {
+  assert.deepEqual(signalDate({ timePhrases: ["15 December 2026"], publishedAt: "2026-09-01", firstSeenAt: null, now: NOW }), { date: "2026-09-01", kind: "published" });
+  assert.equal(signalDate({ timePhrases: ["2026", "Q2 2026", "FY2023"], publishedAt: null, firstSeenAt: null, now: NOW }), null);
+});
+
+test("a move is compared only with moves inside the window, and says who was first", () => {
+  const rows = [
+    peer({ publishedAt: "2026-03-10" }),
+    peer({ signalId: "s-b", companyId: "b", companyName: "Beta", publishedAt: "2026-03-01" }),
+    peer({ signalId: "s-c", companyId: "c", companyName: "Gamma", publishedAt: "2025-01-01" }),
+    peer({ signalId: "s-d", companyId: "d", companyName: "Delta" }),
+  ];
+  const result = brief(signal(), rows);
+  assert.equal(result.move, true);
+  assert.deepEqual(result.compares[0].others.map((other) => other.name), ["Beta"]);
+  assert.equal(result.compares[0].position, "9 days after Beta");
+  const first = brief(signal({ id: "s-b", companyId: "b" }), rows);
+  assert.equal(first.compares[0].position, "First of the companies you watch to say this");
+});
+
+test("a standing fact lists every company on the topic and gives no position", () => {
+  const rows = [peer({}), peer({ signalId: "s-b", companyId: "b", companyName: "Beta", publishedAt: "2026-03-01" }), peer({ signalId: "s-c", companyId: "c", companyName: "Gamma" })];
+  const result = brief(signal(), rows, "me");
+  assert.equal(result.move, false);
+  assert.deepEqual(result.compares[0].others.map((other) => other.name), ["Beta", "Gamma"]);
+  assert.equal(result.compares[0].position, null);
+  assert.equal(result.compares[0].selfHas, false);
+  assert.equal(brief(signal(), [...rows, peer({ signalId: "s-me", companyId: "me", companyName: "Us" })], "me").compares[0].selfHas, true);
 });
 
 test("a topic nobody else covers adds nothing, and an empty brief says so", () => {
-  const brief = buildChangeBrief(signal(), [peer({})], null);
-  assert.deepEqual(brief.compares, []);
-  assert.equal(isBriefEmpty(brief), true);
-  assert.equal(isBriefEmpty(buildChangeBrief(signal({ links: [{ entityKind: "product", entityName: "P" }] }), [], null)), false);
+  const result = brief(signal(), [peer({})]);
+  assert.deepEqual(result.compares, []);
+  assert.equal(isBriefEmpty(result), true);
+  assert.equal(isBriefEmpty(brief(signal({ links: [{ entityKind: "product", entityName: "P" }] }), [])), false);
 });
 
 test("your own company's signals are not compared with itself", () => {
-  const rows = [peer({ companyId: "me", companyName: "Us" }), peer({ companyId: "b", companyName: "Beta" })];
-  const [item] = buildChangeBrief(signal({ companyId: "me" }), rows, "me").compares;
+  const rows = [peer({ signalId: "s-me", companyId: "me", companyName: "Us" }), peer({ signalId: "s-b", companyId: "b", companyName: "Beta" })];
+  const [item] = brief(signal({ id: "s-me", companyId: "me" }), rows, "me").compares;
   assert.equal(item.selfHas, null);
   assert.deepEqual(item.others.map((other) => other.name), ["Beta"]);
 });
