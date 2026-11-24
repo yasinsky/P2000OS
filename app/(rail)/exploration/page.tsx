@@ -11,6 +11,7 @@ import { Button, Card, PageHeader, Pill, TabLinks, Unavailable, type PillTone } 
 import { StageBadge } from "../../../components/rail/stage-badge";
 import { CI_BUYING_STAGES } from "../../../lib/competitive-intelligence/stage-prior";
 import { describeSignalAge, signalAge } from "../../../lib/competitive-intelligence/signal-age";
+import { buildChangeBrief, isBriefEmpty } from "../../../lib/competitive-intelligence/change-brief";
 import { CI_SIGNAL_CLAIM_TYPES, CI_SIGNAL_RELATION_LABELS, CI_SIGNAL_RELATION_TYPES, claimTypeLabel } from "../../../lib/competitive-intelligence/signals-vocabulary";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import { CI_EVIDENCE_LIBRARY_TAXONOMY } from "../../../lib/competitive-intelligence/types";
@@ -263,6 +264,12 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
     for (const link of found) bySignal.set(link.subjectId, [...(bySignal.get(link.subjectId) ?? []), link]);
     return bySignal;
   });
+  // How the same topics stand across the other companies; a failure only drops the brief.
+  const peers = await safe("signal_topic_peers", () => repository.signals.listTopicPeers(
+    [...new Set(visible.flatMap((signal) => signal.relations.filter((item) => item.relationType === "taxonomy_term").map((item) => item.value)))]));
+  const selfId = companies.find((company) => company.isSelf)?.id ?? null;
+  const briefs = new Map(visible.map((signal) => [signal.id, buildChangeBrief(
+    { companyId: signal.companyId, claimType: signal.claimType, relations: signal.relations, links: links?.get(signal.id) ?? [] }, peers ?? [], selfId)] as const));
   const relation = single(params.relation);
   return (
     <>
@@ -330,6 +337,28 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                     ))}
                   </p>
                 ) : null}
+                {(() => {
+                  const brief = briefs.get(signal.id);
+                  if (!brief || isBriefEmpty(brief)) return null;
+                  return (
+                    <dl className="mt-3 space-y-1 rounded-md bg-subtle px-3 py-2 text-sm text-ink-muted">
+                      {brief.forWhom.length ? <div><dt className="inline font-medium text-ink">For: </dt><dd className="inline">{brief.forWhom.join(", ")}</dd></div> : null}
+                      <div><dt className="inline font-medium text-ink">It is: </dt><dd className="inline">{brief.whatItIs}</dd></div>
+                      {brief.compares.map((item) => (
+                        <div key={item.topic}>
+                          <dt className="inline font-medium text-ink">{item.topic}: </dt>
+                          <dd className="inline">
+                            {[
+                              item.others.length ? `also in ${item.others.slice(0, 4).map((other) => other.name).join(", ")}${item.others.length > 4 ? ` and ${item.others.length - 4} more` : ""}` : "no other company yet",
+                              item.selfHas === null ? "" : item.selfHas ? "your company has it" : "your company has no signal on it",
+                              item.position ?? "",
+                            ].filter(Boolean).join(" · ")}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  );
+                })()}
                 <details className="mt-3">
                   <summary className="cursor-pointer text-sm text-brand-ink">Evidence spans ({signal.evidence.length})</summary>
                   <ul className="mt-2 space-y-2">
