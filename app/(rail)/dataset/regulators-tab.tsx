@@ -221,7 +221,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
 async function loadRegulationScope() {
   try {
     const repository = getCiRepository();
-    const [signals, regulations] = await Promise.all([repository.signals.listSignals({ limit: 200 }), repository.listRegulations()]);
+    const [signals, regulations] = await Promise.all([repository.signals.listAcceptedStatements(), repository.listRegulations()]);
     const decided = new Set(regulations.map((item) => item.slug));
     const found = regulationCandidates(signals, decided);
     // Names AI proposed that the patterns did not find; a failure only drops them.
