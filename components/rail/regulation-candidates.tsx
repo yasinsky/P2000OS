@@ -2,6 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { ApiActionButton } from "../competitive-intelligence-actions";
+import { Pill } from "./primitives";
 import type { RegulationCandidate } from "../../lib/competitive-intelligence/regulation-candidates";
 
 // Regulations companies bring up. Tracking one puts it in scope; ignoring it hides it for good.
@@ -22,11 +24,19 @@ export function RegulationCandidates({ candidates, tracked }: { candidates: Regu
   return (
     <div className="space-y-2 text-sm">
       {tracked.length ? <p className="text-ink-muted">In scope: {tracked.join(", ")}</p> : null}
+      <ApiActionButton
+        endpoint="/api/v1/competitive-intelligence/regulations/propose"
+        pendingLabel="Reading statements…"
+        success="Finished reading statements. New names await your decision below."
+        className="button secondary"
+      >
+        Find regulations in statements
+      </ApiActionButton>
       {candidates.length ? (
         <ul className="divide-y divide-line">
           {candidates.map((candidate) => (
             <li key={candidate.slug} className="flex flex-wrap items-center justify-between gap-2 py-2">
-              <span><span className="font-medium text-ink">{candidate.name}</span> <span className="text-xs text-ink-muted">· {candidate.mentions} mention{candidate.mentions === 1 ? "" : "s"} · {candidate.companies.join(", ")}</span></span>
+              <span><span className="font-medium text-ink">{candidate.name}</span> <span className="text-xs text-ink-muted">· {candidate.mentions} mention{candidate.mentions === 1 ? "" : "s"} · {candidate.companies.join(", ")}</span>{candidate.proposal ? <> <Pill>AI · {candidate.proposal.confidence}%</Pill><span className="mt-1 block text-xs text-ink-muted">&ldquo;{candidate.proposal.excerpt}&rdquo;</span></> : null}</span>
               <span className="flex gap-3 text-xs">
                 <button type="button" disabled={pending} onClick={() => void decide(candidate.name, "tracked")} className="text-brand-ink underline disabled:opacity-50">Track</button>
                 <button type="button" disabled={pending} onClick={() => void decide(candidate.name, "ignored")} className="text-brand-ink underline disabled:opacity-50">Ignore</button>

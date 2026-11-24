@@ -2,6 +2,7 @@ import { getServerAiRouter } from "../ai-routing/service";
 import { getCiRepository } from "./repository";
 import { linkCompanyEntities, productsFromSite } from "./entity-linking";
 import { runPartnerProposal } from "./partner-proposal";
+import { runRegulationProposal } from "./regulation-proposal";
 import { CiValidationError } from "./types";
 
 // Server wiring for partner proposals and the review decision. The library takes a store so
@@ -55,4 +56,9 @@ export async function decidePartnerProposal(partnerId: string, decision: unknown
     if (companyId) links = await refreshLinksForCompany(companyId).then((run) => run.links).catch(() => null);
   }
   return { partnerId, state: decision, links };
+}
+
+/** Reads the statements companies make about what they support or comply with and proposes regulation names for review. */
+export function proposeRegulationsFromStatements() {
+  return runRegulationProposal({ store: getCiRepository().entities, resolveRouter: getServerAiRouter });
 }

@@ -1,5 +1,6 @@
 import { tableExists } from "../table-exists";
 import type { EntityMatch } from "./entity-match";
+import type { RegulationProposal, RegulationStatement } from "./regulation-proposal";
 import type { PartnerCandidate, PartnerRelationship, PartnerStatement, PartnerStatementType } from "./partner-candidates";
 
 /** Partners and entity links (migration 0055). Without the tables every read is empty and every write is a no-op. */
@@ -95,6 +96,51 @@ export class D1EntityRepository {
       VALUES (?, ?, ?, ?, ?, 'proposed', 'ai', ?, ?, ?, ?, ?, ?)
     `).bind(id(), candidate.companyId, candidate.name, candidate.normalizedName, candidate.relationship, candidate.statementType, candidate.statementId, candidate.excerpt, candidate.confidence, candidate.rationale, now)));
     return results.reduce((sum, result) => sum + Number(result.meta.changes ?? 0), 0);
+  }
+
+  /**
+   * Accepted and edited signals of active companies that may state support for a regulation: those
+   * filed under compliance, standards or security, or worded like it. Newest first.
+   */
+  async listRegulationStatements(limit = 60): Promise<RegulationStatement[]> {
+    const { results } = await this.db.prepare(`
+      SELECT s.id AS id, s.company_id AS companyId, c.name AS companyName, s.statement AS text
+      FROM ci_signals s JOIN ci_companies c ON c.id = s.company_id
+      WHERE s.state IN ('accepted','edited') AND c.status = 'active' AND c.category <> 'industry_governance'
+        AND (EXISTS (SELECT 1 FROM ci_signal_relations r WHERE r.signal_id = s.id AND r.relation_type = 'taxonomy_term' AND r.value IN ('compliance','standards-guidance','security'))
+          OR s.statement LIKE '%complian%' OR s.statement LIKE '%regulat%' OR s.statement LIKE '%standard%' OR s.statement LIKE '%certif%'
+          OR s.statement LIKE '%directive%' OR s.statement LIKE '%taxonomy%' OR s.statement LIKE '%filing%')
+      ORDER BY s.created_at DESC, s.id LIMIT ?
+    `).bind(limit).all<Row>();
+    return results.map((row) => ({ type: "signal" as const, id: String(row.id), companyId: String(row.companyId), companyName: String(row.companyName), text: String(row.text) }));
+  }
+
+  /** Slugs a person already tracked or ignored. */
+  async decidedRegulationSlugs(): Promise<Set<string>> {
+    const { results } = await this.db.prepare("SELECT slug FROM ci_regulations").all<Row>();
+    return new Set(results.map((row) => String(row.slug)));
+  }
+
+  /** Stores validated proposals; a name already proposed is left as it is. Returns how many were new. */
+  async proposeRegulations(proposals: RegulationProposal[], now: string): Promise<number> {
+    if (!proposals.length || !(await tableExists(this.db, "ci_regulation_proposals"))) return 0;
+    const results = await this.db.batch(proposals.map((proposal) => this.db.prepare(`
+      INSERT OR IGNORE INTO ci_regulation_proposals (slug, name, company_id, statement_type, statement_id, excerpt, confidence, rationale, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(proposal.slug, proposal.name, proposal.companyId, proposal.statementType, proposal.statementId, proposal.excerpt, proposal.confidence, proposal.rationale, now)));
+    return results.reduce((sum, result) => sum + Number(result.meta.changes ?? 0), 0);
+  }
+
+  /** Proposals nobody has decided yet, most confident first. */
+  async listRegulationProposals(decided: ReadonlySet<string>): Promise<Array<{ slug: string; name: string; companyName: string; excerpt: string; confidence: number }>> {
+    if (!(await tableExists(this.db, "ci_regulation_proposals"))) return [];
+    const { results } = await this.db.prepare(`
+      SELECT p.slug, p.name, c.name AS companyName, p.excerpt, p.confidence FROM ci_regulation_proposals p JOIN ci_companies c ON c.id = p.company_id
+      ORDER BY p.confidence DESC, p.name
+    `).all<Row>();
+    return results.filter((row) => !decided.has(String(row.slug))).map((row) => ({
+      slug: String(row.slug), name: String(row.name), companyName: String(row.companyName), excerpt: String(row.excerpt), confidence: Number(row.confidence),
+    }));
   }
 
   /** A person's decision on a proposal. Only a proposed partner can be decided. */
