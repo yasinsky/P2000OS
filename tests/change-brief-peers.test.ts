@@ -66,3 +66,15 @@ test("listRegulationPeers returns signals linked to a tracked regulation, whatev
   } finally { await f.mf.dispose(); }
 });
 
+
+test("listAcceptedStatements reads more than a hundred signals, which listSignals cannot bind in one query", async () => {
+  const f = await open();
+  try {
+    for (let i = 0; i < 150; i += 1) {
+      await f.db.prepare("INSERT INTO ci_signals (id, company_id, statement, normalized_statement, claim_type, state, created_at) VALUES (?, 'acme', ?, ?, 1, ?, ?)").bind(`x${i}`, `Statement ${i}`, `x${i}`, i % 10 === 0 ? "rejected" : "accepted", now).run();
+    }
+    const rows = await f.ci.signals.listAcceptedStatements();
+    assert.equal(rows.length, 135);
+    assert.equal(rows[0].companyName, "Acme");
+  } finally { await f.mf.dispose(); }
+});

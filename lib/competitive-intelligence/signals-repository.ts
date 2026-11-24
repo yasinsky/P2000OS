@@ -362,6 +362,18 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
   }
 
   /** Accepted and edited signals with relations, evidence spans and occurrence counts (Exploration → Signals). */
+  /**
+   * The wording of every accepted signal with its company, and nothing else. Reading the full
+   * signals binds one parameter per signal, and D1 allows 100, so a list this long cannot use listSignals.
+   */
+  async listAcceptedStatements(limit = 1000): Promise<Array<{ statement: string; companyName: string }>> {
+    const { results } = await this.db.prepare(`
+      SELECT s.statement AS statement, c.name AS companyName FROM ci_signals s JOIN ci_companies c ON c.id = s.company_id
+      WHERE s.state IN ('accepted','edited') AND c.status = 'active' ORDER BY s.created_at DESC, s.id LIMIT ?
+    `).bind(Math.min(2000, Math.max(1, limit))).all<Row>();
+    return results.map((row) => ({ statement: String(row.statement), companyName: String(row.companyName) }));
+  }
+
   /** Every accepted signal on the given topics, with the facts a date is worked out from. */
   async listTopicPeers(topics: string[]): Promise<TopicPeerRow[]> {
     if (!topics.length || !(await this.tableExists("ci_signal_relations"))) return [];
