@@ -343,7 +343,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                   return (
                     <dl className="mt-3 space-y-1 rounded-md bg-subtle px-3 py-2 text-sm text-ink-muted">
                       {brief.forWhom.length ? <div><dt className="inline font-medium text-ink">For: </dt><dd className="inline">{brief.forWhom.join(", ")}</dd></div> : null}
-                      <div><dt className="inline font-medium text-ink">It is: </dt><dd className="inline">{brief.whatItIs}</dd></div>
+                      {brief.names ? <div><dt className="inline font-medium text-ink">Names: </dt><dd className="inline">{brief.names}</dd></div> : null}
                       {brief.compares.map((item) => (
                         <div key={item.topic}>
                           <dt className="inline font-medium text-ink">{item.topic}: </dt>

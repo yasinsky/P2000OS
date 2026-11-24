@@ -1,8 +1,7 @@
-import { claimTypeLabel } from "./signals-vocabulary";
 import { leadLag } from "./lead-lag";
 
 /**
- * A short brief for one signal: who it is written for, what kind of statement it is and what it
+ * A short brief for one signal: who it is written for (persona and role), what kind of statement it is and what it
  * names, and how the same topic stands across the other companies you watch. Built only from rows
  * already stored, with no model call, so every line can be traced to a stored relation or signal.
  */
@@ -34,11 +33,13 @@ export interface TopicComparison {
 
 export interface ChangeBrief {
   forWhom: string[];
-  whatItIs: string;
+  /** The products and partners the statement names; null when it names none. */
+  names: string | null;
   compares: TopicComparison[];
 }
 
-const AUDIENCE_RELATIONS = ["persona", "role", "segment", "geography"];
+/** Segment and geography values are free text that is often not an audience ("customers", "Berlin"). */
+const AUDIENCE_RELATIONS = ["persona", "role"];
 
 const unique = (values: string[]) => [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 
@@ -57,7 +58,7 @@ export function buildChangeBrief(signal: BriefSignal, peers: TopicPeerRow[], sel
   const products = unique(signal.links.filter((link) => link.entityKind === "product").map((link) => link.entityName));
   const partners = unique(signal.links.filter((link) => link.entityKind === "partner").map((link) => link.entityName));
   const names = [products.length ? `product ${products.join(", ")}` : "", partners.length ? `partner ${partners.join(", ")}` : ""].filter(Boolean);
-  const whatItIs = `${claimTypeLabel(signal.claimType)}${names.length ? `; names ${names.join(" and ")}` : ""}`;
+  const named = names.length ? names.join(" and ") : null;
 
   const topics = unique(signal.relations.filter((item) => item.relationType === "taxonomy_term").map((item) => item.value));
   const compares = topics.map((topic) => {
@@ -68,10 +69,10 @@ export function buildChangeBrief(signal: BriefSignal, peers: TopicPeerRow[], sel
     const selfHas = selfId && selfId !== signal.companyId ? rows.some((row) => row.companyId === selfId) : null;
     return { topic, others, selfHas, position: position(topic, signal, rows, new Map(rows.map((row) => [row.companyId, row.companyName]))) };
   }).filter((item) => item.others.length || item.selfHas !== null || item.position);
-  return { forWhom, whatItIs, compares };
+  return { forWhom, names: named, compares };
 }
 
 /** Nothing worth a second line: no audience, no named entity and nothing to compare. */
 export function isBriefEmpty(brief: ChangeBrief) {
-  return !brief.forWhom.length && !brief.compares.length && !brief.whatItIs.includes("names ");
+  return !brief.forWhom.length && !brief.compares.length && !brief.names;
 }

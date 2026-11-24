@@ -7,17 +7,18 @@ const signal = (over: Partial<BriefSignal> = {}): BriefSignal => ({
 });
 const peer = (over: Partial<TopicPeerRow>): TopicPeerRow => ({ topic: "ESG reporting", companyId: "acme", companyName: "Acme", signals: 1, firstPublishedAt: null, ...over });
 
-test("audience comes from persona, role, segment and geography relations only", () => {
+test("audience comes from persona and role relations only", () => {
   const brief = buildChangeBrief(signal({ relations: [
-    { relationType: "persona", value: "CFO" }, { relationType: "role", value: "CFO" }, { relationType: "segment", value: "Banks" },
+    { relationType: "persona", value: "CFO" }, { relationType: "role", value: "CFO" }, { relationType: "segment", value: "Banks" }, { relationType: "geography", value: "Finland" }, { relationType: "role", value: "Controller" },
     { relationType: "buying_stage", value: "awareness" },
   ] }), [], null);
-  assert.deepEqual(brief.forWhom, ["CFO", "Banks"]);
+  assert.deepEqual(brief.forWhom, ["CFO", "Controller"]);
 });
 
-test("the statement line names the claim type, products and partners", () => {
+test("the brief names the products and partners a statement mentions, and nothing otherwise", () => {
   const brief = buildChangeBrief(signal({ links: [{ entityKind: "product", entityName: "Platform" }, { entityKind: "partner", entityName: "ARKK" }] }), [], null);
-  assert.equal(brief.whatItIs, "Self-description; names product Platform and partner ARKK");
+  assert.equal(brief.names, "product Platform and partner ARKK");
+  assert.equal(buildChangeBrief(signal(), [], null).names, null);
 });
 
 test("a topic lists the other companies and whether your own company has it", () => {
