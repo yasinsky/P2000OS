@@ -26,7 +26,7 @@ export interface CompanyPartner {
 export interface EntityLink {
   subjectType: PartnerStatementType;
   subjectId: string;
-  entityKind: "product" | "partner";
+  entityKind: "product" | "partner" | "regulation";
   entityId: string;
   entityName: string;
   origin: "rule" | "ai" | "manual";

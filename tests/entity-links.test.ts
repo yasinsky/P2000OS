@@ -116,3 +116,18 @@ test("partners are proposed, decided once by a person, and links are replaced wi
     assert.deepEqual(links.map((link) => [link.entityKind, link.entityName, link.origin]).sort(), [["product", "Atlas", "rule"], ["product", "Hand linked", "manual"]]);
   } finally { await f.mf.dispose(); }
 });
+
+test("tracked regulations match by acronym or spelled-out name, with acronyms only in capitals", () => {
+  const regs: MatchEntity[] = [
+    { kind: "regulation", id: "csrd", name: "CSRD", aliases: ["Corporate Sustainability Reporting Directive"] },
+    { kind: "regulation", id: "mar", name: "MAR" },
+    { kind: "regulation", id: "dk-gaap", name: "DK-GAAP" },
+    { kind: "regulation", id: "article-8", name: "Article 8" },
+  ];
+  const names = (text: string) => matchEntities(text, regs).map((match) => `${match.id}=${match.matchedText}`).sort();
+  assert.deepEqual(names("The platform supports CSRD, DK-GAAP and ESEF."), ["csrd=CSRD", "dk-gaap=DK-GAAP"]);
+  assert.deepEqual(names("Built for the corporate sustainability reporting directive."), ["csrd=corporate sustainability reporting directive"]);
+  assert.deepEqual(names("Maps content to the Article 8 taxonomy."), ["article-8=Article 8"]);
+  assert.deepEqual(names("We mar nothing; the mar is fine."), [], "an acronym in lower case is an ordinary word");
+  assert.deepEqual(names("MAR reporting is supported."), ["mar=MAR"]);
+});

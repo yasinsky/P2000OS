@@ -22,7 +22,23 @@ export async function refreshLinksForCompany(companyId: string) {
   const company = await repository.getCompany(companyId);
   if (!company) throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
   if (company.status === "archived") throw new CiValidationError("Archived companies are read-only. Restore the company first.", "COMPANY_ARCHIVED", 409);
-  return linkCompanyEntities(company, { entities: repository.entities, listProducts: productsFromSite(repository.db, company) });
+  return linkCompanyEntities(company, {
+    entities: repository.entities,
+    listProducts: productsFromSite(repository.db, company),
+    listRegulations: async () => (await repository.listRegulations()).filter((item) => item.state === "tracked"),
+  });
+}
+
+/** Rewrites the links of every active company, after the set of tracked regulations changed. */
+export async function refreshLinksForAllCompanies() {
+  const repository = getCiRepository();
+  const companies = (await repository.listCompanies()).filter((company) => company.status === "active");
+  let links = 0;
+  let failed = 0;
+  for (const company of companies) {
+    try { links += (await refreshLinksForCompany(company.id)).links; } catch { failed += 1; }
+  }
+  return { companies: companies.length, links, failed };
 }
 
 export async function decidePartnerProposal(partnerId: string, decision: unknown) {

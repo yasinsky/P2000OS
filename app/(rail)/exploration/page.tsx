@@ -265,8 +265,12 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
     return bySignal;
   });
   // How the same topics stand across the other companies; a failure only drops the brief.
-  const peers = await safe("signal_topic_peers", () => repository.signals.listTopicPeers(
-    [...new Set(visible.flatMap((signal) => signal.relations.filter((item) => item.relationType === "taxonomy_term").map((item) => item.value)))]));
+  const peers = await safe("signal_topic_peers", async () => {
+    const topics = [...new Set(visible.flatMap((signal) => signal.relations.filter((item) => item.relationType === "taxonomy_term").map((item) => item.value)))];
+    const regulations = [...new Set([...(links?.values() ?? [])].flat().filter((link) => link.entityKind === "regulation").map((link) => link.entityName))];
+    const [byTopic, byRegulation] = await Promise.all([repository.signals.listTopicPeers(topics), repository.signals.listRegulationPeers(regulations)]);
+    return [...byTopic, ...byRegulation];
+  });
   const selfId = companies.find((company) => company.isSelf)?.id ?? null;
   const briefs = new Map(visible.map((signal) => [signal.id, buildChangeBrief(
     { id: signal.id, companyId: signal.companyId, claimType: signal.claimType, relations: signal.relations, links: links?.get(signal.id) ?? [] }, peers ?? [], selfId)] as const));
@@ -319,7 +323,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                   {signal.stageAi || signal.stagePrior ? <StageBadge slug={signal.stageAi ?? signal.stagePrior} muted /> : null}
                   <Pill tone={signal.occurrenceCount > 1 ? "success" : "neutral"}>{signal.occurrenceCount} occurrence{signal.occurrenceCount === 1 ? "" : "s"}</Pill>
                   {ages?.get(signal.id)?.datedBy ? <Pill tone={ages.get(signal.id)?.status === "missing" ? "warning" : "neutral"}>{describeSignalAge(ages.get(signal.id)!)}</Pill> : null}
-                  {(links?.get(signal.id) ?? []).map((link) => <Pill key={`${link.entityKind}:${link.entityId}`} tone={link.entityKind === "partner" ? "success" : "info"}>{link.entityKind === "partner" ? "Partner" : "Product"} · {link.entityName}</Pill>)}
+                  {(links?.get(signal.id) ?? []).map((link) => <Pill key={`${link.entityKind}:${link.entityId}`} tone={link.entityKind === "partner" ? "success" : link.entityKind === "regulation" ? "warning" : "info"}>{link.entityKind === "partner" ? "Partner" : link.entityKind === "regulation" ? "Regulation" : "Product"} · {link.entityName}</Pill>)}
                   {signal.state === "edited" ? <Pill>Edited by a reviewer</Pill> : null}
                   {isAutoFiled(signal) ? <AutoFiledControls entity="signal" id={signal.id} /> : null}
                 </div>

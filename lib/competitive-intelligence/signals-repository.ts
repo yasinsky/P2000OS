@@ -104,6 +104,18 @@ function mapSignalCandidate(row: Row, evidence: SignalEvidenceRef[], relations: 
   };
 }
 
+function toPeerRow(row: Row): TopicPeerRow {
+  let timePhrases: string[] = [];
+  try {
+    const parsed = JSON.parse(String(row.timePhrases ?? "[]"));
+    if (Array.isArray(parsed)) timePhrases = parsed.filter((item): item is string => typeof item === "string");
+  } catch { /* a malformed list only means no stated date */ }
+  return {
+    topic: String(row.topic), signalId: String(row.signalId), companyId: String(row.companyId), companyName: String(row.companyName),
+    publishedAt: (row.publishedAt as string | null) ?? null, firstSeenAt: (row.firstSeenAt as string | null) ?? null, timePhrases,
+  };
+}
+
 export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
   constructor(readonly db: D1Database, private readonly ci: SignalCiRepository) {}
 
@@ -367,11 +379,27 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
       GROUP BY r.value, s.id
       LIMIT 5000
     `).bind(JSON.stringify(topics)).all<Row>();
-    return results.map((row) => ({
-      topic: String(row.topic), signalId: String(row.signalId), companyId: String(row.companyId), companyName: String(row.companyName),
-      publishedAt: (row.publishedAt as string | null) ?? null, firstSeenAt: (row.firstSeenAt as string | null) ?? null,
-      timePhrases: (() => { try { const parsed = JSON.parse(String(row.timePhrases ?? "[]")); return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : []; } catch { return []; } })(),
-    }));
+    return results.map(toPeerRow);
+  }
+
+  /** Every accepted signal linked to the given tracked regulations, shaped like topic peers with the regulation's name as the topic. */
+  async listRegulationPeers(names: string[]): Promise<TopicPeerRow[]> {
+    if (!names.length || !(await this.tableExists("ci_entity_links"))) return [];
+    const { results } = await this.db.prepare(`
+      SELECT l.entity_name AS topic, s.id AS signalId, s.company_id AS companyId, c.name AS companyName,
+        MIN(e.published_at) AS publishedAt, MIN(e.retrieved_at) AS firstSeenAt,
+        (SELECT json_group_array(t.value) FROM ci_signal_relations t WHERE t.signal_id = s.id AND t.relation_type = 'time_context') AS timePhrases
+      FROM ci_entity_links l
+      JOIN ci_signals s ON l.subject_type = 'signal' AND s.id = l.subject_id
+      JOIN ci_companies c ON c.id = s.company_id
+      LEFT JOIN ci_signal_evidence se ON se.signal_id = s.id
+      LEFT JOIN ci_evidence e ON e.id = se.evidence_id
+      WHERE l.entity_kind = 'regulation' AND l.entity_name IN (SELECT value FROM json_each(?))
+        AND s.state IN ('accepted','edited') AND c.status = 'active'
+      GROUP BY l.entity_name, s.id
+      LIMIT 5000
+    `).bind(JSON.stringify(names)).all<Row>();
+    return results.map(toPeerRow);
   }
 
   async listSignals(filters: SignalFilters = {}): Promise<StoredSignal[]> {
