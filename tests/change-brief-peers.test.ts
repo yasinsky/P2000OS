@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
+import test from "node:test";
+import { Miniflare } from "miniflare";
+import { loadServerModule } from "./helpers/server-module";
+
+const now = "2026-11-16T10:00:00.000Z";
+
+async function open() {
+  const mf = new Miniflare({ modules: true, script: "export default { fetch() { return new Response('ok'); } }", d1Databases: ["DB"] });
+  const db = await mf.getD1Database("DB");
+  for (const file of (await readdir("drizzle")).filter((name) => name.endsWith(".sql")).sort()) {
+    if (file.startsWith("0019")) continue;
+    for (const sql of (await readFile(`drizzle/${file}`, "utf8")).split("--> statement-breakpoint")) {
+      if (sql.trim()) await db.prepare(sql).run();
+    }
+  }
+  const { D1CompetitiveIntelligenceRepository } = loadServerModule<typeof import("../lib/competitive-intelligence/repository")>(
+    "lib/competitive-intelligence/repository.ts", { "cloudflare:workers": { env: {} } },
+  );
+  const ci = new D1CompetitiveIntelligenceRepository(db as unknown as D1Database);
+  await db.prepare(`INSERT INTO ci_companies (id, name, slug, category, website_url, product_urls_json, social_urls_json, created_at, updated_at)
+    VALUES ('acme', 'Acme', 'acme', 'competitor', 'https://acme.com/', '[]', '[]', ?, ?)`).bind(now, now).run();
+  const all = async <T,>(sql: string, ...params: unknown[]): Promise<T[]> => (await db.prepare(sql).bind(...params).all<T>()).results as T[];
+  return { mf, db, ci, all };
+}
+
+
+test("listTopicPeers counts accepted signals per company and topic and finds the earliest publication", async () => {
+  const f = await open();
+  try {
+    await f.db.prepare(`INSERT INTO ci_companies (id, name, slug, category, website_url, product_urls_json, social_urls_json, created_at, updated_at)
+      VALUES ('beta', 'Beta', 'beta', 'competitor', 'https://beta.com/', '[]', '[]', ?, ?)`).bind(now, now).run();
+    const evidence = async (id: string, company: string, published: string | null) => f.db.prepare(`INSERT INTO ci_evidence (id, company_id, version_number, original_url, canonical_url, title, retrieved_at, published_at, original_content, normalized_content, original_hash, normalized_hash)
+      VALUES (?, ?, 1, ?, ?, ?, ?, ?, 'x', 'x', ?, ?)`).bind(id, company, `https://${company}.com/${id}`, `https://${company}.com/${id}`, id, now, published, `${id}-o`, `${id}-n`).run();
+    const signal = async (id: string, company: string, state: string, topic: string, evidenceId: string) => {
+      await f.db.prepare("INSERT INTO ci_signals (id, company_id, statement, normalized_statement, claim_type, state, created_at) VALUES (?, ?, ?, ?, 1, ?, ?)").bind(id, company, id, id, state, now).run();
+      await f.db.prepare("INSERT INTO ci_signal_evidence (signal_id, evidence_id, span_id, excerpt, is_occurrence, created_at) VALUES (?, ?, ?, 'x', 0, ?)").bind(id, evidenceId, `${evidenceId}:s`, now).run();
+      await f.db.prepare("INSERT INTO ci_signal_relations (signal_id, relation_type, value) VALUES (?, 'taxonomy_term', ?)").bind(id, topic).run();
+    };
+    await evidence("e1", "acme", "2026-03-10"); await evidence("e2", "acme", "2026-02-01"); await evidence("e3", "beta", "2026-03-01");
+    await signal("s1", "acme", "accepted", "ESG", "e1"); await signal("s2", "acme", "edited", "ESG", "e2");
+    await signal("s3", "beta", "accepted", "ESG", "e3"); await signal("s4", "beta", "proposed", "ESG", "e3"); await signal("s5", "beta", "accepted", "Other", "e3");
+    const rows = (await f.ci.signals.listTopicPeers(["ESG"])).sort((a, b) => a.companyId.localeCompare(b.companyId));
+    assert.deepEqual(rows.map((row) => [row.companyId, row.signals, row.firstPublishedAt]), [["acme", 2, "2026-02-01"], ["beta", 1, "2026-03-01"]]);
+    assert.deepEqual(await f.ci.signals.listTopicPeers([]), []);
+  } finally { await f.mf.dispose(); }
+});
