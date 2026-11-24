@@ -24,6 +24,8 @@ export interface RegulationCandidate {
   name: string;
   mentions: number;
   companies: string[];
+  /** Set when AI proposed the name from a statement: the sentence, and the model's confidence. */
+  proposal?: { excerpt: string; confidence: number };
 }
 
 export function regulationCandidates(

@@ -222,8 +222,16 @@ async function loadRegulationScope() {
   try {
     const repository = getCiRepository();
     const [signals, regulations] = await Promise.all([repository.signals.listSignals({ limit: 200 }), repository.listRegulations()]);
+    const decided = new Set(regulations.map((item) => item.slug));
+    const found = regulationCandidates(signals, decided);
+    // Names AI proposed that the patterns did not find; a failure only drops them.
+    const proposals = await repository.entities.listRegulationProposals(decided).catch(() => []);
+    const listed = new Set(found.map((item) => item.slug));
     return {
-      candidates: regulationCandidates(signals, new Set(regulations.map((item) => item.slug))),
+      candidates: [
+        ...found,
+        ...proposals.filter((item) => !listed.has(item.slug)).map((item) => ({ slug: item.slug, name: item.name, mentions: 1, companies: [item.companyName], proposal: { excerpt: item.excerpt, confidence: item.confidence } })),
+      ],
       tracked: regulations.filter((item) => item.state === "tracked").map((item) => item.name),
     };
   } catch {
