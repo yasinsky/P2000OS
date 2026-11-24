@@ -99,3 +99,20 @@ test("a regulator has no products to link to, and many links are written in smal
     assert.equal((await f.all<{ n: number }>("SELECT COUNT(*) AS n FROM ci_entity_links"))[0].n, 244);
   } finally { await f.mf.dispose(); }
 });
+
+test("tracked regulations link every statement that names them, but not a regulator's own statements", async () => {
+  const f = await open();
+  try {
+    await seed(f);
+    await f.db.prepare("INSERT INTO ci_signals (id, company_id, statement, normalized_statement, claim_type, state, created_at) VALUES ('s-reg', 'acme', 'Acme supports CSRD and ESEF tagging.', 's-reg', 1, 'accepted', ?)").bind(now).run();
+    const listRegulations = async () => [{ slug: "csrd", name: "CSRD" }];
+    const result = await run(f, { listRegulations });
+    assert.equal(result.regulations, 1);
+    assert.ok((await linkKeys(f)).includes("signal:s-reg:regulation:CSRD:rule"));
+    const regulator = await linkCompanyEntities({ ...company, category: "industry_governance" as never }, { entities: f.ci.entities, listProducts: async () => [], listRegulations, now: () => new Date(now) });
+    assert.equal(regulator.regulations, 0);
+    const again = await run(f, { listRegulations: async () => [] });
+    assert.equal(again.regulations, 0);
+    assert.equal((await linkKeys(f)).some((key) => key.includes(":regulation:")), false, "an untracked regulation stops linking");
+  } finally { await f.mf.dispose(); }
+});

@@ -81,3 +81,16 @@ test("your own company's signals are not compared with itself", () => {
   assert.equal(item.selfHas, null);
   assert.deepEqual(item.others.map((other) => other.name), ["Beta"]);
 });
+
+test("a signal tied to a regulation is compared on that regulation, not on the broad compliance topic", () => {
+  const s = signal({ relations: [{ relationType: "taxonomy_term", value: "compliance" }], links: [{ entityKind: "regulation", entityName: "CSRD" }] });
+  const rows = [
+    peer({ topic: "compliance", signalId: "s-x", companyId: "x", companyName: "Everyone" }),
+    peer({ topic: "CSRD", signalId: "s-b", companyId: "b", companyName: "Beta" }),
+    peer({ topic: "CSRD" }),
+  ];
+  const result = brief(s, rows);
+  assert.equal(result.names, "regulation CSRD");
+  assert.deepEqual(result.compares.map((item) => item.topic), ["CSRD"]);
+  assert.deepEqual(result.compares[0].others.map((other) => other.name), ["Beta"]);
+});

@@ -1,19 +1,37 @@
 /**
- * Finds the products and accepted partners a piece of text mentions. Rules only: a name is
+ * Finds the products, accepted partners and tracked regulations a piece of text mentions. Rules only: a name is
  * matched as whole words, case-insensitively, and names too generic to identify anything
  * ("platform", "annual reporting") never match. A single-word name (a product called "Processes"
  * or "Banking") must also be written with a capital letter in mid-sentence, as a name is, so the
  * ordinary word does not match. No model is called here.
  */
 
-export type EntityKind = "product" | "partner";
+export type EntityKind = "product" | "partner" | "regulation";
 
 export interface MatchEntity {
   kind: EntityKind;
-  /** A product's URL key, or a partner's id. */
+  /** A product's URL key, a partner's id, or a regulation's slug. */
   id: string;
   name: string;
+  /** Other ways a regulation is written ("Corporate Sustainability Reporting Directive"). */
+  aliases?: string[];
 }
+
+/**
+ * Long forms of the regulations companies name most, so a statement that spells one out is linked
+ * to the same regulation as one that uses the acronym. Keyed by the regulation's slug.
+ */
+export const REGULATION_ALIASES: Record<string, string[]> = {
+  csrd: ["Corporate Sustainability Reporting Directive"],
+  csddd: ["Corporate Sustainability Due Diligence Directive"],
+  esrs: ["European Sustainability Reporting Standards"],
+  esef: ["European Single Electronic Format"],
+  sfdr: ["Sustainable Finance Disclosure Regulation"],
+  dora: ["Digital Operational Resilience Act"],
+  issb: ["International Sustainability Standards Board"],
+  tcfd: ["Task Force on Climate-related Financial Disclosures"],
+  gdpr: ["General Data Protection Regulation"],
+};
 
 export interface EntityMatch extends MatchEntity {
   /** The words in the text that matched, as written there. */
@@ -68,14 +86,22 @@ export function matchEntities(text: string, entities: MatchEntity[]): EntityMatc
   const source = text.normalize("NFKC");
   const found = new Map<string, EntityMatch>();
   for (const entity of entities) {
-    if (!isMatchableName(entity.name)) continue;
-    const target = words(entity.name);
-    for (let i = 0; i + target.length <= spans.length; i += 1) {
-      if (target.every((word, offset) => spans[i + offset].word === word)) {
+    // A regulation is named by its acronym, which the generic-word list would reject ("CSRD", "ESEF").
+    const names = entity.kind === "regulation" ? [entity.name, ...(entity.aliases ?? [])] : [entity.name];
+    for (const name of names) {
+      if (entity.kind === "regulation" ? !words(name).length : !isMatchableName(name)) continue;
+      const target = words(name);
+      // An acronym is matched only as written in capitals, so "MAR" or "DORA" do not match ordinary words.
+      const acronym = entity.kind === "regulation" && target.length === 1 && name.trim() === name.trim().toUpperCase();
+      for (let i = 0; i + target.length <= spans.length; i += 1) {
+        if (!target.every((word, offset) => spans[i + offset].word === word)) continue;
         if (target.length === 1 && entity.kind === "product" && !looksLikeName(source, spans[i].start)) continue;
-        found.set(`${entity.kind}:${entity.id}`, { ...entity, matchedText: source.slice(spans[i].start, spans[i + target.length - 1].end) });
+        const matchedText = source.slice(spans[i].start, spans[i + target.length - 1].end);
+        if (acronym && matchedText !== matchedText.toUpperCase()) continue;
+        found.set(`${entity.kind}:${entity.id}`, { ...entity, matchedText });
         break;
       }
+      if (found.has(`${entity.kind}:${entity.id}`)) break;
     }
   }
   return [...found.values()];

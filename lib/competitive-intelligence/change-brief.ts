@@ -15,7 +15,7 @@ export interface BriefSignal {
   companyId: string;
   claimType: number;
   relations: Array<{ relationType: string; value: string }>;
-  links: Array<{ entityKind: "product" | "partner"; entityName: string }>;
+  links: Array<{ entityKind: "product" | "partner" | "regulation"; entityName: string }>;
 }
 
 /** One accepted signal on one topic, with the facts its date is worked out from. */
@@ -63,14 +63,22 @@ export function buildChangeBrief(signal: BriefSignal, peers: TopicPeerRow[], sel
   const forWhom = unique(signal.relations.filter((item) => AUDIENCE_RELATIONS.includes(item.relationType)).map((item) => item.value));
   const products = unique(signal.links.filter((link) => link.entityKind === "product").map((link) => link.entityName));
   const partners = unique(signal.links.filter((link) => link.entityKind === "partner").map((link) => link.entityName));
-  const names = [products.length ? `product ${products.join(", ")}` : "", partners.length ? `partner ${partners.join(", ")}` : ""].filter(Boolean);
+  const regulations = unique(signal.links.filter((link) => link.entityKind === "regulation").map((link) => link.entityName));
+  const names = [
+    products.length ? `product ${products.join(", ")}` : "", partners.length ? `partner ${partners.join(", ")}` : "",
+    regulations.length ? `regulation ${regulations.join(", ")}` : "",
+  ].filter(Boolean);
 
   const dateOf = (row: TopicPeerRow) => signalDate({ timePhrases: row.timePhrases, publishedAt: row.publishedAt, firstSeenAt: row.firstSeenAt, now });
   const own = peers.find((row) => row.signalId === signal.id);
   const dated = own ? dateOf(own) : null;
   const move = canOrder(dated);
 
-  const topics = unique(signal.relations.filter((item) => item.relationType === "taxonomy_term").map((item) => item.value));
+  // A signal tied to a named regulation is compared on that regulation; the broad "compliance" topic would match nearly everyone.
+  const topics = unique([
+    ...signal.relations.filter((item) => item.relationType === "taxonomy_term" && !(regulations.length && item.value === "compliance")).map((item) => item.value),
+    ...regulations,
+  ]);
   const compares = topics.map((topic) => {
     const rows = peers.filter((row) => row.topic === topic).flatMap((row) => {
       const date = dateOf(row);

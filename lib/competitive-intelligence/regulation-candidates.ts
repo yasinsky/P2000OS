@@ -4,7 +4,7 @@
  * a person decides what is tracked. Client-safe: no server imports.
  */
 
-const KNOWN = /\b(CSRD|CSDDD|ESRS|ESEF|UKSEF|EU Taxonomy|SFDR|DORA|NIS2|MiFID(?: II)?|MAR|GDPR|EU AI Act|IFRS(?: S?\d+)?|IAS \d+|ISSB|TCFD|SOX|SBR|XBRL|iXBRL)\b/g;
+const KNOWN = /\b(CSRD|CSDDD|ESRS|ESEF|UKSEF|EU Taxonomy|SFDR|DORA|NIS2|MiFID(?: II)?|MAR|GDPR|EU AI Act|IFRS(?: S?\d+)?|IAS \d+|ISSB|TCFD|SOX|SBR|DK-GAAP|Article 8|XBRL|iXBRL)\b/g;
 const NAMED = /\b((?:[A-Z][\p{L}-]+ ){1,4}(?:Directive|Regulation|Act))\b/gu;
 
 export function regulationSlug(name: string) {

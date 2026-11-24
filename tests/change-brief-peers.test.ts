@@ -50,3 +50,19 @@ test("listTopicPeers returns each accepted signal with its publication, first ca
     assert.deepEqual(await f.ci.signals.listTopicPeers([]), []);
   } finally { await f.mf.dispose(); }
 });
+
+test("listRegulationPeers returns signals linked to a tracked regulation, whatever their topic", async () => {
+  const f = await open();
+  try {
+    await f.db.prepare(`INSERT INTO ci_companies (id, name, slug, category, website_url, product_urls_json, social_urls_json, created_at, updated_at)
+      VALUES ('beta', 'Beta', 'beta', 'competitor', 'https://beta.com/', '[]', '[]', ?, ?)`).bind(now, now).run();
+    const signal = async (id: string, company: string, state: string) => f.db.prepare("INSERT INTO ci_signals (id, company_id, statement, normalized_statement, claim_type, state, created_at) VALUES (?, ?, ?, ?, 1, ?, ?)").bind(id, company, id, id, state, now).run();
+    const link = async (id: string, kind: string, name: string) => f.db.prepare("INSERT INTO ci_entity_links (subject_type, subject_id, entity_kind, entity_id, entity_name, origin, created_at) VALUES ('signal', ?, ?, ?, ?, 'rule', ?)").bind(id, kind, name.toLowerCase(), name, now).run();
+    await signal("a", "acme", "accepted"); await signal("b", "beta", "edited"); await signal("c", "beta", "proposed"); await signal("d", "beta", "accepted");
+    await link("a", "regulation", "CSRD"); await link("b", "regulation", "CSRD"); await link("c", "regulation", "CSRD"); await link("d", "product", "CSRD");
+    const rows = await f.ci.signals.listRegulationPeers(["CSRD"]);
+    assert.deepEqual(rows.map((row) => [row.topic, row.signalId]).sort(), [["CSRD", "a"], ["CSRD", "b"]]);
+    assert.deepEqual(await f.ci.signals.listRegulationPeers([]), []);
+  } finally { await f.mf.dispose(); }
+});
+
