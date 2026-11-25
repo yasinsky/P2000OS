@@ -21,6 +21,8 @@ export type ExplorationQuery = {
   stage?: string;
   /** "role" or "role:CFO": a relation type, optionally with a value. */
   relation?: string;
+  /** Market filter, comma-separated market ids, "global" or "unknown". */
+  geo?: string;
 };
 
 export function explorationHref(query: ExplorationQuery): string {
@@ -39,6 +41,7 @@ export function explorationHref(query: ExplorationQuery): string {
   if (query.claimType) params.set("claimType", query.claimType);
   if (query.stage) params.set("stage", query.stage);
   if (query.relation) params.set("relation", query.relation);
+  if (query.geo) params.set("geo", query.geo);
   return `/exploration?${params.toString()}`;
 }
 

@@ -110,11 +110,13 @@ export const ciStructuredAnalysisSchema = {
             maxItems: 10,
             items: {
               type: "object",
-              required: ["evidenceId", "excerpt", "claim"],
+              required: ["evidenceId", "excerpt", "excerptEn", "claim"],
               additionalProperties: false,
               properties: {
                 evidenceId: { type: "string" },
                 excerpt: { type: "string", minLength: 1, maxLength: 1_000 },
+                // English translation of the excerpt for non-English evidence; null for English.
+                excerptEn: { type: ["string", "null"], maxLength: 1_000 },
                 claim: { type: "string", minLength: 1, maxLength: 800 },
               },
             },
@@ -219,6 +221,8 @@ export function validateStructuredAnalysisOutput(
             evidenceId: evidence.id,
             excerpt: ref.excerpt.trim(),
             claim: ref.claim.trim(),
+            // The excerpt itself stays verbatim; only this translation is model text.
+            excerptEn: typeof ref.excerptEn === "string" ? ref.excerptEn.trim().slice(0, 1_000) || null : null,
           };
         })
       : null;

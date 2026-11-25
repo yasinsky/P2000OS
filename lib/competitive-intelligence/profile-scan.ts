@@ -187,6 +187,8 @@ export interface CompanyProfileScanRepository {
   insertEvidence(input: EvidenceInsert): Promise<void>;
   /** Shadow-mode page structure (migration 0047). Optional: absent in lightweight stores. */
   recordPageStructureShadow?(input: EvidenceInsert): Promise<boolean>;
+  /** Language and geo affinities (migration 0060). Optional: absent in lightweight stores. */
+  recordGeoShadow?(input: EvidenceInsert): Promise<boolean>;
   insertCompanyFieldSuggestions(
     suggestions: CiCompanyFieldSuggestion[],
   ): Promise<void>;
@@ -1919,6 +1921,7 @@ async function persistProfileEvidence(
   await repository.insertEvidence(evidence);
   // Shadow only: derived page structure for later phases. Never blocks or changes the scan.
   await repository.recordPageStructureShadow?.(evidence);
+  await repository.recordGeoShadow?.(evidence);
   return { evidenceId, status: latest ? "versioned" : "captured" };
 }
 

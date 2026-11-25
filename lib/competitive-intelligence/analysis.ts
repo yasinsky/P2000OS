@@ -98,11 +98,13 @@ export const ciAnalysisOutputSchema = {
             maxItems: 10,
             items: {
               type: "object",
-              required: ["evidenceId", "excerpt", "claim"],
+              required: ["evidenceId", "excerpt", "excerptEn", "claim"],
               additionalProperties: false,
               properties: {
                 evidenceId: { type: "string" },
                 excerpt: { type: "string", minLength: 1, maxLength: 1_000 },
+                // English translation of the excerpt for non-English evidence; null for English.
+                excerptEn: { type: ["string", "null"], maxLength: 1_000 },
                 claim: { type: "string", minLength: 1, maxLength: 800 },
               },
             },
@@ -301,7 +303,7 @@ export async function processEvidence(
           "Analyze this single public industry-governance evidence item (a regulator, standards body, or industry association update) for a product marketing team tracking compliance-relevant change.",
           "Do not generate opportunities or use commercial or competitive-positioning framing. Report compliance obligations, deadlines, and consequences. The strategicImportance score measures compliance impact for ranking only.",
           "For each insight, populate effectiveDate, jurisdiction, and applicability (who or what this affects) only when supported by the evidence; otherwise use null. Classify complianceType as mandatory, guidance, consultation, or informational; do not infer a binding obligation from informational material.",
-          "Report the source language in detectedLanguage using its English name. Write analysis in English, but copy evidence excerpts exactly in the original source language.",
+          "Report the source language in detectedLanguage using its English name. Write analysis in English, but copy evidence excerpts exactly in the original source language. When the evidence is not English, set excerptEn on each evidence reference to an English translation of its excerpt; otherwise set excerptEn to null.",
           "Separate verified facts, observations, assumptions, implications, risks, and recommended actions.",
           "Create only meaningful, unique insights. It is valid to return an empty insights array.",
           "Every fact and insight must reference the supplied evidence ID and copy a short exact excerpt from the supplied text.",
@@ -315,7 +317,7 @@ export async function processEvidence(
           "Every fact and insight must reference the supplied evidence ID and copy a short exact excerpt from the supplied text.",
           "Use only allowed taxonomy slugs. Scores must be integers from 0 to 100.",
           "Also set buyingStage to the one stage of the buyer's journey this page addresses: problem_identification, solution_exploration, requirements_building, supplier_selection, validation_consensus, purchase_onboarding, adoption_use, or renewal_expansion, with a 0-to-100 confidence and an exact excerpt from the supplied text that shows it. Set buyingStage to null when the page does not clearly address one stage.",
-          "Set effectiveDate, jurisdiction, applicability, and complianceType to null — they only apply to industry-governance evidence. Set detectedLanguage to null unless the evidence is written in a language other than English, in which case name that language but still write your entire analysis in English.",
+          "Set effectiveDate, jurisdiction, applicability, and complianceType to null — they only apply to industry-governance evidence. Set detectedLanguage to null unless the evidence is written in a language other than English, in which case name that language but still write your entire analysis in English. In that case also set excerptEn on each evidence reference to an English translation of its excerpt (the excerpt itself stays exactly as in the source); otherwise set excerptEn to null.",
           "Provide concise user-facing rationale, never hidden reasoning or chain-of-thought.",
         ].join(" "),
     ...buildEvidenceAnalysisTaskOptions(evidence),
