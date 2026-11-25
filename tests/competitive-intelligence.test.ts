@@ -2400,7 +2400,7 @@ test("governance processing sends compliance instructions and preserves routing,
   assert.deepEqual(request.retryPolicyOverride, options.retryPolicyOverride);
   assert.equal(request.qualityTier, options.qualityTier);
   assert.equal(saved[0].unresolvedReason, "Provider timed out");
-  assert.equal(saved[0].schemaVersion, "1.1.0");
+  assert.equal(saved[0].schemaVersion, "1.2.0");
   assert.equal(runs[0].errorCode, "PROVIDER_TIMEOUT");
   assert.equal(result.attemptCount, 2);
 });
