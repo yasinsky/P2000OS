@@ -62,6 +62,12 @@ export async function runRegulationResearch(input: {
   return { status: "researched", research };
 }
 
+/** The names a batch researches: those with no explanation yet, in the order given, up to the limit; and how many are left over. */
+export function waitingForResearch<T extends { slug: string }>(candidates: T[], researched: ReadonlySet<string>, limit: number): { batch: T[]; remaining: number } {
+  const waiting = candidates.filter((item) => !researched.has(item.slug));
+  return { batch: waiting.slice(0, limit), remaining: Math.max(0, waiting.length - limit) };
+}
+
 export interface ResearchPointer { slug: string; name: string; kind: RegulationKind }
 
 /** The other names a researched explanation mentions: what a regulation involves, as a pointer and never as a decision. */

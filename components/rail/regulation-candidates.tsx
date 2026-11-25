@@ -7,7 +7,7 @@ import { Pill } from "./primitives";
 import type { RegulationCandidate } from "../../lib/competitive-intelligence/regulation-candidates";
 
 // Regulations companies bring up. Tracking one puts it in scope; ignoring it hides it for good.
-export function RegulationCandidates({ candidates, tracked, formats, certifications }: { candidates: RegulationCandidate[]; tracked: string[]; formats: Array<{ name: string; with: string[] }>; certifications: string[] }) {
+export function RegulationCandidates({ candidates, tracked, formats, certifications, researchAvailable }: { candidates: RegulationCandidate[]; tracked: string[]; formats: Array<{ name: string; with: string[] }>; certifications: string[]; researchAvailable: boolean }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,13 +45,23 @@ export function RegulationCandidates({ candidates, tracked, formats, certificati
       >
         Find regulations in statements
       </ApiActionButton>
+      {researchAvailable ? (
+        <ApiActionButton
+          endpoint="/api/v1/competitive-intelligence/regulations/research/all"
+          pendingLabel="Researching names…"
+          success="Finished researching. The explanations are on each name below."
+          className="button secondary"
+        >
+          Research new names
+        </ApiActionButton>
+      ) : <p className="text-xs text-ink-muted">Web research is not set up for this workspace, so names cannot be researched yet.</p>}
       {candidates.length ? (
         <ul className="divide-y divide-line">
           {candidates.map((candidate) => (
             <li key={candidate.slug} className="flex flex-wrap items-center justify-between gap-2 py-2">
               <span><span className="font-medium text-ink">{candidate.name}</span> {candidate.kind === "format" ? <Pill tone="info">Format</Pill> : candidate.kind === "certification" ? <Pill tone="success">Certification</Pill> : null} <span className="text-xs text-ink-muted">· {candidate.mentions} mention{candidate.mentions === 1 ? "" : "s"} · {candidate.companies.join(", ")}</span>{candidate.proposal ? <> <Pill>AI · {candidate.proposal.confidence}%</Pill><span className="mt-1 block text-xs text-ink-muted">&ldquo;{candidate.proposal.excerpt}&rdquo;</span></> : null}{candidate.research ? <span className="mt-1 block text-xs text-ink-muted"><Pill>Researched</Pill> {candidate.research.summary}{candidate.research.involves.length ? <> <span className="font-medium">Involves:</span> {candidate.research.involves.join(", ")}.</> : null} {candidate.research.sources.map((source, index) => <a key={source.url} href={source.url} target="_blank" rel="noreferrer" className="text-brand-ink underline">[{index + 1}] {source.title}{" "}</a>)}</span> : null}</span>
               <span className="flex gap-3 text-xs">
-                <button type="button" disabled={pending} onClick={() => void research(candidate.name, candidate.kind)} className="text-brand-ink underline disabled:opacity-50">{candidate.research ? "Research again" : "Research"}</button>
+                {researchAvailable ? <button type="button" disabled={pending} onClick={() => void research(candidate.name, candidate.kind)} className="text-brand-ink underline disabled:opacity-50">{candidate.research ? "Research again" : "Research"}</button> : null}
                 <button type="button" disabled={pending} onClick={() => void decide(candidate.name, "tracked", candidate.kind)} className="text-brand-ink underline disabled:opacity-50">Track</button>
                 <button type="button" disabled={pending} onClick={() => void decide(candidate.name, "ignored", candidate.kind)} className="text-brand-ink underline disabled:opacity-50">Ignore</button>
               </span>
