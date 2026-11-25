@@ -77,3 +77,11 @@ test("a researched explanation points at the other names it mentions, with long 
     ["csrd", "CSRD", "regulation"], ["ixbrl", "iXBRL", "format"], ["iso-27001", "ISO 27001", "certification"], ["pdf", "PDF", "format"], ["sfdr", "SFDR", "regulation"], ["xbrl", "XBRL", "format"], ["xhtml", "XHTML", "format"],
   ].sort());
 });
+
+test("a batch researches only names with no explanation yet, in order, up to the limit, and says how many wait", async () => {
+  const { waitingForResearch } = await import("../lib/competitive-intelligence/regulation-research");
+  const names = ["a", "b", "c", "d", "e"].map((slug) => ({ slug }));
+  const result = waitingForResearch(names, new Set(["b"]), 3);
+  assert.deepEqual([result.batch.map((item) => item.slug), result.remaining], [["a", "c", "d"], 1]);
+  assert.deepEqual(waitingForResearch(names, new Set(["a", "b", "c", "d", "e"]), 3), { batch: [], remaining: 0 });
+});

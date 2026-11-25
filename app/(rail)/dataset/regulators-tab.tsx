@@ -1,4 +1,5 @@
 import { RegulationCandidates } from "../../../components/rail/regulation-candidates";
+import { providerKey } from "../../../lib/credentials/runtime";
 import { researchPointers } from "../../../lib/competitive-intelligence/regulation-research";
 import { regulationCandidates } from "../../../lib/competitive-intelligence/regulation-candidates";
 import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
@@ -235,6 +236,7 @@ async function loadRegulationScope() {
         ...found,
         ...proposals.filter((item) => !listed.has(item.slug)).map((item) => ({ slug: item.slug, name: item.name, kind: item.kind, mentions: 1, companies: [item.companyName], proposal: { excerpt: item.excerpt, confidence: item.confidence } })),
       ].map((candidate) => ({ ...candidate, research: research.get(candidate.slug) ? { summary: research.get(candidate.slug)!.summary, sources: research.get(candidate.slug)!.sources, involves: (involved.get(candidate.slug) ?? []).map((pointer) => pointer.name) } : undefined })),
+      researchAvailable: Boolean(providerKey("tavily")),
       tracked: regulations.filter((item) => item.state === "tracked" && item.kind === "regulation").map((item) => item.name),
       certifications: regulations.filter((item) => item.state === "tracked" && item.kind === "certification").map((item) => item.name),
       formats: regulations.filter((item) => item.state === "tracked" && item.kind === "format").map((item) => ({ name: item.name, with: [...new Set([
