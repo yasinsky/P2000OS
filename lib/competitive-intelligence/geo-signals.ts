@@ -217,7 +217,9 @@ export type StoredAffinity = Pick<GeoCandidate, "marketId" | "relation" | "cue" 
 
 export type ResolvedAffinity =
   | { status: "unknown"; markets: []; strength: null; cues: [] }
-  | { status: "global"; markets: ["global"]; strength: CiGeoStrength; cues: CiGeoCue[] }
+  // `alsoIn`: specific markets that were stated alongside "global" (e.g. "operates globally ... expanded into Japan"). The
+  // answer stays global, but a market filter must still find the signal under those markets.
+  | { status: "global"; markets: ["global"]; strength: CiGeoStrength; cues: CiGeoCue[]; alsoIn?: string[] }
   | { status: "targeted"; markets: string[]; strength: CiGeoStrength; cues: CiGeoCue[] }
   | { status: "conflicting"; markets: string[]; strength: CiGeoStrength; cues: CiGeoCue[] };
 
@@ -256,6 +258,7 @@ export function resolveAffinity(rows: readonly StoredAffinity[]): ResolvedAffini
   const cues = [...new Set(winners.flatMap((w) => [...w.cues]))];
   const strength = TIER[top];
   const markets = minimalCover(winners.map((w) => w.marketId));
+  const specificWinners = winners.map((w) => w.marketId).filter((id) => id !== "global");
 
   // A prior alone is a hint at best; it is reported but marked weak and never "conflicting".
   if (markets.length > 1 && strength !== "weak") {
@@ -264,7 +267,9 @@ export function resolveAffinity(rows: readonly StoredAffinity[]): ResolvedAffini
       return { status: "conflicting", markets, strength, cues };
     }
   }
-  if (markets.length === 1 && markets[0] === "global") return { status: "global", markets: ["global"], strength, cues };
+  if (markets.length === 1 && markets[0] === "global") {
+    return specificWinners.length ? { status: "global", markets: ["global"], strength, cues, alsoIn: specificWinners } : { status: "global", markets: ["global"], strength, cues };
+  }
   return { status: "targeted", markets, strength, cues };
 }
 
@@ -273,7 +278,8 @@ export function matchesGeoFilter(resolved: ResolvedAffinity, scopes: readonly st
   if (!scopes.length) return true;
   if (scopes.includes("unknown")) return resolved.status === "unknown";
   if (resolved.status === "unknown") return false;
-  return resolved.markets.some((m) => scopes.some((s) => (s === "global" ? m === "global" : isWithin(m, s))));
+  const candidates = resolved.status === "global" && resolved.alsoIn ? [...resolved.markets, ...resolved.alsoIn] : resolved.markets;
+  return candidates.some((m) => scopes.some((s) => (s === "global" ? m === "global" : isWithin(m, s))));
 }
 
 /* ------------------------------------------------------------- URL filter state */

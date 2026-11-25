@@ -125,3 +125,12 @@ test("migration 0060 CHECK lists match the geo vocabulary", () => {
   assert.deepEqual(list("cue"), [...CI_GEO_CUES]);
   assert.deepEqual(list("strength"), [...CI_GEO_STRENGTHS]);
 });
+
+test("a signal stated as global and as a specific market is found under that market", () => {
+  const row = (marketId: string) => ({ marketId, relation: "targets" as const, cue: "explicit_statement" as const, strength: "strong" as const, state: "proposed" as const });
+  const resolved = resolveAffinity([row("global"), row("jp")]);
+  assert.equal(resolved.status, "global");
+  assert.ok(matchesGeoFilter(resolved, ["global"]) && matchesGeoFilter(resolved, ["jp"]) && matchesGeoFilter(resolved, ["apac"]));
+  assert.ok(!matchesGeoFilter(resolved, ["us"]));
+  assert.ok(!matchesGeoFilter(resolveAffinity([row("global")]), ["jp"]));
+});
