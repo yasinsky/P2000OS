@@ -411,13 +411,14 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
     if (!topics.length || !(await this.tableExists("ci_signal_relations"))) return [];
     const { results } = await this.db.prepare(`
       SELECT r.value AS topic, s.id AS signalId, s.company_id AS companyId, c.name AS companyName,
-        MIN(e.published_at) AS publishedAt, MIN(e.retrieved_at) AS firstSeenAt,
+        MIN(COALESCE(e.published_at, pd.published_on)) AS publishedAt, MIN(e.retrieved_at) AS firstSeenAt,
         (SELECT json_group_array(t.value) FROM ci_signal_relations t WHERE t.signal_id = s.id AND t.relation_type = 'time_context') AS timePhrases
       FROM ci_signal_relations r
       JOIN ci_signals s ON s.id = r.signal_id
       JOIN ci_companies c ON c.id = s.company_id
       LEFT JOIN ci_signal_evidence se ON se.signal_id = s.id
       LEFT JOIN ci_evidence e ON e.id = se.evidence_id
+      LEFT JOIN ci_evidence_dates pd ON pd.evidence_id = e.id
       WHERE r.relation_type = 'taxonomy_term' AND r.value IN (SELECT value FROM json_each(?))
         AND s.state IN ('accepted','edited') AND c.status = 'active'
       GROUP BY r.value, s.id
@@ -431,13 +432,14 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
     if (!names.length || !(await this.tableExists("ci_entity_links"))) return [];
     const { results } = await this.db.prepare(`
       SELECT l.entity_name AS topic, s.id AS signalId, s.company_id AS companyId, c.name AS companyName,
-        MIN(e.published_at) AS publishedAt, MIN(e.retrieved_at) AS firstSeenAt,
+        MIN(COALESCE(e.published_at, pd.published_on)) AS publishedAt, MIN(e.retrieved_at) AS firstSeenAt,
         (SELECT json_group_array(t.value) FROM ci_signal_relations t WHERE t.signal_id = s.id AND t.relation_type = 'time_context') AS timePhrases
       FROM ci_entity_links l
       JOIN ci_signals s ON l.subject_type = 'signal' AND s.id = l.subject_id
       JOIN ci_companies c ON c.id = s.company_id
       LEFT JOIN ci_signal_evidence se ON se.signal_id = s.id
       LEFT JOIN ci_evidence e ON e.id = se.evidence_id
+      LEFT JOIN ci_evidence_dates pd ON pd.evidence_id = e.id
       WHERE l.entity_kind = 'regulation' AND l.entity_name IN (SELECT value FROM json_each(?))
         AND s.state IN ('accepted','edited') AND c.status = 'active'
       GROUP BY l.entity_name, s.id
@@ -771,12 +773,13 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
   async listTopicDates(companyIds: string[]): Promise<Array<{ companyId: string; topic: string; publishedAt: string }>> {
     if (!companyIds.length) return [];
     const { results } = await this.db.prepare(`
-      SELECT s.company_id AS companyId, r.value AS topic, MIN(e.published_at) AS publishedAt
+      SELECT s.company_id AS companyId, r.value AS topic, MIN(COALESCE(e.published_at, pd.published_on)) AS publishedAt
       FROM ci_signals s
       JOIN ci_signal_relations r ON r.signal_id = s.id AND r.relation_type = 'taxonomy_term'
       JOIN ci_signal_evidence se ON se.signal_id = s.id
-      JOIN ci_evidence e ON e.id = se.evidence_id AND e.published_at IS NOT NULL
-      WHERE s.state IN ('accepted','edited') AND s.company_id IN (SELECT value FROM json_each(?))
+      JOIN ci_evidence e ON e.id = se.evidence_id
+      LEFT JOIN ci_evidence_dates pd ON pd.evidence_id = e.id
+      WHERE COALESCE(e.published_at, pd.published_on) IS NOT NULL AND s.state IN ('accepted','edited') AND s.company_id IN (SELECT value FROM json_each(?))
       GROUP BY s.company_id, r.value
     `).bind(JSON.stringify(companyIds)).all<Row>();
     return results.map((row) => ({ companyId: String(row.companyId), topic: String(row.topic), publishedAt: String(row.publishedAt) }));
