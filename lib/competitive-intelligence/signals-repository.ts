@@ -474,7 +474,7 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
     }
     if (filters.geoMarkets?.length || filters.geoUnknown) {
       // Coarse prefilter; the page refines it with resolveAffinity so conflicts and weak hints are judged the same way everywhere.
-      const live = `FROM ci_geo_affinities g WHERE g.subject_type = 'signal' AND g.subject_id = s.id AND g.relation IN ('targets','applies_in') AND g.state <> 'rejected'`;
+      const live = `FROM ci_geo_affinities g WHERE g.subject_type = 'signal' AND g.subject_id = s.id AND g.relation IN ('targets','applies_in','about') AND g.state <> 'rejected'`;
       if (!(await this.tableExists("ci_geo_affinities"))) {
         if (!filters.geoUnknown) return [];
       } else {

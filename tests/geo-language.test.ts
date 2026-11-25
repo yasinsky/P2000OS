@@ -134,3 +134,14 @@ test("a signal stated as global and as a specific market is found under that mar
   assert.ok(!matchesGeoFilter(resolved, ["us"]));
   assert.ok(!matchesGeoFilter(resolveAffinity([row("global")]), ["jp"]));
 });
+
+test("content about a market counts as a weak signal, and an office makes it strong", () => {
+  const about = { marketId: "fi", relation: "about" as const, cue: "ai_relation" as const, strength: "weak" as const, state: "proposed" as const };
+  const office = { marketId: "fi", relation: "based_in" as const, cue: "company_prior" as const, strength: "weak" as const, state: "proposed" as const };
+  const alone = resolveAffinity([about]);
+  assert.equal(alone.status, "targeted");
+  assert.equal(alone.strength, "weak");
+  assert.ok(matchesGeoFilter(alone, ["fi"]) && matchesGeoFilter(alone, ["nordics"]));
+  assert.equal(resolveAffinity([about, office]).strength, "strong");
+  assert.equal(resolveAffinity([office]).status, "unknown");
+});

@@ -43,6 +43,9 @@ const TIER: CiGeoStrength[] = ["weak", "weak", "moderate", "strong"];
 
 /** Relations that say what a subject is aimed at or governed by; the rest are only context. */
 const TARGETING: readonly CiGeoRelation[] = ["targets", "applies_in"];
+/** What a market filter and the resolved answer count: targeting, plus content that is explicitly about the market. */
+const ASSOCIATED: readonly CiGeoRelation[] = [...TARGETING, "about"];
+const PRESENCE: readonly CiGeoRelation[] = ["based_in", "operates_in"];
 
 /* ------------------------------------------------------------------ URL cues */
 
@@ -226,7 +229,8 @@ export type ResolvedAffinity =
 /**
  * Collapse stored rows into one answer.
  * - A person's accepted row decides alone; a person's rejection removes that market's rows.
- * - Only targeting relations (targets, applies_in) count; "about", "based_in" and "operates_in" are context.
+ * - Targeting relations (targets, applies_in) and "about" count: content that names a market is a signal for it, though "about" alone stays weak.
+ * - "based_in" / "operates_in" (an office, a declared market) never decide alone, but a market that also has content about it is corroborated and becomes strong.
  * - Two independent cues of at least moderate strength for the same market corroborate to strong.
  *   The company prior never corroborates.
  * - Top-tier markets that do not overlap and rest on different cues are a conflict, not a guess.
@@ -241,7 +245,8 @@ export function resolveAffinity(rows: readonly StoredAffinity[]): ResolvedAffini
       : { status: "targeted", markets, strength: "strong", cues: ["manual"] };
   }
 
-  const live = rows.filter((r) => r.state !== "rejected" && !rejected.has(r.marketId) && TARGETING.includes(r.relation));
+  const live = rows.filter((r) => r.state !== "rejected" && !rejected.has(r.marketId) && ASSOCIATED.includes(r.relation));
+  const presence = new Set(rows.filter((r) => r.state !== "rejected" && PRESENCE.includes(r.relation)).map((r) => r.marketId));
   const byMarket = new Map<string, StoredAffinity[]>();
   for (const row of live) byMarket.set(row.marketId, [...(byMarket.get(row.marketId) ?? []), row]);
 
@@ -249,6 +254,8 @@ export function resolveAffinity(rows: readonly StoredAffinity[]): ResolvedAffini
     let rank = Math.max(...group.map((r) => RANK[r.strength]));
     const independent = new Set(group.filter((r) => r.cue !== "company_prior" && RANK[r.strength] >= RANK.moderate).map((r) => r.cue));
     if (rank < RANK.strong && independent.size >= 2) rank = RANK.strong;
+    // A static fact (an office) plus content about the same market is a strong predictor.
+    if (rank < RANK.strong && presence.has(marketId) && group.some((r) => r.cue !== "company_prior")) rank = RANK.strong;
     return { marketId, rank, cues: new Set(group.map((r) => r.cue)) };
   });
   if (!scored.length) return { status: "unknown", markets: [], strength: null, cues: [] };
