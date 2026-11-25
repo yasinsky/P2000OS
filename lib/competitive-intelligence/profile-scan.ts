@@ -189,6 +189,8 @@ export interface CompanyProfileScanRepository {
   recordPageStructureShadow?(input: EvidenceInsert): Promise<boolean>;
   /** Language and geo affinities (migration 0060). Optional: absent in lightweight stores. */
   recordGeoShadow?(input: EvidenceInsert): Promise<boolean>;
+  /** Offices and legal entities found on the scanned pages (migration 0060). Optional: absent in lightweight stores. */
+  recordCompanyPresence?(company: { id: string; name: string; legalEntities: string[] }, documents: Array<{ url: string; text: string }>, now: string): Promise<boolean>;
   insertCompanyFieldSuggestions(
     suggestions: CiCompanyFieldSuggestion[],
   ): Promise<void>;
@@ -2803,6 +2805,12 @@ export async function runCompanyProfileScan(
     });
     return { scanId, status: "failed" as const, idempotent: false };
   }
+  // Offices and legal entities on the company's own pages are stored with the scan, so a refreshed scan refreshes them.
+  await repository.recordCompanyPresence?.(
+    { id: company.id, name: company.name, legalEntities: company.legalEntities },
+    evidenceDocuments.filter((document) => document.evidenceTier !== "secondary").map((document) => ({ url: document.canonicalUrl, text: document.normalizedContent })),
+    now().toISOString(),
+  );
   const analysis = await analyzeCompanyProfileEvidence({
     company,
     scanId,

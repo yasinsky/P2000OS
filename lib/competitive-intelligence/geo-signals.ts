@@ -43,6 +43,9 @@ const TIER: CiGeoStrength[] = ["weak", "weak", "moderate", "strong"];
 
 /** Relations that say what a subject is aimed at or governed by; the rest are only context. */
 const TARGETING: readonly CiGeoRelation[] = ["targets", "applies_in"];
+/** What a market filter and the resolved answer count: targeting, plus content that is explicitly about the market. */
+const ASSOCIATED: readonly CiGeoRelation[] = [...TARGETING, "about"];
+const PRESENCE: readonly CiGeoRelation[] = ["based_in", "operates_in"];
 
 /* ------------------------------------------------------------------ URL cues */
 
@@ -217,14 +220,17 @@ export type StoredAffinity = Pick<GeoCandidate, "marketId" | "relation" | "cue" 
 
 export type ResolvedAffinity =
   | { status: "unknown"; markets: []; strength: null; cues: [] }
-  | { status: "global"; markets: ["global"]; strength: CiGeoStrength; cues: CiGeoCue[] }
+  // `alsoIn`: specific markets that were stated alongside "global" (e.g. "operates globally ... expanded into Japan"). The
+  // answer stays global, but a market filter must still find the signal under those markets.
+  | { status: "global"; markets: ["global"]; strength: CiGeoStrength; cues: CiGeoCue[]; alsoIn?: string[] }
   | { status: "targeted"; markets: string[]; strength: CiGeoStrength; cues: CiGeoCue[] }
   | { status: "conflicting"; markets: string[]; strength: CiGeoStrength; cues: CiGeoCue[] };
 
 /**
  * Collapse stored rows into one answer.
  * - A person's accepted row decides alone; a person's rejection removes that market's rows.
- * - Only targeting relations (targets, applies_in) count; "about", "based_in" and "operates_in" are context.
+ * - Targeting relations (targets, applies_in) and "about" count: content that names a market is a signal for it, though "about" alone stays weak.
+ * - "based_in" / "operates_in" (an office, a declared market) never decide alone, but a market that also has content about it is corroborated and becomes strong.
  * - Two independent cues of at least moderate strength for the same market corroborate to strong.
  *   The company prior never corroborates.
  * - Top-tier markets that do not overlap and rest on different cues are a conflict, not a guess.
@@ -239,7 +245,8 @@ export function resolveAffinity(rows: readonly StoredAffinity[]): ResolvedAffini
       : { status: "targeted", markets, strength: "strong", cues: ["manual"] };
   }
 
-  const live = rows.filter((r) => r.state !== "rejected" && !rejected.has(r.marketId) && TARGETING.includes(r.relation));
+  const live = rows.filter((r) => r.state !== "rejected" && !rejected.has(r.marketId) && ASSOCIATED.includes(r.relation));
+  const presence = new Set(rows.filter((r) => r.state !== "rejected" && PRESENCE.includes(r.relation)).map((r) => r.marketId));
   const byMarket = new Map<string, StoredAffinity[]>();
   for (const row of live) byMarket.set(row.marketId, [...(byMarket.get(row.marketId) ?? []), row]);
 
@@ -247,6 +254,8 @@ export function resolveAffinity(rows: readonly StoredAffinity[]): ResolvedAffini
     let rank = Math.max(...group.map((r) => RANK[r.strength]));
     const independent = new Set(group.filter((r) => r.cue !== "company_prior" && RANK[r.strength] >= RANK.moderate).map((r) => r.cue));
     if (rank < RANK.strong && independent.size >= 2) rank = RANK.strong;
+    // A static fact (an office) plus content about the same market is a strong predictor.
+    if (rank < RANK.strong && presence.has(marketId) && group.some((r) => r.cue !== "company_prior")) rank = RANK.strong;
     return { marketId, rank, cues: new Set(group.map((r) => r.cue)) };
   });
   if (!scored.length) return { status: "unknown", markets: [], strength: null, cues: [] };
@@ -256,6 +265,7 @@ export function resolveAffinity(rows: readonly StoredAffinity[]): ResolvedAffini
   const cues = [...new Set(winners.flatMap((w) => [...w.cues]))];
   const strength = TIER[top];
   const markets = minimalCover(winners.map((w) => w.marketId));
+  const specificWinners = winners.map((w) => w.marketId).filter((id) => id !== "global");
 
   // A prior alone is a hint at best; it is reported but marked weak and never "conflicting".
   if (markets.length > 1 && strength !== "weak") {
@@ -264,7 +274,9 @@ export function resolveAffinity(rows: readonly StoredAffinity[]): ResolvedAffini
       return { status: "conflicting", markets, strength, cues };
     }
   }
-  if (markets.length === 1 && markets[0] === "global") return { status: "global", markets: ["global"], strength, cues };
+  if (markets.length === 1 && markets[0] === "global") {
+    return specificWinners.length ? { status: "global", markets: ["global"], strength, cues, alsoIn: specificWinners } : { status: "global", markets: ["global"], strength, cues };
+  }
   return { status: "targeted", markets, strength, cues };
 }
 
@@ -273,7 +285,8 @@ export function matchesGeoFilter(resolved: ResolvedAffinity, scopes: readonly st
   if (!scopes.length) return true;
   if (scopes.includes("unknown")) return resolved.status === "unknown";
   if (resolved.status === "unknown") return false;
-  return resolved.markets.some((m) => scopes.some((s) => (s === "global" ? m === "global" : isWithin(m, s))));
+  const candidates = resolved.status === "global" && resolved.alsoIn ? [...resolved.markets, ...resolved.alsoIn] : resolved.markets;
+  return candidates.some((m) => scopes.some((s) => (s === "global" ? m === "global" : isWithin(m, s))));
 }
 
 /* ------------------------------------------------------------- URL filter state */
