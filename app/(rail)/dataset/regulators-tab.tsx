@@ -1,4 +1,5 @@
 import { RegulationCandidates } from "../../../components/rail/regulation-candidates";
+import { researchPointers } from "../../../lib/competitive-intelligence/regulation-research";
 import { regulationCandidates } from "../../../lib/competitive-intelligence/regulation-candidates";
 import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
 import { CompanyLogo } from "../../../components/company-logo";
@@ -227,14 +228,19 @@ async function loadRegulationScope() {
     // Names AI proposed that the patterns did not find; a failure only drops them.
     const proposals = await repository.entities.listRegulationProposals(decided).catch(() => []);
     const listed = new Set(found.map((item) => item.slug));
+    // What each researched name involves, read from its explanation: a pointer, never a decision.
+    const involved = researchPointers(research);
     return {
       candidates: [
         ...found,
         ...proposals.filter((item) => !listed.has(item.slug)).map((item) => ({ slug: item.slug, name: item.name, kind: item.kind, mentions: 1, companies: [item.companyName], proposal: { excerpt: item.excerpt, confidence: item.confidence } })),
-      ].map((candidate) => ({ ...candidate, research: research.get(candidate.slug) ? { summary: research.get(candidate.slug)!.summary, sources: research.get(candidate.slug)!.sources } : undefined })),
+      ].map((candidate) => ({ ...candidate, research: research.get(candidate.slug) ? { summary: research.get(candidate.slug)!.summary, sources: research.get(candidate.slug)!.sources, involves: (involved.get(candidate.slug) ?? []).map((pointer) => pointer.name) } : undefined })),
       tracked: regulations.filter((item) => item.state === "tracked" && item.kind === "regulation").map((item) => item.name),
       certifications: regulations.filter((item) => item.state === "tracked" && item.kind === "certification").map((item) => item.name),
-      formats: regulations.filter((item) => item.state === "tracked" && item.kind === "format").map((item) => ({ name: item.name, with: (pointers.get(item.slug) ?? []).slice(0, 4).map((pointer) => pointer.name) })),
+      formats: regulations.filter((item) => item.state === "tracked" && item.kind === "format").map((item) => ({ name: item.name, with: [...new Set([
+        ...(pointers.get(item.slug) ?? []).map((pointer) => pointer.name),
+        ...[...involved].filter(([, list]) => list.some((pointer) => pointer.slug === item.slug)).map(([source]) => research.get(source)?.name ?? source),
+      ])].slice(0, 5) })),
     };
   } catch {
     return null;

@@ -48,7 +48,7 @@ export interface RegulationCandidate {
   /** Set when AI proposed the name from a statement: the sentence, and the model's confidence. */
   proposal?: { excerpt: string; confidence: number };
   /** A short web-researched explanation with its sources, when one was asked for. */
-  research?: { summary: string; sources: Array<{ title: string; url: string }> };
+  research?: { summary: string; sources: Array<{ title: string; url: string }>; /** Other names the explanation mentions. */ involves: string[] };
 }
 
 export function regulationCandidates(
