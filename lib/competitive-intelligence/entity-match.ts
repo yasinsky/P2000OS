@@ -6,7 +6,7 @@
  * ordinary word does not match. No model is called here.
  */
 
-export type EntityKind = "product" | "partner" | "regulation";
+export type EntityKind = "product" | "partner" | "regulation" | "format";
 
 export interface MatchEntity {
   kind: EntityKind;
@@ -32,6 +32,12 @@ export const REGULATION_ALIASES: Record<string, string[]> = {
   tcfd: ["Task Force on Climate-related Financial Disclosures"],
   gdpr: ["General Data Protection Regulation"],
 };
+
+/** Other ways a format is written, keyed by its slug. */
+export const FORMAT_ALIASES: Record<string, string[]> = { ixbrl: ["Inline XBRL"] };
+
+/** Regulations and formats are named, often by an acronym the generic-word list would reject. */
+const isNamedKind = (kind: EntityKind) => kind === "regulation" || kind === "format";
 
 export interface EntityMatch extends MatchEntity {
   /** The words in the text that matched, as written there. */
@@ -87,12 +93,12 @@ export function matchEntities(text: string, entities: MatchEntity[]): EntityMatc
   const found = new Map<string, EntityMatch>();
   for (const entity of entities) {
     // A regulation is named by its acronym, which the generic-word list would reject ("CSRD", "ESEF").
-    const names = entity.kind === "regulation" ? [entity.name, ...(entity.aliases ?? [])] : [entity.name];
+    const names = isNamedKind(entity.kind) ? [entity.name, ...(entity.aliases ?? [])] : [entity.name];
     for (const name of names) {
-      if (entity.kind === "regulation" ? !words(name).length : !isMatchableName(name)) continue;
+      if (isNamedKind(entity.kind) ? !words(name).length : !isMatchableName(name)) continue;
       const target = words(name);
       // An acronym is matched only as written in capitals, so "MAR" or "DORA" do not match ordinary words.
-      const acronym = entity.kind === "regulation" && target.length === 1 && name.trim() === name.trim().toUpperCase();
+      const acronym = isNamedKind(entity.kind) && target.length === 1 && name.trim() === name.trim().toUpperCase();
       for (let i = 0; i + target.length <= spans.length; i += 1) {
         if (!target.every((word, offset) => spans[i + offset].word === word)) continue;
         if (target.length === 1 && entity.kind === "product" && !looksLikeName(source, spans[i].start)) continue;

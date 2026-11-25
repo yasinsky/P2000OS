@@ -94,3 +94,8 @@ test("a signal tied to a regulation is compared on that regulation, not on the b
   assert.deepEqual(result.compares.map((item) => item.topic), ["CSRD"]);
   assert.deepEqual(result.compares[0].others.map((other) => other.name), ["Beta"]);
 });
+
+test("a signal that names a format says so in the brief", () => {
+  const result = buildChangeBrief(signal({ links: [{ entityKind: "format", entityName: "iXBRL" }, { entityKind: "regulation", entityName: "ESEF" }] }), [], null);
+  assert.equal(result.names, "regulation ESEF and format iXBRL");
+});

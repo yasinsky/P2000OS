@@ -2,7 +2,7 @@ import type { AiReasoningRouter } from "../ai-routing/router";
 import { CI_PROFILE_SCAN_QUOTA_SCOPE } from "../ai-routing/quota-advisor";
 import { matchEntities, normalizeEntityName } from "./entity-match";
 import type { PartnerStatementType } from "./partner-candidates";
-import { findRegulations, regulationSlug } from "./regulation-candidates";
+import { findRegulations, KNOWN_FORMAT_NAMES, KNOWN_REGULATION_NAMES, regulationSlug, type RegulationKind } from "./regulation-candidates";
 import { CI_MODULE_ID } from "./types";
 
 /**
@@ -26,6 +26,8 @@ export interface RegulationStatement {
 export interface RegulationProposal {
   slug: string;
   name: string;
+  /** A regulation, standard or taxonomy is tracked as a regulation; an output or filing format as a format. */
+  kind: RegulationKind;
   companyId: string;
   statementType: PartnerStatementType;
   statementId: string;
@@ -36,7 +38,7 @@ export interface RegulationProposal {
 
 export type RegulationRejectionCode =
   | "INVALID_CANDIDATE" | "INVALID_NAME" | "UNKNOWN_STATEMENT" | "NAME_NOT_IN_STATEMENT"
-  | "IS_THE_COMPANY" | "INVALID_CONFIDENCE" | "ALREADY_DECIDED" | "ALREADY_CANDIDATE" | "DUPLICATE";
+  | "IS_THE_COMPANY" | "INVALID_CONFIDENCE" | "INVALID_CATEGORY" | "ALREADY_DECIDED" | "ALREADY_CANDIDATE" | "VARIANT_OF_KNOWN" | "DUPLICATE";
 
 export interface RegulationRejection { index: number; code: RegulationRejectionCode; name: string | null }
 
@@ -50,10 +52,11 @@ export const regulationOutputSchema = {
       maxItems: 40,
       items: {
         type: "object",
-        required: ["name", "statementType", "statementId", "confidence", "rationale"],
+        required: ["name", "category", "statementType", "statementId", "confidence", "rationale"],
         additionalProperties: false,
         properties: {
           name: { type: "string", maxLength: 80 },
+          category: { type: "string", enum: ["regulation", "taxonomy", "format"] },
           statementType: { type: "string", enum: ["knowledge_item", "event", "signal"] },
           statementId: { type: "string" },
           confidence: { type: "integer", minimum: 0, maximum: 100 },
@@ -68,6 +71,8 @@ export const REGULATION_INSTRUCTIONS = [
   "Each statement is made by the company named in its companyName.",
   "Return a regulation, directive, accounting or reporting standard, taxonomy, filing format or certification a statement says the company supports, complies with, files in or prepares customers for.",
   "name must be copied exactly as written in the statement, as short as the statement writes it (an acronym if that is what it uses).",
+  "category is regulation (a law, directive or standard), taxonomy (a reporting taxonomy or filing scheme such as KVK or SBR) or format (an output or filing file format such as PDF, XHTML or iXBRL).",
+  "knownNames lists names already on record. When a statement names one of them, or a longer wording of one, do not return it; return only names that are genuinely different.",
   "Do not return the company itself, products, partners, regulators or standards bodies as organisations, people, places, or general topics such as 'compliance' or 'sustainability reporting'.",
   "Cite the statement with statementType and statementId exactly as supplied.",
   "Return an empty regulations array when no statement names one. Provide concise rationale only, never chain-of-thought.",
@@ -79,6 +84,8 @@ export function validateRegulationProposals(
     statements: RegulationStatement[];
     /** Slugs a person already tracked or ignored. */
     decided: ReadonlySet<string>;
+    /** Names already on record (decided or built in); a proposal that only rewords one is folded into it. */
+    knownNames?: string[];
   },
 ): { proposals: RegulationProposal[]; rejected: RegulationRejection[] } {
   const result = { proposals: [] as RegulationProposal[], rejected: [] as RegulationRejection[] };
@@ -103,9 +110,13 @@ export function validateRegulationProposals(
     // The patterns already list this one; proposing it again would only duplicate the row.
     if (findRegulations(statement.text).some((found) => found.slug === slug)) return reject("ALREADY_CANDIDATE", name);
     if (seen.has(slug)) return reject("DUPLICATE", name);
+    // A longer wording of a name already on record, or of an earlier proposal, is the same thing.
+    if (rewords(name, [...(input.knownNames ?? []), ...result.proposals.map((proposal) => proposal.name)])) return reject("VARIANT_OF_KNOWN", name);
+    const category = candidate.category;
+    if (category !== "regulation" && category !== "taxonomy" && category !== "format") return reject("INVALID_CATEGORY", name);
     seen.add(slug);
     result.proposals.push({
-      slug, name, companyId: statement.companyId, statementType: statement.type, statementId: statement.id,
+      slug, name, kind: category === "format" ? "format" : "regulation", companyId: statement.companyId, statementType: statement.type, statementId: statement.id,
       excerpt: statement.text.slice(0, 500), confidence: Math.round(confidence),
       rationale: typeof candidate.rationale === "string" ? candidate.rationale.slice(0, 300) : "",
     });
@@ -113,9 +124,21 @@ export function validateRegulationProposals(
   return result;
 }
 
+/** Whether a name contains another name, whole words and in order ("Article 8 taxonomies" contains "Article 8"). */
+function rewords(name: string, others: string[]): boolean {
+  const own = normalizeEntityName(name).split(" ");
+  return others.some((other) => {
+    const target = normalizeEntityName(other).split(" ");
+    if (!target[0] || target.join(" ") === own.join(" ")) return false;
+    for (let start = 0; start + target.length <= own.length; start += 1) if (target.every((word, offset) => own[start + offset] === word)) return true;
+    return false;
+  });
+}
+
 export interface RegulationStore {
   listRegulationStatements(limit?: number): Promise<RegulationStatement[]>;
   decidedRegulationSlugs(): Promise<Set<string>>;
+  decidedRegulationNames?(): Promise<string[]>;
   proposeRegulations(proposals: RegulationProposal[], now: string): Promise<number>;
 }
 
@@ -140,6 +163,7 @@ export async function runRegulationProposal(dependencies: {
 
   const statements = await dependencies.store.listRegulationStatements(REGULATION_STATEMENT_LIMIT);
   if (!statements.length) return { status: "nothing_to_read", statementsRead: 0, proposed: 0, rejected: [] };
+  const knownNames = [...new Set([...KNOWN_REGULATION_NAMES, ...KNOWN_FORMAT_NAMES, ...(await dependencies.store.decidedRegulationNames?.() ?? [])])];
 
   let router: AiReasoningRouter | null | undefined = dependencies.router;
   if (router === undefined) {
@@ -157,7 +181,7 @@ export async function runRegulationProposal(dependencies: {
       workflowId,
       workflowContext: { workflowId, stepName: "regulation-proposals", stepNumber: 1, totalExpectedSteps: 1, workflowCostLimitUsd: 0.1 },
       taskKind: "extraction",
-      input: { statements: statements.map((statement) => ({ statementType: statement.type, statementId: statement.id, companyName: statement.companyName, text: statement.text })) },
+      input: { knownNames, statements: statements.map((statement) => ({ statementType: statement.type, statementId: statement.id, companyName: statement.companyName, text: statement.text })) },
       instructions: REGULATION_INSTRUCTIONS,
       outputFormat: "structured",
       outputSchema: regulationOutputSchema,
@@ -181,7 +205,7 @@ export async function runRegulationProposal(dependencies: {
     if (result.status !== "completed" && result.status !== "completed_with_warnings") {
       return unresolved(result.unresolvedReason ?? "No eligible AI model could complete the regulation proposal.", statements.length);
     }
-    const checked = validateRegulationProposals(result.output?.regulations ?? [], { statements, decided: await dependencies.store.decidedRegulationSlugs() });
+    const checked = validateRegulationProposals(result.output?.regulations ?? [], { statements, decided: await dependencies.store.decidedRegulationSlugs(), knownNames });
     const proposed = await dependencies.store.proposeRegulations(checked.proposals, now().toISOString());
     return { status: "proposed", statementsRead: statements.length, proposed, rejected: checked.rejected };
   } catch {

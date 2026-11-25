@@ -27,7 +27,7 @@ export interface CompanyPartner {
 export interface EntityLink {
   subjectType: PartnerStatementType;
   subjectId: string;
-  entityKind: "product" | "partner" | "regulation";
+  entityKind: "product" | "partner" | "regulation" | "format";
   entityId: string;
   entityName: string;
   origin: "rule" | "ai" | "manual";
@@ -109,7 +109,8 @@ export class D1EntityRepository {
       WHERE s.state IN ('accepted','edited') AND c.status = 'active' AND c.category <> 'industry_governance'
         AND (EXISTS (SELECT 1 FROM ci_signal_relations r WHERE r.signal_id = s.id AND r.relation_type = 'taxonomy_term' AND r.value IN ('compliance','standards-guidance','security'))
           OR s.statement LIKE '%complian%' OR s.statement LIKE '%regulat%' OR s.statement LIKE '%standard%' OR s.statement LIKE '%certif%'
-          OR s.statement LIKE '%directive%' OR s.statement LIKE '%taxonomy%' OR s.statement LIKE '%filing%')
+          OR s.statement LIKE '%directive%' OR s.statement LIKE '%taxonomy%' OR s.statement LIKE '%filing%'
+          OR s.statement LIKE '%XBRL%' OR s.statement LIKE '%format%')
       ORDER BY s.created_at DESC, s.id LIMIT ?
     `).bind(limit).all<Row>();
     return results.map((row) => ({ type: "signal" as const, id: String(row.id), companyId: String(row.companyId), companyName: String(row.companyName), text: String(row.text) }));
@@ -121,25 +122,44 @@ export class D1EntityRepository {
     return new Set(results.map((row) => String(row.slug)));
   }
 
+  /** Names a person already decided on, so a proposal can be told to reuse them. */
+  async decidedRegulationNames(): Promise<string[]> {
+    const { results } = await this.db.prepare("SELECT name FROM ci_regulations ORDER BY name").all<Row>();
+    return results.map((row) => String(row.name));
+  }
+
+  /** For each tracked format, the regulations named in the same statements: a pointer to the compliant reporting it supports. */
+  async formatPointers(): Promise<Map<string, Array<{ name: string; statements: number }>>> {
+    const pointers = new Map<string, Array<{ name: string; statements: number }>>();
+    if (!(await this.ready())) return pointers;
+    const { results } = await this.db.prepare(`
+      SELECT f.entity_id AS format, r.entity_name AS name, COUNT(*) AS n
+      FROM ci_entity_links f JOIN ci_entity_links r ON r.subject_type = f.subject_type AND r.subject_id = f.subject_id AND r.entity_kind = 'regulation'
+      WHERE f.entity_kind = 'format' GROUP BY f.entity_id, r.entity_id, r.entity_name ORDER BY n DESC, r.entity_name
+    `).all<Row>();
+    for (const row of results) pointers.set(String(row.format), [...(pointers.get(String(row.format)) ?? []), { name: String(row.name), statements: Number(row.n) }]);
+    return pointers;
+  }
+
   /** Stores validated proposals; a name already proposed is left as it is. Returns how many were new. */
   async proposeRegulations(proposals: RegulationProposal[], now: string): Promise<number> {
     if (!proposals.length || !(await tableExists(this.db, "ci_regulation_proposals"))) return 0;
     const results = await this.db.batch(proposals.map((proposal) => this.db.prepare(`
-      INSERT OR IGNORE INTO ci_regulation_proposals (slug, name, company_id, statement_type, statement_id, excerpt, confidence, rationale, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).bind(proposal.slug, proposal.name, proposal.companyId, proposal.statementType, proposal.statementId, proposal.excerpt, proposal.confidence, proposal.rationale, now)));
+      INSERT OR IGNORE INTO ci_regulation_proposals (slug, name, kind, company_id, statement_type, statement_id, excerpt, confidence, rationale, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(proposal.slug, proposal.name, proposal.kind, proposal.companyId, proposal.statementType, proposal.statementId, proposal.excerpt, proposal.confidence, proposal.rationale, now)));
     return results.reduce((sum, result) => sum + Number(result.meta.changes ?? 0), 0);
   }
 
   /** Proposals nobody has decided yet, most confident first. */
-  async listRegulationProposals(decided: ReadonlySet<string>): Promise<Array<{ slug: string; name: string; companyName: string; excerpt: string; confidence: number }>> {
+  async listRegulationProposals(decided: ReadonlySet<string>): Promise<Array<{ slug: string; name: string; kind: "regulation" | "format"; companyName: string; excerpt: string; confidence: number }>> {
     if (!(await tableExists(this.db, "ci_regulation_proposals"))) return [];
     const { results } = await this.db.prepare(`
-      SELECT p.slug, p.name, c.name AS companyName, p.excerpt, p.confidence FROM ci_regulation_proposals p JOIN ci_companies c ON c.id = p.company_id
+      SELECT p.slug, p.name, p.kind, c.name AS companyName, p.excerpt, p.confidence FROM ci_regulation_proposals p JOIN ci_companies c ON c.id = p.company_id
       ORDER BY p.confidence DESC, p.name
     `).all<Row>();
     return results.filter((row) => !decided.has(String(row.slug))).map((row) => ({
-      slug: String(row.slug), name: String(row.name), companyName: String(row.companyName), excerpt: String(row.excerpt), confidence: Number(row.confidence),
+      slug: String(row.slug), name: String(row.name), kind: row.kind === "format" ? "format" as const : "regulation" as const, companyName: String(row.companyName), excerpt: String(row.excerpt), confidence: Number(row.confidence),
     }));
   }
 

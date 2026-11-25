@@ -116,3 +116,22 @@ test("tracked regulations link every statement that names them, but not a regula
     assert.equal((await linkKeys(f)).some((key) => key.includes(":regulation:")), false, "an untracked regulation stops linking");
   } finally { await f.mf.dispose(); }
 });
+
+test("a tracked format links the statements that name it, Inline XBRL counts as iXBRL, and the format points at the regulations named beside it", async () => {
+  const f = await open();
+  try {
+    await seed(f);
+    const add = (id: string, text: string) => f.db.prepare("INSERT INTO ci_signals (id, company_id, statement, normalized_statement, claim_type, state, created_at) VALUES (?, 'acme', ?, ?, 1, 'accepted', ?)").bind(id, text, id, now).run();
+    await add("f1", "Acme tags reports in Inline XBRL for ESEF filing.");
+    await add("f2", "Acme exports a PDF of every report.");
+    const listRegulations = async () => [
+      { slug: "ixbrl", name: "iXBRL", kind: "format" as const }, { slug: "esef", name: "ESEF", kind: "regulation" as const },
+    ];
+    const result = await run(f, { listRegulations });
+    assert.deepEqual([result.regulations, result.formats], [1, 1]);
+    const keys = await linkKeys(f);
+    assert.ok(keys.includes("signal:f1:format:iXBRL:rule") && keys.includes("signal:f1:regulation:ESEF:rule"));
+    assert.equal(keys.some((key) => key.startsWith("signal:f2:")), false, "an untracked format (PDF) is not linked");
+    assert.deepEqual([...(await f.ci.entities.formatPointers()).entries()], [["ixbrl", [{ name: "ESEF", statements: 1 }]]]);
+  } finally { await f.mf.dispose(); }
+});

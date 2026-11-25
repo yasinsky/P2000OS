@@ -221,7 +221,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
 async function loadRegulationScope() {
   try {
     const repository = getCiRepository();
-    const [signals, regulations] = await Promise.all([repository.signals.listAcceptedStatements(), repository.listRegulations()]);
+    const [signals, regulations, pointers] = await Promise.all([repository.signals.listAcceptedStatements(), repository.listRegulations(), repository.entities.formatPointers().catch(() => new Map<string, Array<{ name: string; statements: number }>>())]);
     const decided = new Set(regulations.map((item) => item.slug));
     const found = regulationCandidates(signals, decided);
     // Names AI proposed that the patterns did not find; a failure only drops them.
@@ -230,9 +230,10 @@ async function loadRegulationScope() {
     return {
       candidates: [
         ...found,
-        ...proposals.filter((item) => !listed.has(item.slug)).map((item) => ({ slug: item.slug, name: item.name, mentions: 1, companies: [item.companyName], proposal: { excerpt: item.excerpt, confidence: item.confidence } })),
+        ...proposals.filter((item) => !listed.has(item.slug)).map((item) => ({ slug: item.slug, name: item.name, kind: item.kind, mentions: 1, companies: [item.companyName], proposal: { excerpt: item.excerpt, confidence: item.confidence } })),
       ],
-      tracked: regulations.filter((item) => item.state === "tracked").map((item) => item.name),
+      tracked: regulations.filter((item) => item.state === "tracked" && item.kind !== "format").map((item) => item.name),
+      formats: regulations.filter((item) => item.state === "tracked" && item.kind === "format").map((item) => ({ name: item.name, with: (pointers.get(item.slug) ?? []).slice(0, 4).map((pointer) => pointer.name) })),
     };
   } catch {
     return null;
