@@ -6,6 +6,8 @@
 
 const KNOWN = /\b(CSRD|CSDDD|ESRS|ESEF|UKSEF|EU Taxonomy|SFDR|DORA|NIS2|MiFID(?: II)?|MAR|GDPR|EU AI Act|IFRS(?: S?\d+)?|IAS \d+|ISSB|TCFD|SOX|SBR|KVK|DK-GAAP|Article 8)\b/g;
 // Output and filing formats are not regulations, but which ones a company supports predicts the compliant reporting it can deliver.
+// A certification or audit report a company holds says how it is run, not what its features support.
+const CERTIFICATIONS = /\b(ISO(?:\/IEC)? ?\d{4,5}|SOC ?[123](?: Type I{1,2})?)\b/g;
 const FORMATS = /\b(Inline XBRL|iXBRL|XBRL|XHTML|PDF|HTML)\b/g;
 /** Other ways a format is written, mapped to the name it is tracked under. */
 const FORMAT_CANONICAL: Record<string, string> = { "inline xbrl": "iXBRL" };
@@ -15,7 +17,7 @@ export function regulationSlug(name: string) {
   return name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
 }
 
-export type RegulationKind = "regulation" | "format";
+export type RegulationKind = "regulation" | "format" | "certification";
 
 export function findRegulations(text: string) {
   const names = new Map<string, { name: string; kind: RegulationKind }>();
@@ -26,6 +28,7 @@ export function findRegulations(text: string) {
     const name = FORMAT_CANONICAL[match[1].toLowerCase()] ?? match[1];
     names.set(regulationSlug(name), { name, kind: "format" });
   }
+  for (const match of text.matchAll(CERTIFICATIONS)) names.set(regulationSlug(match[1]), { name: match[1], kind: "certification" });
   return [...names.entries()].map(([slug, found]) => ({ slug, name: found.name, kind: found.kind }));
 }
 
@@ -34,6 +37,7 @@ export const KNOWN_REGULATION_NAMES = [
   "CSRD", "CSDDD", "ESRS", "ESEF", "UKSEF", "EU Taxonomy", "SFDR", "DORA", "NIS2", "MiFID II", "MAR", "GDPR", "EU AI Act", "IFRS", "ISSB", "TCFD", "SOX", "SBR", "KVK", "DK-GAAP", "Article 8",
 ];
 export const KNOWN_FORMAT_NAMES = ["iXBRL", "XBRL", "XHTML", "PDF", "HTML"];
+export const KNOWN_CERTIFICATION_NAMES = ["ISO 27001", "ISO 27017", "ISO 27018", "SOC 1", "SOC 2"];
 
 export interface RegulationCandidate {
   slug: string;
@@ -43,6 +47,8 @@ export interface RegulationCandidate {
   companies: string[];
   /** Set when AI proposed the name from a statement: the sentence, and the model's confidence. */
   proposal?: { excerpt: string; confidence: number };
+  /** A short web-researched explanation with its sources, when one was asked for. */
+  research?: { summary: string; sources: Array<{ title: string; url: string }> };
 }
 
 export function regulationCandidates(

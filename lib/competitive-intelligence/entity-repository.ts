@@ -1,5 +1,7 @@
 import { tableExists } from "../table-exists";
 import type { EntityMatch } from "./entity-match";
+import type { RegulationKind } from "./regulation-candidates";
+import type { RegulationResearch } from "./regulation-research";
 import type { RegulationProposal, RegulationStatement } from "./regulation-proposal";
 import type { PartnerCandidate, PartnerRelationship, PartnerStatement, PartnerStatementType } from "./partner-candidates";
 
@@ -27,7 +29,7 @@ export interface CompanyPartner {
 export interface EntityLink {
   subjectType: PartnerStatementType;
   subjectId: string;
-  entityKind: "product" | "partner" | "regulation" | "format";
+  entityKind: "product" | "partner" | "regulation" | "format" | "certification";
   entityId: string;
   entityName: string;
   origin: "rule" | "ai" | "manual";
@@ -35,6 +37,8 @@ export interface EntityLink {
 }
 
 type Row = Record<string, unknown>;
+
+export const asKind = (value: unknown): RegulationKind => (value === "format" || value === "certification" ? value : "regulation");
 
 export class D1EntityRepository {
   constructor(private readonly db: D1Database) {}
@@ -152,15 +156,36 @@ export class D1EntityRepository {
   }
 
   /** Proposals nobody has decided yet, most confident first. */
-  async listRegulationProposals(decided: ReadonlySet<string>): Promise<Array<{ slug: string; name: string; kind: "regulation" | "format"; companyName: string; excerpt: string; confidence: number }>> {
+  async listRegulationProposals(decided: ReadonlySet<string>): Promise<Array<{ slug: string; name: string; kind: RegulationKind; companyName: string; excerpt: string; confidence: number }>> {
     if (!(await tableExists(this.db, "ci_regulation_proposals"))) return [];
     const { results } = await this.db.prepare(`
       SELECT p.slug, p.name, p.kind, c.name AS companyName, p.excerpt, p.confidence FROM ci_regulation_proposals p JOIN ci_companies c ON c.id = p.company_id
       ORDER BY p.confidence DESC, p.name
     `).all<Row>();
     return results.filter((row) => !decided.has(String(row.slug))).map((row) => ({
-      slug: String(row.slug), name: String(row.name), kind: row.kind === "format" ? "format" as const : "regulation" as const, companyName: String(row.companyName), excerpt: String(row.excerpt), confidence: Number(row.confidence),
+      slug: String(row.slug), name: String(row.name), kind: asKind(row.kind), companyName: String(row.companyName), excerpt: String(row.excerpt), confidence: Number(row.confidence),
     }));
+  }
+
+  /** Saves the researched explanation of a name, replacing an earlier one. */
+  async saveRegulationResearch(research: RegulationResearch, now: string): Promise<void> {
+    if (!(await tableExists(this.db, "ci_regulation_research"))) return;
+    await this.db.prepare(`
+      INSERT INTO ci_regulation_research (slug, name, summary, sources_json, researched_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(slug) DO UPDATE SET name = excluded.name, summary = excluded.summary, sources_json = excluded.sources_json, researched_at = excluded.researched_at
+    `).bind(research.slug, research.name, research.summary, JSON.stringify(research.sources), now).run();
+  }
+
+  async listRegulationResearch(): Promise<Map<string, RegulationResearch & { researchedAt: string }>> {
+    const found = new Map<string, RegulationResearch & { researchedAt: string }>();
+    if (!(await tableExists(this.db, "ci_regulation_research"))) return found;
+    const { results } = await this.db.prepare("SELECT slug, name, summary, sources_json, researched_at FROM ci_regulation_research").all<Row>();
+    for (const row of results) {
+      let sources: RegulationResearch["sources"] = [];
+      try { sources = JSON.parse(String(row.sources_json)); } catch { /* an unreadable list is shown as no sources */ }
+      found.set(String(row.slug), { slug: String(row.slug), name: String(row.name), summary: String(row.summary), sources, researchedAt: String(row.researched_at) });
+    }
+    return found;
   }
 
   /** A person's decision on a proposal. Only a proposed partner can be decided. */

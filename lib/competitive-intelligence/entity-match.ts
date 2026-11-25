@@ -6,7 +6,7 @@
  * ordinary word does not match. No model is called here.
  */
 
-export type EntityKind = "product" | "partner" | "regulation" | "format";
+export type EntityKind = "product" | "partner" | "regulation" | "format" | "certification";
 
 export interface MatchEntity {
   kind: EntityKind;
@@ -37,7 +37,7 @@ export const REGULATION_ALIASES: Record<string, string[]> = {
 export const FORMAT_ALIASES: Record<string, string[]> = { ixbrl: ["Inline XBRL"] };
 
 /** Regulations and formats are named, often by an acronym the generic-word list would reject. */
-const isNamedKind = (kind: EntityKind) => kind === "regulation" || kind === "format";
+const isNamedKind = (kind: EntityKind) => kind === "regulation" || kind === "format" || kind === "certification";
 
 export interface EntityMatch extends MatchEntity {
   /** The words in the text that matched, as written there. */

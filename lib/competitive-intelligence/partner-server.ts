@@ -3,6 +3,12 @@ import { getCiRepository } from "./repository";
 import { linkCompanyEntities, productsFromSite } from "./entity-linking";
 import { runPartnerProposal } from "./partner-proposal";
 import { runRegulationProposal } from "./regulation-proposal";
+import { runRegulationResearch } from "./regulation-research";
+import { runTavilySearch } from "./tavily-discovery";
+import type { RegulationKind } from "./regulation-candidates";
+import { providerKey } from "../credentials/runtime";
+import { assertWithinMonthlyCap } from "../monthly-cap";
+import { workspaceDb } from "../workspace/server";
 import { CiValidationError } from "./types";
 
 // Server wiring for partner proposals and the review decision. The library takes a store so
@@ -61,4 +67,17 @@ export async function decidePartnerProposal(partnerId: string, decision: unknown
 /** Reads the statements companies make about what they support or comply with and proposes regulation names for review. */
 export function proposeRegulationsFromStatements() {
   return runRegulationProposal({ store: getCiRepository().entities, resolveRouter: getServerAiRouter });
+}
+
+/** Researches one name on the web (Tavily), within the monthly cap, and stores the cited explanation. */
+export async function researchRegulationName(name: string, kind: RegulationKind) {
+  const apiKey = providerKey("tavily");
+  if (!apiKey) throw new CiValidationError("Web research is not configured.", "RESEARCH_NOT_CONFIGURED", 503);
+  await assertWithinMonthlyCap(workspaceDb(), new Date(), ["tavily"]);
+  const entities = getCiRepository().entities;
+  return runRegulationResearch({
+    name, kind,
+    search: (query) => runTavilySearch({ query, apiKey, maxResults: 6, includeAnswer: "advanced" }),
+    save: (research) => entities.saveRegulationResearch(research, new Date().toISOString()),
+  });
 }

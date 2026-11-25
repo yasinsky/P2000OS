@@ -2,7 +2,7 @@ import type { AiReasoningRouter } from "../ai-routing/router";
 import { CI_PROFILE_SCAN_QUOTA_SCOPE } from "../ai-routing/quota-advisor";
 import { matchEntities, normalizeEntityName } from "./entity-match";
 import type { PartnerStatementType } from "./partner-candidates";
-import { findRegulations, KNOWN_FORMAT_NAMES, KNOWN_REGULATION_NAMES, regulationSlug, type RegulationKind } from "./regulation-candidates";
+import { findRegulations, KNOWN_CERTIFICATION_NAMES, KNOWN_FORMAT_NAMES, KNOWN_REGULATION_NAMES, regulationSlug, type RegulationKind } from "./regulation-candidates";
 import { CI_MODULE_ID } from "./types";
 
 /**
@@ -56,7 +56,7 @@ export const regulationOutputSchema = {
         additionalProperties: false,
         properties: {
           name: { type: "string", maxLength: 80 },
-          category: { type: "string", enum: ["regulation", "taxonomy", "format"] },
+          category: { type: "string", enum: ["regulation", "taxonomy", "format", "certification"] },
           statementType: { type: "string", enum: ["knowledge_item", "event", "signal"] },
           statementId: { type: "string" },
           confidence: { type: "integer", minimum: 0, maximum: 100 },
@@ -71,7 +71,7 @@ export const REGULATION_INSTRUCTIONS = [
   "Each statement is made by the company named in its companyName.",
   "Return a regulation, directive, accounting or reporting standard, taxonomy, filing format or certification a statement says the company supports, complies with, files in or prepares customers for.",
   "name must be copied exactly as written in the statement, as short as the statement writes it (an acronym if that is what it uses).",
-  "category is regulation (a law, directive or standard), taxonomy (a reporting taxonomy or filing scheme such as KVK or SBR) or format (an output or filing file format such as PDF, XHTML or iXBRL).",
+  "category is regulation (a law, directive or standard the product's features support), taxonomy (a reporting taxonomy or filing scheme such as KVK or SBR), format (an output or filing file format such as PDF, XHTML or iXBRL) or certification (a security or quality certification or audit report the company holds, such as ISO 27001 or SOC 2).",
   "knownNames lists names already on record. When a statement names one of them, or a longer wording of one, do not return it; return only names that are genuinely different.",
   "Do not return the company itself, products, partners, regulators or standards bodies as organisations, people, places, or general topics such as 'compliance' or 'sustainability reporting'.",
   "Cite the statement with statementType and statementId exactly as supplied.",
@@ -113,10 +113,10 @@ export function validateRegulationProposals(
     // A longer wording of a name already on record, or of an earlier proposal, is the same thing.
     if (rewords(name, [...(input.knownNames ?? []), ...result.proposals.map((proposal) => proposal.name)])) return reject("VARIANT_OF_KNOWN", name);
     const category = candidate.category;
-    if (category !== "regulation" && category !== "taxonomy" && category !== "format") return reject("INVALID_CATEGORY", name);
+    if (category !== "regulation" && category !== "taxonomy" && category !== "format" && category !== "certification") return reject("INVALID_CATEGORY", name);
     seen.add(slug);
     result.proposals.push({
-      slug, name, kind: category === "format" ? "format" : "regulation", companyId: statement.companyId, statementType: statement.type, statementId: statement.id,
+      slug, name, kind: category === "format" ? "format" : category === "certification" ? "certification" : "regulation", companyId: statement.companyId, statementType: statement.type, statementId: statement.id,
       excerpt: statement.text.slice(0, 500), confidence: Math.round(confidence),
       rationale: typeof candidate.rationale === "string" ? candidate.rationale.slice(0, 300) : "",
     });
@@ -163,7 +163,7 @@ export async function runRegulationProposal(dependencies: {
 
   const statements = await dependencies.store.listRegulationStatements(REGULATION_STATEMENT_LIMIT);
   if (!statements.length) return { status: "nothing_to_read", statementsRead: 0, proposed: 0, rejected: [] };
-  const knownNames = [...new Set([...KNOWN_REGULATION_NAMES, ...KNOWN_FORMAT_NAMES, ...(await dependencies.store.decidedRegulationNames?.() ?? [])])];
+  const knownNames = [...new Set([...KNOWN_REGULATION_NAMES, ...KNOWN_FORMAT_NAMES, ...KNOWN_CERTIFICATION_NAMES, ...(await dependencies.store.decidedRegulationNames?.() ?? [])])];
 
   let router: AiReasoningRouter | null | undefined = dependencies.router;
   if (router === undefined) {
