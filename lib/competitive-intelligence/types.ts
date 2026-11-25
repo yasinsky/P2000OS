@@ -1,10 +1,10 @@
 export const CI_MODULE_ID = "competitor-intelligence";
 export const CI_PIPELINE_VERSION = "2.0.0";
 export const CI_ANALYSIS_VERSION = "2.0.0";
-export const CI_ANALYSIS_SCHEMA_VERSION = "1.1.0";
-export const CI_ANALYSIS_INSTRUCTION_VERSION = "1.1.0";
-export const CI_GOVERNANCE_ANALYSIS_SCHEMA_VERSION = "1.1.0";
-export const CI_GOVERNANCE_ANALYSIS_INSTRUCTION_VERSION = "1.1.0";
+export const CI_ANALYSIS_SCHEMA_VERSION = "1.2.0";
+export const CI_ANALYSIS_INSTRUCTION_VERSION = "1.2.0";
+export const CI_GOVERNANCE_ANALYSIS_SCHEMA_VERSION = "1.2.0";
+export const CI_GOVERNANCE_ANALYSIS_INSTRUCTION_VERSION = "1.2.0";
 
 export const CI_COMPLIANCE_TYPES = [
   ["mandatory", "Mandatory"],
@@ -694,6 +694,8 @@ export interface CiAnalysisOutput {
     evidenceRefs: Array<{
       evidenceId: string;
       excerpt: string;
+      /** English machine translation of the excerpt when the evidence is not English. */
+      excerptEn?: string | null;
       claim: string;
     }>;
   }>;

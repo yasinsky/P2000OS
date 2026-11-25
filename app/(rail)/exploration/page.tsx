@@ -9,6 +9,9 @@ import { isAutoFiled } from "../../../lib/competitive-intelligence/auto-filing";
 import { StatementsWorkbench } from "../../../components/rail/statements-workbench";
 import { Button, Card, PageHeader, Pill, TabLinks, Unavailable, type PillTone } from "../../../components/rail/primitives";
 import { StageBadge } from "../../../components/rail/stage-badge";
+import { GeoPill } from "../../../components/rail/geo-pill";
+import { GEO_PARAM, expandGeoScopes, geoFilterOptions, geoFilterParam, parseGeoParam } from "../../../lib/geo-view";
+import { matchesGeoFilter } from "../../../lib/competitive-intelligence/geo-signals";
 import { CI_BUYING_STAGES } from "../../../lib/competitive-intelligence/stage-prior";
 import { describeSignalAge, signalAge } from "../../../lib/competitive-intelligence/signal-age";
 import { buildChangeBrief, describeSignalDate, isBriefEmpty, MOVE_WINDOW_DAYS } from "../../../lib/competitive-intelligence/change-brief";
@@ -246,11 +249,15 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
   const companies = await safe("signal_companies", () => repository.listCompanies());
   if (!companies) return <Unavailable what="Signals (apply migration 0031 first)" />;
   const scopeCompanies: ScopeCompany[] = companies.map(toScopeCompany);
-  const signals = await safe("signals", () => repository.signals.listSignals({
-    ...filters, companyIds: knowledgeCompanyIds(scope, scopeCompanies, includesMarketContext(params.market)), limit: 100, evidenceId: single(params.evidence), id: single(params.signal),
+  const geoScopes = parseGeoParam(params[GEO_PARAM]);
+  const geoPrefilter = geoScopes.length ? { geoMarkets: expandGeoScopes(geoScopes), geoUnknown: geoScopes.includes("unknown") } : {};
+  const loaded = await safe("signals", () => repository.signals.listSignals({
+    ...filters, ...geoPrefilter, companyIds: knowledgeCompanyIds(scope, scopeCompanies, includesMarketContext(params.market)), limit: 100, evidenceId: single(params.evidence), id: single(params.signal),
   }));
-  if (!signals) return <Unavailable what="Signals (apply migration 0031 first)" />;
-  const visible = signals;
+  if (!loaded) return <Unavailable what="Signals (apply migration 0031 first)" />;
+  // Market affinity per signal; a failure (migration 0060 not applied) only drops the pills and the refinement.
+  const geo = await safe("signal_geo", () => repository.geo.resolve("signal", loaded.map((signal) => signal.id)));
+  const visible = geoScopes.length && geo ? loaded.filter((signal) => matchesGeoFilter(geo.get(signal.id)!, geoScopes)) : loaded;
   // Age and whether the cited pages still say it; a failure only drops the age line.
   const ages = await safe("signal_ages", async () => {
     const now = new Date();
@@ -307,6 +314,14 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
               {CI_SIGNAL_RELATION_TYPES.map((type) => <option key={type} value={type}>{CI_SIGNAL_RELATION_LABELS[type]}</option>)}
             </select>
           </label>
+          <label className="flex flex-col gap-1 text-xs text-ink-muted">Market
+            <select name={GEO_PARAM} defaultValue={geoFilterParam(geoScopes) ?? ""} className={inputClass}>
+              <option value="">Any market</option>
+              {geoFilterOptions().states.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+              <optgroup label="Regions">{geoFilterOptions().regions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}</optgroup>
+              <optgroup label="Countries">{geoFilterOptions().countries.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}</optgroup>
+            </select>
+          </label>
           <Button type="submit" variant="outlined">Apply</Button>
           <Link prefetch={false} href={explorationHref({ tab: "signals", scope, marketContext: includesMarketContext(params.market) })} className="text-sm text-brand-ink hover:underline">Clear</Link>
         </form>
@@ -320,6 +335,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                   <Pill tone="info">{signal.companyName}</Pill>
                   {companies.find((company) => company.id === signal.companyId)?.category === "industry_governance" ? <Pill>Regulatory market context</Pill> : null}
                   <Pill>Claim type {signal.claimType} · {claimTypeLabel(signal.claimType)}</Pill>
+                  <GeoPill resolved={geo?.get(signal.id)} />
                   {signal.stageAi || signal.stagePrior ? <StageBadge slug={signal.stageAi ?? signal.stagePrior} muted /> : null}
                   <Pill tone={signal.occurrenceCount > 1 ? "success" : "neutral"}>{signal.occurrenceCount} occurrence{signal.occurrenceCount === 1 ? "" : "s"}</Pill>
                   {ages?.get(signal.id)?.datedBy ? <Pill tone={ages.get(signal.id)?.status === "missing" ? "warning" : "neutral"}>{describeSignalAge(ages.get(signal.id)!)}</Pill> : null}
@@ -333,7 +349,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                     {signal.relations.map((item) => (
                       <Link prefetch={false}
                         key={`${item.relationType}-${item.value}`}
-                        href={explorationHref({ tab: "signals", scope, marketContext: includesMarketContext(params.market), evidence: single(params.evidence), relation: `${item.relationType}:${item.value}` })}
+                        href={explorationHref({ tab: "signals", scope, marketContext: includesMarketContext(params.market), evidence: single(params.evidence), relation: `${item.relationType}:${item.value}`, geo: geoFilterParam(geoScopes) })}
                         className="rounded-full bg-subtle px-2.5 py-0.5 text-xs text-ink-muted hover:bg-brand-tint"
                       >
                         {CI_SIGNAL_RELATION_LABELS[item.relationType]}: {item.value}

@@ -1,4 +1,6 @@
 import { tableExists } from "../table-exists";
+import { D1GeoRepository } from "./geo-repository";
+import { GEO_LADDER_VERSION, geoLayerEnabled, signalGeoCandidates } from "./geo-shadow";
 import type { CiEvidenceProduct } from "./evidence-products";
 import type { CiFeedbackRecord } from "./feedback";
 import type { ProfileScanEvidenceDocument } from "./profile-scan";
@@ -74,6 +76,10 @@ export interface SignalFilters {
   stage?: string;
   relationType?: string;
   relationValue?: string;
+  /** Market ids to match (already expanded to their members), by a stored targeting affinity. */
+  geoMarkets?: string[];
+  /** Only signals with no stored targeting affinity (market not identified). */
+  geoUnknown?: boolean;
   limit?: number;
 }
 
@@ -206,6 +212,32 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
       }
     }
     if (statements.length) await this.db.batch(statements);
+    await this.recordGeoForSignals(rows);
+  }
+
+  /**
+   * Geo affinities for new signals (migration 0060): the statement and cited excerpts, the model's
+   * geography relations, and what the cited evidence pages already carry (locale path, ccTLD).
+   * Best effort: a failure here never affects the signal that was just saved.
+   */
+  private async recordGeoForSignals(rows: SignalInsert[]) {
+    try {
+      if (!rows.length || !geoLayerEnabled() || !(await this.tableExists("ci_geo_affinities"))) return;
+      const geo = new D1GeoRepository(this.db);
+      const fromEvidence = await geo.listAffinities("evidence", [...new Set(rows.flatMap((row) => row.evidence.map((ref) => ref.evidenceId)))]);
+      for (const row of rows) {
+        const candidates = signalGeoCandidates({
+          statement: row.statement,
+          excerpts: row.evidence.map((ref) => ref.excerpt),
+          geography: row.relations.filter((r) => r.relationType === "geography").map((r) => r.value),
+          evidenceIds: row.evidence.map((ref) => ref.evidenceId),
+        }, fromEvidence);
+        await geo.saveCandidates("signal", row.id, candidates, row.createdAt);
+        await geo.markProcessed("signal", row.id, GEO_LADDER_VERSION, row.createdAt);
+      }
+    } catch {
+      // Observation only.
+    }
   }
 
   /** Adds evidence as occurrences of an existing signal. Returns how many new evidence documents it corroborates with. */
@@ -437,6 +469,18 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
       where.push(`EXISTS (SELECT 1 FROM ci_signal_relations r WHERE r.signal_id = s.id AND r.relation_type = ?${filters.relationValue ? " AND r.value = ?" : ""})`);
       values.push(filters.relationType);
       if (filters.relationValue) values.push(filters.relationValue);
+    }
+    if (filters.geoMarkets?.length || filters.geoUnknown) {
+      // Coarse prefilter; the page refines it with resolveAffinity so conflicts and weak hints are judged the same way everywhere.
+      const live = `FROM ci_geo_affinities g WHERE g.subject_type = 'signal' AND g.subject_id = s.id AND g.relation IN ('targets','applies_in') AND g.state <> 'rejected'`;
+      if (!(await this.tableExists("ci_geo_affinities"))) {
+        if (!filters.geoUnknown) return [];
+      } else {
+        const parts: string[] = [];
+        if (filters.geoMarkets?.length) { parts.push(`EXISTS (SELECT 1 ${live} AND g.market_id IN (SELECT value FROM json_each(?)))`); values.push(JSON.stringify(filters.geoMarkets)); }
+        if (filters.geoUnknown) parts.push(`NOT EXISTS (SELECT 1 ${live})`);
+        where.push(`(${parts.join(" OR ")})`);
+      }
     }
     values.push(Math.min(200, Math.max(1, filters.limit ?? 100)));
     const rows = await this.db.prepare(`

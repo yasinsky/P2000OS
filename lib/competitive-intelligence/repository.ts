@@ -27,7 +27,7 @@ import type {
   CiScanManifestEntry,
   CiSource,
 } from "./types";
-import { CiValidationError } from "./types";
+import { CiValidationError, CI_ANALYSIS_SCHEMA_VERSION } from "./types";
 import { resolveDataSources } from "./data-sources";
 import { contentKey, filePreparationStatus, type DatasetFileRow, type DuplicateKey } from "../dataset-files";
 import { evidenceIdOf, type StatementSource } from "../statements";
@@ -40,6 +40,9 @@ import { D1SignalRepository } from "./signals-repository";
 import { D1PageStructureRepository } from "./page-structure-repository";
 import { recordPageStructureShadow } from "./page-structure-shadow";
 import { recordEvidenceChangeShadow } from "./page-change-shadow";
+import { recordGeoShadow, geoLayerEnabled } from "./geo-shadow";
+import { D1GeoRepository } from "./geo-repository";
+import { normalizeLanguage } from "./languages";
 import { asKind, D1EntityRepository } from "./entity-repository";
 import type { RegulationKind } from "./regulation-candidates";
 import type { PublishingRow } from "./company-cadence";
@@ -466,6 +469,13 @@ export class D1CompetitiveIntelligenceRepository {
     return this.entityRepository;
   }
 
+  private geoRepository?: D1GeoRepository;
+  /** Geo affinities, regulation territories, language and translations (migration 0060). */
+  get geo(): D1GeoRepository {
+    this.geoRepository ??= new D1GeoRepository(this.db);
+    return this.geoRepository;
+  }
+
   private pageStructureRepository?: D1PageStructureRepository;
   /** Derived page structure, shadow mode (migration 0047). */
   get pageStructures(): D1PageStructureRepository {
@@ -509,6 +519,11 @@ export class D1CompetitiveIntelligenceRepository {
   /** Observes how a new version differs from the previous one; never throws and never affects ingestion. */
   recordEvidenceChangeShadow(evidence: EvidenceInsert) {
     return recordEvidenceChangeShadow(this.db, evidence, evidence.retrievedAt);
+  }
+
+  /** Records the evidence's language and geo affinities (migration 0060); never throws and never affects ingestion. */
+  recordGeoShadow(evidence: EvidenceInsert) {
+    return recordGeoShadow(this.db, evidence, evidence.retrievedAt);
   }
 
   async getDashboard() {
@@ -2604,7 +2619,7 @@ export class D1CompetitiveIntelligenceRepository {
     categories: string[];
     rationale: string;
     generatedAt: string;
-    evidence: Array<{ evidenceId: string; excerpt: string; claim: string }>;
+    evidence: Array<{ evidenceId: string; excerpt: string; excerptEn?: string | null; claim: string }>;
     effectiveDate?: string | null;
     jurisdiction?: string | null;
     applicability?: string | null;
@@ -2661,6 +2676,25 @@ export class D1CompetitiveIntelligenceRepository {
       `).bind(input.id, evidence.evidenceId, evidence.excerpt, evidence.claim));
     }
     await this.db.batch(statements);
+    await this.saveExcerptTranslations(input);
+  }
+
+  /** English translations of non-English excerpts (migration 0060), linked to their insight and evidence. Best effort. */
+  private async saveExcerptTranslations(input: { id: string; generatedAt: string; detectedLanguage?: string | null; evidence: Array<{ evidenceId: string; excerptEn?: string | null }> }) {
+    try {
+      const language = normalizeLanguage(input.detectedLanguage);
+      if (!language || language.tag === "en" || !geoLayerEnabled()) return;
+      const geo = new D1GeoRepository(this.db);
+      for (const ref of input.evidence) {
+        if (!ref.excerptEn) continue;
+        await geo.saveTranslation({
+          subjectType: "insight", subjectId: `${input.id}|${ref.evidenceId}`, kind: "excerpt",
+          sourceLanguage: language.tag, textEn: ref.excerptEn, modelVersion: CI_ANALYSIS_SCHEMA_VERSION,
+        }, input.generatedAt);
+      }
+    } catch {
+      // Observation only.
+    }
   }
 
   async supersedeInsightsForEvidence(evidenceId: string) {

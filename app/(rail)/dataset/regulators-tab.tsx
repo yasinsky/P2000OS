@@ -19,7 +19,7 @@ import {
 } from "../../../lib/competitive-intelligence/types";
 import { logFailure } from "../../../lib/monitoring";
 import { describeCadence, nextScheduledScanRun } from "../../../lib/regulator-schedule";
-import { distinctJurisdictions, filterUpdates, newCountsByRegulator, regulatorsHref, sortUpdates, type RegulatorFilters } from "../../../lib/regulators-view";
+import { distinctJurisdictions, distinctMarkets, filterUpdates, newCountsByRegulator, regulatorsHref, sortUpdates, type RegulatorFilters } from "../../../lib/regulators-view";
 
 const impactTone: Record<string, PillTone> = { high: "danger", medium: "warning", low: "neutral" };
 const statusTone: Record<CiReviewStatus, PillTone> = { new: "info", under_review: "warning", assessed: "success", archived: "neutral" };
@@ -60,6 +60,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
     impact: single(params.impact) === "unset" ? "unset" : pick(CI_IMPACTS, single(params.impact)),
     compliance: pick(CI_COMPLIANCE_TYPES, single(params.compliance)),
     jurisdiction: single(params.jurisdiction) || undefined,
+    geo: single(params.geo) || undefined,
     regulator: single(params.regulator) || undefined,
     update: single(params.update) || undefined,
     showArchived: single(params.showArchived) === "1",
@@ -87,7 +88,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
   const newCounts = newCountsByRegulator(inScope);
   const selected = visible.find((item) => item.evidenceId === filters.update) ?? null;
   const connections = selected ? await load("connections", () => loadRegulatoryConnections(repository, getEventRepository(), selected.companyId, selected.evidenceId)) : null;
-  const canRevealUpdate = !filters.showArchived || filters.regulator || filters.status || filters.impact || filters.compliance || filters.jurisdiction;
+  const canRevealUpdate = !filters.showArchived || filters.regulator || filters.status || filters.impact || filters.compliance || filters.jurisdiction || filters.geo;
   const now = new Date();
   const when = (date: Date) => formatCiDate(date.toISOString());
   const toggle = (patch: Partial<RegulatorFilters>) => regulatorsHref({ ...filters, update: undefined, ...patch });
@@ -161,12 +162,13 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
 
         {archivedRegulators ? <ArchivedRegulatorsStrip items={archivedRegulators.map((item) => ({ id: item.id, name: item.title }))} /> : <Unavailable what="Archived regulators" />}
 
-        <Card title="Filter updates" actions={(filters.status || filters.impact || filters.compliance || filters.jurisdiction || filters.regulator || filters.showArchived) ? <Link prefetch={false} className="text-xs text-brand-ink hover:underline" href={regulatorsHref({})}>Clear filters</Link> : undefined}>
+        <Card title="Filter updates" actions={(filters.status || filters.impact || filters.compliance || filters.jurisdiction || filters.geo || filters.regulator || filters.showArchived) ? <Link prefetch={false} className="text-xs text-brand-ink hover:underline" href={regulatorsHref({})}>Clear filters</Link> : undefined}>
           <div className="space-y-3">
             {([
               ["Status", CI_REVIEW_STATUSES.map(([id, label]) => ({ id, label, active: filters.status === id, patch: { status: filters.status === id ? undefined : id } as Partial<RegulatorFilters> }))],
               ["Impact", [...CI_IMPACTS, ["unset", "Not set"] as const].map(([id, label]) => ({ id, label, active: filters.impact === id, patch: { impact: filters.impact === id ? undefined : id } as Partial<RegulatorFilters> }))],
               ["Type", CI_COMPLIANCE_TYPES.map(([id, label]) => ({ id, label, active: filters.compliance === id, patch: { compliance: filters.compliance === id ? undefined : id } as Partial<RegulatorFilters> }))],
+              ...(distinctMarkets(inScope).length ? [["Market", distinctMarkets(inScope).map(({ id, label }) => ({ id, label, active: filters.geo === id, patch: { geo: filters.geo === id ? undefined : id } as Partial<RegulatorFilters> }))] as const] : []),
               ...(distinctJurisdictions(inScope).length ? [["Jurisdiction", distinctJurisdictions(inScope).map((id) => ({ id, label: id, active: filters.jurisdiction === id, patch: { jurisdiction: filters.jurisdiction === id ? undefined : id } as Partial<RegulatorFilters> }))] as const] : []),
             ] as const).map(([label, options]) => (
               <div key={label}>

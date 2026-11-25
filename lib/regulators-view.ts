@@ -1,4 +1,5 @@
 import { SCOPE_PARAM } from "./scope";
+import { findMarketMentions, isWithin, marketLabel, resolveMarketName } from "./competitive-intelligence/markets";
 import type { CiGovernanceUpdate, CiImpact, CiReviewStatus } from "./competitive-intelligence/types";
 
 export function regulatorExamplePrompts(name: string) {
@@ -14,6 +15,8 @@ export type RegulatorFilters = {
   impact?: CiImpact | "unset";
   compliance?: string;
   jurisdiction?: string;
+  /** A market id (matches it and everything inside it) or "unknown" (jurisdiction not recognised). */
+  geo?: string;
   regulator?: string;
   update?: string;
   showArchived?: boolean;
@@ -27,6 +30,7 @@ export function regulatorsHref(filters: RegulatorFilters): string {
   if (filters.impact) params.set("impact", filters.impact);
   if (filters.compliance) params.set("compliance", filters.compliance);
   if (filters.jurisdiction) params.set("jurisdiction", filters.jurisdiction);
+  if (filters.geo) params.set("geo", filters.geo);
   if (filters.showArchived) params.set("showArchived", "1");
   if (filters.update) params.set("update", filters.update);
   if (filters.scope) params.set(SCOPE_PARAM, filters.scope);
@@ -36,7 +40,7 @@ export function regulatorsHref(filters: RegulatorFilters): string {
 
 export function legacyRegulatorsHref(params: Record<string, string | string[] | undefined>): string {
   const query = new URLSearchParams({ tab: "regulators" });
-  for (const key of ["regulator", "status", "impact", "compliance", "jurisdiction", "showArchived", "update", SCOPE_PARAM]) {
+  for (const key of ["regulator", "status", "impact", "compliance", "jurisdiction", "geo", "showArchived", "update", SCOPE_PARAM]) {
     const value = params[key];
     const item = Array.isArray(value) ? value[0] : value;
     if (item) query.set(key, item);
@@ -52,6 +56,10 @@ export function filterUpdates(updates: CiGovernanceUpdate[], filters: RegulatorF
     if (filters.impact === "unset" ? item.impact !== null : filters.impact && item.impact !== filters.impact) return false;
     if (filters.compliance && item.complianceType !== filters.compliance) return false;
     if (filters.jurisdiction && item.jurisdiction !== filters.jurisdiction) return false;
+    if (filters.geo) {
+      const market = updateMarket(item);
+      if (filters.geo === "unknown" ? market !== null : !market || !isWithin(market, filters.geo)) return false;
+    }
     return true;
   });
 }
@@ -61,6 +69,28 @@ export function newCountsByRegulator(updates: CiGovernanceUpdate[]): Map<string,
   const counts = new Map<string, number>();
   for (const item of updates) if (item.reviewStatus === "new") counts.set(item.companyId, (counts.get(item.companyId) ?? 0) + 1);
   return counts;
+}
+
+/**
+ * The market a free-text jurisdiction names ("Sweden", "EU", "Deutschland"), or null when it
+ * is empty or not recognised. Only a reading of the regulator's own label, never a guess.
+ */
+export function updateMarket(item: { jurisdiction: string | null }): string | null {
+  const text = item.jurisdiction?.trim();
+  if (!text) return null;
+  return resolveMarketName(text) ?? findMarketMentions(text)[0]?.marketId ?? null;
+}
+
+/** Markets present among the updates, plus "unknown" when some jurisdictions are blank or unrecognised. */
+export function distinctMarkets(updates: CiGovernanceUpdate[]): Array<{ id: string; label: string }> {
+  const ids = new Set<string>();
+  let unknown = false;
+  for (const item of updates) {
+    const market = updateMarket(item);
+    if (market) ids.add(market); else unknown = true;
+  }
+  const known = [...ids].map((id) => ({ id, label: marketLabel(id) })).sort((a, b) => a.label.localeCompare(b.label));
+  return unknown ? [...known, { id: "unknown", label: "Not identified" }] : known;
 }
 
 export function distinctJurisdictions(updates: CiGovernanceUpdate[]): string[] {

@@ -1540,6 +1540,7 @@ export class CompetitiveIntelligenceService {
     // Shadow only: derived page structure for later phases. Never blocks or changes ingestion.
     await this.repository.recordPageStructureShadow?.(input);
     await this.repository.recordEvidenceChangeShadow?.(input);
+    await this.repository.recordGeoShadow?.(input);
     const classifications = classifyEvidenceText(input.normalizedContent);
     await this.repository.replaceDeterministicClassifications(
       input.id,
