@@ -39,6 +39,7 @@ import { markProcessedStatements, type CiEvidenceProduct, type CiEvidenceProduct
 import { D1SignalRepository } from "./signals-repository";
 import { D1PageStructureRepository } from "./page-structure-repository";
 import { recordPageStructureShadow } from "./page-structure-shadow";
+import { recordEvidenceDate } from "./evidence-dates";
 import { recordEvidenceChangeShadow } from "./page-change-shadow";
 import { asKind, D1EntityRepository } from "./entity-repository";
 import type { RegulationKind } from "./regulation-candidates";
@@ -474,7 +475,9 @@ export class D1CompetitiveIntelligenceRepository {
   }
 
   /** Observes a stored evidence row; never throws and never affects ingestion. */
-  recordPageStructureShadow(evidence: EvidenceInsert) {
+  async recordPageStructureShadow(evidence: EvidenceInsert) {
+    // The page's own publication date is read at the same moment; either step failing leaves capture untouched.
+    await recordEvidenceDate(this.db, evidence);
     return recordPageStructureShadow(this.pageStructures, evidence, evidence.retrievedAt);
   }
 

@@ -57,6 +57,8 @@ export interface PageDate {
   iso: string;
   precision: DatePrecision;
   source: "meta" | "json_ld" | "time_element" | "text";
+  /** Whether a metadata date says when the page was first published or when it was changed; unset when the source does not say. */
+  role?: "published" | "modified";
 }
 
 export interface PageStructure {
@@ -295,20 +297,20 @@ function readMetadata(root: Node, baseUrl: string | undefined) {
 
   const jsonLdTypes: string[] = [];
   const dates: PageDate[] = [];
-  const addDate = (raw: unknown, source: PageDate["source"]) => {
+  const addDate = (raw: unknown, source: PageDate["source"], role?: PageDate["role"]) => {
     if (typeof raw !== "string") return;
     const found = findDateInText(raw);
-    if (found) dates.push({ ...found, source });
+    if (found) dates.push({ ...found, source, ...(role ? { role } : {}) });
   };
-  for (const key of ["article:published_time", "article:modified_time", "og:published_time", "datepublished", "date"]) addDate(meta(key), "meta");
+  for (const key of ["article:published_time", "article:modified_time", "og:published_time", "datepublished", "date"]) addDate(meta(key), "meta", key === "article:modified_time" ? "modified" : key === "date" ? undefined : "published");
   const visit = (value: unknown, depth = 0) => {
     if (depth > 6 || !value || typeof value !== "object") return;
     if (Array.isArray(value)) { value.forEach((item) => visit(item, depth + 1)); return; }
     const record = value as Record<string, unknown>;
     const type = record["@type"];
     for (const item of Array.isArray(type) ? type : type ? [type] : []) if (typeof item === "string") jsonLdTypes.push(item);
-    addDate(record.datePublished, "json_ld");
-    addDate(record.dateModified, "json_ld");
+    addDate(record.datePublished, "json_ld", "published");
+    addDate(record.dateModified, "json_ld", "modified");
     for (const nested of Object.values(record)) visit(nested, depth + 1);
   };
   for (const script of findAll(root, (node) => node.name === "script" && attr(node, "type").toLowerCase().includes("ld+json"))) {
@@ -512,6 +514,14 @@ export function templateKey(url: string, structure: Pick<PageStructure, "skeleto
 }
 
 // ---------- public API ----------
+
+/** Only the head of a page: its metadata dates, type and whether it is a list of items. Cheaper than the full structure. */
+export function readPageDates(html: string, options: { url?: string } = {}) {
+  const root = parseDocument(stripConsentBanners(html.slice(0, MAX_HTML_CHARS))) as unknown as Node;
+  const meta = readMetadata(root, options.url);
+  const bodyNode = findAll(root, (node) => node.name === "body")[0] ?? root;
+  return { ogType: meta.ogType, jsonLdTypes: meta.jsonLdTypes, dates: meta.dates, itemCount: findItems(bodyNode, options.url).length };
+}
 
 export function parsePageStructure(html: string, options: ParsePageOptions = {}): PageStructure {
   const capped = html.slice(0, MAX_HTML_CHARS);
