@@ -8,10 +8,10 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json().catch(() => null) as { name?: unknown; decision?: unknown } | null;
+    const body = await request.json().catch(() => null) as { name?: unknown; decision?: unknown; kind?: unknown } | null;
     const name = typeof body?.name === "string" ? body.name.trim().slice(0, 120) : "";
     if (!name || (body?.decision !== "tracked" && body?.decision !== "ignored")) return NextResponse.json({ error: "Send a name and a decision." }, { status: 400 });
-    await getCiRepository().decideRegulation(regulationSlug(name), name, body.decision, new Date().toISOString());
+    await getCiRepository().decideRegulation(regulationSlug(name), name, body.decision, new Date().toISOString(), body.kind === "format" ? "format" : "regulation");
     // Statements start or stop linking to the regulation. The decision stands even if linking fails.
     const links = await refreshLinksForAllCompanies().catch(() => null);
     return NextResponse.json({ ok: true, links });

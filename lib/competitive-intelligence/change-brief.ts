@@ -15,7 +15,7 @@ export interface BriefSignal {
   companyId: string;
   claimType: number;
   relations: Array<{ relationType: string; value: string }>;
-  links: Array<{ entityKind: "product" | "partner" | "regulation"; entityName: string }>;
+  links: Array<{ entityKind: "product" | "partner" | "regulation" | "format"; entityName: string }>;
 }
 
 /** One accepted signal on one topic, with the facts its date is worked out from. */
@@ -64,9 +64,10 @@ export function buildChangeBrief(signal: BriefSignal, peers: TopicPeerRow[], sel
   const products = unique(signal.links.filter((link) => link.entityKind === "product").map((link) => link.entityName));
   const partners = unique(signal.links.filter((link) => link.entityKind === "partner").map((link) => link.entityName));
   const regulations = unique(signal.links.filter((link) => link.entityKind === "regulation").map((link) => link.entityName));
+  const formats = unique(signal.links.filter((link) => link.entityKind === "format").map((link) => link.entityName));
   const names = [
     products.length ? `product ${products.join(", ")}` : "", partners.length ? `partner ${partners.join(", ")}` : "",
-    regulations.length ? `regulation ${regulations.join(", ")}` : "",
+    regulations.length ? `regulation ${regulations.join(", ")}` : "", formats.length ? `format ${formats.join(", ")}` : "",
   ].filter(Boolean);
 
   const dateOf = (row: TopicPeerRow) => signalDate({ timePhrases: row.timePhrases, publishedAt: row.publishedAt, firstSeenAt: row.firstSeenAt, now });

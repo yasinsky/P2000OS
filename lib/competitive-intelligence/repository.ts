@@ -1640,16 +1640,16 @@ export class D1CompetitiveIntelligenceRepository {
     `).bind(relevance, source, id).run();
   }
 
-  async decideRegulation(slug: string, name: string, state: "tracked" | "ignored", decidedAt: string) {
+  async decideRegulation(slug: string, name: string, state: "tracked" | "ignored", decidedAt: string, kind: "regulation" | "format" = "regulation") {
     await this.db.prepare(`
-      INSERT INTO ci_regulations (slug, name, state, decided_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT(slug) DO UPDATE SET state = excluded.state, decided_at = excluded.decided_at
-    `).bind(slug, name, state, decidedAt).run();
+      INSERT INTO ci_regulations (slug, name, state, decided_at, kind) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(slug) DO UPDATE SET state = excluded.state, decided_at = excluded.decided_at, kind = excluded.kind
+    `).bind(slug, name, state, decidedAt, kind).run();
   }
 
   async listRegulations() {
-    const result = await this.db.prepare("SELECT slug, name, state FROM ci_regulations ORDER BY name").all<Row>();
-    return result.results.map((row) => ({ slug: String(row.slug), name: String(row.name), state: String(row.state) as "tracked" | "ignored" }));
+    const result = await this.db.prepare("SELECT slug, name, state, kind FROM ci_regulations ORDER BY name").all<Row>();
+    return result.results.map((row) => ({ slug: String(row.slug), name: String(row.name), state: String(row.state) as "tracked" | "ignored", kind: (row.kind === "format" ? "format" : "regulation") as "regulation" | "format" }));
   }
 
   /** Regulator evidence the daily job has not analysed yet, oldest first. */

@@ -323,7 +323,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                   {signal.stageAi || signal.stagePrior ? <StageBadge slug={signal.stageAi ?? signal.stagePrior} muted /> : null}
                   <Pill tone={signal.occurrenceCount > 1 ? "success" : "neutral"}>{signal.occurrenceCount} occurrence{signal.occurrenceCount === 1 ? "" : "s"}</Pill>
                   {ages?.get(signal.id)?.datedBy ? <Pill tone={ages.get(signal.id)?.status === "missing" ? "warning" : "neutral"}>{describeSignalAge(ages.get(signal.id)!)}</Pill> : null}
-                  {(links?.get(signal.id) ?? []).map((link) => <Pill key={`${link.entityKind}:${link.entityId}`} tone={link.entityKind === "partner" ? "success" : link.entityKind === "regulation" ? "warning" : "info"}>{link.entityKind === "partner" ? "Partner" : link.entityKind === "regulation" ? "Regulation" : "Product"} · {link.entityName}</Pill>)}
+                  {(links?.get(signal.id) ?? []).map((link) => <Pill key={`${link.entityKind}:${link.entityId}`} tone={link.entityKind === "partner" ? "success" : link.entityKind === "regulation" ? "warning" : "info"}>{link.entityKind === "partner" ? "Partner" : link.entityKind === "regulation" ? "Regulation" : link.entityKind === "format" ? "Format" : "Product"} · {link.entityName}</Pill>)}
                   {signal.state === "edited" ? <Pill>Edited by a reviewer</Pill> : null}
                   {isAutoFiled(signal) ? <AutoFiledControls entity="signal" id={signal.id} /> : null}
                 </div>
