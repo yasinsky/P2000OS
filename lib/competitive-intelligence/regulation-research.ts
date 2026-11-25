@@ -1,6 +1,7 @@
 import { normalizeEvidenceText } from "./content";
 import { BLOCKED_SEARCH_DOMAINS } from "./search-discovery";
-import { regulationSlug, type RegulationKind } from "./regulation-candidates";
+import { normalizeEntityName, REGULATION_ALIASES } from "./entity-match";
+import { findRegulations, regulationSlug, type RegulationKind } from "./regulation-candidates";
 import type { TavilySearchResponse } from "./tavily-discovery";
 import { normalizePublicUrl } from "./validation";
 
@@ -59,4 +60,24 @@ export async function runRegulationResearch(input: {
   if (!research) return { status: "no_result" };
   await input.save(research);
   return { status: "researched", research };
+}
+
+export interface ResearchPointer { slug: string; name: string; kind: RegulationKind }
+
+/** The other names a researched explanation mentions: what a regulation involves, as a pointer and never as a decision. */
+export function researchPointers(research: ReadonlyMap<string, { name: string; summary: string }>): Map<string, ResearchPointer[]> {
+  // A long form ("Corporate Sustainability Reporting Directive") is the acronym already known.
+  const longForms = new Map<string, { slug: string; name: string }>();
+  for (const [slug, aliases] of Object.entries(REGULATION_ALIASES)) for (const alias of aliases) longForms.set(normalizeEntityName(alias), { slug, name: slug.toUpperCase() });
+  const pointers = new Map<string, ResearchPointer[]>();
+  for (const [slug, item] of research) {
+    const found = new Map<string, ResearchPointer>();
+    for (const mention of findRegulations(item.summary)) {
+      const known = longForms.get(normalizeEntityName(mention.name));
+      const pointer: ResearchPointer = known ? { slug: known.slug, name: known.name, kind: "regulation" } : mention;
+      if (pointer.slug !== slug) found.set(pointer.slug, pointer);
+    }
+    if (found.size) pointers.set(slug, [...found.values()]);
+  }
+  return pointers;
 }

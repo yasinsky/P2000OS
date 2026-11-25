@@ -65,3 +65,15 @@ test("a researched explanation is stored with its sources and replaced by a late
     assert.deepEqual([found.size, found.get("esap")?.summary, found.get("esap")?.sources, found.get("esap")?.researchedAt], [1, "Second.", source, "2026-11-25T11:00:00.000Z"]);
   } finally { await mf.dispose(); }
 });
+
+test("a researched explanation points at the other names it mentions, with long forms folded to their acronym", async () => {
+  const { researchPointers } = await import("../lib/competitive-intelligence/regulation-research");
+  const pointers = researchPointers(new Map([
+    ["esap", { name: "ESAP", summary: "ESAP collects what the Corporate Sustainability Reporting Directive and SFDR require, as XBRL, Inline XBRL (iXBRL), PDF or XHTML, and ESAP itself, with ISO 27001 hosting." }],
+    ["quiet", { name: "Quiet", summary: "Nothing named here." }],
+  ]));
+  assert.deepEqual([...pointers.keys()], ["esap"]);
+  assert.deepEqual((pointers.get("esap") ?? []).map((pointer) => [pointer.slug, pointer.name, pointer.kind]).sort(), [
+    ["csrd", "CSRD", "regulation"], ["ixbrl", "iXBRL", "format"], ["iso-27001", "ISO 27001", "certification"], ["pdf", "PDF", "format"], ["sfdr", "SFDR", "regulation"], ["xbrl", "XBRL", "format"], ["xhtml", "XHTML", "format"],
+  ].sort());
+});
