@@ -135,3 +135,16 @@ test("a tracked format links the statements that name it, Inline XBRL counts as 
     assert.deepEqual([...(await f.ci.entities.formatPointers()).entries()], [["ixbrl", [{ name: "ESEF", statements: 1 }]]]);
   } finally { await f.mf.dispose(); }
 });
+
+test("a tracked certification links the statements that name it, apart from regulations", async () => {
+  const f = await open();
+  try {
+    await seed(f);
+    await f.db.prepare("INSERT INTO ci_signals (id, company_id, statement, normalized_statement, claim_type, state, created_at) VALUES ('c1', 'acme', 'Acme holds ISO 27001 and SOC 2 Type II and supports CSRD.', 'c1', 1, 'accepted', ?)").bind(now).run();
+    const result = await run(f, { listRegulations: async () => [{ slug: "iso-27001", name: "ISO 27001", kind: "certification" as const }, { slug: "csrd", name: "CSRD", kind: "regulation" as const }] });
+    assert.deepEqual([result.regulations, result.certifications], [1, 1]);
+    const keys = await linkKeys(f);
+    assert.ok(keys.includes("signal:c1:certification:ISO 27001:rule") && keys.includes("signal:c1:regulation:CSRD:rule"));
+    assert.equal(keys.some((key) => key.includes("SOC 2")), false, "an untracked certification is not linked");
+  } finally { await f.mf.dispose(); }
+});

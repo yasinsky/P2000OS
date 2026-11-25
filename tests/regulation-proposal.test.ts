@@ -152,3 +152,9 @@ test("formats and the Dutch KVK taxonomy are found by pattern, with their kind",
   const found = findRegulations("Files with the KVK as Inline XBRL (XHTML) and PDF; iXBRL tagging.");
   assert.deepEqual(found.map((entry) => [entry.slug, entry.kind]).sort(), [["ixbrl", "format"], ["kvk", "regulation"], ["pdf", "format"], ["xhtml", "format"]].sort());
 });
+
+test("a certification category is kept as a certification", () => {
+  const text = [{ type: "signal" as const, id: "c1", companyId: "acme", companyName: "Acme", text: "Acme holds an ISAE 3402 report." }];
+  const { proposals } = validateRegulationProposals([item({ name: "ISAE 3402", category: "certification", statementId: "c1" })], { statements: text, decided: new Set() });
+  assert.deepEqual(proposals.map((proposal) => [proposal.name, proposal.kind]), [["ISAE 3402", "certification"]]);
+});

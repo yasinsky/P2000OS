@@ -40,7 +40,8 @@ import { D1SignalRepository } from "./signals-repository";
 import { D1PageStructureRepository } from "./page-structure-repository";
 import { recordPageStructureShadow } from "./page-structure-shadow";
 import { recordEvidenceChangeShadow } from "./page-change-shadow";
-import { D1EntityRepository } from "./entity-repository";
+import { asKind, D1EntityRepository } from "./entity-repository";
+import type { RegulationKind } from "./regulation-candidates";
 import type { PublishingRow } from "./company-cadence";
 import { tableExists } from "../table-exists";
 import { isScanCadence, type ScanCadence } from "../regulator-schedule";
@@ -1640,7 +1641,7 @@ export class D1CompetitiveIntelligenceRepository {
     `).bind(relevance, source, id).run();
   }
 
-  async decideRegulation(slug: string, name: string, state: "tracked" | "ignored", decidedAt: string, kind: "regulation" | "format" = "regulation") {
+  async decideRegulation(slug: string, name: string, state: "tracked" | "ignored", decidedAt: string, kind: RegulationKind = "regulation") {
     await this.db.prepare(`
       INSERT INTO ci_regulations (slug, name, state, decided_at, kind) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(slug) DO UPDATE SET state = excluded.state, decided_at = excluded.decided_at, kind = excluded.kind
@@ -1649,7 +1650,7 @@ export class D1CompetitiveIntelligenceRepository {
 
   async listRegulations() {
     const result = await this.db.prepare("SELECT slug, name, state, kind FROM ci_regulations ORDER BY name").all<Row>();
-    return result.results.map((row) => ({ slug: String(row.slug), name: String(row.name), state: String(row.state) as "tracked" | "ignored", kind: (row.kind === "format" ? "format" : "regulation") as "regulation" | "format" }));
+    return result.results.map((row) => ({ slug: String(row.slug), name: String(row.name), state: String(row.state) as "tracked" | "ignored", kind: asKind(row.kind) }));
   }
 
   /** Regulator evidence the daily job has not analysed yet, oldest first. */
