@@ -1,4 +1,5 @@
 import { tableExists } from "../table-exists";
+import type { CompanyPresence } from "./company-presence";
 import { resolveAffinity, type GeoCandidate, type ResolvedAffinity, type StoredAffinity } from "./geo-signals";
 import { KNOWN_TERRITORY_ROWS } from "./regulation-territories";
 
@@ -87,6 +88,57 @@ export class D1GeoRepository {
   async resolve(subjectType: GeoSubjectType, subjectIds: readonly string[]): Promise<Map<string, ResolvedAffinity>> {
     const rows = await this.listAffinities(subjectType, subjectIds);
     return new Map(subjectIds.map((id) => [id, resolveAffinity(rows.get(id) ?? [])]));
+  }
+
+  /**
+   * Stores where a company has offices or legal entities (found by a company scan) as company-level
+   * affinities. A scan that read the company's own pages (`prune`) also drops earlier rule-found rows
+   * the pages no longer support; rows a person accepted or rejected are never touched.
+   */
+  async saveCompanyPresence(companyId: string, found: readonly CompanyPresence[], now: string, options: { prune?: boolean } = {}) {
+    if (!(await this.ready())) return 0;
+    const keep = new Set(found.map((f) => `${f.marketId}|${f.relation}`));
+    if (options.prune) {
+      const { results } = await this.db.prepare(
+        "SELECT id, market_id, relation FROM ci_geo_affinities WHERE subject_type = 'company' AND subject_id = ? AND cue = 'explicit_statement' AND origin = 'rule' AND state = 'proposed'",
+      ).bind(companyId).all<{ id: string; market_id: string; relation: string }>();
+      const stale = results.filter((row) => !keep.has(`${row.market_id}|${row.relation}`));
+      if (stale.length) await this.db.batch(stale.map((row) => this.db.prepare("DELETE FROM ci_geo_affinities WHERE id = ?").bind(row.id)));
+    }
+    if (!found.length) return 0;
+    await this.db.batch(found.map((f) => this.db.prepare(`
+      INSERT INTO ci_geo_affinities (id, subject_type, subject_id, market_id, relation, cue, strength, matched_text, origin, state, created_at)
+      VALUES (?, 'company', ?, ?, ?, 'explicit_statement', ?, ?, 'rule', 'proposed', ?)
+      ON CONFLICT (subject_type, subject_id, market_id, relation, cue) DO UPDATE SET strength = excluded.strength, matched_text = excluded.matched_text
+      WHERE ci_geo_affinities.origin <> 'manual'
+    `).bind(crypto.randomUUID(), companyId, f.marketId, f.relation, f.strength, `${f.kind}: ${f.label} (${f.sourceUrl})`.slice(0, 300), now)));
+    return found.length;
+  }
+
+  /** Offices and legal entities known for each company, as presence rows the resolver can corroborate content with. */
+  async listCompanyPresence(companyIds: readonly string[]): Promise<Map<string, StoredAffinity[]>> {
+    const out = new Map<string, StoredAffinity[]>();
+    if (!companyIds.length || !(await this.ready())) return out;
+    for (let i = 0; i < companyIds.length; i += IN_CHUNK) {
+      const chunk = companyIds.slice(i, i + IN_CHUNK);
+      const { results } = await this.db.prepare(
+        `SELECT subject_id, market_id, relation, strength, state FROM ci_geo_affinities
+         WHERE subject_type = 'company' AND relation IN ('based_in','operates_in') AND state <> 'rejected' AND subject_id IN (${chunk.map(() => "?").join(",")})`,
+      ).bind(...chunk).all<Row>();
+      for (const row of results) {
+        const id = String(row.subject_id);
+        // Read as a company prior so it corroborates content without counting as an independent cue.
+        out.set(id, [...(out.get(id) ?? []), { marketId: String(row.market_id), relation: row.relation as StoredAffinity["relation"], cue: "company_prior", strength: row.strength as StoredAffinity["strength"], state: row.state as GeoState }]);
+      }
+    }
+    return out;
+  }
+
+  /** Resolved affinity per signal, with the signal's company offices and legal entities as corroboration. */
+  async resolveSignals(signals: readonly { id: string; companyId: string }[]): Promise<Map<string, ResolvedAffinity>> {
+    const rows = await this.listAffinities("signal", signals.map((s) => s.id));
+    const presence = await this.listCompanyPresence([...new Set(signals.map((s) => s.companyId))]);
+    return new Map(signals.map((s) => [s.id, resolveAffinity([...(rows.get(s.id) ?? []), ...(presence.get(s.companyId) ?? [])])]));
   }
 
   /** Seed the known regulations' territories. Idempotent; a person's changes are untouched. */

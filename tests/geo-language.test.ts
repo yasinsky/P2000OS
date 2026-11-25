@@ -145,3 +145,34 @@ test("content about a market counts as a weak signal, and an office makes it str
   assert.equal(resolveAffinity([about, office]).strength, "strong");
   assert.equal(resolveAffinity([office]).status, "unknown");
 });
+
+test("company scan: offices and legal entities become presence, and an office plus content is strong", async () => {
+  const { extractCompanyPresence } = await import("../lib/competitive-intelligence/company-presence");
+  const found = extractCompanyPresence({
+    companyName: "Vicosight",
+    documents: [
+      { url: "https://vicosight.com/about-us", text: "Vicosight Oy is a software company. Our offices: Helsinki, Stockholm and Amsterdam. Customers in Germany use it." },
+      { url: "https://vicosight.com/blog/launch", text: "We shipped a feature for customers in Denmark." },
+    ],
+  });
+  const by = (m: string) => found.find((f) => f.marketId === m);
+  assert.equal(by("fi")?.relation, "based_in");
+  assert.equal(by("fi")?.strength, "strong");
+  assert.equal(by("se")?.relation, "operates_in");
+  assert.ok(by("nl"));
+  assert.equal(by("dk"), undefined, "a customer mention on a blog is not an office");
+  assert.equal(by("de"), undefined, "customers in Germany are outside the office window");
+
+  // An ambiguous suffix needs one candidate country nearby; two cannot decide.
+  const gmbh = extractCompanyPresence({ companyName: "Acme", documents: [{ url: "https://acme.com/imprint", text: "Acme GmbH, Vienna, Austria. Registered in Austria." }] });
+  assert.equal(gmbh.find((f) => f.kind === "legal_entity")?.marketId, "at");
+  const unclear = extractCompanyPresence({ companyName: "Acme", documents: [{ url: "https://acme.com/imprint", text: "Acme GmbH serves Germany and Austria." }] });
+  assert.equal(unclear.find((f) => f.kind === "legal_entity"), undefined);
+
+  // Corroboration: presence rows read as company priors lift weak content about the same market to strong.
+  const rows = [
+    { marketId: "fi", relation: "about" as const, cue: "ai_relation" as const, strength: "weak" as const },
+    { marketId: "fi", relation: "based_in" as const, cue: "company_prior" as const, strength: "strong" as const },
+  ];
+  assert.equal(resolveAffinity(rows).strength, "strong");
+});

@@ -42,6 +42,7 @@ import { recordPageStructureShadow } from "./page-structure-shadow";
 import { recordEvidenceDate } from "./evidence-dates";
 import { recordEvidenceChangeShadow } from "./page-change-shadow";
 import { recordGeoShadow, geoLayerEnabled } from "./geo-shadow";
+import { extractCompanyPresence } from "./company-presence";
 import { D1GeoRepository } from "./geo-repository";
 import { normalizeLanguage } from "./languages";
 import { asKind, D1EntityRepository } from "./entity-repository";
@@ -527,6 +528,18 @@ export class D1CompetitiveIntelligenceRepository {
   /** Records the evidence's language and geo affinities (migration 0060); never throws and never affects ingestion. */
   recordGeoShadow(evidence: EvidenceInsert) {
     return recordGeoShadow(this.db, evidence, evidence.retrievedAt);
+  }
+
+  /** Stores offices and legal entities found by a company scan (migration 0060); never throws and never affects the scan. */
+  async recordCompanyPresence(company: { id: string; name: string; legalEntities: string[] }, documents: Array<{ url: string; text: string }>, now: string) {
+    try {
+      if (!geoLayerEnabled()) return false;
+      const found = extractCompanyPresence({ companyName: company.name, legalEntities: company.legalEntities, documents });
+      await this.geo.saveCompanyPresence(company.id, found, now, { prune: documents.length > 0 });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async getDashboard() {

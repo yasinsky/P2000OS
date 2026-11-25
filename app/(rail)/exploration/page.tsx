@@ -256,7 +256,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
   }));
   if (!loaded) return <Unavailable what="Signals (apply migration 0031 first)" />;
   // Market affinity per signal; a failure (migration 0060 not applied) only drops the pills and the refinement.
-  const geo = await safe("signal_geo", () => repository.geo.resolve("signal", loaded.map((signal) => signal.id)));
+  const geo = await safe("signal_geo", () => repository.geo.resolveSignals(loaded.map((signal) => ({ id: signal.id, companyId: signal.companyId }))));
   const visible = geoScopes.length && geo ? loaded.filter((signal) => matchesGeoFilter(geo.get(signal.id)!, geoScopes)) : loaded;
   // Age and whether the cited pages still say it; a failure only drops the age line.
   const ages = await safe("signal_ages", async () => {
