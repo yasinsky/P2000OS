@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { WorkingContextLink } from "../../../../components/rail/working-context-link";
 import { ApiActionButton } from "../../../../components/competitive-intelligence-actions";
 import {
   ArchivedSnapshotForm,
@@ -109,7 +110,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
                       <ul>{group.map((operation) => <li key={operation.id}>{operation.message} <code>{operation.id}</code></li>)}</ul>
                     </details>
                   </div>
-                  <Link prefetch={false} className="button secondary" href={operationHref(first)}>Open review queue</Link>
+                  <WorkingContextLink className="button secondary" href={operationHref(first)}>Open review queue</WorkingContextLink>
                 </article>
               );
             }) : <div className="empty-state"><strong>No reviews are waiting</strong><p>Empty valid proposals are recorded as honest outcomes and do not become failures.</p></div>}
@@ -149,7 +150,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
                   issue.companyId &&
                   issue.scanId
                     ? <ProfileScanRetryAction issue={issue} />
-                    : <Link prefetch={false} className="button primary" href={issue.primaryActionRoute}>{issue.primaryAction}</Link>}
+                    : <WorkingContextLink className="button primary" href={issue.primaryActionRoute}>{issue.primaryAction}</WorkingContextLink>}
                   {issue.evidenceId && issue.safeErrorCode === "RETRY_LIMIT_REACHED" ? (
                     <ApiActionButton
                       endpoint={`/api/v1/competitive-intelligence/evidence/${issue.evidenceId}/process`}
@@ -173,7 +174,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
                     <strong>Other allowed actions</strong>
                     {issue.alternativeActions.map((action, index) => (
                       action.route
-                        ? <Link prefetch={false} key={`${action.label}-${index}`} href={action.route}>{action.label}</Link>
+                        ? <WorkingContextLink key={`${action.label}-${index}`} href={action.route}>{action.label}</WorkingContextLink>
                         : action.action
                           ? <IssueResolutionAction key={`${action.label}-${index}`} issueId={issue.id} action={action.action}>{action.label}</IssueResolutionAction>
                           : null

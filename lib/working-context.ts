@@ -1,4 +1,4 @@
-const UI_PATH = /^\/(?:dataset|exploration|context|personas(?:\/[\w-]+)*|competitive-intelligence\/(?:companies|evidence|insights|briefs)\/[\w-]+(?:\/briefing)?)\/?$/;
+const UI_PATH = /^\/(?:dataset|exploration|context|dashboards|settings|competitive-intelligence\/issues|personas(?:\/[\w-]+)*|competitive-intelligence\/(?:companies|evidence|insights|briefs)\/[\w-]+(?:\/briefing)?)\/?$/;
 const DETAIL_PATH = /^\/(?:personas\/[\w-]+|competitive-intelligence\/(?:companies|evidence|insights|briefs)\/[\w-]+(?:\/briefing)?)\/?$/;
 
 export function localViewHref(value: string | null): string | null {
@@ -26,4 +26,31 @@ export function workingContextHref(href: string, currentHref: string, back = fal
     if (origin) to.searchParams.set("returnTo", origin);
   }
   return `${to.pathname}${to.search}${to.hash}`;
+}
+
+const RETURN_LABELS: Array<[RegExp, string]> = [
+  [/^\/dataset$/, "Dataset"],
+  [/^\/exploration$/, "Exploration"],
+  [/^\/context$/, "Context"],
+  [/^\/dashboards$/, "Dashboards"],
+  [/^\/settings$/, "Settings"],
+  [/^\/competitive-intelligence\/issues$/, "Issue Center"],
+  [/^\/competitive-intelligence\/companies\/[\w-]+$/, "Company"],
+  [/^\/competitive-intelligence\/evidence\/[\w-]+$/, "Evidence"],
+  [/^\/personas(?:\/[\w-]+)*$/, "Personas"],
+];
+const TAB_LABELS: Record<string, string> = {
+  files: "Files", companies: "Companies", regulators: "Regulators", signals: "Signals", evidence: "Evidence",
+  timeline: "Timeline", overview: "Overview", assistant: "Ask",
+};
+
+/** A human label for a resolved return destination, e.g. "Dataset · Files". */
+export function returnLabel(href: string): string | null {
+  const local = localViewHref(href);
+  if (!local) return null;
+  const url = new URL(local, "https://workspace.invalid");
+  const base = RETURN_LABELS.find(([pattern]) => pattern.test(url.pathname.replace(/\/$/, "")))?.[1];
+  if (!base) return null;
+  const tab = TAB_LABELS[url.searchParams.get("tab") ?? ""];
+  return tab ? `${base} · ${tab}` : base;
 }
