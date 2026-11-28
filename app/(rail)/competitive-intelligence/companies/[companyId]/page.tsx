@@ -316,7 +316,7 @@ export default async function CompanyPage({
           <FunnelCoverageBar coverage={funnel} />
         </Section>
       ) : null}
-      {partners ? <CompanyPartners companyId={company.id} partners={partners} canEdit={company.status === "active"} linkCounts={linkCounts} /> : null}
+      {partners ? <div id="company-partners" className="scroll-mt-24"><CompanyPartners companyId={company.id} partners={partners} canEdit={company.status === "active"} linkCounts={linkCounts} /></div> : null}
       <Section
         title={`Events · ${eventHistory?.filter((event) => event.state === "accepted" && !event.supersededById).length ?? 0} on the timeline`}
         description="Dated moments for the Context timeline. Extracted events wait for review; your own entries need a note on where they come from."
