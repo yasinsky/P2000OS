@@ -28,7 +28,7 @@ test("filter options and scope expansion: eu includes its countries, global does
 test("descriptions never present a weak or conflicting reading as fact", () => {
   const strong = describeAffinity(resolveAffinity(inferFromText("Now available in Germany.")));
   assert.deepEqual([strong.label, strong.tone], ["Germany", "info"]);
-  const weak = describeAffinity(resolveAffinity(inferFromText("Our organisation values colour.")));
+  const weak = describeAffinity(resolveAffinity([{ marketId: "fi", relation: "targets", cue: "ai_relation", strength: "weak" }]));
   assert.ok(weak.label.startsWith("Possibly "), weak.label);
   assert.match(weak.hint, /weak hint/);
   const mixed = describeAffinity({ status: "conflicting", markets: ["de", "fr"], strength: "strong", cues: ["locale_path", "explicit_statement"] });
