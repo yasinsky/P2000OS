@@ -78,3 +78,27 @@ test("listAcceptedStatements reads more than a hundred signals, which listSignal
     assert.equal(rows[0].companyName, "Acme");
   } finally { await f.mf.dispose(); }
 });
+
+test("signals paginate: every matching signal is reachable, counted before the page, and a refined id page keeps order", async () => {
+  const f = await open();
+  try {
+    for (let i = 0; i < 150; i += 1) {
+      await f.db.prepare("INSERT INTO ci_signals (id, company_id, statement, normalized_statement, claim_type, state, created_at) VALUES (?, 'acme', ?, ?, 1, 'accepted', ?)").bind(`p${String(i).padStart(3, "0")}`, `Paged ${i}`, `paged ${i}`, `2026-09-01T00:00:${String(i % 60).padStart(2, "0")}Z`).run();
+    }
+    await f.db.prepare("INSERT INTO ci_signal_relations (signal_id, relation_type, value) VALUES ('p001', 'role', 'CFO')").run().catch(() => undefined);
+    assert.equal(await f.ci.signals.countSignals({}), 150);
+    const seen = new Set<string>();
+    for (const offset of [0, 50, 100, 150]) {
+      const page = await f.ci.signals.listSignals({ limit: 50, offset });
+      assert.ok(page.length <= 50);
+      for (const signal of page) seen.add(signal.id);
+    }
+    assert.equal(seen.size, 150);
+    const refs = await f.ci.signals.listSignalRefs({}, 1000);
+    assert.equal(refs.length, 150);
+    const chosen = refs.slice(60, 70).map((ref) => ref.id);
+    const byIds = await f.ci.signals.listSignals({ ids: chosen, limit: 50 });
+    assert.deepEqual(byIds.map((signal) => signal.id), chosen);
+    assert.equal((await f.ci.signals.listSignalRefs({}, 20)).length, 20);
+  } finally { await f.mf.dispose(); }
+});
