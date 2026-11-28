@@ -165,13 +165,20 @@ export async function TimelineTab({ params }: { params: Params }) {
           {proposedCount ? <Link prefetch={false} href={href({ state: "all" })} className="text-sm font-medium text-brand-ink hover:underline">Include proposed</Link> : null}
         </EmptyState>
       ) : null}
-      {narrative ? <NarrativeCard narrative={narrative} /> : null}
-      <RhythmCard companies={rhythm} />
       <TimelineCanvas key={`${scope ?? "all"}:${filters.marketContext}:${requestedEventId ?? "timeline"}`} layout={layout} events={loaded.events} trends={loaded.trends} trendCompanies={trendCompanies} readOnlyCompanyIds={readOnly} initialEventId={focusedEvent?.id} />
       <p className="text-xs text-ink-muted">
         Positions come from stored event dates; nothing on this view is scored by AI. Rejected and corrected events are kept in each company&apos;s event history.
         {filters.showArchived ? " Archived organisations are shown read-only." : ""}
       </p>
+      {narrative || rhythm.length ? (
+        <details className="space-y-4">
+          <summary className="cursor-pointer text-sm font-medium text-brand-ink">Publishing rhythm and narrative statistics</summary>
+          <div className="mt-4 space-y-4">
+            {narrative ? <NarrativeCard narrative={narrative} /> : null}
+            <RhythmCard companies={rhythm} />
+          </div>
+        </details>
+      ) : null}
     </div>
   );
 }
