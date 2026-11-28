@@ -245,7 +245,11 @@ export function resolveAffinity(rows: readonly StoredAffinity[]): ResolvedAffini
       : { status: "targeted", markets, strength: "strong", cues: ["manual"] };
   }
 
-  const live = rows.filter((r) => r.state !== "rejected" && !rejected.has(r.marketId) && ASSOCIATED.includes(r.relation));
+  const candidates = rows.filter((r) => r.state !== "rejected" && !rejected.has(r.marketId) && ASSOCIATED.includes(r.relation));
+  // Spelling only says British-style or American-style English, not which country. It may back a market
+  // another cue already points at, but never names one on its own (the UK/AU/NZ/IE guess was noise).
+  const backed = new Set(candidates.filter((r) => r.cue !== "spelling" && r.cue !== "company_prior").map((r) => r.marketId));
+  const live = candidates.filter((r) => r.cue !== "spelling" || backed.has(r.marketId));
   const presence = new Set(rows.filter((r) => r.state !== "rejected" && PRESENCE.includes(r.relation)).map((r) => r.marketId));
   const byMarket = new Map<string, StoredAffinity[]>();
   for (const row of live) byMarket.set(row.marketId, [...(byMarket.get(row.marketId) ?? []), row]);

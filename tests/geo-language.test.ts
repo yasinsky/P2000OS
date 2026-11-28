@@ -52,9 +52,23 @@ test("resolution: unknown is not global; prior never corroborates; weak cues do 
   const prior = inferAffinities({ text: "Plain text.", companyMarkets: ["de"], companyName: "Acme" });
   assert.deepEqual(prior.map((c) => c.relation), ["operates_in"]);
   assert.equal(resolveAffinity(prior).status, "unknown");
-  const weak = resolveAffinity(inferFromText("organisation colour").map((c) => ({ ...c })));
-  assert.equal(weak.status, "targeted");
-  assert.equal(weak.strength, "weak");
+  const spellingOnly = resolveAffinity(inferFromText("organisation colour").map((c) => ({ ...c })));
+  assert.equal(spellingOnly.status, "unknown", "British-style spelling alone does not name a market");
+  assert.equal(resolveAffinity(inferFromText("analyze the color").map((c) => ({ ...c }))).status, "unknown");
+});
+
+test("resolution: spelling backs a market another cue names, and does not widen it", () => {
+  const rows = [
+    ...inferFromText("organisation colour").map((c) => ({ ...c })),
+    { marketId: "fi", relation: "targets" as const, cue: "ai_relation" as const, strength: "weak" as const },
+  ];
+  const r = resolveAffinity(rows);
+  assert.deepEqual(r.markets, ["fi"]);
+  const gb = resolveAffinity([...rows, { marketId: "gb", relation: "targets" as const, cue: "ai_relation" as const, strength: "weak" as const }]);
+  assert.deepEqual(gb.markets.sort(), ["fi", "gb"]);
+  const located = resolveAffinity(inferAffinities({ text: "We love our colour palette.", url: "https://acme.com/en-gb/news" }));
+  assert.deepEqual(located.markets, ["gb"]);
+  assert.equal(located.strength, "strong");
 });
 
 test("resolution: two independent moderate cues corroborate to strong", () => {
