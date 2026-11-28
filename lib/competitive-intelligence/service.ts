@@ -6,6 +6,7 @@ import { PAGE_TYPES, isListingType } from "./page-type";
 import { parseFeed, type FeedEntry } from "./feed-adapter";
 import { detectFeedLinks } from "./source-discovery";
 import { isAutoFiled } from "./auto-filing";
+import { isIdentityHeld, sourceIdentityMismatch } from "./source-identity";
 import type { ArchiveAction, ArchiveEntity } from "./archive";
 import { isScanCadence, isScanDue } from "../regulator-schedule";
 import { classifyEvidenceText, normalizeEvidenceText, sha256 } from "./content";
@@ -1951,6 +1952,9 @@ export class CompetitiveIntelligenceService {
       this.now().getTime() + source.cadenceHours * 3_600_000,
     ).toISOString();
     try {
+      if (isIdentityHeld(source)) {
+        throw new SourceAcquisitionError("This source is held because it may belong to a different organisation. Confirm it on the company's Sources tab to resume.", "SOURCE_IDENTITY_MISMATCH");
+      }
       const acquired = isLinkedInCompanyUrl(source.canonicalUrl)
         ? await acquireLinkedInSnippets(source.canonicalUrl, {
             fetcher: this.fetcher as typeof fetch | undefined,
@@ -1962,6 +1966,14 @@ export class CompetitiveIntelligenceService {
             robotsOverride: await this.repository.hostOverrideActive(new URL(source.canonicalUrl).hostname, this.now().getTime()),
           });
       const latest = await this.repository.latestEvidenceForSource(source.id);
+      if (acquired.status !== "unchanged") {
+        const company = await this.repository.getCompany(source.companyId);
+        const mismatch = company ? sourceIdentityMismatch({ company, source, title: acquired.title, text: acquired.normalizedContent }) : null;
+        if (mismatch) {
+          await this.repository.updateSourceRegister(sourceId, { monitoringState: "blocked", registerNote: mismatch }, checkedAt);
+          throw new SourceAcquisitionError(mismatch, "SOURCE_IDENTITY_MISMATCH");
+        }
+      }
       if (
         acquired.status === "unchanged" ||
         (latest && latest.normalizedHash === acquired.normalizedHash)
