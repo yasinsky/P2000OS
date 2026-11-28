@@ -1679,6 +1679,11 @@ export class D1CompetitiveIntelligenceRepository {
     `).bind(slug, name, state, decidedAt, kind).run();
   }
 
+  /** Puts a name back to undecided, so it returns to the review list. */
+  async clearRegulationDecision(slug: string) {
+    await this.db.prepare("DELETE FROM ci_regulations WHERE slug = ?").bind(slug).run();
+  }
+
   async listRegulations() {
     const result = await this.db.prepare("SELECT slug, name, state, kind FROM ci_regulations ORDER BY name").all<Row>();
     return result.results.map((row) => ({ slug: String(row.slug), name: String(row.name), state: String(row.state) as "tracked" | "ignored", kind: asKind(row.kind) }));
