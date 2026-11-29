@@ -4,6 +4,7 @@ import { RailShell } from "../../components/rail/rail-shell";
 import { ONBOARDING_STEPS } from "../../lib/competitive-intelligence/onboarding";
 import { getOnboardingRepository, getOnboardingService } from "../../lib/competitive-intelligence/onboarding-server";
 import { getCiRepository } from "../../lib/competitive-intelligence/repository";
+import { FocusHashTarget } from "../../components/rail/focus-hash-target";
 import { logFailure } from "../../lib/monitoring";
 import type { ScopeCompany } from "../../lib/scope";
 
@@ -45,6 +46,7 @@ export default async function RailLayout({ children }: { children: ReactNode }) 
       <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Roboto+Mono&display=swap" precedence="default" />
       <RailShell companies={companies ?? []} scopeAvailable={companies !== null}>
         {setup ? <OnboardingReturnBar {...setup} /> : null}
+        <FocusHashTarget />
         {children}
       </RailShell>
     </>
