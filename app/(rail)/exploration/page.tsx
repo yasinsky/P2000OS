@@ -377,7 +377,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
       {visible.length ? (
         <ul className="space-y-4" aria-label="Accepted signals">
           {visible.map((signal) => (
-            <li key={signal.id} id={`signal-${signal.id}`}>
+            <li key={signal.id} id={`signal-${signal.id}`} className="scroll-mt-24">
               <Card>
                 <div className="flex flex-wrap items-center gap-2">
                   <Pill tone="info">{signal.companyName}</Pill>
@@ -433,7 +433,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                   <ul className="mt-2 space-y-2">
                     {signal.evidence.map((span) => (
                       <li key={`${span.evidenceId}-${span.spanId}`} className="text-sm text-ink-muted">
-                        <Link prefetch={false} className="text-link" href={`/competitive-intelligence/evidence/${span.evidenceId}`}>{span.evidenceTitle || span.evidenceId}</Link>
+                        <Link prefetch={false} anchor={`signal-${signal.id}`} className="text-link" href={`/competitive-intelligence/evidence/${span.evidenceId}`}>{span.evidenceTitle || span.evidenceId}</Link>
                         {span.isOccurrence ? <> · <span>occurrence</span></> : null}
                         <blockquote className="mt-1 border-l-2 border-line-strong pl-3">“{span.excerpt}”</blockquote>
                       </li>
