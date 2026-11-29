@@ -399,6 +399,13 @@ export default async function CompanyPage({
           {insights.length ? insights.map((insight) => <InsightCard insight={insight} key={insight.id} />) : <div className="empty-state"><strong>No completed insights</strong><p>Statements are source excerpts; accepted Signals and Timeline events are separate reviewed objects, not automatic Insights. Read stored material without generating an Insight, or explicitly analyze an evidence record. AI failure is recorded as unresolved.</p><Link prefetch={false} className="text-link" href={`/exploration?tab=statements&scope=${company.id}`}>Read Statements / ask a cited question</Link><Link prefetch={false} className="text-link" href={`/exploration?tab=evidence&scope=${company.id}`}>Inspect evidence / choose analysis</Link></div>}
         </div>
       </Section>
+      {/* Maintenance and history stay one click away so the profile, review and next action lead the page. */}
+      <details className="rounded-lg border border-line bg-surface p-4">
+        <summary className="cursor-pointer text-sm font-medium text-ink">
+          History: evidence activity and scan revisions
+          <span className="ml-2 font-normal text-ink-muted">{primaryEvidence.length} evidence · {scans.length} scans · {revisions.length} revisions</span>
+        </summary>
+        <div className="mt-4 space-y-6">
       <Section title="Activity timeline" description="Evidence versions are preserved rather than overwritten">
         <div className="ci-timeline">
           {primaryEvidence.length ? primaryEvidence.map((item) => (
@@ -446,6 +453,8 @@ export default async function CompanyPage({
           </div>
         </Section>
       ) : null}
+        </div>
+      </details>
         </>
       ) : null}
     </div>

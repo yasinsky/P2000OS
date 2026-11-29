@@ -85,3 +85,23 @@ test("review counts name their unit", () => {
   assert.equal(reviewCountLabel({ sets: 3, decisions: 4 }), "4 decisions in 3 sets");
   assert.equal(reviewCountLabel({ sets: 1, decisions: 1 }), "1 decision in 1 set");
 });
+
+import { repeatedProposals, repeatLabel } from "../lib/competitive-intelligence/profile-review-queue";
+
+test("the same proposal in two sets is flagged on both, ignoring case and spacing", () => {
+  const second = {
+    ...scan, id: "scan-2",
+    suggestions: [{ ...suggestion, id: "field-2", suggestedValue: "  new   CONTEXT " }],
+    knowledgeCandidates: [{ ...fact, id: "fact-2", statement: "A different fact" }],
+  };
+  const repeats = repeatedProposals(companyProfileReviewQueue([scan, second], [proposal]));
+  assert.equal(repeats.field, 2);
+  assert.equal(repeats["field-2"], 2);
+  assert.equal(repeats.fact, undefined);
+  assert.equal(repeats["fact-2"], undefined);
+  assert.equal(repeatLabel(1), "Also proposed in 1 other set");
+});
+
+test("a single set never flags its own proposals", () => {
+  assert.deepEqual(repeatedProposals(companyProfileReviewQueue([scan], [])), {});
+});

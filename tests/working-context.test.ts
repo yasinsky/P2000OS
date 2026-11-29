@@ -98,3 +98,11 @@ test("back label names the resolved destination", () => {
   assert.equal(returnLabel("/context?tab=timeline&event=ev1"), "Context · Timeline");
   assert.equal(returnLabel("https://outside.test"), null);
 });
+
+test("a detail link can remember the list row it came from, and Back returns to that row", async () => {
+  const { workingContextHref } = await import("../lib/working-context");
+  const detail = workingContextHref("/competitive-intelligence/evidence/e1", "/exploration?tab=signals&claimType=2#signal-s9");
+  assert.match(detail, /returnTo=%2Fexploration%3Ftab%3Dsignals%26claimType%3D2%23signal-s9/);
+  const back = workingContextHref("/exploration?tab=signals", detail, true);
+  assert.equal(back, "/exploration?tab=signals&claimType=2#signal-s9");
+});

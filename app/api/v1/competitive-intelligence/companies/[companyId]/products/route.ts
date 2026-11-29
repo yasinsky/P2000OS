@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { applyProductAction, parseProductAction } from "@/lib/competitive-intelligence/company-product-overrides";
 import { ciErrorResponse, readRequestObject } from "@/lib/competitive-intelligence/http";
+import { refreshLinksAfterWrite } from "@/lib/competitive-intelligence/partner-server";
 import { getCiRepository } from "@/lib/competitive-intelligence/repository";
 import { CiValidationError } from "@/lib/competitive-intelligence/types";
 
@@ -20,7 +21,8 @@ export async function POST(
     if (!company) throw new CiValidationError("The company could not be found.", "COMPANY_NOT_FOUND", 404);
     if (company.status !== "active") throw new CiValidationError("Archived companies are read-only. Restore the company to edit its products.", "COMPANY_ARCHIVED", 409);
     await applyProductAction(repository.db, companyId, input);
-    return NextResponse.json({ companyId, action: input.action, url: input.url });
+    // Hidden, renamed or added products change which statements link to them.
+    return NextResponse.json({ companyId, action: input.action, url: input.url, ...(await refreshLinksAfterWrite(companyId)) });
   } catch (error) {
     return ciErrorResponse(error);
   }

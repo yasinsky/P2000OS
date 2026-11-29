@@ -1,7 +1,7 @@
 "use client";
 
 import type { CiCompany } from "../../../lib/competitive-intelligence/types";
-import type { CiProfileReviewGroup } from "../../../lib/competitive-intelligence/profile-review-queue";
+import { repeatedProposals, type CiProfileReviewGroup } from "../../../lib/competitive-intelligence/profile-review-queue";
 import { ProfileReview } from "./profile-review";
 import { CandidateSetReview } from "./candidate-review";
 
@@ -16,6 +16,7 @@ export function CompanyProfileReviewQueue({
   company: CiCompany;
   reviews: CiProfileReviewGroup[];
 }) {
+  const repeats = repeatedProposals(reviews);
   return (
     <div className="ci-review-list">
       {reviews.map((review, index) => {
@@ -24,7 +25,7 @@ export function CompanyProfileReviewQueue({
         switch (review.kind) {
           case "scan":
           case "proposal":
-            return <ProfileReview key={key} company={company} review={review} position={position} />;
+            return <ProfileReview key={key} company={company} review={review} position={position} repeats={repeats} />;
           case "event":
           case "signal":
             return <CandidateSetReview key={key} company={company} review={review} position={position} />;
