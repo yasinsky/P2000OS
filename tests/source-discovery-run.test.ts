@@ -83,3 +83,23 @@ test("acquirePublicDocument turns an RSS feed into dated evidence lines", async 
   assert.equal(document.title, "Vicosight Release Notes");
   assert.equal(document.normalizedContent, "2025-10-14 · Finnish SBR · https://release-notes.example.com/finnish");
 });
+
+test("discovery retries a rate-limited home page, then falls back to the sitemap, then explains the 429", async () => {
+  const base = { company: { id: "c1", name: "Tangelo", websiteUrl: "https://tangelo-software.com/", legalEntities: [] }, existingCanonicalUrls: new Set<string>(), retryDelayMs: 0, throttle: createHostThrottle({ now: () => 0, sleep: async () => {} }), async addSource() {} };
+  let homeCalls = 0;
+  const limited = async () => { homeCalls += 1; throw new SourceAcquisitionError("The source returned HTTP 429.", "SOURCE_HTTP_ERROR", 429); };
+  const sitemap = `<urlset><url><loc>https://tangelo-software.com/resources/a</loc></url></urlset>`;
+  const withSitemap = (async (input: RequestInfo | URL) => String(input).endsWith("/sitemap.xml") ? new Response(sitemap, { status: 200 }) : new Response("", { status: 404 })) as typeof fetch;
+  const result = await runSourceDiscovery({
+    ...base, fetcher: withSitemap,
+    acquire: async (url) => (url === "https://tangelo-software.com/" ? limited() : pages[url] ?? Promise.reject(new SourceAcquisitionError("nope", "SOURCE_HTTP_ERROR", 404))),
+  });
+  assert.equal(homeCalls, 2, "home page retried once");
+  assert.ok(result.proposals.length > 0, "sitemap candidates still proposed");
+
+  const empty = (async () => new Response("", { status: 404 })) as typeof fetch;
+  await assert.rejects(
+    runSourceDiscovery({ ...base, fetcher: empty, acquire: limited }),
+    (error: unknown) => error instanceof SourceAcquisitionError && error.code === "SOURCE_RATE_LIMITED",
+  );
+});
