@@ -1,7 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import type { CiCompany } from "../../../lib/competitive-intelligence/types";
-import { repeatedProposals, type CiProfileReviewGroup } from "../../../lib/competitive-intelligence/profile-review-queue";
+import { repeatedProposalDetails, type CiProfileReviewGroup, type SharedCopyDecisions } from "../../../lib/competitive-intelligence/profile-review-queue";
 import { ProfileReview } from "./profile-review";
 import { CandidateSetReview } from "./candidate-review";
 
@@ -16,7 +17,9 @@ export function CompanyProfileReviewQueue({
   company: CiCompany;
   reviews: CiProfileReviewGroup[];
 }) {
-  const repeats = repeatedProposals(reviews);
+  const { counts: repeats, keys: copyKeys } = repeatedProposalDetails(reviews);
+  // A decision made once can be shared with the same proposal in the other sets; each set still applies on its own.
+  const [shared, setShared] = useState<SharedCopyDecisions>({});
   return (
     <div className="ci-review-list">
       {reviews.map((review, index) => {
@@ -25,7 +28,7 @@ export function CompanyProfileReviewQueue({
         switch (review.kind) {
           case "scan":
           case "proposal":
-            return <ProfileReview key={key} company={company} review={review} position={position} repeats={repeats} />;
+            return <ProfileReview key={key} company={company} review={review} position={position} repeats={repeats} copyKeys={copyKeys} shared={shared} onShare={(key, choice) => setShared((state) => ({ ...state, [key]: choice }))} />;
           case "event":
           case "signal":
             return <CandidateSetReview key={key} company={company} review={review} position={position} />;
