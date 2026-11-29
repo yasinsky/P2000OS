@@ -26,7 +26,7 @@ test("signal and event extraction never read captured error pages, unless a pers
     await run("INSERT INTO ci_evidence_labels (evidence_id, label, created_at) VALUES ('fixed', ?, '2026-10-01')", USABLE_LABEL);
 
     const { D1SignalRepository } = loadServerModule<typeof import("../lib/competitive-intelligence/signals-repository")>("lib/competitive-intelligence/signals-repository.ts", stubs);
-    const signals = await new D1SignalRepository(db as unknown as D1Database).listSignalEvidence("co", 10);
+    const signals = await new D1SignalRepository(db as unknown as D1Database, {} as never).listSignalEvidence("co", 10);
     assert.deepEqual(signals.map((item) => item.id).sort(), ["fixed", "real"]);
 
     const { listEvidenceForEvents } = loadServerModule<typeof import("../lib/competitive-intelligence/events-repository")>("lib/competitive-intelligence/events-repository.ts", stubs);
