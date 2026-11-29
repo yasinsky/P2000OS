@@ -1,5 +1,6 @@
 import { getServerAiRouter } from "../ai-routing/service";
 import { getCiRepository } from "./repository";
+import { runLinkRefreshAfterWrite } from "./links-after-write";
 import { linkCompanyEntities, productsFromSite } from "./entity-linking";
 import { runPartnerProposal } from "./partner-proposal";
 import { runRegulationProposal } from "./regulation-proposal";
@@ -35,6 +36,11 @@ export async function refreshLinksForCompany(companyId: string) {
     listProducts: productsFromSite(repository.db, company),
     listRegulations: async () => (await repository.listRegulations()).filter((item) => item.state === "tracked"),
   });
+}
+
+/** Brings a company's links up to date after accepted content or products changed; never throws. */
+export function refreshLinksAfterWrite(companyId: string) {
+  return runLinkRefreshAfterWrite(companyId, refreshLinksForCompany);
 }
 
 /** Rewrites the links of every active company, after the set of tracked regulations changed. */
