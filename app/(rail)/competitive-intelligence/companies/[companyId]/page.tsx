@@ -18,6 +18,7 @@ import { evidenceHref } from "../../../../../lib/competitive-intelligence/eviden
 import { CompanyLogo } from "../../../../../components/company-logo";
 import { CompanyProfileCard } from "../../../../../components/rail/company-profile-card";
 import { listCompanyProducts } from "../../../../../lib/competitive-intelligence/company-products";
+import { impactLabel, sourceImpact } from "../../../../../lib/competitive-intelligence/source-impact";
 import { IDENTITY_CONFIRMED_NOTE, isIdentityHeld } from "../../../../../lib/competitive-intelligence/source-identity";
 import { companyProfileReviewQueue, reviewCountLabel } from "../../../../../lib/competitive-intelligence/profile-review-queue";
 import {
@@ -499,6 +500,14 @@ async function loadRegister(companyId: string) {
 
 async function SourcesTab({ companyId, active, category }: { companyId: string; active: boolean; category: "competitor" | "industry_governance" }) {
   const register = await loadRegister(companyId);
+  // For held sources, say how much was already collected before the mismatch was noticed.
+  const impacts = new Map<string, string>();
+  if (register) {
+    const db = getCiRepository().db;
+    await Promise.all(register
+      .filter((row) => row.kind === "source" && isIdentityHeld({ monitoringState: row.monitoringState, registerNote: row.note }))
+      .map(async (row) => { try { impacts.set(row.id, impactLabel(await sourceImpact(db, row.id))); } catch (error) { logFailure("page", "company.source_impact", error); } }));
+  }
   return (
     <>
       <Section
@@ -515,6 +524,7 @@ async function SourcesTab({ companyId, active, category }: { companyId: string; 
               : active && isIdentityHeld({ monitoringState: row.monitoringState, registerNote: row.note })
                 ? <div className="flex flex-col items-start gap-1">
                     <Badge tone="warning">Held: may be another organisation</Badge>
+                    {impacts.get(row.id) ? <span className="text-xs text-ink-muted">{impacts.get(row.id)}</span> : null}
                     <ApiActionButton endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/register`} method="PATCH" body={{ monitoringState: "monitor", registerNote: IDENTITY_CONFIRMED_NOTE }} pendingLabel="Saving…" success="Source confirmed; capture resumes.">This is the right organisation</ApiActionButton>
                   </div>
                 : active
