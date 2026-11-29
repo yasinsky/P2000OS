@@ -11,7 +11,7 @@ import { knowledgeCompanyIds, type ScopeCompany } from "../../lib/scope";
 import { selectedSourceIds, statementReturnHref, type StatementFilters } from "../../lib/statement-filters";
 import { MAX_CHAT_STATEMENTS, chatCoverageText, planChatInput, type ChatCoverage } from "../../lib/chat-coverage";
 import { DismissButton } from "./archive-controls";
-import { Select, Switch } from "./interactive";
+import { Modal, Select, Switch } from "./interactive";
 import { Button, Card, CompanyChip, Pill } from "./primitives";
 import { EvidenceGapSearch } from "./evidence-gap-search";
 import { ChatTimelineCandidates } from "./chat-timeline-candidates";
@@ -62,6 +62,8 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
   const [messages, setMessages] = useState<Message[]>([{ role: "ai", text: INTRO }]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  // A cited excerpt opens here first, so the answer stays on screen; the full evidence page is one click further.
+  const [preview, setPreview] = useState<{ statement: Statement; originHref?: string } | null>(null);
   const log = useRef<HTMLDivElement>(null);
   // Resume this tab's conversation after a reload or a visit to an evidence page; saved after every change.
   const restored = useRef(false);
@@ -214,7 +216,7 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
                   {message.citations.map((id) => {
                     const cited = message.references?.find((statement) => statement.id === id);
                     return cited
-                      ? <Link prefetch={false} key={id} href={`/competitive-intelligence/evidence/${cited.evidenceId}`} currentHref={message.originHref} className="rounded bg-surface px-1.5 py-0.5 text-brand-ink hover:underline">{cited.companyName} · {cited.sourceTitle.slice(0, 32)}</Link>
+                      ? <button type="button" key={id} onClick={() => setPreview({ statement: cited, originHref: message.originHref })} className="rounded bg-surface px-1.5 py-0.5 text-brand-ink hover:underline">{cited.companyName} · {cited.sourceTitle.slice(0, 32)}</button>
                       : null;
                   })}
                 </p>
@@ -237,6 +239,15 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
           ))}
           {busy ? <p className="mr-8 rounded-lg bg-subtle p-3 text-sm text-ink-muted">Reading the statements…</p> : null}
         </div>
+        <Modal open={Boolean(preview)} onClose={() => setPreview(null)} title={preview ? `${preview.statement.companyName} · ${preview.statement.sourceTitle}` : "Source"}>
+          {preview ? (
+            <div className="space-y-3">
+              <blockquote className="border-l-2 border-line-strong pl-3 text-sm text-ink">“{preview.statement.text}”</blockquote>
+              <p className="text-xs text-ink-muted">A verbatim excerpt stored from this source.</p>
+              <Link prefetch={false} href={`/competitive-intelligence/evidence/${preview.statement.evidenceId}`} currentHref={preview.originHref} className="text-sm text-brand-ink underline">Open the full evidence page →</Link>
+            </div>
+          ) : null}
+        </Modal>
         <div className="mb-2 flex flex-wrap gap-1.5">
           {EXAMPLES.map((example) => <button key={example} type="button" disabled={busy} onClick={() => void send(example)} className="rounded-full border border-line-strong px-2.5 py-0.5 text-xs text-ink-muted hover:text-ink disabled:opacity-50">{example}</button>)}
         </div>
