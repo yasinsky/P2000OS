@@ -1,4 +1,5 @@
 import { perWorkspace } from "../workspace/server";
+import { ERROR_PAGE_SQL } from "./capture-quality";
 import type { CiEvent, CiEventCitation, CiEventInsert, CiEventState, CiEventType } from "./events";
 import { getCiRepository } from "./repository";
 
@@ -373,6 +374,7 @@ export async function listEvidenceForEvents(db: D1Database, companyId: string, l
     FROM ci_evidence e
     WHERE e.company_id = ? AND e.duplicate_of_id IS NULL
       AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
+      AND NOT ${ERROR_PAGE_SQL}
     ORDER BY CASE WHEN EXISTS (
         SELECT 1 FROM ci_evidence_products p WHERE p.evidence_id = e.id AND p.product_type = 'event'
       ) THEN 1 ELSE 0 END,
