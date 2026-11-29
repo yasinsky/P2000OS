@@ -12,7 +12,7 @@ import { PageHeader } from "../../../../components/rail/primitives";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
 import { openCapturedEmailCount, pendingRegulationNameCount } from "../../../../lib/competitive-intelligence/pending-counts";
 import { listImportableEmails } from "../../../../lib/dataset-files-import";
-import { pendingDecisionGroups } from "../../../../lib/competitive-intelligence/pending-decisions";
+import { countWithUnit, pendingDecisionGroups } from "../../../../lib/competitive-intelligence/pending-decisions";
 import { operationHref } from "../../../../lib/competitive-intelligence/operation-navigation";
 
 export const metadata: Metadata = { title: "Issue Center · Market dossier" };
@@ -116,7 +116,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
             {decisionGroups.map((group) => (
               <li key={group.kind} id={group.kind === "partners" ? "pending-partners" : undefined}>
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className="font-medium">{group.label} · {group.count === null ? "unavailable" : group.count === undefined ? "not counted here" : `${group.count} ${group.unit}`}</span>
+                  <span className="font-medium">{group.label} · {group.count === null ? "unavailable" : group.count === undefined ? "not counted here" : countWithUnit(group.count, group.unit)}</span>
                   <Link prefetch={false} className="text-link" href={group.href}>{group.count ? "Open" : "Open place"}</Link>
                 </div>
                 {group.kind !== "company_review" && group.items.length ? <ul className="mt-1 list-disc pl-5 text-ink-muted">{group.items.map((item) => <li key={item.href}><Link prefetch={false} className="text-link" href={item.href}>{item.label}</Link> · {item.count} {group.unit}</li>)}</ul> : null}
