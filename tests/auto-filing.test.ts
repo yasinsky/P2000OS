@@ -75,3 +75,13 @@ test("an event set with nothing left to review is completed, not left awaiting r
   await fileNewEvidence({ ...run.value, listProposedEvents: async () => (calls++ === 0 ? [{ id: "event", confidence: 80 }] : []) } as unknown as AutoFilingDependencies, now);
   assert.deepEqual(run.completed, ["ev"]);
 });
+
+import { reviewStatus } from "../lib/competitive-intelligence/auto-filing";
+
+test("review status is one coherent label, never accepted plus unreviewed", () => {
+  assert.equal(reviewStatus({ state: "accepted", reviewedAt: null }).label, "Filed by AI, awaiting your check");
+  assert.equal(reviewStatus({ state: "accepted", reviewedAt: "2026-11-01" }).label, "Accepted and reviewed");
+  assert.equal(reviewStatus({ state: "accepted", reviewedAt: null, origin: "manual" }).label, "Accepted (entered by hand)");
+  assert.equal(reviewStatus({ state: "proposed", reviewedAt: null }).tone, "warning");
+  assert.equal(reviewStatus({ state: "rejected", reviewedAt: null }).label, "Rejected");
+});
