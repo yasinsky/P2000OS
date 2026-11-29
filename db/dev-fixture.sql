@@ -26,7 +26,7 @@ WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60)
 INSERT OR IGNORE INTO ci_signals (id, company_id, statement, normalized_statement, claim_type, confidence, state, reviewed_at, created_at)
 SELECT 'fx-sig-' || i, 'fx-north', 'Northwind states claim number ' || i || ' about reporting for finance teams.', 'northwind states claim number ' || i, (i % 4) + 1, 80, 'accepted', '2026-11-05', '2026-11-05' FROM n;
 INSERT OR IGNORE INTO ci_signal_evidence (signal_id, evidence_id, span_id, excerpt, created_at)
-SELECT id, 'fx-ev-pricing', 'span-' || id, 'CFOs in the EU get audit-ready reporting.', '2026-11-05' FROM ci_signals WHERE id LIKE 'fx-sig-%';
+SELECT id, 'fx-ev-pricing', 'span-' || id, 'CFOs in the EU get audit-ready reporting.', '2026-11-05' FROM ci_signals WHERE id GLOB 'fx-sig-[0-9]*';
 INSERT OR IGNORE INTO ci_signal_relations (signal_id, relation_type, value) VALUES
   ('fx-sig-1', 'role', 'CFO'), ('fx-sig-2', 'role', 'CFO'), ('fx-sig-3', 'geography', 'EU');
 
@@ -68,3 +68,13 @@ INSERT OR IGNORE INTO ci_signals (id, company_id, statement, normalized_statemen
 INSERT OR IGNORE INTO ci_signal_evidence (signal_id, evidence_id, span_id, excerpt, created_at) VALUES
   ('fx-sig-p1', 'fx-ev-pricing', 'span-p1', 'Enterprise plans include iXBRL tagging', '2026-11-06'),
   ('fx-sig-p2', 'fx-ev-pricing', 'span-p2', 'Enterprise plans include iXBRL tagging', '2026-11-07');
+
+-- Two pending profile scans for our own company proposing the same Context text (repeat across sets).
+INSERT OR IGNORE INTO ci_company_profile_scan_runs (id, company_id, trigger, status, company_updated_at, instruction_version, schema_version, scan_version, started_at, completed_at) VALUES
+  ('fx-scan-1', 'fx-self', 'manual', 'pending_review', '2026-11-01', '1', '1', '1', '2026-11-06', '2026-11-06'),
+  ('fx-scan-2', 'fx-self', 'manual', 'pending_review', '2026-11-01', '1', '1', '1', '2026-11-07', '2026-11-07');
+INSERT OR IGNORE INTO ci_company_field_suggestions (id, scan_id, company_id, field_name, operation, suggested_value_json, confidence, rationale, evidence_references_json, status) VALUES
+  ('fx-sug-1a', 'fx-scan-1', 'fx-self', 'notes', 'replace', '"Cloud reporting suite for finance teams."', 90, 'Stated on the home page.', '[]', 'pending'),
+  ('fx-sug-1b', 'fx-scan-1', 'fx-self', 'legalEntities', 'add', '["Acme Reporting Ltd"]', 70, 'Footer legal name.', '[]', 'pending'),
+  ('fx-sug-2a', 'fx-scan-2', 'fx-self', 'notes', 'replace', '"Cloud  reporting suite for finance teams."', 88, 'Stated on the about page.', '[]', 'pending'),
+  ('fx-sug-2b', 'fx-scan-2', 'fx-self', 'socialUrls', 'add', '["https://social.example/acme"]', 65, 'Linked in the footer.', '[]', 'pending');
