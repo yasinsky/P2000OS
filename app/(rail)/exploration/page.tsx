@@ -213,8 +213,8 @@ async function EvidenceTab({ params, scope }: { params: Record<string, string | 
         <Card key={group.companyId} title={`${group.companyName}${companies.find((company) => company.id === group.companyId)?.category === "industry_governance" ? " · Regulatory market context" : ""} · ${group.rows.length} version${group.rows.length === 1 ? "" : "s"}`} actions={group.rows[0].companyStatus === "archived" ? <Pill>Archived · read-only</Pill> : undefined}>
           <ul className="divide-y divide-line">
             {group.rows.map((item) => (
-              <li key={item.id} className="flex items-start gap-2">
-                <Link prefetch={false} href={`/competitive-intelligence/evidence/${item.id}`} className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-3 py-3 hover:bg-subtle">
+              <li key={item.id} id={`evidence-${item.id}`} className="flex scroll-mt-24 items-start gap-2">
+                <Link prefetch={false} anchor={`evidence-${item.id}`} href={`/competitive-intelligence/evidence/${item.id}`} className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-3 py-3 hover:bg-subtle">
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-ink">{item.title}</p>
                     <p className="text-xs text-ink-muted">Version {item.versionNumber} · {formatCiDate(item.publishedAt ?? item.retrievedAt)}{item.duplicateOfId ? " · exact duplicate linked" : ""}</p>
