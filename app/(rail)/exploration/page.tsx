@@ -243,7 +243,7 @@ async function EvidenceTab({ params, scope }: { params: Record<string, string | 
 
 async function SignalsTab({ params, scope }: { params: Record<string, string | string[] | undefined>; scope: string | undefined }) {
   const filters = parseSignalFilters({
-    company: single(params.company), claimType: single(params.claimType), stage: single(params.stage), relation: single(params.relation),
+    company: single(params.company), claimType: single(params.claimType), stage: single(params.stage), relation: single(params.relation), linked: single(params.linked),
   });
   const repository = getCiRepository();
   const companies = await safe("signal_companies", () => repository.listCompanies());
@@ -298,14 +298,14 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
   const briefs = new Map(visible.map((signal) => [signal.id, buildChangeBrief(
     { id: signal.id, companyId: signal.companyId, claimType: signal.claimType, relations: signal.relations, links: links?.get(signal.id) ?? [] }, peers ?? [], selfId)] as const));
   const relation = single(params.relation);
-  const signalsHref = (omit: Array<"company" | "claimType" | "stage" | "relation" | "geo" | "evidence" | "signal"> = []) => {
+  const signalsHref = (omit: Array<"company" | "claimType" | "stage" | "relation" | "geo" | "evidence" | "signal" | "linked"> = []) => {
     const drop = new Set(omit);
     const keep = (key: typeof omit[number], value: string | undefined) => (drop.has(key) ? undefined : value);
     const url = explorationHref({
       tab: "signals", scope, marketContext: includesMarketContext(params.market),
       company: keep("company", filters.companyId), claimType: keep("claimType", filters.claimType ? String(filters.claimType) : undefined),
       stage: keep("stage", filters.stage), relation: keep("relation", relation), geo: keep("geo", geoFilterParam(geoScopes) ?? undefined),
-      evidence: keep("evidence", single(params.evidence)),
+      evidence: keep("evidence", single(params.evidence)), linked: keep("linked", single(params.linked)),
     });
     return drop.has("signal") || !single(params.signal) ? url : `${url}&signal=${encodeURIComponent(single(params.signal)!)}`;
   };
@@ -315,6 +315,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
     claimType: filters.claimType, stageLabel: filters.stage ? CI_BUYING_STAGES.find(([slug]) => slug === filters.stage)?.[1] ?? filters.stage : null,
     relation: relation ?? null, relationLabel: relation ? (exactRelation?.label ?? `Relation: ${CI_SIGNAL_RELATION_LABELS[relation as keyof typeof CI_SIGNAL_RELATION_LABELS] ?? relation}`) : null,
     geoLabel: geoScopes.length ? geoScopes.join(", ") : null, evidenceTitle: single(params.evidence) ? "one evidence item" : null, signalId: single(params.signal) ?? null,
+    linkedLabel: filters.entityKind ? `Linked ${filters.entityKind}: ${[...(links?.values() ?? [])].flat().find((link) => link.entityId === filters.entityId)?.entityName ?? filters.entityId}` : null,
   });
   const narrowed = chips.length > 0 || Boolean(scope);
   return (
@@ -359,7 +360,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
             </select>
           </label>
           <Button type="submit" variant="outlined">Apply</Button>
-          <Link prefetch={false} href={signalsHref(["company", "claimType", "stage", "relation", "geo", "evidence", "signal"])} className="text-sm text-brand-ink hover:underline">Clear filters</Link>
+          <Link prefetch={false} href={signalsHref(["company", "claimType", "stage", "relation", "geo", "evidence", "signal", "linked"])} className="text-sm text-brand-ink hover:underline">Clear filters</Link>
         </form>
         {chips.length ? (
           <ul aria-label="Active filters" className="mt-3 flex flex-wrap gap-2">
@@ -382,7 +383,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                 <div className="flex flex-wrap items-center gap-2">
                   <Pill tone="info">{signal.companyName}</Pill>
                   {companies.find((company) => company.id === signal.companyId)?.category === "industry_governance" ? <Pill>Regulatory market context</Pill> : null}
-                  {(links?.get(signal.id) ?? []).map((link) => <Pill key={`${link.entityKind}:${link.entityId}`} tone={link.entityKind === "partner" ? "success" : link.entityKind === "regulation" ? "warning" : "info"}>{link.entityKind === "partner" ? "Partner" : link.entityKind === "regulation" ? "Regulation" : link.entityKind === "format" ? "Format" : link.entityKind === "certification" ? "Certification" : "Product"} · {link.entityName}</Pill>)}
+                  {(links?.get(signal.id) ?? []).map((link) => <Link prefetch={false} key={`${link.entityKind}:${link.entityId}`} href={explorationHref({ tab: "signals", scope, marketContext: includesMarketContext(params.market), linked: `${link.entityKind}:${link.entityId}` })} title="Show every signal linked to this"><Pill tone={link.entityKind === "partner" ? "success" : link.entityKind === "regulation" ? "warning" : "info"}>{link.entityKind === "partner" ? "Partner" : link.entityKind === "regulation" ? "Regulation" : link.entityKind === "format" ? "Format" : link.entityKind === "certification" ? "Certification" : "Product"} · {link.entityName}</Pill></Link>)}
                   {isAutoFiled(signal) ? <AutoFiledControls entity="signal" id={signal.id} /> : null}
                 </div>
                 <p className="mt-3 text-base text-ink">{signal.statement}</p>
@@ -456,7 +457,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
           </p>
           {signalsEmptyKind(narrowed) === "no_match" ? (
             <p className="mt-2 flex flex-wrap gap-3 text-sm">
-              {chips.length ? <Link prefetch={false} href={signalsHref(["company", "claimType", "stage", "relation", "geo", "evidence", "signal"])} className="text-brand-ink underline">Clear filters</Link> : null}
+              {chips.length ? <Link prefetch={false} href={signalsHref(["company", "claimType", "stage", "relation", "geo", "evidence", "signal", "linked"])} className="text-brand-ink underline">Clear filters</Link> : null}
               {scope ? <Link prefetch={false} href={explorationHref({ tab: "signals", marketContext: includesMarketContext(params.market) })} className="text-brand-ink underline">Show all organisations</Link> : null}
             </p>
           ) : null}

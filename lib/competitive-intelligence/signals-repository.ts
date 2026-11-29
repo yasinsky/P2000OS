@@ -77,6 +77,9 @@ export interface SignalFilters {
   stage?: string;
   relationType?: string;
   relationValue?: string;
+  /** Only signals linked to this product, partner, regulation, format or certification. */
+  entityKind?: string;
+  entityId?: string;
   /** Market ids to match (already expanded to their members), by a stored targeting affinity. */
   geoMarkets?: string[];
   /** Only signals with no stored targeting affinity (market not identified). */
@@ -476,6 +479,11 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
       where.push(`EXISTS (SELECT 1 FROM ci_signal_relations r WHERE r.signal_id = s.id AND r.relation_type = ?${filters.relationValue ? " AND r.value = ?" : ""})`);
       values.push(filters.relationType);
       if (filters.relationValue) values.push(filters.relationValue);
+    }
+    if (filters.entityKind && filters.entityId) {
+      if (!(await this.tableExists("ci_entity_links"))) return { where, values, none: true };
+      where.push("EXISTS (SELECT 1 FROM ci_entity_links l WHERE l.subject_type = 'signal' AND l.subject_id = s.id AND l.entity_kind = ? AND l.entity_id = ?)");
+      values.push(filters.entityKind, filters.entityId);
     }
     if (filters.geoMarkets?.length || filters.geoUnknown) {
       // Coarse prefilter; the page refines it with resolveAffinity so conflicts and weak hints are judged the same way everywhere.
