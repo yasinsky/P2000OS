@@ -61,6 +61,8 @@ function restrictCompanies(where: string[], values: unknown[], column: string, c
 }
 
 const PUBLIC_ACQUISITIONS = ["public_source", "backfill", "company_profile_scan", "search_grounded_discovery", "user_selected_public_snapshot"];
+import { ERROR_PAGE_SQL, looksLikeErrorPage } from "./capture-quality";
+
 const NOT_DISCOVERY = "COALESCE(json_extract(e.metadata_json, '$.acquisition'), '') != 'search_grounded_discovery'";
 
 function text(value: unknown) {
@@ -951,11 +953,11 @@ export class D1CompetitiveIntelligenceRepository {
     const values: unknown[] = [];
     restrictCompanies(where, values, "e.company_id", options.companyIds);
     if (!options.includeDiscovery) where.push(NOT_DISCOVERY);
-    if (options.attentionOnly) where.push("((SELECT pr.status FROM ci_processing_runs pr WHERE pr.evidence_id = e.id ORDER BY pr.started_at DESC LIMIT 1) IN ('failed', 'running', 'pending', 'unresolved', 'pending_review') OR length(trim(e.normalized_content)) = 0 OR json_extract(e.metadata_json, '$.file.textReady') = 0)");
+    if (options.attentionOnly) where.push(`(${ERROR_PAGE_SQL} OR (SELECT pr.status FROM ci_processing_runs pr WHERE pr.evidence_id = e.id ORDER BY pr.started_at DESC LIMIT 1) IN ('failed', 'running', 'pending', 'unresolved', 'pending_review') OR length(trim(e.normalized_content)) = 0 OR json_extract(e.metadata_json, '$.file.textReady') = 0)`);
     const page = await this.readPage(`
       SELECT e.id, e.title, e.company_id AS companyId, c.name AS companyName,
         e.retrieved_at AS retrievedAt, e.published_at AS publishedAt,
-        e.metadata_json AS metadataJson, length(trim(e.normalized_content)) > 0 AS hasText,
+        e.metadata_json AS metadataJson, length(trim(e.normalized_content)) > 0 AS hasText, substr(e.normalized_content, 1, 2100) AS contentHead,
         (SELECT pr.status FROM ci_processing_runs pr WHERE pr.evidence_id = e.id
           ORDER BY pr.started_at DESC LIMIT 1) AS processingStatus,
         (SELECT GROUP_CONCAT(l.label, '||') FROM ci_evidence_labels l WHERE l.evidence_id = e.id) AS labels
@@ -967,7 +969,9 @@ export class D1CompetitiveIntelligenceRepository {
       const metadata = json<{ acquisition?: string; emailId?: string; file?: { name?: string; type?: string; textReady?: boolean } }>(row.metadataJson, {});
       const type = metadata.file?.type === "pdf" || metadata.file?.type === "pptx" || metadata.file?.type === "md" ? metadata.file.type : metadata.file?.type === "eml" || metadata.emailId || metadata.acquisition === "email_intelligence_extraction" ? "eml" : "web";
       const processing = text(row.processingStatus);
-      const status = filePreparationStatus(processing, Boolean(row.hasText) && metadata.file?.textReady !== false);
+      const labels = text(row.labels) ? String(row.labels).split("||") : [];
+      const errorPage = looksLikeErrorPage({ title: String(row.title), text: String(row.contentHead ?? ""), labels }) !== null;
+      const status = filePreparationStatus(processing, Boolean(row.hasText) && metadata.file?.textReady !== false, errorPage);
       rows.push({
         id: String(row.id),
         name: String(row.title),
@@ -976,7 +980,7 @@ export class D1CompetitiveIntelligenceRepository {
         companyId: String(row.companyId),
         companyName: String(row.companyName),
         status,
-        labels: text(row.labels) ? String(row.labels).split("||") : [],
+        labels,
         date: text(row.publishedAt) ?? String(row.retrievedAt).slice(0, 10),
         needsAttention: status !== "Text ready",
       });
@@ -990,7 +994,7 @@ export class D1CompetitiveIntelligenceRepository {
   }
 
   async listStatementSourcesPage(options: PageOptions & { evidenceIds?: string[] } = {}): Promise<ResultPage<StatementSource>> {
-    const where = ["c.status = 'active'", "e.duplicate_of_id IS NULL", "NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)", NOT_DISCOVERY];
+    const where = ["c.status = 'active'", "e.duplicate_of_id IS NULL", "NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)", NOT_DISCOVERY, `NOT ${ERROR_PAGE_SQL}`];
     const values: unknown[] = [];
     restrictCompanies(where, values, "e.company_id", options.companyIds);
     if (options.evidenceIds !== undefined) {
@@ -1255,6 +1259,15 @@ export class D1CompetitiveIntelligenceRepository {
 
   async clearStatementSentiment(key: string) {
     await this.db.prepare("DELETE FROM ci_statement_sentiment WHERE statement_key = ?").bind(key).run();
+  }
+
+  async evidenceLabels(evidenceId: string): Promise<string[]> {
+    const result = await this.db.prepare("SELECT label FROM ci_evidence_labels WHERE evidence_id = ?").bind(evidenceId).all<Row>();
+    return result.results.map((row) => String(row.label));
+  }
+
+  async addEvidenceLabel(evidenceId: string, label: string, now: string) {
+    await this.db.prepare("INSERT OR IGNORE INTO ci_evidence_labels (evidence_id, label, created_at) VALUES (?, ?, ?)").bind(evidenceId, label, now).run();
   }
 
   async setEvidenceLabels(evidenceId: string, labels: string[], now: string) {

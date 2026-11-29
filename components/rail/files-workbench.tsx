@@ -18,7 +18,7 @@ type Preview = { markdown: string; sourceHtml: string | null; originalUrl: strin
 type PreviewTab = "Markdown" | "Source" | "Metadata";
 
 const statusTone: Record<DatasetFileRow["status"], PillTone> = {
-  "Source stored": "neutral", "Text ready": "success", "Needs review": "warning",
+  "Source stored": "neutral", "Text ready": "success", "Looks like an error page": "warning", "Needs review": "warning",
   Unresolved: "warning", Processing: "info", Failed: "danger",
 };
 /** Offered on files whose AI analysis did not finish: retry in place, with the likely cause and where to fix it. */
