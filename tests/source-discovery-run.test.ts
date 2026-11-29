@@ -103,3 +103,17 @@ test("discovery retries a rate-limited home page, then falls back to the sitemap
     (error: unknown) => error instanceof SourceAcquisitionError && error.code === "SOURCE_RATE_LIMITED",
   );
 });
+
+test("discovery falls back to web-search pages (own domain only) when the site blocks the crawler", async () => {
+  const throttle = createHostThrottle({ now: () => 0, sleep: async () => {} });
+  const empty = (async () => new Response("", { status: 404 })) as typeof fetch;
+  const result = await runSourceDiscovery({
+    company: { id: "c1", name: "Tangelo", websiteUrl: "https://tangelo-software.com/", legalEntities: [] },
+    existingCanonicalUrls: new Set<string>(), retryDelayMs: 0, throttle, fetcher: empty,
+    acquire: async (url) => { throw new SourceAcquisitionError("blocked", "SOURCE_HTTP_ERROR", 429); },
+    searchPages: async () => ["https://tangelo-software.com/resources/a", "https://evil.example.com/resources/"],
+    async addSource() {},
+  });
+  assert.deepEqual(result.proposals.map((p) => p.url), ["https://tangelo-software.com/resources/"]);
+  assert.match(result.proposals[0].note, /web search/);
+});

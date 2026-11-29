@@ -3,6 +3,26 @@ import { getCompetitiveIntelligenceService } from "./service";
 import { runSourceDiscovery } from "./source-discovery-server";
 import { CiValidationError } from "./types";
 import { normalizePublicUrl } from "./validation";
+import { runTavilySearch } from "./tavily-discovery";
+import { providerKey } from "../credentials/runtime";
+import { assertWithinMonthlyCap } from "../monthly-cap";
+import { workspaceDb } from "../workspace/server";
+
+/** Finds pages on the company's own domain via Tavily when the site blocks our crawler. */
+async function searchCompanyPages({ domain, companyName }: { domain: string; companyName: string }) {
+  const apiKey = providerKey("tavily");
+  if (!apiKey) return [];
+  await assertWithinMonthlyCap(workspaceDb(), new Date(), ["tavily"]);
+  const response = await runTavilySearch({
+    query: `${companyName} release notes changelog newsroom blog documentation help center`,
+    apiKey,
+    searchDepth: "basic",
+    maxResults: 20,
+    includeAnswer: false,
+    includeDomains: [domain],
+  });
+  return (response?.results ?? []).map((result) => result.url).filter((url): url is string => Boolean(url));
+}
 
 /**
  * "Find official sources": discovers, identity-checks and (for Tier A confirmed
@@ -20,6 +40,7 @@ export async function discoverCompanySources(companyId: string) {
   return runSourceDiscovery({
     company,
     existingCanonicalUrls: new Set(existing.map((source) => source.canonicalUrl)),
+    searchPages: searchCompanyPages,
     async addSource({ url, label, sourceClass, note }) {
       const source = await ci.createSource(companyId, { url: normalizePublicUrl(url), label, sourceType: sourceClass });
       await repository.updateSourceRegister(source.id, { registerNote: note, monitoringState: "monitor" }, new Date().toISOString());
