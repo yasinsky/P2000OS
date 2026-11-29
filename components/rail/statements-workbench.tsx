@@ -2,6 +2,7 @@
 
 import { WorkingContextLink as Link } from "./working-context-link";
 import { useEffect, useRef, useState } from "react";
+import { browserSessionStore, loadAskSession, saveAskSession } from "../../lib/ask-session";
 import { CI_TAXONOMY } from "../../lib/competitive-intelligence/types";
 import { lensMatches } from "../../lib/personas/lens";
 import type { Statement, StatementSource } from "../../lib/statements";
@@ -25,7 +26,7 @@ const themeLabel = new Map<string, string>(CI_TAXONOMY.map(([slug, label]) => [s
 const INTRO = "Ask a question about the statements in scope. Add your own context to make future answers more precise.";
 const EXAMPLES = ["How does pricing differ?", "What security claims are made?"];
 
-export function StatementsWorkbench({ sources: initialSources, statements: initialStatements, companies, lens, initialFilters, returnHref, scope, marketContext = true }: {
+export function StatementsWorkbench({ sources: initialSources, statements: initialStatements, companies, lens, initialFilters, returnHref, scope, marketContext = true, sessionKey }: {
   sources: Source[];
   statements: Statement[];
   companies: Company[];
@@ -34,6 +35,8 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
   returnHref: string;
   scope?: string;
   marketContext?: boolean;
+  /** Where this tab keeps the conversation (includes the workspace id); absent means do not keep it. */
+  sessionKey?: string;
 }) {
   const [capturedSources, setCapturedSources] = useState<StatementSource[]>([]);
   const [capturedStatements, setCapturedStatements] = useState<Statement[]>([]);
@@ -60,6 +63,18 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const log = useRef<HTMLDivElement>(null);
+  // Resume this tab's conversation after a reload or a visit to an evidence page; saved after every change.
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!sessionKey) return;
+    const snapshot = loadAskSession<Message>(browserSessionStore(), sessionKey);
+    if (snapshot) { setMessages(snapshot.messages); setInput(snapshot.input); setReadingIds(snapshot.readingIds); }
+    restored.current = true;
+  }, [sessionKey]);
+  useEffect(() => {
+    if (!sessionKey || !restored.current) return;
+    saveAskSession(browserSessionStore(), sessionKey, { messages, input, readingIds }, messages.length <= 1);
+  }, [sessionKey, messages, input, readingIds]);
   const currentHref = statementReturnHref(returnHref, { q, theme, sentiment: "All", sources: selection });
 
   const companyOf = (id: string) => companies.find((company) => company.id === id);
