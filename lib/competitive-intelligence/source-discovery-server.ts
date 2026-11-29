@@ -60,6 +60,12 @@ export interface SourceDiscoveryDeps {
   fetcher?: FetchLike;
   acquire?: (url: string) => Promise<AcquiredDocument>;
   throttle?: ReturnType<typeof createHostThrottle>;
+  /**
+   * Fallback page finder for sites that block our crawler: returns URLs on the company's
+   * own domain that a web search knows about. Only used when the home page and sitemap
+   * both yielded nothing.
+   */
+  searchPages?: (input: { domain: string; companyName: string }) => Promise<string[]>;
   /** Pause before retrying a rate-limited home page. */
   retryDelayMs?: number;
   /** Persists an auto-enabled source; only called for Tier A confirmed sources. */
@@ -152,6 +158,20 @@ export async function runSourceDiscovery(deps: SourceDiscoveryDeps): Promise<Sou
     }
   }
 
+  let searchedFallback = false;
+  if (homeError && sitemapEntries.length === 0 && deps.searchPages && websiteHost) {
+    try {
+      const found = await deps.searchPages({ domain: websiteHost, companyName: company.name });
+      // Search hits are accepted only on the company's own registrable domain.
+      for (const url of found) {
+        const host = hostOf(url);
+        if (host && registrableDomain(host) === registrableDomain(websiteHost)) sitemapEntries.push(url);
+      }
+      searchedFallback = sitemapEntries.length > 0;
+    } catch {
+      // Search is best-effort; fall through to the rate-limit error below.
+    }
+  }
   if (homeError && sitemapEntries.length === 0) {
     throw new SourceAcquisitionError(
       "The company website is rate-limiting automated requests (HTTP 429), so sources could not be discovered. Try again in a few minutes, or add sources manually.",
@@ -263,6 +283,12 @@ export async function runSourceDiscovery(deps: SourceDiscoveryDeps): Promise<Sou
       note,
       errorCode: null,
     });
+  }
+  if (searchedFallback) {
+    result.proposals = result.proposals.map((proposal) => ({
+      ...proposal,
+      note: `${proposal.note} Found through web search because the site blocks automated access.`.trim(),
+    }));
   }
   return result;
 }
