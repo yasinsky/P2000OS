@@ -2103,7 +2103,7 @@ export class D1CompetitiveIntelligenceRepository {
         c.status AS companyStatus,
         s.created_at AS createdAt, s.updated_at AS updatedAt
       FROM ci_sources s JOIN ci_companies c ON c.id = s.company_id
-      WHERE s.enabled = 1 AND c.status = 'active'
+      WHERE s.enabled = 1 AND c.status = 'active' AND NOT (s.monitoring_state = 'blocked' AND COALESCE(s.register_note, '') LIKE 'Identity mismatch:%')
         ${options.competitorsOnly ? "AND c.category = 'competitor' AND s.monitoring_state = 'monitor'" : ""}
         AND (s.next_due_at IS NULL OR s.next_due_at <= ?)
       ORDER BY COALESCE(s.next_due_at, s.created_at) LIMIT ?

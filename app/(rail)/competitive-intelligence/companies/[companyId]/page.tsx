@@ -18,6 +18,7 @@ import { evidenceHref } from "../../../../../lib/competitive-intelligence/eviden
 import { CompanyLogo } from "../../../../../components/company-logo";
 import { CompanyProfileCard } from "../../../../../components/rail/company-profile-card";
 import { listCompanyProducts } from "../../../../../lib/competitive-intelligence/company-products";
+import { IDENTITY_CONFIRMED_NOTE, isIdentityHeld } from "../../../../../lib/competitive-intelligence/source-identity";
 import { companyProfileReviewQueue, reviewCountLabel } from "../../../../../lib/competitive-intelligence/profile-review-queue";
 import {
   EvidenceCard,
@@ -502,7 +503,12 @@ async function SourcesTab({ companyId, active, category }: { companyId: string; 
             editable={active}
             action={(row) => row.kind !== "source"
               ? null
-              : active
+              : active && isIdentityHeld({ monitoringState: row.monitoringState, registerNote: row.note })
+                ? <div className="flex flex-col items-start gap-1">
+                    <Badge tone="warning">Held: may be another organisation</Badge>
+                    <ApiActionButton endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/register`} method="PATCH" body={{ monitoringState: "monitor", registerNote: IDENTITY_CONFIRMED_NOTE }} pendingLabel="Saving…" success="Source confirmed; capture resumes.">This is the right organisation</ApiActionButton>
+                  </div>
+                : active
                 ? <ApiActionButton endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/scan`} pendingLabel="Capturing…" success="Source check completed.">Capture now</ApiActionButton>
                 : <Badge tone="neutral">Suspended</Badge>}
           />
