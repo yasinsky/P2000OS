@@ -3,7 +3,7 @@
  * `linksStale: true`. The write stands; this tells the person what is out of date and where to retry
  * (Refresh links on the company page), instead of leaving the failure invisible.
  */
-export function staleLinksNotice(endpoint: string, result: { linksStale?: unknown }) {
+export function staleLinksNotice(endpoint: string, result: { linksStale?: unknown; [key: string]: unknown }) {
   if (result.linksStale !== true) return null;
   const companyId = /\/companies\/([^/?#]+)/.exec(endpoint)?.[1];
   return {
