@@ -105,3 +105,13 @@ test("the same proposal in two sets is flagged on both, ignoring case and spacin
 test("a single set never flags its own proposals", () => {
   assert.deepEqual(repeatedProposals(companyProfileReviewQueue([scan], [])), {});
 });
+
+import { repeatedProposalDetails } from "../lib/competitive-intelligence/profile-review-queue";
+
+test("copies of one proposal share a key, so one decision can reach them all", () => {
+  const second = { ...scan, id: "scan-2", suggestions: [{ ...suggestion, id: "field-2" }], knowledgeCandidates: [] };
+  const { counts, keys } = repeatedProposalDetails(companyProfileReviewQueue([scan, second], []));
+  assert.equal(keys.field, keys["field-2"]);
+  assert.equal(counts.field, 1);
+  assert.equal(keys.fact, undefined);
+});

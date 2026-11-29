@@ -37,6 +37,11 @@ function normaliseProposal(value: string | string[]) {
  * same normalised text), so the card can say "Also proposed in 2 other sets".
  */
 export function repeatedProposals(groups: CiProfileReviewGroup[]): Record<string, number> {
+  return repeatedProposalDetails(groups).counts;
+}
+
+/** The same scan as repeatedProposals, plus each repeated item's proposal key so copies can share one decision. */
+export function repeatedProposalDetails(groups: CiProfileReviewGroup[]): { counts: Record<string, number>; keys: Record<string, string> } {
   const setsByKey = new Map<string, Set<string>>();
   const keyOf = new Map<string, string>();
   for (const group of groups) {
@@ -58,12 +63,16 @@ export function repeatedProposals(groups: CiProfileReviewGroup[]): Record<string
     }
   }
   const repeats: Record<string, number> = {};
+  const keys: Record<string, string> = {};
   for (const [id, key] of keyOf) {
     const others = (setsByKey.get(key)?.size ?? 1) - 1;
-    if (others > 0) repeats[id] = others;
+    if (others > 0) { repeats[id] = others; keys[id] = key; }
   }
-  return repeats;
+  return { counts: repeats, keys };
 }
+
+/** One decision shared with every copy of the same proposal, keyed by proposal key. */
+export type SharedCopyDecisions = Record<string, { decision: "accept" | "reject"; reason?: string }>;
 
 export function repeatLabel(others: number) {
   return `Also proposed in ${others} other set${others === 1 ? "" : "s"}`;

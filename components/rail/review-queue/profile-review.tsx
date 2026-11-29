@@ -10,6 +10,7 @@ import type {
 } from "../../../lib/competitive-intelligence/types";
 import {
   repeatLabel,
+  type SharedCopyDecisions,
   reviewEndpoint,
   type CiProfileReviewGroup,
 } from "../../../lib/competitive-intelligence/profile-review-queue";
@@ -54,7 +55,7 @@ const FIELD_LABELS: Record<string, string> = {
 type ProfileGroup = Extract<CiProfileReviewGroup, { kind: "scan" | "proposal" }>;
 
 /** Scan and evidence-proposal reviews: field suggestions plus (for scans) knowledge facts, applied together. */
-export function ProfileReview({ company, review, position, repeats = {} }: { company: CiCompany; review: ProfileGroup; position?: { index: number; total: number }; repeats?: Record<string, number> }) {
+export function ProfileReview({ company, review, position, repeats = {}, copyKeys = {}, shared = {}, onShare }: { company: CiCompany; review: ProfileGroup; position?: { index: number; total: number }; repeats?: Record<string, number>; copyKeys?: Record<string, string>; shared?: SharedCopyDecisions; onShare?: (key: string, choice: SharedCopyDecisions[string]) => void }) {
   const scan = review.kind === "scan" ? review.source : null;
   const proposal = review.kind === "proposal" ? review.source : null;
   const router = useRouter();
@@ -79,6 +80,23 @@ export function ProfileReview({ company, review, position, repeats = {} }: { com
     resetKnowledge();
     setConflicted(false);
   }, [company.updatedAt, resetFields, resetKnowledge]);
+  const [shareIds, setShareIds] = useState<Record<string, boolean>>({});
+  // Copies of a proposal decided in another set arrive here; a decision made in this set is never overwritten.
+  const copyIds = [...knowledgeCandidates.map((item) => item.id), ...suggestions.map((item) => item.id)];
+  const knowledgeIdSet = new Set(knowledgeCandidates.map((item) => item.id));
+  useEffect(() => {
+    for (const id of copyIds) {
+      const key = copyKeys[id];
+      const choice = key ? shared[key] : undefined;
+      if (!choice) continue;
+      const state = knowledgeIdSet.has(id) ? knowledge : fields;
+      const own = state.decisions[id];
+      if (own && own !== choice.decision) continue;
+      if (!own) state.decide(id, choice.decision);
+      if (choice.decision === "reject" && choice.reason && !state.reasons[id]) state.reason(id, choice.reason);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shared]);
   if (!suggestions.length && !knowledgeCandidates.length) return null;
   const currentValues = company as unknown as Record<string, unknown>;
   // Facts first, then field suggestions: one list, reviewed one card at a time.
@@ -99,12 +117,14 @@ export function ProfileReview({ company, review, position, repeats = {} }: { com
 
   function decide(id: string, decision: "accept" | "edit" | "reject") {
     stateFor(id).decide(id, decision);
+    if (shareIds[id] && copyKeys[id] && decision !== "edit") onShare?.(copyKeys[id]!, { decision });
     // Editing, and choosing between adding and replacing, keep the card open until the reviewer moves on.
     if (decision === "edit" || (decision === "accept" && offersMergeMode(id))) return focus.setOpenId(id);
     focus.advance(ids, blockingItems({ ids, decisions: { ...decisions, [id]: decision }, reasons }), id);
   }
   function giveReason(id: string, value: string) {
     stateFor(id).reason(id, value);
+    if (shareIds[id] && copyKeys[id]) onShare?.(copyKeys[id]!, { decision: "reject", reason: value });
     focus.advance(ids, blockingItems({ ids, decisions, reasons: { ...reasons, [id]: value } }), id);
   }
   const itemState = (id: string) => ({
@@ -117,6 +137,8 @@ export function ProfileReview({ company, review, position, repeats = {} }: { com
     onDecide: decide,
     onReason: giveReason,
     onDone: () => focus.advance(ids, blocking, id),
+    shareCopies: Boolean(shareIds[id]),
+    onShareCopies: (value: boolean) => setShareIds((state) => ({ ...state, [id]: value })),
   });
   function submit() {
     void act(
@@ -234,9 +256,11 @@ interface ItemState {
   onDone: () => void;
   /** Other pending sets that propose the same thing. */
   repeats?: number;
+  shareCopies?: boolean;
+  onShareCopies?: (value: boolean) => void;
 }
 
-export function KnowledgeCandidateCard({ candidate, open, status, pending, decision, edited, reason, onOpen, onDecide, onEdit, onReason, onDone, repeats }: ItemState & {
+export function KnowledgeCandidateCard({ candidate, open, status, pending, decision, edited, reason, onOpen, onDecide, onEdit, onReason, onDone, repeats, shareCopies, onShareCopies }: ItemState & {
   candidate: CiCompanyKnowledgeCandidate;
 }) {
   const outcome = factOutcome({ decision });
@@ -262,7 +286,7 @@ export function KnowledgeCandidateCard({ candidate, open, status, pending, decis
           onChange={onEdit}
         />
         <p className="ci-why"><strong>Why it was suggested:</strong> {candidate.rationale}</p>
-        {repeats ? <p className="ci-why"><strong>{repeatLabel(repeats)}.</strong> Decide here, then settle the copies in those sets.</p> : null}
+        {repeats ? <p className="ci-why"><strong>{repeatLabel(repeats)}.</strong> <label className="ml-1 inline-flex items-center gap-1"><input type="checkbox" checked={Boolean(shareCopies)} onChange={(event) => onShareCopies?.(event.target.checked)} /> Make the same decision for those copies</label> (each set is still applied on its own).</p> : null}
       </section>
       <section className="ci-rq-section">
         <h4>Evidence</h4>
@@ -280,7 +304,7 @@ export function KnowledgeCandidateCard({ candidate, open, status, pending, decis
 
 export function FieldSuggestionCard({
   suggestion, currentValue, mergeModeOffered, mergeMode, onMergeMode,
-  open, status, pending, decision, edited, reason, onOpen, onDecide, onEdit, onReason, onDone, repeats,
+  open, status, pending, decision, edited, reason, onOpen, onDecide, onEdit, onReason, onDone, repeats, shareCopies, onShareCopies,
 }: ItemState & {
   suggestion: CiCompanyFieldSuggestion;
   currentValue: unknown;
@@ -324,7 +348,7 @@ export function FieldSuggestionCard({
           </div>
         </div>
         <p className="ci-why"><strong>Why it was suggested:</strong> {suggestion.rationale}</p>
-        {repeats ? <p className="ci-why"><strong>{repeatLabel(repeats)}.</strong> Decide here, then settle the copies in those sets.</p> : null}
+        {repeats ? <p className="ci-why"><strong>{repeatLabel(repeats)}.</strong> <label className="ml-1 inline-flex items-center gap-1"><input type="checkbox" checked={Boolean(shareCopies)} onChange={(event) => onShareCopies?.(event.target.checked)} /> Make the same decision for those copies</label> (each set is still applied on its own).</p> : null}
       </section>
       <section className="ci-rq-section">
         <h4>Evidence</h4>
