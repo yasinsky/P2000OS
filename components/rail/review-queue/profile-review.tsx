@@ -9,6 +9,7 @@ import type {
   CiSuggestionMergeMode,
 } from "../../../lib/competitive-intelligence/types";
 import {
+  repeatLabel,
   reviewEndpoint,
   type CiProfileReviewGroup,
 } from "../../../lib/competitive-intelligence/profile-review-queue";
@@ -53,7 +54,7 @@ const FIELD_LABELS: Record<string, string> = {
 type ProfileGroup = Extract<CiProfileReviewGroup, { kind: "scan" | "proposal" }>;
 
 /** Scan and evidence-proposal reviews: field suggestions plus (for scans) knowledge facts, applied together. */
-export function ProfileReview({ company, review, position }: { company: CiCompany; review: ProfileGroup; position?: { index: number; total: number } }) {
+export function ProfileReview({ company, review, position, repeats = {} }: { company: CiCompany; review: ProfileGroup; position?: { index: number; total: number }; repeats?: Record<string, number> }) {
   const scan = review.kind === "scan" ? review.source : null;
   const proposal = review.kind === "proposal" ? review.source : null;
   const router = useRouter();
@@ -196,6 +197,7 @@ export function ProfileReview({ company, review, position }: { company: CiCompan
           key={candidate.id}
           candidate={candidate}
           {...itemState(candidate.id)}
+          repeats={repeats[candidate.id]}
           edited={knowledge.edits[candidate.id]}
           onEdit={knowledge.edit}
         />
@@ -206,6 +208,7 @@ export function ProfileReview({ company, review, position }: { company: CiCompan
           suggestion={suggestion}
           currentValue={currentValues[suggestion.fieldName]}
           {...itemState(suggestion.id)}
+          repeats={repeats[suggestion.id]}
           edited={fields.edits[suggestion.id]}
           onEdit={fields.edit}
           mergeModeOffered={Boolean(scan)}
@@ -229,9 +232,11 @@ interface ItemState {
   onEdit: (id: string, value: string) => void;
   onReason: (id: string, value: string) => void;
   onDone: () => void;
+  /** Other pending sets that propose the same thing. */
+  repeats?: number;
 }
 
-export function KnowledgeCandidateCard({ candidate, open, status, pending, decision, edited, reason, onOpen, onDecide, onEdit, onReason, onDone }: ItemState & {
+export function KnowledgeCandidateCard({ candidate, open, status, pending, decision, edited, reason, onOpen, onDecide, onEdit, onReason, onDone, repeats }: ItemState & {
   candidate: CiCompanyKnowledgeCandidate;
 }) {
   const outcome = factOutcome({ decision });
@@ -257,6 +262,7 @@ export function KnowledgeCandidateCard({ candidate, open, status, pending, decis
           onChange={onEdit}
         />
         <p className="ci-why"><strong>Why it was suggested:</strong> {candidate.rationale}</p>
+        {repeats ? <p className="ci-why"><strong>{repeatLabel(repeats)}.</strong> Decide here, then settle the copies in those sets.</p> : null}
       </section>
       <section className="ci-rq-section">
         <h4>Evidence</h4>
@@ -274,7 +280,7 @@ export function KnowledgeCandidateCard({ candidate, open, status, pending, decis
 
 export function FieldSuggestionCard({
   suggestion, currentValue, mergeModeOffered, mergeMode, onMergeMode,
-  open, status, pending, decision, edited, reason, onOpen, onDecide, onEdit, onReason, onDone,
+  open, status, pending, decision, edited, reason, onOpen, onDecide, onEdit, onReason, onDone, repeats,
 }: ItemState & {
   suggestion: CiCompanyFieldSuggestion;
   currentValue: unknown;
@@ -318,6 +324,7 @@ export function FieldSuggestionCard({
           </div>
         </div>
         <p className="ci-why"><strong>Why it was suggested:</strong> {suggestion.rationale}</p>
+        {repeats ? <p className="ci-why"><strong>{repeatLabel(repeats)}.</strong> Decide here, then settle the copies in those sets.</p> : null}
       </section>
       <section className="ci-rq-section">
         <h4>Evidence</h4>
