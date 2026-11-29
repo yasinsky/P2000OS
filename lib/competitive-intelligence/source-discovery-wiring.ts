@@ -41,7 +41,7 @@ async function searchCompanyPages({ domain, companyName }: { domain: string; com
     },
     latency_ms: Date.now() - startedAt,
     retry_count: 0,
-    status: response?.results?.length ? "success" : response ? "partial" : "error",
+    status: response?.results?.length ? "success" : response ? "partial" : "failed",
     request_id: response?.requestId,
     metadata: { operation: "source_discovery_page_search", domain, result_count: response?.results?.length ?? 0 },
     raw_usage: { provider_credits: credits },
