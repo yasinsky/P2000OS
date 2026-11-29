@@ -17,6 +17,7 @@ import { CI_REJECTION_REASONS, CI_TAXONOMY, type CiTaxonomySlug } from "../lib/c
 import { CLASSIFICATION_GROUPS, CLASSIFICATION_GUIDE, classificationLabel } from "../lib/competitive-intelligence/classification-guide";
 import { CompanyLogo } from "./company-logo";
 import { useToast, type ToastAction } from "./rail/toast";
+import { staleLinksNotice } from "../lib/competitive-intelligence/stale-links";
 import { explainProblem, type ProblemFix } from "../lib/problem-hints";
 import { WorkingContextLink } from "./rail/working-context-link";
 
@@ -116,9 +117,12 @@ export function useApiAction() {
             `The operation finished as ${result.status}. Open the scan status for details.`,
           ));
         }
+        const stale = staleLinksNotice(endpoint, result);
         setTone("success");
-        setMessage(options.success ?? "Saved.");
-        toast?.show({ message: options.success ?? "Saved.", tone: "success", action: options.toastAction?.(result) });
+        setMessage(stale ? `${options.success ?? "Saved."} ${stale.message}` : options.success ?? "Saved.");
+        toast?.show(stale
+          ? { message: `${options.success ?? "Saved."} ${stale.message}`, tone: "info", action: stale.action ?? options.toastAction?.(result) }
+          : { message: options.success ?? "Saved.", tone: "success", action: options.toastAction?.(result) });
         const redirect = options.redirect?.(result);
         if (redirect) router.push(redirect);
         router.refresh();
