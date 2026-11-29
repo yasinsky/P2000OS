@@ -47,7 +47,7 @@ test("an event shows the earlier event it updates and the later events that upda
   assert.match(render("e2"), /Thread[\s\S]*Updates[\s\S]*Atlas 4 shipped/);
   assert.match(render("e1"), /Updated by[\s\S]*Atlas 4 general availability/);
   assert.doesNotMatch(render("e1"), /Updates </);
-  assert.match(render("e2", new Map([[second.id, second]])), /an earlier event that is not in the current view/);
+  assert.match(render("e2", new Map([[second.id, second]])), /an earlier event outside the current view\. Open it/);
   const alone = event({ id: "e3", description: "Unrelated" });
   assert.equal(render("e3", new Map([[alone.id, alone]])), "", "an unlinked event has no thread");
 });

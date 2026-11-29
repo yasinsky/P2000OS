@@ -211,7 +211,7 @@ test("the file preview opens on Source (Markdown when no original is kept) with 
   const workbench = await readFile("components/rail/files-workbench.tsx", "utf8");
   assert.match(workbench, /\(\["Source", "Markdown", "Metadata"\] as const\)/);
   assert.match(workbench, /chosenTab \?\? \(hasSource \? "Source" : "Markdown"\)/);
-  assert.match(workbench, /setActive\(id\);\n    setTab\(null\);/, "opening a file resets to the default tab");
+  assert.match(workbench, /setActive\(id\);\n    setUrlParam\("file", id\);\n    setTab\(null\);/, "opening a file mirrors it in the URL and resets to the default tab");
 });
 
 test("regulator updates leave out profile-scan discovery reports but keep real updates and asked-for searches", async () => {
