@@ -19,7 +19,7 @@ import { CompanyLogo } from "../../../../../components/company-logo";
 import { CompanyProfileCard } from "../../../../../components/rail/company-profile-card";
 import { listCompanyProducts } from "../../../../../lib/competitive-intelligence/company-products";
 import { IDENTITY_CONFIRMED_NOTE, isIdentityHeld } from "../../../../../lib/competitive-intelligence/source-identity";
-import { companyProfileReviewQueue } from "../../../../../lib/competitive-intelligence/profile-review-queue";
+import { companyProfileReviewQueue, reviewCountLabel } from "../../../../../lib/competitive-intelligence/profile-review-queue";
 import {
   EvidenceCard,
   InsightCard,
@@ -101,6 +101,8 @@ export default async function CompanyPage({
   const linkCounts = partners ? await repository.entities.linkCounts(companyId).then((counts) => Object.fromEntries(counts)).catch(() => ({})) : {};
   const reviews = companyProfileReviewQueue(scans, proposals, query, { events: eventSets ?? [], signals: signalSets ?? [] });
   const pendingSuggestions = reviews.reduce((count, review) => count + review.pendingCount, 0);
+  const pendingSets = reviews.filter((review) => review.pendingCount > 0).length;
+  const pendingLabel = reviewCountLabel({ sets: pendingSets, decisions: pendingSuggestions });
   const collectedCount = latestScan?.evidence.filter((item) => item.evidenceId).length ?? 0;
   const failedCount = latestScan?.evidence.filter((item) => item.collectionStatus === "failed").length ?? 0;
   const primaryEvidence = evidence.filter((item) => !item.duplicateOfId);
@@ -160,7 +162,7 @@ export default async function CompanyPage({
       <div className="ci-profile-strip">
         <div><span>Website</span>{company.websiteUrl ? <a href={company.websiteUrl} target="_blank" rel="noreferrer">{new URL(company.websiteUrl).hostname} ↗</a> : <strong>Not configured</strong>}</div>
         <div><span>Latest profile scan</span><strong>{latestScan?.status.replaceAll("_", " ") ?? "Not scanned"}</strong></div>
-        <div><span>Pending decisions</span>{eventSets === null || signalSets === null ? <strong>Review count unavailable</strong> : <Link prefetch={false} href="#profile-review" className="text-link">{pendingSuggestions} · open review queue</Link>}</div>
+        <div><span>Pending decisions</span>{eventSets === null || signalSets === null ? <strong>Review count unavailable</strong> : <Link prefetch={false} href="#profile-review" className="text-link">{pendingLabel} · open review queue</Link>}</div>
         <div><span>Profile revisions</span><strong>{revisions.length}</strong></div>
       </div>
       {eventSets === null || signalSets === null ? <Unavailable what="Some proposal reviews; known profile reviews remain below" /> : null}
@@ -168,7 +170,7 @@ export default async function CompanyPage({
         <div id="profile-review">
           <div id="profile-scan-review" />
           <Section
-            title={`Review queue · ${pendingSuggestions} pending`}
+            title={`Review queue · ${pendingLabel}`}
             description="Work through one set at a time: open an item, read the evidence, decide. The next open item appears by itself. When a set is fully decided, apply it; nothing is saved before that."
           >
             <CompanyProfileReviewQueue company={company} reviews={reviews} />
@@ -178,7 +180,7 @@ export default async function CompanyPage({
       <Section title="Readiness & next steps" description="Material, decisions and accepted understanding are separate. AI, dated events and reports are optional.">
         <ul className="space-y-2 text-sm">
           <li><Link prefetch={false} className="text-link" href={`/exploration?tab=evidence&scope=${encodeURIComponent(company.id)}`}>Material: {briefEvidence.length} recent evidence records in the briefing input window (up to 20)</Link>.</li>
-          <li><Link prefetch={false} className="text-link" href="#profile-review">Review: {eventSets === null || signalSets === null ? "count unavailable; inspect known proposals" : `${pendingSuggestions} pending decisions`}</Link>.</li>
+          <li><Link prefetch={false} className="text-link" href="#profile-review">Review: {eventSets === null || signalSets === null ? "count unavailable; inspect known proposals" : pendingLabel}</Link>.</li>
           <li>Accepted understanding: {knowledgeItems.length} profile knowledge items; {acceptedSignals === null ? "Signal count unavailable" : `${acceptedSignals.length} accepted Signals for active companies`}; {eventHistory === null ? "event count unavailable" : `${eventHistory.filter((event) => event.state === "accepted").length} accepted events`}. <Link prefetch={false} className="text-link" href={`/exploration?tab=signals&scope=${encodeURIComponent(company.id)}`}>Inspect Signals</Link> · <Link prefetch={false} className="text-link" href={`/context?tab=timeline&scope=${encodeURIComponent(company.id)}${company.status === "archived" ? "&showArchived=1" : ""}`}>Inspect Timeline</Link></li>
           <li><strong>{company.status === "archived" ? "Archived: restore before composing new outputs." : inputReadiness.status === "ready" ? "An evidence-backed briefing can be composed now." : "Briefing prerequisites are not met yet."}</strong> This is a deterministic check over the same 20-evidence / 12-insight window used by composition, not an AI request.</li>
         </ul>
@@ -317,7 +319,7 @@ export default async function CompanyPage({
           <FunnelCoverageBar coverage={funnel} />
         </Section>
       ) : null}
-      {partners ? <CompanyPartners companyId={company.id} partners={partners} canEdit={company.status === "active"} linkCounts={linkCounts} /> : null}
+      {partners ? <div id="company-partners" className="scroll-mt-24"><CompanyPartners companyId={company.id} partners={partners} canEdit={company.status === "active"} linkCounts={linkCounts} /></div> : null}
       <Section
         title={`Events · ${eventHistory?.filter((event) => event.state === "accepted" && !event.supersededById).length ?? 0} on the timeline`}
         description="Dated moments for the Context timeline. Extracted events wait for review; your own entries need a note on where they come from."

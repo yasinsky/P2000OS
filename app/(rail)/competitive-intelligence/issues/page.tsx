@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { WorkingContextLink } from "../../../../components/rail/working-context-link";
 import { ApiActionButton } from "../../../../components/competitive-intelligence-actions";
 import {
   ArchivedSnapshotForm,
@@ -9,6 +10,7 @@ import {
 import { Badge, Section } from "../../../../components/ui";
 import { PageHeader } from "../../../../components/rail/primitives";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
+import { pendingDecisionGroups } from "../../../../lib/competitive-intelligence/pending-decisions";
 import { operationHref } from "../../../../lib/competitive-intelligence/operation-navigation";
 
 export const metadata: Metadata = { title: "Issue Center · Market dossier" };
@@ -61,6 +63,11 @@ export default async function CompetitiveIntelligenceIssuesPage({
     (!query.evidence || issue.evidenceId === query.evidence)
   ));
   const reviews = activeOperations.filter((operation) => operation.state === "awaiting_review");
+  const partnerCounts = category === "review" ? await repository.entities.proposedPartnerCounts().catch(() => null) : null;
+  const decisionGroups = pendingDecisionGroups({
+    reviewSets: reviews.map((operation) => ({ companyId: operation.companyId ?? null, companyName: operation.companyName ?? null, href: operationHref(operation) })),
+    partners: partnerCounts,
+  });
   // One row per company: every waiting set of a company opens the same review queue.
   const reviewGroups = [...reviews.reduce((groups, operation) => {
     const key = operation.companyId ?? operation.id;
@@ -94,6 +101,21 @@ export default async function CompetitiveIntelligenceIssuesPage({
         })}
       </nav>
       {category === "review" ? (
+        <Section title="Everything waiting for a decision" description="Each kind has its own unit, so the numbers are not added together. Kinds marked not counted here open the place where those decisions are made.">
+          <ul id="pending-decisions" className="space-y-3 text-sm">
+            {decisionGroups.map((group) => (
+              <li key={group.kind} id={group.kind === "partners" ? "pending-partners" : undefined}>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="font-medium">{group.label} · {group.count === null ? "unavailable" : group.count === undefined ? "not counted here" : `${group.count} ${group.unit}`}</span>
+                  <Link prefetch={false} className="text-link" href={group.href}>{group.count ? "Open" : "Open place"}</Link>
+                </div>
+                {group.kind !== "company_review" && group.items.length ? <ul className="mt-1 list-disc pl-5 text-ink-muted">{group.items.map((item) => <li key={item.href}><Link prefetch={false} className="text-link" href={item.href}>{item.label}</Link> · {item.count} {group.unit}</li>)}</ul> : null}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
+      {category === "review" ? (
         <Section title="Awaiting your decision" description={`${reviews.length} review set${reviews.length === 1 ? "" : "s"} across ${reviewGroups.length} compan${reviewGroups.length === 1 ? "y" : "ies"}. A set is one extraction run with suggestions to accept, edit or reject; open a company to work through its sets.`}>
           <div className="ci-issue-list">
             {reviewGroups.length ? reviewGroups.map((group) => {
@@ -109,7 +131,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
                       <ul>{group.map((operation) => <li key={operation.id}>{operation.message} <code>{operation.id}</code></li>)}</ul>
                     </details>
                   </div>
-                  <Link prefetch={false} className="button secondary" href={operationHref(first)}>Open review queue</Link>
+                  <WorkingContextLink className="button secondary" href={operationHref(first)}>Open review queue</WorkingContextLink>
                 </article>
               );
             }) : <div className="empty-state"><strong>No reviews are waiting</strong><p>Empty valid proposals are recorded as honest outcomes and do not become failures.</p></div>}
@@ -149,7 +171,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
                   issue.companyId &&
                   issue.scanId
                     ? <ProfileScanRetryAction issue={issue} />
-                    : <Link prefetch={false} className="button primary" href={issue.primaryActionRoute}>{issue.primaryAction}</Link>}
+                    : <WorkingContextLink className="button primary" href={issue.primaryActionRoute}>{issue.primaryAction}</WorkingContextLink>}
                   {issue.evidenceId && issue.safeErrorCode === "RETRY_LIMIT_REACHED" ? (
                     <ApiActionButton
                       endpoint={`/api/v1/competitive-intelligence/evidence/${issue.evidenceId}/process`}
@@ -173,7 +195,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
                     <strong>Other allowed actions</strong>
                     {issue.alternativeActions.map((action, index) => (
                       action.route
-                        ? <Link prefetch={false} key={`${action.label}-${index}`} href={action.route}>{action.label}</Link>
+                        ? <WorkingContextLink key={`${action.label}-${index}`} href={action.route}>{action.label}</WorkingContextLink>
                         : action.action
                           ? <IssueResolutionAction key={`${action.label}-${index}`} issueId={issue.id} action={action.action}>{action.label}</IssueResolutionAction>
                           : null

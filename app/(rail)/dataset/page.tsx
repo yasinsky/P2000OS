@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { reviewCountLabel } from "../../../lib/competitive-intelligence/profile-review-queue";
 import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
 import { ApiActionButton, CompanyProfileScanAction } from "../../../components/competitive-intelligence-actions";
 import { CompanyLogo } from "../../../components/company-logo";
@@ -131,7 +132,7 @@ async function FilesTab({ params, attention, scope, scopeCompanies }: { params: 
       <ResultPagination page={all} href={paramsHref("/dataset", params)} label="Files" />
       <p className="text-xs text-ink-muted">File search, labels and bulk selection apply to this page. Use the page links to inspect more matching files.</p>
     </> : null}
-    <FilesWorkbench rows={rows} archivedRows={archived?.items ?? []} companies={scopeCompanies} attentionOnly={attention} emailCapture={isAdmin()} />
+    <FilesWorkbench rows={rows} archivedRows={archived?.items ?? []} companies={scopeCompanies} attentionOnly={attention} emailCapture={isAdmin()} initialFile={typeof params.file === "string" ? params.file : null} />
     {archived ? <ResultPagination page={archived} href={paramsHref("/dataset", params)} pageKey="archivePage" label="Archived files" /> : <Unavailable what="Archived files" />}
   </>;
 }
@@ -214,8 +215,8 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
                     <Pill tone={status.tone}>{status.label}</Pill>
                   </Link>
                   {company.status === "active" && waiting.get(company.id) ? (
-                    <Link prefetch={false} href={`/competitive-intelligence/companies/${company.id}#profile-review`} title="Suggestions waiting for your accept, edit or reject" className="rounded-full bg-brand-tint px-3 py-1 text-xs font-medium text-brand-ink hover:underline">
-                      {waiting.get(company.id)} to review
+                    <Link prefetch={false} href={`/competitive-intelligence/companies/${company.id}#profile-review`} title="Candidate sets waiting for your accept, edit or reject. Open the company to see the individual decisions." className="rounded-full bg-brand-tint px-3 py-1 text-xs font-medium text-brand-ink hover:underline">
+                      {reviewCountLabel({ sets: waiting.get(company.id) ?? 0 })}
                     </Link>
                   ) : null}
                   {company.status === "active" && company.scanState === "failed" ? <Link prefetch={false} href="/settings?tab=keys" className="whitespace-nowrap text-xs font-medium text-brand-ink hover:underline">Connect an AI key</Link> : null}

@@ -47,6 +47,18 @@ export class D1EntityRepository {
     return (await tableExists(this.db, "ci_company_partners")) && (await tableExists(this.db, "ci_entity_links"));
   }
 
+  /** Partner names awaiting a decision, per active company. Empty when partner tracking is not installed yet. */
+  async proposedPartnerCounts(): Promise<Array<{ companyId: string; companyName: string; count: number }>> {
+    if (!(await this.ready())) return [];
+    const { results } = await this.db.prepare(`
+      SELECT p.company_id AS companyId, c.name AS companyName, COUNT(*) AS count
+      FROM ci_company_partners p JOIN ci_companies c ON c.id = p.company_id
+      WHERE p.state = 'proposed' AND c.status = 'active'
+      GROUP BY p.company_id, c.name ORDER BY c.name
+    `).all<Row>();
+    return results.map((row) => ({ companyId: String(row.companyId), companyName: String(row.companyName), count: Number(row.count) }));
+  }
+
   async listPartners(companyId: string, states: PartnerState[] = ["accepted"]): Promise<CompanyPartner[]> {
     if (!(await this.ready()) || !states.length) return [];
     const { results } = await this.db.prepare(`

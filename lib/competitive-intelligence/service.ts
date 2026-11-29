@@ -7,6 +7,7 @@ import { parseFeed, type FeedEntry } from "./feed-adapter";
 import { detectFeedLinks } from "./source-discovery";
 import { isAutoFiled } from "./auto-filing";
 import { isIdentityHeld, sourceIdentityMismatch } from "./source-identity";
+import { looksLikeErrorPage } from "./capture-quality";
 import type { ArchiveAction, ArchiveEntity } from "./archive";
 import { isScanCadence, isScanDue } from "../regulator-schedule";
 import { classifyEvidenceText, normalizeEvidenceText, sha256 } from "./content";
@@ -2318,6 +2319,8 @@ export class CompetitiveIntelligenceService {
     if (!evidence || evidence.archivedAt) {
       throw new CiValidationError("Evidence not found.", "EVIDENCE_NOT_FOUND", 404);
     }
+    const errorReason = looksLikeErrorPage({ title: evidence.title, text: evidence.normalizedContent, labels: await this.repository.evidenceLabels(evidenceId) });
+    if (errorReason) throw new CiValidationError(`${errorReason} Check the page, then use "Mark as usable" if it is real content.`, "EVIDENCE_LOOKS_LIKE_ERROR_PAGE", 409);
     const operation = await this.beginOperation({
       operationType: "evidence_analysis",
       companyId: evidence.companyId,

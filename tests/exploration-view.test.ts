@@ -42,3 +42,19 @@ test("the Signals tab is an exploration tab with its own filters in the link", (
   });
   assert.deepEqual(parseSignalFilters({}), { companyId: undefined, claimType: undefined, stage: undefined, relationType: undefined, relationValue: undefined });
 });
+
+import { exactRelationOption, signalFilterChips, signalsEmptyKind } from "../lib/exploration-view";
+
+test("an exact relation value keeps its own select option and chip", () => {
+  assert.deepEqual(exactRelationOption("role:CFO", () => "Role"), { value: "role:CFO", label: "Role: CFO" });
+  assert.equal(exactRelationOption("role", () => "Role"), null);
+  assert.equal(exactRelationOption(undefined, () => "Role"), null);
+  const chips = signalFilterChips({ relation: "role:CFO", relationLabel: "Role: CFO", geoLabel: "Germany", claimType: 2 });
+  assert.deepEqual(chips.map((chip) => chip.key), ["claimType", "relation", "geo"]);
+});
+
+test("an empty Signals list distinguishes nothing yet from nothing matching", () => {
+  assert.equal(signalsEmptyKind(false), "none_yet");
+  assert.equal(signalsEmptyKind(true), "no_match");
+  assert.deepEqual(signalFilterChips({}), []);
+});

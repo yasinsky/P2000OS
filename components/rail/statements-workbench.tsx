@@ -187,33 +187,7 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
       </Card>
 
       <Card className="lg:col-span-4" title="Ask about the evidence">
-        <p className="mb-2 text-xs text-ink-muted">Reading sends only the disclosed stored excerpts to an approved confidential AI provider through the existing router (standard tier, up to $0.05 per task). Ordinary questions never search the web. Interpretations are not source Statements.</p>
-        <label id="evidence-reading" className="mb-2 block text-sm">Reading task
-          <select aria-label="Reading task" value={task} disabled={busy} onChange={(event) => { const value = event.target.value; if (value === "question" || value === "summarize" || value === "compare" || value === "statements") setTask(value); }} className="ml-2 rounded border border-line-strong bg-surface p-1">
-            <option value="question">Answer a question</option><option value="summarize">Summarize selected excerpts</option><option value="compare">Compare supported claims</option><option value="statements">Propose supporting Statements</option>
-          </select>
-        </label>
-        <label className="mb-2 flex items-start gap-2 text-xs"><input type="checkbox" checked={suggestTimeline} disabled={busy} onChange={(event) => setSuggestTimeline(event.target.checked)} />Also suggest Timeline candidates alongside the answer (optional confidential AI; up to $0.08 per organisation, {new Set(plan.statements.map((statement) => statement.companyId)).size} selected; up to ${(new Set(plan.statements.map((statement) => statement.companyId)).size * 0.08).toFixed(2)} extra). Saved as proposals only; review before accepting.</label>
-        {readingIds !== null ? <p role="status" className="mb-2 text-xs">{pool.length} selected excerpts eligible under current filters. <button type="button" className="text-brand-ink underline" onClick={() => setReadingIds(null)}>Use all eligible excerpts</button></p> : null}
-        {capturedSources.length ? <p className="mb-2 text-xs text-ink-muted">{capturedSources.length} reviewed source(s) loaded in this session in addition to the paged source list.</p> : null}
-        <div className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-2">
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-ink">Use current filters</p>
-            <p className="text-xs text-ink-muted">{chatCoverageText(plan.coverage)}</p>
-            {plan.coverage.eligible > plan.coverage.included && readingIds === null ? (
-              <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-ink">
-                Only {plan.coverage.included} of {plan.coverage.eligible} will be read. Focus the answer on one company:
-                {plan.coverage.companies.map((company) => (
-                  <button key={company.id} type="button" disabled={busy} className="rounded-full bg-subtle px-2 py-0.5 text-brand-ink underline" onClick={() => setReadingIds(pool.filter((statement) => statement.companyId === company.id).slice(0, MAX_CHAT_STATEMENTS).map((statement) => statement.id))}>
-                    {company.name} ({Math.min(company.eligible, MAX_CHAT_STATEMENTS)}{company.eligible > MAX_CHAT_STATEMENTS ? ` of ${company.eligible}` : ""})
-                  </button>
-                ))}
-              </p>
-            ) : null}
-            <p className="text-xs text-ink-muted">{narrow ? "Current filters and display order." : "All statements on this page; local filters ignored, source order retained."} {pool.length > MAX_CHAT_STATEMENTS ? `Only the first ${MAX_CHAT_STATEMENTS} will be read. Narrow filters to focus the answer; this is not exhaustive.` : ""}</p>
-          </div>
-          <Switch checked={narrow} onChange={setNarrow} label="Use current filters" />
-        </div>
+        <p className="mb-2 text-xs text-ink-muted">Answers use only stored excerpts and cite them. Up to $0.05 per question.</p>
         <div ref={log} className="mb-3 max-h-96 space-y-2 overflow-y-auto" aria-live="polite">
           {messages.map((message, index) => (
             <div key={index} className={message.role === "user" ? "ml-8 rounded-lg bg-brand-tint p-3 text-sm text-brand-ink" : `mr-8 rounded-lg p-3 text-sm ${"unresolved" in message && message.unresolved ? "bg-warning-tint text-warning" : "bg-subtle text-ink"}`}>
@@ -262,6 +236,38 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
           />
           <Button type="submit" disabled={busy || !input.trim()}>Send</Button>
         </form>
+        <details className="mt-3" open={readingIds !== null || task !== "question" || suggestTimeline || plan.coverage.eligible > plan.coverage.included}>
+          <summary className="cursor-pointer text-xs font-medium text-brand-ink">Reading options and coverage</summary>
+          <div className="mt-3">
+          <p className="mb-2 text-xs text-ink-muted">Reading sends only the disclosed stored excerpts to an approved confidential AI provider through the existing router (standard tier, up to $0.05 per task). Ordinary questions never search the web. Interpretations are not source Statements.</p>
+        <label id="evidence-reading" className="mb-2 block text-sm">Reading task
+          <select aria-label="Reading task" value={task} disabled={busy} onChange={(event) => { const value = event.target.value; if (value === "question" || value === "summarize" || value === "compare" || value === "statements") setTask(value); }} className="ml-2 rounded border border-line-strong bg-surface p-1">
+            <option value="question">Answer a question</option><option value="summarize">Summarize selected excerpts</option><option value="compare">Compare supported claims</option><option value="statements">Propose supporting Statements</option>
+          </select>
+        </label>
+        <label className="mb-2 flex items-start gap-2 text-xs"><input type="checkbox" checked={suggestTimeline} disabled={busy} onChange={(event) => setSuggestTimeline(event.target.checked)} />Also suggest Timeline candidates alongside the answer (optional confidential AI; up to $0.08 per organisation, {new Set(plan.statements.map((statement) => statement.companyId)).size} selected; up to ${(new Set(plan.statements.map((statement) => statement.companyId)).size * 0.08).toFixed(2)} extra). Saved as proposals only; review before accepting.</label>
+        {readingIds !== null ? <p role="status" className="mb-2 text-xs">{pool.length} selected excerpts eligible under current filters. <button type="button" className="text-brand-ink underline" onClick={() => setReadingIds(null)}>Use all eligible excerpts</button></p> : null}
+        {capturedSources.length ? <p className="mb-2 text-xs text-ink-muted">{capturedSources.length} reviewed source(s) loaded in this session in addition to the paged source list.</p> : null}
+        <div className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-2">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-ink">Use current filters</p>
+            <p className="text-xs text-ink-muted">{chatCoverageText(plan.coverage)}</p>
+            {plan.coverage.eligible > plan.coverage.included && readingIds === null ? (
+              <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-ink">
+                Only {plan.coverage.included} of {plan.coverage.eligible} will be read. Focus the answer on one company:
+                {plan.coverage.companies.map((company) => (
+                  <button key={company.id} type="button" disabled={busy} className="rounded-full bg-subtle px-2 py-0.5 text-brand-ink underline" onClick={() => setReadingIds(pool.filter((statement) => statement.companyId === company.id).slice(0, MAX_CHAT_STATEMENTS).map((statement) => statement.id))}>
+                    {company.name} ({Math.min(company.eligible, MAX_CHAT_STATEMENTS)}{company.eligible > MAX_CHAT_STATEMENTS ? ` of ${company.eligible}` : ""})
+                  </button>
+                ))}
+              </p>
+            ) : null}
+            <p className="text-xs text-ink-muted">{narrow ? "Current filters and display order." : "All statements on this page; local filters ignored, source order retained."} {pool.length > MAX_CHAT_STATEMENTS ? `Only the first ${MAX_CHAT_STATEMENTS} will be read. Narrow filters to focus the answer; this is not exhaustive.` : ""}</p>
+          </div>
+          <Switch checked={narrow} onChange={setNarrow} label="Use current filters" />
+        </div>
+          </div>
+        </details>
         <div className="mt-3 flex flex-wrap gap-2"><Button variant="outlined" disabled={busy} onClick={() => setSearchQuestion(input)}>Fill a gap with public search</Button><Button variant="outlined" disabled={busy || !plan.statements.length} onClick={() => setFindTimeline({ statements: plan.statements, scope, marketContext, question: input.trim() || "Find dated occurrences, deadlines and effective dates in these selected excerpts." })}>Find timeline candidates</Button></div>
       </Card>
       {findTimeline ? <Card className="lg:col-span-12"><ChatTimelineCandidates key={JSON.stringify([findTimeline.question, findTimeline.scope, findTimeline.marketContext, findTimeline.statements.map((statement) => statement.id)])} {...findTimeline} /></Card> : null}

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, type ComponentProps } from "react";
-import { workingContextHref } from "../../lib/working-context";
+import { returnLabel, workingContextHref } from "../../lib/working-context";
 
 type Props = Omit<ComponentProps<typeof Link>, "href"> & { href: string; back?: boolean; currentHref?: string };
 
@@ -11,7 +11,10 @@ function ResolvedLink({ href, back, currentHref, ...props }: Props) {
   const pathname = usePathname();
   const params = useSearchParams();
   const current = currentHref ?? `${pathname}${params.size ? `?${params}` : ""}`;
-  return <Link prefetch={false} {...props} href={workingContextHref(href, current, back)} />;
+  const resolved = workingContextHref(href, current, back);
+  // A Back link says where it really goes once a saved return destination replaces the default.
+  const label = back && resolved !== href ? returnLabel(resolved) : null;
+  return <Link prefetch={false} {...props} href={resolved}>{label ? `← Back to ${label}` : props.children}</Link>;
 }
 
 export function WorkingContextLink({ back, currentHref, ...props }: Props) {

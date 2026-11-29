@@ -1,7 +1,7 @@
 import { RegulationCandidates } from "../../../components/rail/regulation-candidates";
 import { providerKey } from "../../../lib/credentials/runtime";
 import { researchPointers } from "../../../lib/competitive-intelligence/regulation-research";
-import { regulationCandidates } from "../../../lib/competitive-intelligence/regulation-candidates";
+import { decidedRegulations, regulationCandidates } from "../../../lib/competitive-intelligence/regulation-candidates";
 import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
 import { CompanyLogo } from "../../../components/company-logo";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
@@ -121,6 +121,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
               ? "Background scanning is off. Use Capture in Dataset to check this regulator."
               : `Last scheduled scan: ${setting?.lastScheduledRunAt ? `${formatCiDate(setting.lastScheduledRunAt)}${setting.lastScheduledRunSummary ? ` (${setting.lastScheduledRunSummary})` : ""}` : "none yet"}. Next: ${nextRun ? when(nextRun) : "—"}.`;
             const channels = [...new Set((sources ?? []).filter((source) => source.companyId === regulator.id && source.enabled).map((source) => source.sourceType.replaceAll("_", " ")))];
+            const notMonitoring = Boolean(sources) && channels.length === 0 && cadence !== "off";
             return (
               <div key={regulator.id} className={`rounded-xl bg-surface p-4 shadow-sm ring-1 ${active ? "ring-2 ring-brand" : "ring-line"}`}>
                 <div className="flex items-center gap-2">
@@ -140,7 +141,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-ink-muted">
                   {channels.map((channel) => <span key={channel} className="rounded border border-line px-1.5 py-0.5 text-[11px]">{channel}</span>)}
-                  {settings && updateDates ? <span className="ml-auto rounded bg-subtle px-1.5 py-0.5 text-[11px]" title={scanStatus}>Scan: {describeCadence(cadence, dates)}</span> : <span className="text-warning">Scan cadence unavailable</span>}
+                  {notMonitoring ? <Link prefetch={false} href={`/competitive-intelligence/companies/${regulator.id}?tab=sources`} className="ml-auto rounded bg-warning-tint px-1.5 py-0.5 text-[11px] font-medium text-warning" title="A schedule is set, but this regulator has no enabled sources, so nothing is checked.">Not monitoring: add sources</Link> : settings && updateDates ? <span className="ml-auto rounded bg-subtle px-1.5 py-0.5 text-[11px]" title={scanStatus}>Scan: {describeCadence(cadence, dates)}</span> : <span className="text-warning">Scan cadence unavailable</span>}
                 </div>
                 {regulator.scanState === "failed" ? (
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-warning-tint px-3 py-2 text-xs text-warning">
@@ -238,6 +239,10 @@ async function loadRegulationScope() {
         ...found,
         ...proposals.filter((item) => !listed.has(item.slug)).map((item) => ({ slug: item.slug, name: item.name, kind: item.kind, mentions: 1, companies: [item.companyName], proposal: { excerpt: item.excerpt, confidence: item.confidence } })),
       ].map((candidate) => ({ ...candidate, research: research.get(candidate.slug) ? { summary: research.get(candidate.slug)!.summary, sources: research.get(candidate.slug)!.sources, involves: (involved.get(candidate.slug) ?? []).map((pointer) => pointer.name) } : undefined })),
+      decided: decidedRegulations(signals, regulations, (slug) => {
+        const stored = research.get(slug);
+        return stored ? { summary: stored.summary, sources: stored.sources, involves: (involved.get(slug) ?? []).map((pointer) => pointer.name) } : undefined;
+      }),
       researchAvailable: Boolean(providerKey("tavily")),
       tracked: regulations.filter((item) => item.state === "tracked" && item.kind === "regulation").map((item) => item.name),
       certifications: regulations.filter((item) => item.state === "tracked" && item.kind === "certification").map((item) => item.name),

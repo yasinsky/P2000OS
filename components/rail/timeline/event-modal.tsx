@@ -1,16 +1,15 @@
 "use client";
 
-import { isAutoFiled } from "../../../lib/competitive-intelligence/auto-filing";
+import { isAutoFiled, reviewStatus } from "../../../lib/competitive-intelligence/auto-filing";
 import { AutoFiledControls } from "../auto-filed-controls";
 import { useEffect, useState } from "react";
 import { CI_EVENT_TYPE_LABELS, formatEventDate, type CiEvent } from "../../../lib/competitive-intelligence/events";
 import { StatusMessage, useApiAction } from "../../competitive-intelligence-actions";
 import { Modal } from "../interactive";
 import { EventThread } from "./event-thread";
-import { Pill, type PillTone } from "../primitives";
+import { Pill } from "../primitives";
 import { WorkingContextLink } from "../working-context-link";
 
-const STATE_TONE: Record<CiEvent["state"], PillTone> = { accepted: "success", proposed: "warning", rejected: "neutral" };
 
 /**
  * Event detail, following the evidence-detail pattern: attributes first, then the
@@ -37,7 +36,7 @@ export function EventModal({ ids, events, readOnlyCompanyIds, onClose, onPick }:
                   <span className="block text-sm font-medium text-ink">{event.description}</span>
                   <span className="block text-xs text-ink-muted">{event.companyName} · {CI_EVENT_TYPE_LABELS[event.eventType]} · {formatEventDate(event)}</span>
                 </span>
-                <Pill tone={STATE_TONE[event.state]}>{event.state}</Pill>
+                <Pill tone={reviewStatus(event).tone}>{reviewStatus(event).label}</Pill>
               </button>
             </li>
           ))}
@@ -64,13 +63,13 @@ function EventDetail({ event, events, onPick, readOnly }: { event: CiEvent; even
         <Attribute label="Organisation">{event.companyName}{event.companyIsSelf ? " (you)" : ""}{event.companyArchived ? " · archived" : ""}</Attribute>
         <Attribute label="Type">{CI_EVENT_TYPE_LABELS[event.eventType]}{event.appearanceRole ? ` · ${event.appearanceRole}` : ""}</Attribute>
         <Attribute label="Date">{formatEventDate(event)} <span className="text-ink-muted">({event.datePrecision === "month" ? "month precision" : "exact day"})</span></Attribute>
-        <Attribute label="Review state"><Pill tone={STATE_TONE[event.state]}>{event.state}</Pill>{event.rejectionReason ? <span className="ml-2 text-ink-muted">{event.rejectionReason}</span> : null}</Attribute>
+        <Attribute label="Review state"><Pill tone={reviewStatus(event).tone}>{reviewStatus(event).label}</Pill>{event.rejectionReason ? <span className="ml-2 text-ink-muted">{event.rejectionReason}</span> : null}</Attribute>
         <Attribute label="Origin">{event.origin === "manual" ? "Entered by hand" : "Extracted from evidence"}</Attribute>
         {event.confidence != null ? <Attribute label="Confidence">{event.confidence}/100</Attribute> : null}
       </dl>
       {event.context ? <p className="text-ink">{event.context}</p> : null}
 
-      {isAutoFiled(event) ? <AutoFiledControls entity="event" id={event.id} /> : null}
+      {isAutoFiled(event) ? <div className="space-y-1"><AutoFiledControls entity="event" id={event.id} showPill={false} />{reviewStatus(event).hint ? <p className="text-xs text-ink-muted">{reviewStatus(event).hint}</p> : null}</div> : null}
       <section>
         <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-muted">Evidence</h3>
         {event.citations.length ? (

@@ -17,6 +17,15 @@ export function isAutoFiled(item: { state: string; reviewedAt: string | null; or
   return item.state === "accepted" && item.reviewedAt === null && item.origin !== "manual";
 }
 
+/** One review status for display, so "accepted" and "AI, unreviewed" never appear side by side. */
+export function reviewStatus(item: { state: string; reviewedAt: string | null; origin?: string }): { label: string; tone: "success" | "warning" | "neutral"; hint?: string } {
+  if (isAutoFiled(item)) return { label: "Filed by AI, awaiting your check", tone: "warning", hint: "Included in the Timeline until you reject it." };
+  if (item.state === "accepted") return { label: item.origin === "manual" ? "Accepted (entered by hand)" : "Accepted and reviewed", tone: "success" };
+  if (item.state === "proposed") return { label: "Proposed, awaiting review", tone: "warning" };
+  if (item.state === "rejected") return { label: "Rejected", tone: "neutral" };
+  return { label: item.state, tone: "neutral" };
+}
+
 export function shouldFileSignal(candidate: Pick<StoredSignalCandidate, "confidence" | "matchesSignalId">) {
   return candidate.confidence >= AUTO_FILE_MIN_CONFIDENCE && !candidate.matchesSignalId;
 }

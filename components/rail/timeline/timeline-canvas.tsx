@@ -1,5 +1,6 @@
 "use client";
 
+import { setUrlParam } from "../../../lib/url-state";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CI_EVENT_TYPE_LABELS, formatEventDate, type CiEvent } from "../../../lib/competitive-intelligence/events";
 import type { CiTrend } from "../../../lib/competitive-intelligence/events-repository";
@@ -31,7 +32,9 @@ export function TimelineCanvas({ layout, events, trends, trendCompanies, readOnl
   const [width, setWidth] = useState(0);
   const [labelWidth, setLabelWidth] = useState(WIDE_LABEL);
   const [scrollLeft, setScrollLeft] = useState(0);
-  const [open, setOpen] = useState<string[] | null>(initialEventId && events.some((event) => event.id === initialEventId) ? [initialEventId] : null);
+  const [open, setOpenState] = useState<string[] | null>(initialEventId && events.some((event) => event.id === initialEventId) ? [initialEventId] : null);
+  // The open event lives in the URL too, so an evidence citation's Back link can reopen it.
+  const setOpen = (next: string[] | null) => { setOpenState(next); setUrlParam("event", next?.[0] ?? null); };
   const [trendId, setTrendId] = useState<string | null>(null);
   const byId = useMemo(() => new Map(events.map((event) => [event.id, event])), [events]);
   const highlighted = useMemo(() => {

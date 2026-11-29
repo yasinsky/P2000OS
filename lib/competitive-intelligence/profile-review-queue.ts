@@ -19,6 +19,13 @@ export type CiProfileReviewGroup =
   | { kind: "event"; source: CiEventCandidateSet; pendingCount: number }
   | { kind: "signal"; source: CiSignalCandidateSet; pendingCount: number };
 
+/** Sets and decisions are different units; always say which one a number counts. */
+export function reviewCountLabel({ sets, decisions }: { sets: number; decisions?: number }): string {
+  const setText = `${sets} set${sets === 1 ? "" : "s"}`;
+  if (decisions === undefined) return `${setText} to review`;
+  return `${decisions} decision${decisions === 1 ? "" : "s"} in ${setText}`;
+}
+
 export type CiReviewGroupKind = CiProfileReviewGroup["kind"];
 
 export type CiReviewSelection = Partial<Record<CiReviewGroupKind, string>>;

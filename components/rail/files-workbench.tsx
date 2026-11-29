@@ -10,6 +10,7 @@ import { Button, Card, CompanyChip, Pill, type PillTone } from "./primitives";
 import { StatusMessage, useApiAction } from "../competitive-intelligence-actions";
 import { stalledWorkHint } from "../../lib/problem-hints";
 import { WorkingContextLink } from "./working-context-link";
+import { setUrlParam } from "../../lib/url-state";
 
 type Company = { id: string; name: string; self?: boolean };
 type FileAsset = { size: number; contentType: string; name: string };
@@ -17,7 +18,7 @@ type Preview = { markdown: string; sourceHtml: string | null; originalUrl: strin
 type PreviewTab = "Markdown" | "Source" | "Metadata";
 
 const statusTone: Record<DatasetFileRow["status"], PillTone> = {
-  "Source stored": "neutral", "Text ready": "success", "Needs review": "warning",
+  "Source stored": "neutral", "Text ready": "success", "Looks like an error page": "warning", "Needs review": "warning",
   Unresolved: "warning", Processing: "info", Failed: "danger",
 };
 /** Offered on files whose AI analysis did not finish: retry in place, with the likely cause and where to fix it. */
@@ -481,7 +482,7 @@ function FormatChip({ emoji, tone = "brand", children }: { emoji: string; tone?:
   );
 }
 
-export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOnly, emailCapture = true }: { rows: DatasetFileRow[]; archivedRows?: DatasetFileRow[]; companies: Company[]; attentionOnly: boolean; emailCapture?: boolean }) {
+export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOnly, emailCapture = true, initialFile = null }: { rows: DatasetFileRow[]; archivedRows?: DatasetFileRow[]; companies: Company[]; attentionOnly: boolean; emailCapture?: boolean; initialFile?: string | null }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const previewId = useId();
@@ -492,7 +493,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const [type, setType] = useState("All");
   const [attention, setAttention] = useState(attentionOnly);
   const [selected, setSelected] = useState<string[]>([]);
-  const [active, setActive] = useState<string | null>(null);
+  const [active, setActive] = useState<string | null>(initialFile && rows.some((row) => row.id === initialFile) ? initialFile : null);
   // null = the default: Source when the original is stored (or linked), otherwise the Markdown.
   const [chosenTab, setTab] = useState<PreviewTab | null>(null);
   const [previews, setPreviews] = useState<Record<string, Preview | "loading" | "error">>({});
@@ -526,6 +527,10 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
       (caught: unknown) => { if (active) setInventoryError(caught instanceof Error ? caught.message : "Could not load captured emails."); },
     );
     return () => { active = false; };
+  }, []);
+
+  // A returned-to or shared link names the file to preview; load it once.
+  useEffect(() => { if (active) void open(active); // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const labelsOf = (row: DatasetFileRow) => labelOverrides[row.id] ?? row.labels;
@@ -752,6 +757,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
       else focusPreview.current = true;
     }
     setActive(id);
+    setUrlParam("file", id);
     setTab(null);
     if (previews[id] && previews[id] !== "error") return;
     setPreviews((all) => ({ ...all, [id]: "loading" }));
@@ -810,93 +816,12 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const emailRow = (email: ImportableEmail) => (
     <li key={email.id} className="flex items-center justify-between gap-4 py-2 text-sm">
       <div className="min-w-0 flex-1"><p className="[overflow-wrap:anywhere]">{email.subject}</p><p className="text-xs text-ink-muted">{email.receivedAt.slice(0, 10)} · {email.status === "review" ? "needs review" : email.status === "already_present" ? "imported" : email.status.replaceAll("_", " ")}</p></div>
-      {email.evidenceId ? <a href={`/competitive-intelligence/evidence/${encodeURIComponent(email.evidenceId)}`} className="shrink-0 self-center text-brand-ink underline">Open imported evidence</a>
+      {email.evidenceId ? <WorkingContextLink href={`/competitive-intelligence/evidence/${encodeURIComponent(email.evidenceId)}`} className="shrink-0 self-center text-brand-ink underline">Open imported evidence</WorkingContextLink>
         : email.status !== "dismissed" ? <Button variant="outlined" className="shrink-0 self-center" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured(email.id)}>{importing ? "Preparing…" : "Review email"}</Button> : null}
     </li>
   );
   return (
     <div className="min-w-0 space-y-4">
-      <Card
-        title={(
-          <>
-            <span>Convert content into dataset</span>
-            <span className="flex flex-wrap items-center gap-1.5" aria-label="Accepted formats and what each file becomes">
-              <FormatChip emoji="📧" tone="muted">.eml</FormatChip>
-              <FormatChip emoji="📄" tone="muted">.pdf</FormatChip>
-              <FormatChip emoji="📊" tone="muted">.pptx</FormatChip>
-              <FormatChip emoji="📝" tone="muted">.md</FormatChip>
-              <span aria-hidden="true" className="px-0.5 text-ink-muted">→</span>
-              <FormatChip emoji="📝">Markdown</FormatChip>
-              <FormatChip emoji="📦">Source</FormatChip>
-              <FormatChip emoji="🏷️">Metadata</FormatChip>
-            </span>
-          </>
-        )}
-      >
-        <div
-          onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={onDrop}
-          className={`flex flex-wrap items-center gap-4 rounded-lg border-2 border-dashed p-6 transition ${dragging ? "border-brand bg-brand-tint" : "border-line-strong bg-subtle"}`}
-        >
-          <input
-            ref={input}
-            type="file"
-            multiple
-            accept=".eml,.pdf,.pptx,.md,.markdown,.json"
-            className="hidden"
-            onChange={(event) => { void ingest(Array.from(event.target.files ?? [])); event.target.value = ""; }}
-          />
-          <div className="min-w-0 flex-1 basis-64">
-            <p className="font-medium text-ink">
-              {converting ? `Converting ${converting} file${converting > 1 ? "s" : ""} to Markdown…` : (
-                <>Drop files here or <button type="button" onClick={() => input.current?.click()} className="text-brand-ink underline underline-offset-2">browse</button></>
-              )}
-            </p>
-            <p className="text-sm text-ink-muted">Each file is converted, then you confirm its company, labels and any conflict before it joins the dataset.</p>
-            <p className="text-xs text-ink-muted">Release-notes .md entries can be uploaded with their manifest.json; stored or unchanged entries are skipped and listed.</p>
-            {importNote ? <p role="status" className="mt-1 text-sm text-ink">{importNote}</p> : null}
-            {skipped.length ? <div role="status" className="mt-1 text-sm text-ink-muted"><p>{skipped.length} skipped, nothing to add:</p><ul className="list-disc pl-5">{skipped.map((note) => <li key={note}>{note}</li>)}</ul></div> : null}
-            {errors.map((message) => <p key={message} role="alert" className="mt-1 text-sm text-danger">{message}</p>)}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {emailCapture ? <a href="/settings?tab=intake" className="text-sm text-brand-ink hover:underline">Capture address</a> : null}
-            <Button disabled={converting > 0} onClick={() => input.current?.click()}>Upload files</Button>
-          </div>
-        </div>
-      </Card>
-
-      <div id="captured-emails">
-        <Card
-          title={`Captured emails · ${inventory ? `${openEmails.length} to review` : "your account"}`}
-          actions={<div className="flex flex-wrap items-center justify-end gap-2">
-            {openEmails.length > 1 ? (
-              <Button variant="outlined" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured()}>
-                {importing ? `Preparing ${importing.done}/${importing.total}…` : `Review all ${openEmails.length}`}
-              </Button>
-            ) : null}
-            <Button variant="text" onClick={() => void refreshInventory()}>Refresh received emails</Button>
-          </div>}
-        >
-          <p className="text-sm text-ink-muted">Emails sent to your capture address. Review one to copy its text into the dataset; raw emails stay private.</p>
-          {inventoryError ? <p role="alert" className="mt-2 text-sm text-danger">{inventoryError} Use Refresh received emails to retry; no empty inbox is assumed.</p> : null}
-          {!inventory && !inventoryError ? <p role="status">Loading received emails…</p> : null}
-          {inventory && !inventoryError ? <>
-            {openEmails.length ? (
-              <ul className="mt-3 divide-y divide-line">{openEmails.map(emailRow)}</ul>
-            ) : <p role="status" className="mt-3 text-sm">Nothing to review. New emails appear here after Refresh received emails.</p>}
-            {handledEmails.length ? (
-              <details className="mt-3 text-sm">
-                <summary className="cursor-pointer text-ink-muted">
-                  {handledEmails.length} handled · {inventory.filter((email) => email.status === "already_present").length} imported · {inventory.filter((email) => email.status === "dismissed").length} dismissed (newest 100 emails)
-                </summary>
-                <ul className="mt-2 max-h-64 divide-y divide-line overflow-auto">{handledEmails.map(emailRow)}</ul>
-              </details>
-            ) : null}
-          </> : null}
-        </Card>
-      </div>
-      <p className="text-xs text-ink-muted">Text ready means readable evidence is stored, not that AI analysis, statements, insights or accepted events have been reviewed. For failed, unresolved or review-needed files, open the evidence record to inspect processing and recovery actions.</p>
       {drafts.length > 0 ? (
         <ConfirmDialog
           key={`${drafts[0].name}-${drafts.length}`}
@@ -998,7 +923,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
             </div>
           ) : (
             <p className="py-8 text-center text-sm text-ink-muted">
-              {rows.length ? "No files match these filters." : "No files yet. Drop an .eml, .pdf, .pptx or .md (release notes with their manifest.json) above to start the dataset."}
+              {rows.length ? "No files match these filters." : "No files yet. Drop an .eml, .pdf, .pptx or .md (release notes with their manifest.json) in Add files below to start the dataset."}
               {rows.length && (attention || type !== "All") ? (
                 <> <button type="button" onClick={() => { setAttention(false); setType("All"); }} className="text-brand-ink hover:underline">Clear filters</button></>
               ) : null}
@@ -1017,7 +942,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
               }}>Back to file list</Button>
               <h3 className="font-medium [overflow-wrap:anywhere]">{current.name}</h3>
               {current.status === "Unresolved" || current.status === "Failed" ? <div className="space-y-2 rounded border border-warning p-2"><StalledHint kind="analysis" /><RetryAnalysis id={current.id} primary /></div> : null}
-              <a href={`/competitive-intelligence/evidence/${encodeURIComponent(current.id)}`} className="text-sm text-brand-ink underline">Open evidence and processing details</a>
+              <WorkingContextLink href={`/competitive-intelligence/evidence/${encodeURIComponent(current.id)}`} className="text-sm text-brand-ink underline">Open evidence and processing details</WorkingContextLink>
               <FileTile id={current.id} name={current.originalName ?? current.name} type={String(preview && typeof preview === "object" ? preview.metadata.type ?? current.type : current.type)} pages={Number(preview && typeof preview === "object" ? preview.metadata.pages ?? 1 : 1)} asset={preview && typeof preview === "object" ? preview.asset : null} />
               <Tabs label="Preview" tabs={(["Source", "Markdown", "Metadata"] as const).map((id) => ({ id, label: id }))} value={tab} onChange={setTab} />
               {preview === "loading" || !preview ? <p role="status" className="text-sm text-ink-muted">Loading preview…</p> : null}
@@ -1063,6 +988,93 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
           </div>
         </Card>
       </div>
+
+      <p className="text-xs text-ink-muted">Text ready means readable evidence is stored, not that AI analysis, statements, insights or accepted events have been reviewed. For failed, unresolved or review-needed files, open the evidence record to inspect processing and recovery actions.</p>
+      <details open={rows.length === 0 || converting > 0 || drafts.length > 0 || importing !== null || triage !== null || Boolean(importNote) || errors.length > 0 || skipped.length > 0 || (inventory?.some((email) => !isHandled(email)) ?? false)} className="group space-y-4">
+        <summary className="cursor-pointer text-sm font-medium text-brand-ink">Add files and captured emails</summary>
+        <div className="mt-4 space-y-4">
+      <Card
+        title={(
+          <>
+            <span>Convert content into dataset</span>
+            <span className="flex flex-wrap items-center gap-1.5" aria-label="Accepted formats and what each file becomes">
+              <FormatChip emoji="📧" tone="muted">.eml</FormatChip>
+              <FormatChip emoji="📄" tone="muted">.pdf</FormatChip>
+              <FormatChip emoji="📊" tone="muted">.pptx</FormatChip>
+              <FormatChip emoji="📝" tone="muted">.md</FormatChip>
+              <span aria-hidden="true" className="px-0.5 text-ink-muted">→</span>
+              <FormatChip emoji="📝">Markdown</FormatChip>
+              <FormatChip emoji="📦">Source</FormatChip>
+              <FormatChip emoji="🏷️">Metadata</FormatChip>
+            </span>
+          </>
+        )}
+      >
+        <div
+          onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
+          className={`flex flex-wrap items-center gap-4 rounded-lg border-2 border-dashed p-6 transition ${dragging ? "border-brand bg-brand-tint" : "border-line-strong bg-subtle"}`}
+        >
+          <input
+            ref={input}
+            type="file"
+            multiple
+            accept=".eml,.pdf,.pptx,.md,.markdown,.json"
+            className="hidden"
+            onChange={(event) => { void ingest(Array.from(event.target.files ?? [])); event.target.value = ""; }}
+          />
+          <div className="min-w-0 flex-1 basis-64">
+            <p className="font-medium text-ink">
+              {converting ? `Converting ${converting} file${converting > 1 ? "s" : ""} to Markdown…` : (
+                <>Drop files here or <button type="button" onClick={() => input.current?.click()} className="text-brand-ink underline underline-offset-2">browse</button></>
+              )}
+            </p>
+            <p className="text-sm text-ink-muted">Each file is converted, then you confirm its company, labels and any conflict before it joins the dataset.</p>
+            <p className="text-xs text-ink-muted">Release-notes .md entries can be uploaded with their manifest.json; stored or unchanged entries are skipped and listed.</p>
+            {importNote ? <p role="status" className="mt-1 text-sm text-ink">{importNote}</p> : null}
+            {skipped.length ? <div role="status" className="mt-1 text-sm text-ink-muted"><p>{skipped.length} skipped, nothing to add:</p><ul className="list-disc pl-5">{skipped.map((note) => <li key={note}>{note}</li>)}</ul></div> : null}
+            {errors.map((message) => <p key={message} role="alert" className="mt-1 text-sm text-danger">{message}</p>)}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {emailCapture ? <a href="/settings?tab=intake" className="text-sm text-brand-ink hover:underline">Capture address</a> : null}
+            <Button disabled={converting > 0} onClick={() => input.current?.click()}>Upload files</Button>
+          </div>
+        </div>
+      </Card>
+
+      <div id="captured-emails">
+        <Card
+          title={`Captured emails · ${inventory ? `${openEmails.length} to review` : "your account"}`}
+          actions={<div className="flex flex-wrap items-center justify-end gap-2">
+            {openEmails.length > 1 ? (
+              <Button variant="outlined" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured()}>
+                {importing ? `Preparing ${importing.done}/${importing.total}…` : `Review all ${openEmails.length}`}
+              </Button>
+            ) : null}
+            <Button variant="text" onClick={() => void refreshInventory()}>Refresh received emails</Button>
+          </div>}
+        >
+          <p className="text-sm text-ink-muted">Emails sent to your capture address. Review one to copy its text into the dataset; raw emails stay private.</p>
+          {inventoryError ? <p role="alert" className="mt-2 text-sm text-danger">{inventoryError} Use Refresh received emails to retry; no empty inbox is assumed.</p> : null}
+          {!inventory && !inventoryError ? <p role="status">Loading received emails…</p> : null}
+          {inventory && !inventoryError ? <>
+            {openEmails.length ? (
+              <ul className="mt-3 divide-y divide-line">{openEmails.map(emailRow)}</ul>
+            ) : <p role="status" className="mt-3 text-sm">Nothing to review. New emails appear here after Refresh received emails.</p>}
+            {handledEmails.length ? (
+              <details className="mt-3 text-sm">
+                <summary className="cursor-pointer text-ink-muted">
+                  {handledEmails.length} handled · {inventory.filter((email) => email.status === "already_present").length} imported · {inventory.filter((email) => email.status === "dismissed").length} dismissed (newest 100 emails)
+                </summary>
+                <ul className="mt-2 max-h-64 divide-y divide-line overflow-auto">{handledEmails.map(emailRow)}</ul>
+              </details>
+            ) : null}
+          </> : null}
+        </Card>
+      </div>
+        </div>
+      </details>
 
       <Card
         title={`Archive (${archivedRows.length})`}

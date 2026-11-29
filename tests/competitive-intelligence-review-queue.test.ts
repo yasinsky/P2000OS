@@ -76,3 +76,12 @@ test("scan and proposal deep links prioritize a set without hiding the rest of t
   );
   assert.deepEqual(sources.map((source) => source.id), ["proposal", "older-proposal"]);
 });
+
+import { reviewCountLabel } from "../lib/competitive-intelligence/profile-review-queue";
+
+test("review counts name their unit", () => {
+  assert.equal(reviewCountLabel({ sets: 3 }), "3 sets to review");
+  assert.equal(reviewCountLabel({ sets: 1 }), "1 set to review");
+  assert.equal(reviewCountLabel({ sets: 3, decisions: 4 }), "4 decisions in 3 sets");
+  assert.equal(reviewCountLabel({ sets: 1, decisions: 1 }), "1 decision in 1 set");
+});

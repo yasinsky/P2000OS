@@ -19,6 +19,7 @@ import { getEventRepository } from "../../../../../lib/competitive-intelligence/
 import { RegulatoryKnowledgeLinks } from "../../../../../components/rail/regulatory-knowledge-links";
 import { logFailure } from "../../../../../lib/monitoring";
 import { explainProblem, stalledWorkHint } from "../../../../../lib/problem-hints";
+import { looksLikeErrorPage } from "../../../../../lib/competitive-intelligence/capture-quality";
 import { readArrival } from "../../../../../lib/competitive-intelligence/evidence-link";
 import { workspaceDb } from "../../../../../lib/workspace/server";
 import { PageCardPanel } from "../../../../../components/rail/page-card-panel";
@@ -59,6 +60,7 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
     if (product.type === "dossier") return `/competitive-intelligence/companies/${evidence.companyId}?tab=dossier`;
     return `/competitive-intelligence/companies/${evidence.companyId}`;
   };
+  const errorPageReason = looksLikeErrorPage({ title: evidence.title, text: evidence.normalizedContent, labels: await repository.evidenceLabels(evidenceId).catch(() => []) });
   const arrival = readArrival(query);
   const passage = arrival?.excerpt && evidence.normalizedContent.includes(arrival.excerpt) ? arrival.excerpt : null;
   const textParts = passage ? evidence.normalizedContent.split(passage) : null;
@@ -98,7 +100,7 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
         </>}
         title={evidence.title}
         description={`Immutable evidence ${evidence.id} · version ${evidence.versionNumber}`}
-        actions={evidence.companyStatus !== "archived" ? <ApiActionButton
+        actions={evidence.companyStatus !== "archived" && !errorPageReason ? <ApiActionButton
           endpoint={`/api/v1/competitive-intelligence/evidence/${evidence.id}/process`}
           pendingLabel="Analyzing… (up to a minute)"
           success="Evidence processing finished."
@@ -107,6 +109,15 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
           {evidence.processingStatus === "unresolved" ? "Retry AI analysis" : "Run AI analysis"}
         </ApiActionButton> : null}
       />
+      {errorPageReason && evidence.companyStatus !== "archived" ? (
+        <aside className="ci-arrival" role="alert" aria-label="This looks like an error page">
+          <div>
+            <span className="ci-eyebrow">Looks like an error page</span>
+            <p>{errorPageReason} It is kept out of AI analysis, Statements and Ask until you say it is real content.</p>
+            <ApiActionButton endpoint={`/api/v1/competitive-intelligence/evidence/${evidence.id}/mark-usable`} pendingLabel="Saving…" success="Marked as usable." className="button secondary">Mark as usable</ApiActionButton>
+          </div>
+        </aside>
+      ) : null}
       {evidence.processingStatus === "unresolved" ? (
         <aside className="ci-arrival" role="alert" aria-label="Why analysis did not finish">
           <div>
