@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { ASSISTANT_VIEWS, type AssistantView } from "../../lib/exploration-view";
+import { setUrlParam } from "../../lib/url-state";
 import { Tabs } from "./interactive";
 
 // One assistant panel: the evidence and regulator chats plus the gap check, questions and
@@ -21,7 +22,7 @@ export function AssistantPanel({ initialView, questionCount, views }: {
   };
   return (
     <div className="space-y-6">
-      <Tabs label="Assistant" value={view} onChange={setView} tabs={ASSISTANT_VIEWS.map((id) => ({ id, label: labels[id] }))} />
+      <Tabs label="Assistant" value={view} onChange={(next) => { setView(next); setUrlParam("view", next === "chat" ? null : next); }} tabs={ASSISTANT_VIEWS.map((id) => ({ id, label: labels[id] }))} />
       {ASSISTANT_VIEWS.map((id) => <div key={id} hidden={id !== view} className="space-y-6">{views[id]}</div>)}
     </div>
   );

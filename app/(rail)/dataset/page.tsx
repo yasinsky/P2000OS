@@ -131,7 +131,7 @@ async function FilesTab({ params, attention, scope, scopeCompanies }: { params: 
       <ResultPagination page={all} href={paramsHref("/dataset", params)} label="Files" />
       <p className="text-xs text-ink-muted">File search, labels and bulk selection apply to this page. Use the page links to inspect more matching files.</p>
     </> : null}
-    <FilesWorkbench rows={rows} archivedRows={archived?.items ?? []} companies={scopeCompanies} attentionOnly={attention} emailCapture={isAdmin()} />
+    <FilesWorkbench rows={rows} archivedRows={archived?.items ?? []} companies={scopeCompanies} attentionOnly={attention} emailCapture={isAdmin()} initialFile={typeof params.file === "string" ? params.file : null} />
     {archived ? <ResultPagination page={archived} href={paramsHref("/dataset", params)} pageKey="archivePage" label="Archived files" /> : <Unavailable what="Archived files" />}
   </>;
 }

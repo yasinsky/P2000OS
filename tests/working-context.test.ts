@@ -73,3 +73,28 @@ test("regulatory context inclusion follows navigation, while explicit source han
   const detail = workingContextHref("/competitive-intelligence/evidence/e1", from);
   assert.equal(workingContextHref("/exploration", detail, true), from);
 });
+
+import { returnLabel } from "../lib/working-context";
+
+test("Issue Center, Dashboards and Settings are valid return destinations", () => {
+  const issues = "/competitive-intelligence/issues?category=scan&status=all";
+  const review = workingContextHref("/competitive-intelligence/companies/b?scan=s1#profile-review", issues);
+  assert.equal(new URL(review, "https://test").searchParams.get("returnTo"), issues);
+  assert.equal(workingContextHref("/dataset?tab=companies", review, true), issues);
+  for (const href of ["/dashboards?tab=usage", "/settings?tab=keys"]) assert.equal(localViewHref(href), href);
+});
+
+test("timeline event and file selection survive an evidence detour", () => {
+  const timeline = "/context?tab=timeline&scope=b&event=ev1";
+  const evidence = workingContextHref("/competitive-intelligence/evidence/e1", timeline);
+  assert.equal(workingContextHref("/context?tab=timeline", evidence, true), timeline);
+  const files = "/dataset?tab=files&attention=1&file=f1";
+  assert.equal(workingContextHref("/dataset?tab=files", workingContextHref("/competitive-intelligence/evidence/f1", files), true), files);
+});
+
+test("back label names the resolved destination", () => {
+  assert.equal(returnLabel("/competitive-intelligence/issues?status=all"), "Issue Center");
+  assert.equal(returnLabel("/dataset?tab=files&file=f1"), "Dataset · Files");
+  assert.equal(returnLabel("/context?tab=timeline&event=ev1"), "Context · Timeline");
+  assert.equal(returnLabel("https://outside.test"), null);
+});

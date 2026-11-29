@@ -10,6 +10,7 @@ import { Button, Card, CompanyChip, Pill, type PillTone } from "./primitives";
 import { StatusMessage, useApiAction } from "../competitive-intelligence-actions";
 import { stalledWorkHint } from "../../lib/problem-hints";
 import { WorkingContextLink } from "./working-context-link";
+import { setUrlParam } from "../../lib/url-state";
 
 type Company = { id: string; name: string; self?: boolean };
 type FileAsset = { size: number; contentType: string; name: string };
@@ -481,7 +482,7 @@ function FormatChip({ emoji, tone = "brand", children }: { emoji: string; tone?:
   );
 }
 
-export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOnly, emailCapture = true }: { rows: DatasetFileRow[]; archivedRows?: DatasetFileRow[]; companies: Company[]; attentionOnly: boolean; emailCapture?: boolean }) {
+export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOnly, emailCapture = true, initialFile = null }: { rows: DatasetFileRow[]; archivedRows?: DatasetFileRow[]; companies: Company[]; attentionOnly: boolean; emailCapture?: boolean; initialFile?: string | null }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const previewId = useId();
@@ -492,7 +493,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const [type, setType] = useState("All");
   const [attention, setAttention] = useState(attentionOnly);
   const [selected, setSelected] = useState<string[]>([]);
-  const [active, setActive] = useState<string | null>(null);
+  const [active, setActive] = useState<string | null>(initialFile && rows.some((row) => row.id === initialFile) ? initialFile : null);
   // null = the default: Source when the original is stored (or linked), otherwise the Markdown.
   const [chosenTab, setTab] = useState<PreviewTab | null>(null);
   const [previews, setPreviews] = useState<Record<string, Preview | "loading" | "error">>({});
@@ -526,6 +527,10 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
       (caught: unknown) => { if (active) setInventoryError(caught instanceof Error ? caught.message : "Could not load captured emails."); },
     );
     return () => { active = false; };
+  }, []);
+
+  // A returned-to or shared link names the file to preview; load it once.
+  useEffect(() => { if (active) void open(active); // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const labelsOf = (row: DatasetFileRow) => labelOverrides[row.id] ?? row.labels;
@@ -752,6 +757,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
       else focusPreview.current = true;
     }
     setActive(id);
+    setUrlParam("file", id);
     setTab(null);
     if (previews[id] && previews[id] !== "error") return;
     setPreviews((all) => ({ ...all, [id]: "loading" }));
@@ -810,7 +816,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const emailRow = (email: ImportableEmail) => (
     <li key={email.id} className="flex items-center justify-between gap-4 py-2 text-sm">
       <div className="min-w-0 flex-1"><p className="[overflow-wrap:anywhere]">{email.subject}</p><p className="text-xs text-ink-muted">{email.receivedAt.slice(0, 10)} · {email.status === "review" ? "needs review" : email.status === "already_present" ? "imported" : email.status.replaceAll("_", " ")}</p></div>
-      {email.evidenceId ? <a href={`/competitive-intelligence/evidence/${encodeURIComponent(email.evidenceId)}`} className="shrink-0 self-center text-brand-ink underline">Open imported evidence</a>
+      {email.evidenceId ? <WorkingContextLink href={`/competitive-intelligence/evidence/${encodeURIComponent(email.evidenceId)}`} className="shrink-0 self-center text-brand-ink underline">Open imported evidence</WorkingContextLink>
         : email.status !== "dismissed" ? <Button variant="outlined" className="shrink-0 self-center" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured(email.id)}>{importing ? "Preparing…" : "Review email"}</Button> : null}
     </li>
   );
@@ -1017,7 +1023,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
               }}>Back to file list</Button>
               <h3 className="font-medium [overflow-wrap:anywhere]">{current.name}</h3>
               {current.status === "Unresolved" || current.status === "Failed" ? <div className="space-y-2 rounded border border-warning p-2"><StalledHint kind="analysis" /><RetryAnalysis id={current.id} primary /></div> : null}
-              <a href={`/competitive-intelligence/evidence/${encodeURIComponent(current.id)}`} className="text-sm text-brand-ink underline">Open evidence and processing details</a>
+              <WorkingContextLink href={`/competitive-intelligence/evidence/${encodeURIComponent(current.id)}`} className="text-sm text-brand-ink underline">Open evidence and processing details</WorkingContextLink>
               <FileTile id={current.id} name={current.originalName ?? current.name} type={String(preview && typeof preview === "object" ? preview.metadata.type ?? current.type : current.type)} pages={Number(preview && typeof preview === "object" ? preview.metadata.pages ?? 1 : 1)} asset={preview && typeof preview === "object" ? preview.asset : null} />
               <Tabs label="Preview" tabs={(["Source", "Markdown", "Metadata"] as const).map((id) => ({ id, label: id }))} value={tab} onChange={setTab} />
               {preview === "loading" || !preview ? <p role="status" className="text-sm text-ink-muted">Loading preview…</p> : null}
