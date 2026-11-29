@@ -68,6 +68,30 @@ export function regulationCandidates(
   return [...found.values()].sort((left, right) => right.companies.length - left.companies.length || right.mentions - left.mentions);
 }
 
+export interface DecidedRegulation extends RegulationCandidate {
+  state: "tracked" | "ignored";
+}
+
+/**
+ * Names a person already decided on, with what companies say about them and any stored research,
+ * so the explanation and sources stay readable after Track or Ignore. Every decided name appears,
+ * including ones no current statement mentions (mentions 0).
+ */
+export function decidedRegulations(
+  signals: Array<{ statement: string; companyName: string }>,
+  decisions: Array<{ slug: string; name: string; kind: RegulationKind; state: "tracked" | "ignored" }>,
+  researchFor: (slug: string) => RegulationCandidate["research"],
+): DecidedRegulation[] {
+  const seen = new Map(regulationCandidates(signals, new Set()).map((item) => [item.slug, item]));
+  return decisions.map((decision) => {
+    const found = seen.get(decision.slug);
+    return {
+      slug: decision.slug, name: decision.name, kind: decision.kind, state: decision.state,
+      mentions: found?.mentions ?? 0, companies: found?.companies ?? [], research: researchFor(decision.slug),
+    };
+  });
+}
+
 /** The most-mentioned relation values, for the market dependencies a baseline should surface. */
 export function topRelationValues(
   signals: Array<{ relations: Array<{ relationType: string; value: string }> }>,
