@@ -26,6 +26,49 @@ export function reviewCountLabel({ sets, decisions }: { sets: number; decisions?
   return `${decisions} decision${decisions === 1 ? "" : "s"} in ${setText}`;
 }
 
+function normaliseProposal(value: string | string[]) {
+  const text = Array.isArray(value) ? [...value].sort().join("|") : value;
+  return text.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Pending profile suggestions and facts that another review set proposes too, keyed by
+ * item id. The value is how many other sets carry the same proposal (same field or topic,
+ * same normalised text), so the card can say "Also proposed in 2 other sets".
+ */
+export function repeatedProposals(groups: CiProfileReviewGroup[]): Record<string, number> {
+  const setsByKey = new Map<string, Set<string>>();
+  const keyOf = new Map<string, string>();
+  for (const group of groups) {
+    if (group.kind !== "scan" && group.kind !== "proposal") continue;
+    const setId = `${group.kind}:${group.source.id}`;
+    const items: Array<{ id: string; key: string }> = [
+      ...group.source.suggestions
+        .filter((item) => item.status === "pending")
+        .map((item) => ({ id: item.id, key: `field:${item.fieldName}:${normaliseProposal(item.suggestedValue)}` })),
+      ...(group.kind === "scan" ? group.source.knowledgeCandidates ?? [] : [])
+        .filter((item) => item.status === "pending")
+        .map((item) => ({ id: item.id, key: `fact:${item.topic}:${normaliseProposal(item.statement)}` })),
+    ];
+    for (const item of items) {
+      keyOf.set(item.id, item.key);
+      const sets = setsByKey.get(item.key) ?? new Set<string>();
+      sets.add(setId);
+      setsByKey.set(item.key, sets);
+    }
+  }
+  const repeats: Record<string, number> = {};
+  for (const [id, key] of keyOf) {
+    const others = (setsByKey.get(key)?.size ?? 1) - 1;
+    if (others > 0) repeats[id] = others;
+  }
+  return repeats;
+}
+
+export function repeatLabel(others: number) {
+  return `Also proposed in ${others} other set${others === 1 ? "" : "s"}`;
+}
+
 export type CiReviewGroupKind = CiProfileReviewGroup["kind"];
 
 export type CiReviewSelection = Partial<Record<CiReviewGroupKind, string>>;
