@@ -1,4 +1,5 @@
 import { tableExists } from "../table-exists";
+import { ERROR_PAGE_SQL } from "./capture-quality";
 import { D1GeoRepository } from "./geo-repository";
 import { GEO_LADDER_VERSION, geoLayerEnabled, signalGeoCandidates } from "./geo-shadow";
 import type { CiEvidenceProduct } from "./evidence-products";
@@ -174,6 +175,7 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
       WHERE e.company_id = ? AND e.duplicate_of_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
         AND e.normalized_content <> ''
+        AND NOT ${ERROR_PAGE_SQL}
       ORDER BY CASE WHEN EXISTS (
           SELECT 1 FROM ci_evidence_products p WHERE p.evidence_id = e.id AND p.product_type = 'signal'
         ) THEN 1 ELSE 0 END,
