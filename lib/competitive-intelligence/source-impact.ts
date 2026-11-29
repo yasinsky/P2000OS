@@ -27,3 +27,34 @@ export function impactLabel(impact: SourceImpact): string {
   if (!impact.evidence && !impact.signals && !impact.events) return "Nothing collected from it yet.";
   return `Already collected: ${part(impact.evidence, "evidence item")}, ${part(impact.signals, "signal")}, ${part(impact.events, "event")}.`;
 }
+
+/** Marks what this action rejected, so it can be told apart from a person's own rejections and undone. */
+export const SOURCE_REJECTION_PREFIX = "held_source:";
+const marker = (sourceId: string) => `${SOURCE_REJECTION_PREFIX}${sourceId}`;
+
+/**
+ * Rejects the signals and events still waiting for a decision (proposed, or filed automatically
+ * and not yet confirmed) whose only evidence comes from this source. Anything a person reviewed,
+ * and anything also supported by another source, is left alone.
+ */
+export async function rejectUnreviewedFromSource(db: D1Database, sourceId: string, now: string): Promise<{ signals: number; events: number }> {
+  const onlyThisSource = (link: string, key: string) =>
+    `EXISTS (SELECT 1 FROM ${link} x JOIN ci_evidence ev ON ev.id = x.evidence_id WHERE x.${key} = t.id AND ev.source_id = ?1)
+     AND NOT EXISTS (SELECT 1 FROM ${link} x JOIN ci_evidence ev ON ev.id = x.evidence_id WHERE x.${key} = t.id AND ev.source_id IS NOT ?1)`;
+  const [signals, events] = await db.batch([
+    db.prepare(`UPDATE ci_signals AS t SET state = 'rejected', rejection_reason = ?2, reviewed_at = ?3
+      WHERE (t.state = 'proposed' OR (t.state = 'accepted' AND t.reviewed_at IS NULL)) AND ${onlyThisSource("ci_signal_evidence", "signal_id")}`).bind(sourceId, marker(sourceId), now),
+    db.prepare(`UPDATE ci_events AS t SET state = 'rejected', rejection_reason = ?2, reviewed_at = ?3
+      WHERE t.origin = 'extracted' AND (t.state = 'proposed' OR (t.state = 'accepted' AND t.reviewed_at IS NULL)) AND ${onlyThisSource("ci_event_evidence", "event_id")}`).bind(sourceId, marker(sourceId), now),
+  ]);
+  return { signals: Number(signals.meta.changes ?? 0), events: Number(events.meta.changes ?? 0) };
+}
+
+/** Puts back what rejectUnreviewedFromSource rejected, as waiting for a decision. */
+export async function restoreRejectedFromSource(db: D1Database, sourceId: string): Promise<{ signals: number; events: number }> {
+  const [signals, events] = await db.batch([
+    db.prepare("UPDATE ci_signals SET state = 'proposed', rejection_reason = NULL, reviewed_at = NULL WHERE state = 'rejected' AND rejection_reason = ?").bind(marker(sourceId)),
+    db.prepare("UPDATE ci_events SET state = 'proposed', rejection_reason = NULL, reviewed_at = NULL WHERE state = 'rejected' AND rejection_reason = ?").bind(marker(sourceId)),
+  ]);
+  return { signals: Number(signals.meta.changes ?? 0), events: Number(events.meta.changes ?? 0) };
+}

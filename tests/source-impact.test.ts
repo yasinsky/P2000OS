@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile, readdir } from "node:fs/promises";
 import { Miniflare } from "miniflare";
-import { impactLabel, sourceImpact } from "../lib/competitive-intelligence/source-impact";
+import { impactLabel, rejectUnreviewedFromSource, restoreRejectedFromSource, sourceImpact } from "../lib/competitive-intelligence/source-impact";
 
 test("a held source reports what it already contributed, and nothing from other sources", async () => {
   const mf = new Miniflare({ modules: true, script: "export default { fetch() { return new Response('ok'); } }", d1Databases: ["DB"] });
@@ -29,6 +29,18 @@ test("a held source reports what it already contributed, and nothing from other 
     const impact = await sourceImpact(db as unknown as D1Database, "held");
     assert.deepEqual(impact, { evidence: 2, signals: 1, events: 1 });
     assert.equal(impactLabel(impact), "Already collected: 2 evidence items, 1 signal, 1 event.");
+    // A signal supported by both sources, and a reviewed signal, must survive rejection.
+    await run("INSERT INTO ci_signals (id, company_id, statement, normalized_statement, claim_type, state, created_at) VALUES ('s4', 'co', 's4', 's4', 1, 'proposed', '2026-10-01')");
+    await run("INSERT INTO ci_signal_evidence (signal_id, evidence_id, span_id, excerpt, created_at) VALUES ('s4', 'e1', 'a', 'x', '2026-10-01'), ('s4', 'e3', 'b', 'x', '2026-10-01')");
+    await run("INSERT INTO ci_signals (id, company_id, statement, normalized_statement, claim_type, state, reviewed_at, created_at) VALUES ('s5', 'co', 's5', 's5', 1, 'accepted', '2026-10-02', '2026-10-01')");
+    await run("INSERT INTO ci_signal_evidence (signal_id, evidence_id, span_id, excerpt, created_at) VALUES ('s5', 'e1', 'c', 'x', '2026-10-01')");
+    const state = async (id: string) => (await db.prepare("SELECT state FROM ci_signals WHERE id = ?").bind(id).first<{ state: string }>())?.state;
+    const rejected = await rejectUnreviewedFromSource(db as unknown as D1Database, "held", "2026-11-29");
+    assert.deepEqual(rejected, { signals: 1, events: 1 });
+    assert.deepEqual([await state("s1"), await state("s3"), await state("s4"), await state("s5")], ["rejected", "accepted", "proposed", "accepted"]);
+    const restored = await restoreRejectedFromSource(db as unknown as D1Database, "held");
+    assert.deepEqual(restored, { signals: 1, events: 1 });
+    assert.equal(await state("s1"), "proposed");
     assert.equal(impactLabel({ evidence: 0, signals: 0, events: 0 }), "Nothing collected from it yet.");
   } finally {
     await mf.dispose();

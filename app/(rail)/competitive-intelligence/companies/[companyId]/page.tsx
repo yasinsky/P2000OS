@@ -525,6 +525,8 @@ async function SourcesTab({ companyId, active, category }: { companyId: string; 
                 ? <div className="flex flex-col items-start gap-1">
                     <Badge tone="warning">Held: may be another organisation</Badge>
                     {impacts.get(row.id) ? <span className="text-xs text-ink-muted">{impacts.get(row.id)}</span> : null}
+                    {impacts.has(row.id) ? <ApiActionButton endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/held-material`} body={{ action: "reject" }} pendingLabel="Rejecting…" success="Unreviewed material from this source was rejected. Reviewed items were kept." className="button secondary">Reject unreviewed material from this source</ApiActionButton> : null}
+                    {impacts.has(row.id) ? <ApiActionButton endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/held-material`} body={{ action: "restore" }} pendingLabel="Restoring…" success="Material rejected from this source is waiting for review again." className="button secondary">Undo</ApiActionButton> : null}
                     <ApiActionButton endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/register`} method="PATCH" body={{ monitoringState: "monitor", registerNote: IDENTITY_CONFIRMED_NOTE }} pendingLabel="Saving…" success="Source confirmed; capture resumes.">This is the right organisation</ApiActionButton>
                   </div>
                 : active
