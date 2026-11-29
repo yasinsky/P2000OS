@@ -6,6 +6,8 @@ import { ArchiveSection, DismissButton } from "../../../components/rail/archive-
 import { PersonaSelect } from "../../../components/rail/persona-select";
 import { AutoFiledControls } from "../../../components/rail/auto-filed-controls";
 import { isAutoFiled } from "../../../lib/competitive-intelligence/auto-filing";
+import { askSessionKey } from "../../../lib/ask-session";
+import { currentWorkspace } from "../../../lib/workspace/server";
 import { StatementsWorkbench } from "../../../components/rail/statements-workbench";
 import { Button, Card, PageHeader, Pill, TabLinks, Unavailable, type PillTone } from "../../../components/rail/primitives";
 import { StageBadge } from "../../../components/rail/stage-badge";
@@ -138,6 +140,7 @@ async function StatementsTab({ params, scope, lens }: { params: Record<string, s
         returnHref={`/exploration?${query}`}
         scope={scope}
         marketContext={includesMarketContext(params.market)}
+        sessionKey={askSessionKey(currentWorkspace().id, scope, single(params.evidence))}
         sources={visible.filter((source) => withStatements.has(source.id)).map((source) => ({ id: source.id, title: source.title, companyId: source.companyId, companyName: source.companyName }))}
         statements={statements}
         companies={scopeCompanies}
