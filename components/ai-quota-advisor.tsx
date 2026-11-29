@@ -191,14 +191,17 @@ function QuotaSettingsRow({ initialScope }: { initialScope: AiQuotaScopeView }) 
         </div>
         <div className="lg:justify-self-start"><Pill tone={scope.calibrationState === "calibrating" ? "neutral" : "info"}>{stateLabel(scope)}</Pill></div>
         <div className="lg:text-right">
-          <p className="text-xs text-ink-muted">Current / suggested</p>
+          <p className="text-xs text-ink-muted">{scope.quotaUsd != null ? "Current quota" : scope.suggestedUsd != null ? "Suggested quota" : "Quota"}</p>
           <p className="text-sm font-medium text-ink">
             {scope.quotaUsd != null
-              ? `${money(scope.quotaUsd)} / ${scope.windowHours}h`
+              ? `${money(scope.quotaUsd)} per ${scope.windowHours}h`
               : scope.suggestedUsd != null
-                ? `${money(scope.suggestedUsd)} / ${scope.windowHours}h`
+                ? `${money(scope.suggestedUsd)} per ${scope.windowHours}h`
                 : "Waiting for history"}
           </p>
+          {scope.quotaUsd != null && scope.suggestedUsd != null && scope.suggestedUsd !== scope.quotaUsd ? (
+            <p className="text-xs text-ink-muted">Suggested {money(scope.suggestedUsd)}</p>
+          ) : null}
         </div>
         <div className="flex flex-wrap gap-2 lg:flex-nowrap lg:justify-end">
           {scope.suggestionAvailable ? (

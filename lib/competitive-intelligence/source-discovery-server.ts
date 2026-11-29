@@ -60,6 +60,8 @@ export interface SourceDiscoveryDeps {
   fetcher?: FetchLike;
   acquire?: (url: string) => Promise<AcquiredDocument>;
   throttle?: ReturnType<typeof createHostThrottle>;
+  /** Pause before retrying a rate-limited home page. */
+  retryDelayMs?: number;
   /** Persists an auto-enabled source; only called for Tier A confirmed sources. */
   addSource: (input: { url: string; label: string; sourceClass: CiSourceClass; note: string }) => Promise<void>;
 }
@@ -107,8 +109,26 @@ export async function runSourceDiscovery(deps: SourceDiscoveryDeps): Promise<Sou
     }
   };
 
-  const home = await acquire(website);
-  const homeLinks = extractLinks(home.originalContent, home.finalUrl);
+  // The home page is the best link source but not the only one: sites that rate-limit
+  // or block us (HTTP 429/503) get one short retry, then discovery continues from the
+  // sitemap instead of failing the whole run.
+  let homeError: unknown = null;
+  let homeLinks: string[] = [];
+  const isTransient = (error: unknown) =>
+    error instanceof SourceAcquisitionError && (error.httpStatus === 429 || error.httpStatus === 503);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const home = await acquire(website);
+      homeLinks = extractLinks(home.originalContent, home.finalUrl);
+      homeError = null;
+      break;
+    } catch (error) {
+      homeError = error;
+      if (!isTransient(error) || attempt === 1) break;
+      await new Promise((resolve) => setTimeout(resolve, deps.retryDelayMs ?? 2_000));
+    }
+  }
+  if (homeError && !isTransient(homeError)) throw homeError;
 
   const robots = await fetchText(new URL("/robots.txt", website).toString());
   const sitemapUrls = robots ? sitemapsFromRobots(robots, website) : [];
@@ -130,6 +150,14 @@ export async function runSourceDiscovery(deps: SourceDiscoveryDeps): Promise<Sou
     } else if (parsed.kind === "sitemap") {
       sitemapEntries.push(...parsed.entries.map((entry) => entry.url));
     }
+  }
+
+  if (homeError && sitemapEntries.length === 0) {
+    throw new SourceAcquisitionError(
+      "The company website is rate-limiting automated requests (HTTP 429), so sources could not be discovered. Try again in a few minutes, or add sources manually.",
+      "SOURCE_RATE_LIMITED",
+      429,
+    );
   }
 
   // One candidate per section root, best class first.
