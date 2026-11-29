@@ -36,7 +36,32 @@ export function TimelineCanvas({ layout, events, trends, trendCompanies, readOnl
   // The open event lives in the URL too, so an evidence citation's Back link can reopen it.
   const setOpen = (next: string[] | null) => { setOpenState(next); setUrlParam("event", next?.[0] ?? null); };
   const [trendId, setTrendId] = useState<string | null>(null);
-  const byId = useMemo(() => new Map(events.map((event) => [event.id, event])), [events]);
+  const loadedById = useMemo(() => new Map(events.map((event) => [event.id, event])), [events]);
+  // Events opened from a thread that the current view does not load: fetched one by one, never widening the Timeline.
+  const [fetched, setFetched] = useState<Map<string, CiEvent>>(new Map());
+  const [unavailable, setUnavailable] = useState<Set<string>>(new Set());
+  const byId = useMemo(() => new Map([...fetched, ...loadedById]), [fetched, loadedById]);
+  // Where Back returns to after following a thread or a cluster list.
+  const [trail, setTrail] = useState<string[][]>([]);
+  async function pick(id: string) {
+    let known = byId.has(id);
+    if (!known && !unavailable.has(id)) {
+      try {
+        const response = await fetch(`/api/v1/competitive-intelligence/events/${encodeURIComponent(id)}`);
+        const payload = response.ok ? await response.json() as { event?: CiEvent } : null;
+        if (payload?.event) {
+          const event = payload.event;
+          setFetched((current) => new Map(current).set(event.id, event));
+          known = true;
+        }
+      } catch { /* shown as unavailable below */ }
+      if (!known) { setUnavailable((current) => new Set(current).add(id)); return; }
+    }
+    if (known) {
+      if (open) setTrail((current) => [...current, open]);
+      setOpen([id]);
+    }
+  }
   const highlighted = useMemo(() => {
     const trend = trends.find((item) => item.id === trendId);
     return trend ? new Set(trend.citations.map((citation) => citation.eventId).filter((id): id is string => Boolean(id))) : null;
@@ -129,8 +154,10 @@ export function TimelineCanvas({ layout, events, trends, trendCompanies, readOnl
         ids={open}
         events={byId}
         readOnlyCompanyIds={readOnlyCompanyIds}
-        onClose={() => setOpen(null)}
-        onPick={(id) => setOpen([id])}
+        onClose={() => { setTrail([]); setOpen(null); }}
+        onPick={(id) => { void pick(id); }}
+        unavailable={unavailable}
+        onBack={trail.length ? () => { const previous = trail[trail.length - 1]; setTrail(trail.slice(0, -1)); setOpen(previous); } : undefined}
       />
     </div>
   );
