@@ -140,10 +140,8 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
         <div className="mt-4 space-y-4">
           <ResultPagination page={data.insightPage} href={paramsHref("/context", params)} pageKey="insightPage" label="Insights" />
           <p className="text-xs text-ink-muted">Thinking points and campaign hooks use the loaded insight page; persona ranking applies within that page. The comparison matrix and reviewed Timeline have their own data.</p>
-          <div className="grid gap-4 lg:grid-cols-3">
-            <ThinkingPoints data={data} lens={lens} evidenceTotal={funnels.reduce((sum, funnel) => sum + funnel.coverage.total, 0)} />
-            <MatrixCard data={data} />
-          </div>
+          <ThinkingPoints data={data} lens={lens} evidenceTotal={funnels.reduce((sum, funnel) => sum + funnel.coverage.total, 0)} />
+          <MatrixCard data={data} />
           <StageCoverageCard funnels={funnels} />
           <TimelineTeaser params={params} />
           <HooksCard data={data} />
@@ -222,17 +220,17 @@ function MatrixCard({ data }: { data: ContextData }) {
     <Card title="Cross-competitor matrix">
       {rows.length ? (
         <div className="overflow-x-auto">
-          <table className="w-full text-center text-xs">
+          <table className="w-full min-w-max border-separate border-spacing-0 text-center text-xs">
             <thead>
               <tr>
-                <th />
-                {columns.map((column) => <th key={column.id} scope="col" className="pb-2 font-medium"><span aria-hidden="true" className="mx-auto mb-1 block size-2 rounded-full" style={{ background: companyColor(column.id) }} />{column.name}</th>)}
+                <th className="sticky left-0 z-10 bg-surface" />
+                {columns.map((column) => <th key={column.id} scope="col" className="min-w-24 max-w-36 px-1 pb-2 align-bottom font-medium [overflow-wrap:anywhere]" title={column.name}><span aria-hidden="true" className="mx-auto mb-1 block size-2 rounded-full" style={{ background: companyColor(column.id) }} />{column.name}</th>)}
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => (
                 <tr key={row.slug}>
-                  <th scope="row" className="py-1 pr-2 text-left font-normal text-ink-muted">{row.label}</th>
+                  <th scope="row" className="sticky left-0 z-10 bg-surface py-1 pr-3 text-left font-normal text-ink-muted">{row.label}</th>
                   {row.cells.map((count, index) => {
                     const level = claimStrength(count);
                     return (
