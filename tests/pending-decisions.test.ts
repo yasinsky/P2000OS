@@ -35,3 +35,17 @@ test("several companies with partners link to the grouped list", () => {
   const groups = pendingDecisionGroups({ reviewSets: [], partners: [{ companyId: "a", companyName: "A", count: 1 }, { companyId: "b", companyName: "B", count: 1 }] });
   assert.match(groups.find((group) => group.kind === "partners")!.href, /category=review#pending-partners/);
 });
+
+import { openCapturedEmailCount } from "../lib/competitive-intelligence/pending-counts";
+
+test("regulation names and captured emails are counted when supplied, unavailable when the read failed", () => {
+  const counted = pendingDecisionGroups({ reviewSets: [], partners: [], regulationNames: 3, capturedEmails: 2 });
+  assert.equal(counted.find((group) => group.kind === "regulation_names")?.count, 3);
+  assert.equal(counted.find((group) => group.kind === "captured_files")?.count, 2);
+  assert.equal(pendingDecisionGroups({ reviewSets: [], partners: [], regulationNames: null }).find((group) => group.kind === "regulation_names")?.count, null);
+  assert.equal(pendingDecisionGroups({ reviewSets: [], partners: [] }).find((group) => group.kind === "regulation_names")?.count, undefined);
+});
+
+test("only emails neither imported nor dismissed are open", () => {
+  assert.equal(openCapturedEmailCount([{ status: "already_present" }, { status: "dismissed" }, { status: "new" }, { status: "needs_review" }] as never), 2);
+});

@@ -21,6 +21,10 @@ export interface PendingDecisionGroup {
 export interface PendingDecisionInput {
   reviewSets: Array<{ companyId: string | null; companyName: string | null; href: string }> | null;
   partners: Array<{ companyId: string; companyName: string; count: number }> | null;
+  /** Undecided regulation names; null = read failed; omitted = not counted here. */
+  regulationNames?: number | null;
+  /** Captured emails not yet imported or dismissed; same convention. */
+  capturedEmails?: number | null;
 }
 
 export function pendingDecisionGroups(input: PendingDecisionInput): PendingDecisionGroup[] {
@@ -46,10 +50,10 @@ export function pendingDecisionGroups(input: PendingDecisionInput): PendingDecis
       count: input.partners === null ? null : partnerItems.reduce((sum, item) => sum + item.count, 0),
       href: partnerItems.length === 1 ? partnerItems[0]!.href : "/competitive-intelligence/issues?category=review#pending-partners", items: partnerItems,
     },
-    { kind: "regulation_names", label: "Regulation names", unit: "names", count: undefined, href: "/dataset?tab=regulators", items: [] },
+    { kind: "regulation_names", label: "Regulation names", unit: "names", count: input.regulationNames, href: "/dataset?tab=regulators", items: [] },
     { kind: "documentation", label: "Documentation approvals", unit: "approvals", count: undefined, href: "/dataset?tab=companies", items: [] },
     { kind: "personas", label: "Persona proposals", unit: "proposals", count: undefined, href: "/personas", items: [] },
-    { kind: "captured_files", label: "Captured emails", unit: "emails", count: undefined, href: "/dataset?tab=files#captured-emails", items: [] },
+    { kind: "captured_files", label: "Captured emails", unit: "emails", count: input.capturedEmails, href: "/dataset?tab=files#captured-emails", items: [] },
   ];
 }
 

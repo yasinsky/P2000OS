@@ -10,6 +10,8 @@ import {
 import { Badge, Section } from "../../../../components/ui";
 import { PageHeader } from "../../../../components/rail/primitives";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
+import { openCapturedEmailCount, pendingRegulationNameCount } from "../../../../lib/competitive-intelligence/pending-counts";
+import { listImportableEmails } from "../../../../lib/dataset-files-import";
 import { pendingDecisionGroups } from "../../../../lib/competitive-intelligence/pending-decisions";
 import { operationHref } from "../../../../lib/competitive-intelligence/operation-navigation";
 
@@ -64,9 +66,17 @@ export default async function CompetitiveIntelligenceIssuesPage({
   ));
   const reviews = activeOperations.filter((operation) => operation.state === "awaiting_review");
   const partnerCounts = category === "review" ? await repository.entities.proposedPartnerCounts().catch(() => null) : null;
+  const [regulationNames, capturedEmails] = category === "review"
+    ? await Promise.all([
+        pendingRegulationNameCount(repository).catch(() => null),
+        listImportableEmails().then(openCapturedEmailCount).catch(() => null),
+      ])
+    : [undefined, undefined];
   const decisionGroups = pendingDecisionGroups({
     reviewSets: reviews.map((operation) => ({ companyId: operation.companyId ?? null, companyName: operation.companyName ?? null, href: operationHref(operation) })),
     partners: partnerCounts,
+    regulationNames,
+    capturedEmails,
   });
   // One row per company: every waiting set of a company opens the same review queue.
   const reviewGroups = [...reviews.reduce((groups, operation) => {
