@@ -10,7 +10,7 @@ export function eventThread(event: CiEvent, events: Map<string, CiEvent>) {
   return { earlier, later, linked: Boolean(event.relatedEventId) || later.length > 0 };
 }
 
-export function EventThread({ event, events, onPick }: { event: CiEvent; events: Map<string, CiEvent>; onPick: (id: string) => void }) {
+export function EventThread({ event, events, onPick, unavailable }: { event: CiEvent; events: Map<string, CiEvent>; onPick: (id: string) => void; unavailable?: Set<string> }) {
   const { earlier, later, linked } = eventThread(event, events);
   if (!linked) return null;
   return (
@@ -20,7 +20,11 @@ export function EventThread({ event, events, onPick }: { event: CiEvent; events:
         {event.relatedEventId ? (
           <li className="text-sm">
             <span className="font-medium text-ink">Updates </span>
-            {earlier ? <button type="button" className="text-brand-ink hover:underline" onClick={() => onPick(earlier.id)}>{formatEventDate(earlier)} · {earlier.description}</button> : <span className="text-ink-muted">an earlier event that is not in the current view</span>}
+            {earlier
+              ? <button type="button" className="text-brand-ink hover:underline" onClick={() => onPick(earlier.id)}>{formatEventDate(earlier)} · {earlier.description}</button>
+              : unavailable?.has(event.relatedEventId)
+                ? <span className="text-ink-muted">an earlier event that is not available to you</span>
+                : <button type="button" className="text-brand-ink hover:underline" onClick={() => onPick(event.relatedEventId as string)}>an earlier event outside the current view. Open it</button>}
           </li>
         ) : null}
         {later.map((other) => (

@@ -16,17 +16,22 @@ import { WorkingContextLink } from "../working-context-link";
  * evidence it rests on (exact excerpts), its provenance, and the supersession chain.
  * A cluster opens as a short list to pick from.
  */
-export function EventModal({ ids, events, readOnlyCompanyIds, onClose, onPick }: {
+export function EventModal({ ids, events, readOnlyCompanyIds, onClose, onPick, onBack, unavailable }: {
   ids: string[] | null;
   events: Map<string, CiEvent>;
   readOnlyCompanyIds: string[];
   onClose: () => void;
   onPick: (id: string) => void;
+  /** Present after following a link from another event or a cluster list. */
+  onBack?: () => void;
+  /** Linked events that could not be opened (missing or not accessible). */
+  unavailable?: Set<string>;
 }) {
   const single = ids?.length === 1 ? events.get(ids[0]) ?? null : null;
   const title = !ids ? "Event" : single ? single.description : `${ids.length} events`;
   return (
     <Modal open={Boolean(ids)} onClose={onClose} title={title} wide>
+      {onBack ? <button type="button" className="mb-3 text-sm text-brand-ink hover:underline" onClick={onBack}>← Back to the previous event</button> : null}
       {ids && !single ? (
         <ul className="divide-y divide-line">
           {ids.map((id) => events.get(id)).filter((event): event is CiEvent => Boolean(event)).map((event) => (
@@ -41,12 +46,12 @@ export function EventModal({ ids, events, readOnlyCompanyIds, onClose, onPick }:
             </li>
           ))}
         </ul>
-      ) : single ? <EventDetail key={single.id} event={single} events={events} onPick={onPick} readOnly={readOnlyCompanyIds.includes(single.companyId)} /> : null}
+      ) : single ? <EventDetail key={single.id} event={single} events={events} onPick={onPick} unavailable={unavailable} readOnly={readOnlyCompanyIds.includes(single.companyId)} /> : null}
     </Modal>
   );
 }
 
-function EventDetail({ event, events, onPick, readOnly }: { event: CiEvent; events: Map<string, CiEvent>; onPick: (id: string) => void; readOnly: boolean }) {
+function EventDetail({ event, events, onPick, readOnly, unavailable }: { event: CiEvent; events: Map<string, CiEvent>; onPick: (id: string) => void; readOnly: boolean; unavailable?: Set<string> }) {
   const [chain, setChain] = useState<CiEvent[] | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -104,7 +109,7 @@ function EventDetail({ event, events, onPick, readOnly }: { event: CiEvent; even
         </dl>
       </section>
 
-      <EventThread event={event} events={events} onPick={onPick} />
+      <EventThread event={event} events={events} onPick={onPick} unavailable={unavailable} />
 
       <section>
         <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-muted">Versions</h3>

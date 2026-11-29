@@ -14,7 +14,7 @@ export function AssistantPanel({ initialView, questionCount, views }: {
 }) {
   const [view, setView] = useState(initialView);
   const labels: Record<AssistantView, string> = {
-    chat: "Evidence",
+    chat: "Ask evidence",
     regulators: "Regulators",
     gaps: "Gap check",
     questions: questionCount ? `Questions for you (${questionCount})` : "Questions for you",
