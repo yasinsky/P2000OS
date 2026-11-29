@@ -382,16 +382,20 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                 <div className="flex flex-wrap items-center gap-2">
                   <Pill tone="info">{signal.companyName}</Pill>
                   {companies.find((company) => company.id === signal.companyId)?.category === "industry_governance" ? <Pill>Regulatory market context</Pill> : null}
-                  <Pill>Claim type {signal.claimType} · {claimTypeLabel(signal.claimType)}</Pill>
-                  <GeoPill resolved={geo?.get(signal.id)} />
-                  {signal.stageAi || signal.stagePrior ? <StageBadge slug={signal.stageAi ?? signal.stagePrior} muted /> : null}
-                  <Pill tone={signal.occurrenceCount > 1 ? "success" : "neutral"}>{signal.occurrenceCount} occurrence{signal.occurrenceCount === 1 ? "" : "s"}</Pill>
-                  {ages?.get(signal.id)?.datedBy ? <Pill tone={ages.get(signal.id)?.status === "missing" ? "warning" : "neutral"}>{describeSignalAge(ages.get(signal.id)!)}</Pill> : null}
                   {(links?.get(signal.id) ?? []).map((link) => <Pill key={`${link.entityKind}:${link.entityId}`} tone={link.entityKind === "partner" ? "success" : link.entityKind === "regulation" ? "warning" : "info"}>{link.entityKind === "partner" ? "Partner" : link.entityKind === "regulation" ? "Regulation" : link.entityKind === "format" ? "Format" : link.entityKind === "certification" ? "Certification" : "Product"} · {link.entityName}</Pill>)}
-                  {signal.state === "edited" ? <Pill>Edited by a reviewer</Pill> : null}
                   {isAutoFiled(signal) ? <AutoFiledControls entity="signal" id={signal.id} /> : null}
                 </div>
                 <p className="mt-3 text-base text-ink">{signal.statement}</p>
+                <details className="mt-3" open={Boolean(single(params.signal) || single(params.evidence))}>
+                  <summary className="cursor-pointer text-sm text-brand-ink">Details, relations and evidence ({signal.evidence.length})</summary>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <Pill>Claim type {signal.claimType} · {claimTypeLabel(signal.claimType)}</Pill>
+                    <GeoPill resolved={geo?.get(signal.id)} />
+                    {signal.stageAi || signal.stagePrior ? <StageBadge slug={signal.stageAi ?? signal.stagePrior} muted /> : null}
+                    <Pill tone={signal.occurrenceCount > 1 ? "success" : "neutral"}>{signal.occurrenceCount} occurrence{signal.occurrenceCount === 1 ? "" : "s"}</Pill>
+                    {ages?.get(signal.id)?.datedBy ? <Pill tone={ages.get(signal.id)?.status === "missing" ? "warning" : "neutral"}>{describeSignalAge(ages.get(signal.id)!)}</Pill> : null}
+                    {signal.state === "edited" ? <Pill>Edited by a reviewer</Pill> : null}
+                  </div>
                 {signal.relations.length ? (
                   <p className="mt-2 flex flex-wrap gap-1.5">
                     {signal.relations.map((item) => (
@@ -428,8 +432,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                     </dl>
                   );
                 })()}
-                <details className="mt-3">
-                  <summary className="cursor-pointer text-sm text-brand-ink">Evidence spans ({signal.evidence.length})</summary>
+                  <p className="mt-3 text-sm font-medium text-ink">Evidence spans</p>
                   <ul className="mt-2 space-y-2">
                     {signal.evidence.map((span) => (
                       <li key={`${span.evidenceId}-${span.spanId}`} className="text-sm text-ink-muted">

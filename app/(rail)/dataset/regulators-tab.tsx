@@ -108,7 +108,16 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
         {!settings ? <Unavailable what="Regulator settings and scan cadence" /> : null}
         {!updateDates ? <Unavailable what="Regulator scheduling dates" /> : null}
         {!sources ? <Unavailable what="Regulator source channels" /> : null}
-        {regulationScope ? <Card title="Regulations companies mention"><RegulationCandidates {...regulationScope} /></Card> : null}
+        {regulationScope ? (
+          // Compact by default so the regulators and their updates stay the first task; opens when something waits for a decision.
+          <details className="rounded-lg border border-line bg-surface" open={regulationScope.candidates.length > 0}>
+            <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-ink">
+              Regulations companies mention
+              <span className="ml-2 font-normal text-ink-muted">{regulationScope.candidates.length} to review · {regulationScope.tracked.length} tracked</span>
+            </summary>
+            <div className="px-4 pb-4"><RegulationCandidates {...regulationScope} /></div>
+          </details>
+        ) : null}
         <section aria-label="Regulators" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {regulators.length ? regulators.map((regulator) => {
             const active = filters.regulator === regulator.id;
