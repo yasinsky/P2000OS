@@ -52,6 +52,21 @@ const files = [
   resolve(root, "drizzle/0044_persona_wizard.sql"),
   resolve(root, "drizzle/0045_slack_connector.sql"),
   resolve(root, "drizzle/0046_onboarding_discovery.sql"),
+  resolve(root, "drizzle/0047_page_structure_shadow.sql"),
+  resolve(root, "drizzle/0048_page_templates.sql"),
+  resolve(root, "drizzle/0049_page_cards.sql"),
+  resolve(root, "drizzle/0050_extraction_ledger.sql"),
+  resolve(root, "drizzle/0051_event_claims.sql"),
+  resolve(root, "drizzle/0052_company_product_overrides.sql"),
+  resolve(root, "drizzle/0053_knowledge_item_removal.sql"),
+  resolve(root, "drizzle/0054_evidence_changes.sql"),
+  resolve(root, "drizzle/0055_entity_links.sql"),
+  resolve(root, "drizzle/0056_regulation_links.sql"),
+  resolve(root, "drizzle/0057_regulation_proposals.sql"),
+  resolve(root, "drizzle/0058_formats.sql"),
+  resolve(root, "drizzle/0059_certifications_research.sql"),
+  resolve(root, "drizzle/0060_geo_language_layer.sql"),
+  resolve(root, "drizzle/0061_evidence_dates.sql"),
 ];
 
 // Column-adding migrations cannot be re-run; skip each once its column exists.
@@ -71,6 +86,13 @@ const columnProbes = {
   "0039_knowledge_relevance.sql": ["ci_company_knowledge_items", "relevance"],
   "0043_pooled_spend.sql": ["usage_events", "key_source"],
   "0046_onboarding_discovery.sql": ["ci_competitor_candidates", "relevance_score"],
+  "0048_page_templates.sql": ["ci_page_structures", "page_type"],
+  "0051_event_claims.sql": ["ci_events", "related_event_id"],
+  "0053_knowledge_item_removal.sql": ["ci_company_knowledge_items", "removed_at"],
+  // 0056, 0058 and 0059 rebuild the link table (dropping rows), so each is gated on a marker of its own or a later migration.
+  "0056_regulation_links.sql": ["ci_regulation_proposals", "slug"],
+  "0058_formats.sql": ["ci_regulations", "kind"],
+  "0059_certifications_research.sql": ["ci_regulation_research", "slug"],
 };
 
 for (const file of files) {

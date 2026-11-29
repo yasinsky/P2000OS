@@ -61,3 +61,8 @@ export function pendingDecisionGroups(input: PendingDecisionInput): PendingDecis
 export function hasPendingDecisions(groups: PendingDecisionGroup[]): boolean {
   return groups.some((group) => typeof group.count === "number" && group.count > 0);
 }
+
+/** "1 name", "2 names": the unit is stored in the plural. */
+export function countWithUnit(count: number, unit: string) {
+  return `${count} ${count === 1 && unit.endsWith("s") ? unit.slice(0, -1) : unit}`;
+}
