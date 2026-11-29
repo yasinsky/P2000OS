@@ -18,6 +18,7 @@ export function ActivityIndicator() {
   const [error, setError] = useState<string | null>(null);
   // Partner names awaiting a decision; null = unknown (never shown as zero).
   const [partnerNames, setPartnerNames] = useState<number | null>(null);
+  const [otherDecisions, setOtherDecisions] = useState<{ regulationNames: number; capturedEmails: number }>({ regulationNames: 0, capturedEmails: 0 });
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
@@ -33,8 +34,10 @@ export function ActivityIndicator() {
         const body: unknown = response.ok ? await response.json() : null;
         const partners = typeof body === "object" && body !== null && "partners" in body && Array.isArray(body.partners) ? body.partners : null;
         if (!cancelled && current === requestId) setPartnerNames(partners ? partners.reduce((sum: number, row: unknown) => sum + (typeof row === "object" && row !== null && "count" in row && typeof row.count === "number" ? row.count : 0), 0) : null);
+        const count = (key: string) => typeof body === "object" && body !== null && key in body && typeof (body as Record<string, unknown>)[key] === "number" ? (body as Record<string, number>)[key] : 0;
+        if (!cancelled && current === requestId) setOtherDecisions({ regulationNames: count("regulationNames"), capturedEmails: count("capturedEmails") });
       } catch {
-        if (!cancelled && current === requestId) setPartnerNames(null);
+        if (!cancelled && current === requestId) { setPartnerNames(null); setOtherDecisions({ regulationNames: 0, capturedEmails: 0 }); }
       }
       try {
         const response = await fetch("/api/v1/competitive-intelligence/operations?state=active", { cache: "no-store" });
@@ -72,12 +75,15 @@ export function ActivityIndicator() {
   const review = operations.filter((operation) => operation.state === "awaiting_review").length;
   const running = operations.length - review;
   const partnersWaiting = partnerNames ?? 0;
-  if (!operations.length && !error && !partnersWaiting) return null;
+  const { regulationNames, capturedEmails } = otherDecisions;
+  if (!operations.length && !error && !partnersWaiting && !regulationNames && !capturedEmails) return null;
   return (
     <div role="status" className="flex flex-wrap items-center gap-2 text-xs">
       {running ? <Link prefetch={false} href="/dashboards?view=operations#active-operations" title="Current operations, up to 200; not individual proposals" className="rounded-full bg-brand-tint px-3 py-1 font-medium text-brand-ink">{running} running</Link> : null}
       {review ? <Link prefetch={false} href="/competitive-intelligence/issues?category=review" title="Operations awaiting review, up to 200; not individual proposals" className="rounded-full bg-brand-tint px-3 py-1 font-medium text-brand-ink">{review} awaiting review</Link> : null}
       {partnersWaiting ? <Link prefetch={false} href="/competitive-intelligence/issues?category=review" title="Partner names proposed from company statements, awaiting accept or reject" className="rounded-full bg-brand-tint px-3 py-1 font-medium text-brand-ink hover:underline">{partnersWaiting} partner name{partnersWaiting === 1 ? "" : "s"} to review</Link> : null}
+      {regulationNames ? <Link prefetch={false} href="/dataset?tab=regulators" title="Regulation names found in company statements, awaiting Track or Ignore" className="rounded-full bg-brand-tint px-3 py-1 font-medium text-brand-ink hover:underline">{regulationNames} regulation name{regulationNames === 1 ? "" : "s"} to review</Link> : null}
+      {capturedEmails ? <Link prefetch={false} href="/dataset?tab=files#captured-emails" title="Captured emails not yet imported or dismissed" className="rounded-full bg-brand-tint px-3 py-1 font-medium text-brand-ink hover:underline">{capturedEmails} captured email{capturedEmails === 1 ? "" : "s"} to review</Link> : null}
       {error ? <span className="text-warning">{operations.length ? "Activity stale · last known state" : "Activity unavailable"} · {error} <button type="button" className="underline" onClick={() => setRetry((value) => value + 1)}>Retry activity</button> · <Link prefetch={false} href="/dashboards?view=operations" className="underline">Details</Link></span> : null}
     </div>
   );
