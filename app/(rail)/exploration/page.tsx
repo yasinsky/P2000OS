@@ -19,7 +19,7 @@ import { CI_SIGNAL_CLAIM_TYPES, CI_SIGNAL_RELATION_LABELS, CI_SIGNAL_RELATION_TY
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import { CI_EVIDENCE_LIBRARY_TAXONOMY } from "../../../lib/competitive-intelligence/types";
 import { resolveView } from "../../../lib/dashboard-format";
-import { ASSISTANT_VIEWS, EXPLORATION_TABS, explorationHref, groupByCompany, parseSignalFilters, type ExplorationTab } from "../../../lib/exploration-view";
+import { ASSISTANT_VIEWS, EXPLORATION_TABS, explorationHref, exactRelationOption, groupByCompany, parseSignalFilters, signalFilterChips, signalsEmptyKind, SIGNALS_PAGE_SIZE, SIGNALS_REFINE_CAP, type ExplorationTab } from "../../../lib/exploration-view";
 import { logFailure } from "../../../lib/monitoring";
 import { personaTerms } from "../../../lib/personas/lens";
 import { getPersonaRepository } from "../../../lib/personas/server";
@@ -251,13 +251,29 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
   const scopeCompanies: ScopeCompany[] = companies.map(toScopeCompany);
   const geoScopes = parseGeoParam(params[GEO_PARAM]);
   const geoPrefilter = geoScopes.length ? { geoMarkets: expandGeoScopes(geoScopes), geoUnknown: geoScopes.includes("unknown") } : {};
-  const loaded = await safe("signals", () => repository.signals.listSignals({
-    ...filters, ...geoPrefilter, companyIds: knowledgeCompanyIds(scope, scopeCompanies, includesMarketContext(params.market)), limit: 100, evidenceId: single(params.evidence), id: single(params.signal),
-  }));
+  const base = {
+    ...filters, ...geoPrefilter, companyIds: knowledgeCompanyIds(scope, scopeCompanies, includesMarketContext(params.market)), evidenceId: single(params.evidence), id: single(params.signal),
+  };
+  const offset = pageOffset(params.signalPage, SIGNALS_PAGE_SIZE);
+  // The market refinement judges conflicts and weak hints per signal, so it runs before the page boundary:
+  // otherwise a page could be short, or the refined total wrong. A failed refinement falls back to the prefilter.
+  let refined: { ids: string[]; capped: boolean } | null = null;
+  if (geoScopes.length) {
+    refined = await safe("signal_refine", async () => {
+      const refs = await repository.signals.listSignalRefs(base, SIGNALS_REFINE_CAP);
+      const resolved = await repository.geo.resolveSignals(refs);
+      return { ids: refs.filter((ref) => matchesGeoFilter(resolved.get(ref.id)!, geoScopes)).map((ref) => ref.id), capped: refs.length >= SIGNALS_REFINE_CAP };
+    });
+  }
+  const total = refined ? refined.ids.length : await safe("signal_count", () => repository.signals.countSignals(base));
+  const loaded = await safe("signals", () => refined
+    ? (refined.ids.slice(offset, offset + SIGNALS_PAGE_SIZE).length ? repository.signals.listSignals({ ids: refined.ids.slice(offset, offset + SIGNALS_PAGE_SIZE), limit: SIGNALS_PAGE_SIZE }) : Promise.resolve([]))
+    : repository.signals.listSignals({ ...base, limit: SIGNALS_PAGE_SIZE, offset }));
   if (!loaded) return <Unavailable what="Signals (apply migration 0031 first)" />;
-  // Market affinity per signal; a failure (migration 0060 not applied) only drops the pills and the refinement.
+  // Market affinity per signal; a failure (migration 0060 not applied) only drops the pills.
   const geo = await safe("signal_geo", () => repository.geo.resolveSignals(loaded.map((signal) => ({ id: signal.id, companyId: signal.companyId }))));
-  const visible = geoScopes.length && geo ? loaded.filter((signal) => matchesGeoFilter(geo.get(signal.id)!, geoScopes)) : loaded;
+  const visible = loaded;
+  const signalsPage = total === null ? null : { items: loaded, total, offset, limit: SIGNALS_PAGE_SIZE };
   // Age and whether the cited pages still say it; a failure only drops the age line.
   const ages = await safe("signal_ages", async () => {
     const now = new Date();
@@ -282,6 +298,25 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
   const briefs = new Map(visible.map((signal) => [signal.id, buildChangeBrief(
     { id: signal.id, companyId: signal.companyId, claimType: signal.claimType, relations: signal.relations, links: links?.get(signal.id) ?? [] }, peers ?? [], selfId)] as const));
   const relation = single(params.relation);
+  const signalsHref = (omit: Array<"company" | "claimType" | "stage" | "relation" | "geo" | "evidence" | "signal"> = []) => {
+    const drop = new Set(omit);
+    const keep = (key: typeof omit[number], value: string | undefined) => (drop.has(key) ? undefined : value);
+    const url = explorationHref({
+      tab: "signals", scope, marketContext: includesMarketContext(params.market),
+      company: keep("company", filters.companyId), claimType: keep("claimType", filters.claimType ? String(filters.claimType) : undefined),
+      stage: keep("stage", filters.stage), relation: keep("relation", relation), geo: keep("geo", geoFilterParam(geoScopes) ?? undefined),
+      evidence: keep("evidence", single(params.evidence)),
+    });
+    return drop.has("signal") || !single(params.signal) ? url : `${url}&signal=${encodeURIComponent(single(params.signal)!)}`;
+  };
+  const exactRelation = exactRelationOption(relation, (type) => CI_SIGNAL_RELATION_LABELS[type as keyof typeof CI_SIGNAL_RELATION_LABELS]);
+  const chips = signalFilterChips({
+    companyName: filters.companyId ? companies.find((company) => company.id === filters.companyId)?.name ?? filters.companyId : null,
+    claimType: filters.claimType, stageLabel: filters.stage ? CI_BUYING_STAGES.find(([slug]) => slug === filters.stage)?.[1] ?? filters.stage : null,
+    relation: relation ?? null, relationLabel: relation ? (exactRelation?.label ?? `Relation: ${CI_SIGNAL_RELATION_LABELS[relation as keyof typeof CI_SIGNAL_RELATION_LABELS] ?? relation}`) : null,
+    geoLabel: geoScopes.length ? geoScopes.join(", ") : null, evidenceTitle: single(params.evidence) ? "one evidence item" : null, signalId: single(params.signal) ?? null,
+  });
+  const narrowed = chips.length > 0 || Boolean(scope);
   return (
     <>
       <Card title="Filter signals">
@@ -311,6 +346,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
           <label className="flex flex-col gap-1 text-xs text-ink-muted">Relation
             <select name="relation" defaultValue={relation ?? ""} className={inputClass}>
               <option value="">Any</option>
+              {exactRelation ? <option value={exactRelation.value}>{exactRelation.label}</option> : null}
               {CI_SIGNAL_RELATION_TYPES.map((type) => <option key={type} value={type}>{CI_SIGNAL_RELATION_LABELS[type]}</option>)}
             </select>
           </label>
@@ -323,9 +359,21 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
             </select>
           </label>
           <Button type="submit" variant="outlined">Apply</Button>
-          <Link prefetch={false} href={explorationHref({ tab: "signals", scope, marketContext: includesMarketContext(params.market) })} className="text-sm text-brand-ink hover:underline">Clear</Link>
+          <Link prefetch={false} href={signalsHref(["company", "claimType", "stage", "relation", "geo", "evidence", "signal"])} className="text-sm text-brand-ink hover:underline">Clear filters</Link>
         </form>
+        {chips.length ? (
+          <ul aria-label="Active filters" className="mt-3 flex flex-wrap gap-2">
+            {chips.map((chip) => <li key={chip.key}><Link prefetch={false} href={signalsHref([chip.key])} aria-label={`Remove filter ${chip.label}`} className="rounded-full bg-brand-tint px-2.5 py-0.5 text-xs text-brand-ink hover:underline">{chip.label} ×</Link></li>)}
+          </ul>
+        ) : null}
       </Card>
+      {signalsPage ? (
+        <>
+          <ResultPagination page={signalsPage} href={paramsHref("/exploration", params)} pageKey="signalPage" label="Signals" />
+          {refined?.capped ? <p className="text-xs text-warning">More than {SIGNALS_REFINE_CAP} signals matched before the market filter; only the first {SIGNALS_REFINE_CAP} were checked. Narrow the other filters to be sure nothing is left out.</p> : null}
+          {geoScopes.length && !refined ? <p className="text-xs text-warning">The market could not be refined, so these results use the stored market tags only and may include signals that conflict with it.</p> : null}
+        </>
+      ) : <Unavailable what="The Signals total" />}
       {visible.length ? (
         <ul className="space-y-4" aria-label="Accepted signals">
           {visible.map((signal) => (
@@ -399,10 +447,16 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
       ) : (
         <Card>
           <p className="text-sm text-ink-muted">
-            {filters.companyId || filters.claimType || filters.stage || filters.relationType
-              ? "No accepted signals match these filters."
+            {signalsEmptyKind(narrowed) === "no_match"
+              ? `No accepted signals match${chips.length ? " these filters" : ""}${scope ? " in the current scope" : ""}.`
               : "No accepted signals yet. Signals are proposed during a company scan or with Find signals in evidence on a company page, then appear here once you accept them in the review queue."}
           </p>
+          {signalsEmptyKind(narrowed) === "no_match" ? (
+            <p className="mt-2 flex flex-wrap gap-3 text-sm">
+              {chips.length ? <Link prefetch={false} href={signalsHref(["company", "claimType", "stage", "relation", "geo", "evidence", "signal"])} className="text-brand-ink underline">Clear filters</Link> : null}
+              {scope ? <Link prefetch={false} href={explorationHref({ tab: "signals", marketContext: includesMarketContext(params.market) })} className="text-brand-ink underline">Show all organisations</Link> : null}
+            </p>
+          ) : null}
         </Card>
       )}
     </>

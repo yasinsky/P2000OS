@@ -80,7 +80,10 @@ export interface SignalFilters {
   geoMarkets?: string[];
   /** Only signals with no stored targeting affinity (market not identified). */
   geoUnknown?: boolean;
+  /** Only these signals, in the usual order (a page chosen after refinement). */
+  ids?: string[];
   limit?: number;
+  offset?: number;
 }
 
 export interface FunnelCoverage {
@@ -448,7 +451,7 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
     return results.map(toPeerRow);
   }
 
-  async listSignals(filters: SignalFilters = {}): Promise<StoredSignal[]> {
+  private async signalConditions(filters: SignalFilters): Promise<{ where: string[]; values: unknown[]; none: boolean }> {
     const where = ["s.state IN ('accepted','edited')", "c.status = 'active'"];
     const values: unknown[] = [];
     if (filters.companyId) { where.push("s.company_id = ?"); values.push(filters.companyId); }
@@ -476,7 +479,7 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
       // Coarse prefilter; the page refines it with resolveAffinity so conflicts and weak hints are judged the same way everywhere.
       const live = `FROM ci_geo_affinities g WHERE g.subject_type = 'signal' AND g.subject_id = s.id AND g.relation IN ('targets','applies_in','about') AND g.state <> 'rejected'`;
       if (!(await this.tableExists("ci_geo_affinities"))) {
-        if (!filters.geoUnknown) return [];
+        if (!filters.geoUnknown) return { where, values, none: true };
       } else {
         const parts: string[] = [];
         if (filters.geoMarkets?.length) { parts.push(`EXISTS (SELECT 1 ${live} AND g.market_id IN (SELECT value FROM json_each(?)))`); values.push(JSON.stringify(filters.geoMarkets)); }
@@ -484,7 +487,36 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
         where.push(`(${parts.join(" OR ")})`);
       }
     }
-    values.push(Math.min(200, Math.max(1, filters.limit ?? 100)));
+    if (filters.ids) { where.push("s.id IN (SELECT value FROM json_each(?))"); values.push(JSON.stringify(filters.ids)); }
+    return { where, values, none: false };
+  }
+
+  /** How many accepted signals match, before any page boundary. */
+  async countSignals(filters: SignalFilters = {}): Promise<number> {
+    const { where, values, none } = await this.signalConditions(filters);
+    if (none) return 0;
+    const row = await this.db.prepare(`SELECT COUNT(*) AS n FROM ci_signals s JOIN ci_companies c ON c.id = s.company_id WHERE ${where.join(" AND ")}`).bind(...values).first<Row>();
+    return num(row?.n);
+  }
+
+  /** Matching signals in display order, ids only: the cheap read a page uses to refine before it paginates. */
+  async listSignalRefs(filters: SignalFilters = {}, cap = 1000): Promise<Array<{ id: string; companyId: string }>> {
+    const { where, values, none } = await this.signalConditions(filters);
+    if (none) return [];
+    const rows = await this.db.prepare(`
+      SELECT s.id, s.company_id AS companyId,
+        (SELECT COUNT(DISTINCT se.evidence_id) FROM ci_signal_evidence se WHERE se.signal_id = s.id) AS occurrenceCount
+      FROM ci_signals s JOIN ci_companies c ON c.id = s.company_id
+      WHERE ${where.join(" AND ")}
+      ORDER BY occurrenceCount DESC, s.confidence DESC, s.created_at DESC, s.id LIMIT ?
+    `).bind(...values, Math.min(2000, Math.max(1, cap))).all<Row>();
+    return rows.results.map((row) => ({ id: String(row.id), companyId: String(row.companyId) }));
+  }
+
+  async listSignals(filters: SignalFilters = {}): Promise<StoredSignal[]> {
+    const { where, values, none } = await this.signalConditions(filters);
+    if (none) return [];
+    values.push(Math.min(200, Math.max(1, filters.limit ?? 100)), Math.max(0, Math.floor(filters.offset ?? 0)));
     const rows = await this.db.prepare(`
       SELECT s.id, s.company_id AS companyId, c.name AS companyName, s.statement, s.claim_type AS claimType,
         s.confidence, s.state, s.stage_prior AS stagePrior, s.stage_ai AS stageAi, s.created_at AS createdAt,
@@ -492,7 +524,7 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
         (SELECT COUNT(DISTINCT se.evidence_id) FROM ci_signal_evidence se WHERE se.signal_id = s.id) AS occurrenceCount
       FROM ci_signals s JOIN ci_companies c ON c.id = s.company_id
       WHERE ${where.join(" AND ")}
-      ORDER BY occurrenceCount DESC, s.confidence DESC, s.created_at DESC, s.id LIMIT ?
+      ORDER BY occurrenceCount DESC, s.confidence DESC, s.created_at DESC, s.id LIMIT ? OFFSET ?
     `).bind(...values).all<Row>();
     const ids = rows.results.map((row) => String(row.id));
     if (!ids.length) return [];

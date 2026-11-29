@@ -78,3 +78,39 @@ export function parseSignalFilters(params: Record<string, string | undefined>) {
 
 export const ASSISTANT_VIEWS = ["chat", "regulators", "gaps", "questions", "frameworks"] as const;
 export type AssistantView = (typeof ASSISTANT_VIEWS)[number];
+
+export const SIGNALS_PAGE_SIZE = 50;
+/** Most signals read to refine by market before paging; beyond it the result says so. */
+export const SIGNALS_REFINE_CAP = 1000;
+
+export type SignalFilterKey = "company" | "claimType" | "stage" | "relation" | "geo" | "evidence" | "signal";
+
+/** The filters currently narrowing Signals, each with a label for a removable chip. */
+export function signalFilterChips(input: {
+  companyName?: string | null; claimType?: number; stageLabel?: string | null; relation?: string | null;
+  relationLabel?: string | null; geoLabel?: string | null; evidenceTitle?: string | null; signalId?: string | null;
+}): Array<{ key: SignalFilterKey; label: string }> {
+  const chips: Array<{ key: SignalFilterKey; label: string }> = [];
+  if (input.companyName) chips.push({ key: "company", label: `Organisation: ${input.companyName}` });
+  if (input.claimType) chips.push({ key: "claimType", label: `Claim type ${input.claimType}` });
+  if (input.stageLabel) chips.push({ key: "stage", label: `Stage: ${input.stageLabel}` });
+  if (input.relation) chips.push({ key: "relation", label: input.relationLabel ?? `Relation: ${input.relation}` });
+  if (input.geoLabel) chips.push({ key: "geo", label: `Market: ${input.geoLabel}` });
+  if (input.evidenceTitle) chips.push({ key: "evidence", label: `Evidence: ${input.evidenceTitle}` });
+  if (input.signalId) chips.push({ key: "signal", label: "One signal" });
+  return chips;
+}
+
+/** An exact relation value such as "role:CFO" is not one of the relation types, so the select needs an option for it. */
+export function exactRelationOption(relation: string | undefined, typeLabel: (type: string) => string | undefined): { value: string; label: string } | null {
+  if (!relation || !relation.includes(":")) return null;
+  const [type, ...rest] = relation.split(":");
+  const value = rest.join(":").trim();
+  if (!type || !value) return null;
+  return { value: relation, label: `${typeLabel(type) ?? type}: ${value}` };
+}
+
+/** Why a Signals list is empty: nothing accepted yet, or something narrowed it (filters, a scope, a single-signal link). */
+export function signalsEmptyKind(narrowed: boolean): "none_yet" | "no_match" {
+  return narrowed ? "no_match" : "none_yet";
+}
