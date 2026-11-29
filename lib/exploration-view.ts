@@ -23,6 +23,8 @@ export type ExplorationQuery = {
   relation?: string;
   /** Market filter, comma-separated market ids, "global" or "unknown". */
   geo?: string;
+  /** Signals linked to one product, partner or regulation, as "kind:id". */
+  linked?: string;
 };
 
 export function explorationHref(query: ExplorationQuery): string {
@@ -42,6 +44,7 @@ export function explorationHref(query: ExplorationQuery): string {
   if (query.stage) params.set("stage", query.stage);
   if (query.relation) params.set("relation", query.relation);
   if (query.geo) params.set("geo", query.geo);
+  if (query.linked) params.set("linked", query.linked);
   return `/exploration?${params.toString()}`;
 }
 
@@ -63,6 +66,13 @@ export function parseMinConfidence(value: string | undefined): number | undefine
   return Number.isFinite(number) ? Math.max(0, Math.min(1, number)) : undefined;
 }
 
+/** "partner:abc" names one linked entity; anything else means no filter. */
+export function parseLinkedEntity(value: string | undefined): { entityKind?: string; entityId?: string } {
+  const [kind, ...rest] = (value ?? "").split(":");
+  const id = rest.join(":").trim();
+  return kind && id ? { entityKind: kind, entityId: id } : {};
+}
+
 /** Signals-tab filters from the query string; anything unusable means "no filter". */
 export function parseSignalFilters(params: Record<string, string | undefined>) {
   const claimType = Number(params.claimType);
@@ -73,6 +83,7 @@ export function parseSignalFilters(params: Record<string, string | undefined>) {
     stage: params.stage || undefined,
     relationType: relationType || undefined,
     relationValue: rest.join(":").trim() || undefined,
+    ...parseLinkedEntity(params.linked),
   };
 }
 
@@ -83,12 +94,12 @@ export const SIGNALS_PAGE_SIZE = 50;
 /** Most signals read to refine by market before paging; beyond it the result says so. */
 export const SIGNALS_REFINE_CAP = 1000;
 
-export type SignalFilterKey = "company" | "claimType" | "stage" | "relation" | "geo" | "evidence" | "signal";
+export type SignalFilterKey = "company" | "claimType" | "stage" | "relation" | "geo" | "evidence" | "signal" | "linked";
 
 /** The filters currently narrowing Signals, each with a label for a removable chip. */
 export function signalFilterChips(input: {
   companyName?: string | null; claimType?: number; stageLabel?: string | null; relation?: string | null;
-  relationLabel?: string | null; geoLabel?: string | null; evidenceTitle?: string | null; signalId?: string | null;
+  relationLabel?: string | null; geoLabel?: string | null; evidenceTitle?: string | null; signalId?: string | null; linkedLabel?: string | null;
 }): Array<{ key: SignalFilterKey; label: string }> {
   const chips: Array<{ key: SignalFilterKey; label: string }> = [];
   if (input.companyName) chips.push({ key: "company", label: `Organisation: ${input.companyName}` });
@@ -97,6 +108,7 @@ export function signalFilterChips(input: {
   if (input.relation) chips.push({ key: "relation", label: input.relationLabel ?? `Relation: ${input.relation}` });
   if (input.geoLabel) chips.push({ key: "geo", label: `Market: ${input.geoLabel}` });
   if (input.evidenceTitle) chips.push({ key: "evidence", label: `Evidence: ${input.evidenceTitle}` });
+  if (input.linkedLabel) chips.push({ key: "linked", label: input.linkedLabel });
   if (input.signalId) chips.push({ key: "signal", label: "One signal" });
   return chips;
 }

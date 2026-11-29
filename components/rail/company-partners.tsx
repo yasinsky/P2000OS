@@ -66,7 +66,7 @@ export function CompanyPartners({ companyId, partners, canEdit, linkCounts = {} 
         <ul className={`flex flex-wrap gap-2 ${proposed.length ? "mt-4" : ""}`} aria-label="Accepted partners">
           {accepted.map((partner) => {
             const linked = linkCounts[`partner:${partner.id}`] ?? 0;
-            return <li key={partner.id}><Pill tone="success">{partner.name} · {RELATIONSHIP[partner.relationship]} · {linked ? `named in ${linked} statement${linked === 1 ? "" : "s"}` : "not named in other statements yet"}</Pill></li>;
+            return <li key={partner.id}><Pill tone="success">{partner.name} · {RELATIONSHIP[partner.relationship]} · {linked ? `named in ${linked} statement${linked === 1 ? "" : "s"}` : "not named in other statements yet"}</Pill>{linked ? <a className="ml-2 text-xs text-brand-ink hover:underline" href={`/exploration?tab=signals&scope=${encodeURIComponent(companyId)}&linked=${encodeURIComponent(`partner:${partner.id}`)}`}>Show signals →</a> : null}</li>;
           })}
         </ul>
       ) : null}

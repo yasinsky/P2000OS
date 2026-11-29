@@ -58,3 +58,14 @@ test("an empty Signals list distinguishes nothing yet from nothing matching", ()
   assert.equal(signalsEmptyKind(true), "no_match");
   assert.deepEqual(signalFilterChips({}), []);
 });
+
+import { parseLinkedEntity, parseSignalFilters, signalFilterChips, explorationHref } from "../lib/exploration-view";
+
+test("a linked entity filter parses, round-trips through the URL and shows as a removable chip", () => {
+  assert.deepEqual(parseLinkedEntity("partner:abc:1"), { entityKind: "partner", entityId: "abc:1" });
+  assert.deepEqual(parseLinkedEntity("partner"), {});
+  assert.deepEqual(parseLinkedEntity(undefined), {});
+  assert.equal(parseSignalFilters({ linked: "product:p1" }).entityId, "p1");
+  assert.match(explorationHref({ tab: "signals", linked: "product:p1" }), /linked=product%3Ap1/);
+  assert.deepEqual(signalFilterChips({ linkedLabel: "Linked product: Core" }), [{ key: "linked", label: "Linked product: Core" }]);
+});
