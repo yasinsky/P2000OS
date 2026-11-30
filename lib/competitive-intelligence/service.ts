@@ -1484,7 +1484,7 @@ export class CompetitiveIntelligenceService {
    */
   async updateSourceRegister(
     sourceId: string,
-    input: { gradeOverride?: unknown; registerNote?: unknown; monitoringState?: unknown; reason?: unknown },
+    input: { gradeOverride?: unknown; registerNote?: unknown; monitoringState?: unknown; cadenceHours?: unknown; reason?: unknown },
   ) {
     const source = await this.repository.getSource(sourceId);
     if (!source) {
@@ -1501,7 +1501,15 @@ export class CompetitiveIntelligenceService {
       gradeOverride?: string | null;
       registerNote?: string | null;
       monitoringState?: CiSource["monitoringState"];
+      cadenceHours?: number;
     } = {};
+    if ("cadenceHours" in input) {
+      const hours = Number(input.cadenceHours);
+      if (!Number.isInteger(hours) || hours < 24 || hours > 720) {
+        throw new CiValidationError("A scan interval is between 1 and 30 days.", "INVALID_SCAN_INTERVAL");
+      }
+      changes.cadenceHours = hours;
+    }
     if ("gradeOverride" in input) {
       const raw = input.gradeOverride == null || input.gradeOverride === "" ? null : String(input.gradeOverride);
       const parsed = raw ? parseGrade(raw) : null;

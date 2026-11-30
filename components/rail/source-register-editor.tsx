@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "./primitives";
+import { describeGradeCode, explainGrade, parseGrade } from "../../lib/competitive-intelligence/grade-text";
 
 const GRADES = ["A", "B", "C", "D", "E"].flatMap((letter) => [1, 2, 3, 4].map((digit) => `${letter}${digit}`));
 const STATES: Array<[string, string]> = [
@@ -12,6 +13,15 @@ const STATES: Array<[string, string]> = [
   ["needs_manual_access", "Needs manual access"],
   ["blocked", "Blocked"],
 ];
+const STATE_HINTS: Record<string, string> = {
+  monitor: "Captured whenever you run a capture.",
+  collect_once: "Captured one time, then left alone.",
+  ignore: "Never captured; stays listed so it is not rediscovered.",
+  needs_manual_access: "The site needs a login or blocks automated access; add pages by hand.",
+  blocked: "Capture is paused, for example because the page looks like another organisation.",
+};
+const hintClass = "text-ink-muted";
+const gradeHint = (code: string) => { const grade = parseGrade(code); return grade ? explainGrade(grade) : ""; };
 const fieldClass = "h-8 rounded-md border border-line-strong bg-surface px-2 text-sm text-ink";
 
 // Inline register edit: grade override (recorded as a feedback decision by the API),
@@ -61,8 +71,9 @@ export function SourceRegisterEditor({ sourceId, defaultCode, override, monitori
         <span className="text-ink-muted">Grade</span>
         <select className={fieldClass} value={grade} onChange={(event) => setGrade(event.target.value)}>
           <option value="">Default ({defaultCode})</option>
-          {GRADES.map((code) => <option key={code} value={code}>{code}</option>)}
+          {GRADES.map((code) => <option key={code} value={code}>{code} · {describeGradeCode(code)}</option>)}
         </select>
+        <span className={hintClass}>{grade ? gradeHint(grade) : `Default ${defaultCode}: ${gradeHint(defaultCode)}`}</span>
       </label>
       {(grade || null) !== override ? (
         <label className="grid gap-1">
@@ -75,6 +86,7 @@ export function SourceRegisterEditor({ sourceId, defaultCode, override, monitori
         <select className={fieldClass} value={state} onChange={(event) => setState(event.target.value)}>
           {STATES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
+        <span className={hintClass}>{STATE_HINTS[state]}</span>
       </label>
       <label className="grid gap-1">
         <span className="text-ink-muted">Why this source matters</span>

@@ -116,23 +116,26 @@ export default async function DatasetPage({ searchParams }: { searchParams: Sear
   );
 }
 
+const FILES_PAGE_SIZE = 25;
+
 async function FilesTab({ params, attention, scope, scopeCompanies }: { params: Record<string, string | string[] | undefined>; attention: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[] }) {
   const repository = getCiRepository();
   const companyIds = scopedCompanyIds(scope, scopeCompanies);
-  const all = await safe("files", () => repository.listDatasetFilesPage({ companyIds, attentionOnly: attention, offset: pageOffset(params.page, 200) }));
+  const all = await safe("files", () => repository.listDatasetFilesPage({ companyIds, attentionOnly: attention, limit: FILES_PAGE_SIZE, offset: pageOffset(params.page, FILES_PAGE_SIZE) }));
   if (!all) return <Unavailable what="Files" />;
   const [keys, archived] = await Promise.all([
     safe("file_keys", () => repository.listDuplicateKeys()),
-    safe("files_archived", () => repository.listDatasetFilesPage({ archived: true, companyIds, offset: pageOffset(params.archivePage, 200) })),
+    safe("files_archived", () => repository.listDatasetFilesPage({ archived: true, companyIds, limit: FILES_PAGE_SIZE, offset: pageOffset(params.archivePage, FILES_PAGE_SIZE) })),
   ]);
   const duplicates = keys ? markDuplicates(keys) : new Map();
   const rows = all.items.map((row) => ({ ...row, duplicateOf: duplicates.get(row.id) ?? null }));
   return <>
     {all.total > all.items.length ? <>
       <ResultPagination page={all} href={paramsHref("/dataset", params)} label="Files" />
-      <p className="text-xs text-ink-muted">File search, labels and bulk selection apply to this page. Use the page links to inspect more matching files.</p>
+      <p className="text-xs text-ink-muted">The type filter, labels and bulk selection apply to this page. Use the page links to inspect more matching files.</p>
     </> : null}
     <FilesWorkbench rows={rows} archivedRows={archived?.items ?? []} companies={scopeCompanies} attentionOnly={attention} emailCapture={isAdmin()} initialFile={typeof params.file === "string" ? params.file : null} />
+    {all.total > all.items.length ? <ResultPagination page={all} href={paramsHref("/dataset", params)} label="Files" /> : null}
     {archived ? <ResultPagination page={archived} href={paramsHref("/dataset", params)} pageKey="archivePage" label="Archived files" /> : <Unavailable what="Archived files" />}
   </>;
 }

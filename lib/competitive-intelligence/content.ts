@@ -77,11 +77,31 @@ export function stripConsentBanners(html: string) {
   return output;
 }
 
+const NON_DESCRIPTIVE_TITLE = /^(untitled(?: (?:source|document|page))?|no title|home|homepage|index|document|new tab|loading\.*|page|default|\(no title\))$/i;
+
+/**
+ * A file name that points back to its source. A page title that says nothing ("Untitled source", "Home",
+ * empty) is replaced by the page address: the host, plus the last path segment when there is one.
+ */
+export function descriptiveTitle(title: string | null | undefined, url: string): string {
+  const clean = (title ?? "").replace(/\s+/g, " ").trim();
+  if (clean && !NON_DESCRIPTIVE_TITLE.test(clean)) return clean;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.replace(/^www\./, "");
+    const segment = parsed.pathname.split("/").filter(Boolean).pop();
+    const readable = segment ? decodeURIComponent(segment).replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[-_]+/g, " ").trim() : "";
+    return readable ? `${host} · ${readable}` : host;
+  } catch {
+    return clean || url.slice(0, 120);
+  }
+}
+
 export function extractHtmlDocument(html: string) {
   const title =
     html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] ??
     html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ??
-    "Untitled source";
+    "";
   const language =
     html.match(/<html\b[^>]*\blang=["']?([^"'\s>]+)/i)?.[1]?.toLowerCase() ??
     null;

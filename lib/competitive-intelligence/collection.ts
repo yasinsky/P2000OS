@@ -1,6 +1,7 @@
 import { FIRECRAWL_INTEGRATION_TAG } from "./firecrawl-integration";
 import { extractText, getDocumentProxy } from "unpdf";
 import {
+  descriptiveTitle,
   extractHtmlDocument,
   normalizeEvidenceText,
   sha256,
@@ -905,7 +906,7 @@ export async function acquirePublicDocument(
     contentType,
     etag: response.headers.get("etag"),
     lastModified: response.headers.get("last-modified"),
-    title: extracted.title || new URL(finalUrl).hostname,
+    title: descriptiveTitle(extracted.title, finalUrl),
     language: extracted.language,
     originalContent,
     normalizedContent: extracted.text,
@@ -943,7 +944,7 @@ export async function acquiredDocumentFromHtml(input: {
     contentType: input.contentType ?? "text/html; charset=utf-8",
     etag: null,
     lastModified: null,
-    title: extracted.title || new URL(finalUrl).hostname,
+    title: descriptiveTitle(extracted.title, finalUrl),
     language: extracted.language,
     originalContent,
     normalizedContent: extracted.text,
@@ -1014,7 +1015,7 @@ export async function fetchClassifiedContent(
   } else if (/^(text\/html|application\/xhtml\+xml)(?:;|$)/i.test(contentType)) {
     const extracted = extractHtmlDocument(new TextDecoder().decode(bytes));
     normalizedText = extracted.text;
-    title = extracted.title || hostnameTitle;
+    title = descriptiveTitle(extracted.title, finalUrl);
   } else if (/^text\/plain(?:;|$)/i.test(contentType)) {
     normalizedText = normalizeEvidenceText(new TextDecoder().decode(bytes));
   } else {
