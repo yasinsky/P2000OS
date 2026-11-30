@@ -26,24 +26,48 @@ function tokens(text: string): Token[] {
   return out;
 }
 
+/** Legal-form suffixes name nobody new: "Workiva Inc." says no more than "Workiva". */
+const LEGAL_SUFFIXES = new Set("inc incorporated ltd limited llc llp plc corp corporation co company ab ag gmbh sa sas nv bv oy oyj as asa se kg srl spa pty".split(" "));
+
 const singular = (key: string) => (key.length > 3 && key.endsWith("s") && !key.endsWith("ss") ? key.slice(0, -1) : key);
 
 export interface SignalRelationValue { relationType: string; value: string }
 
 const DETAIL_RELATIONS = new Set(["geography", "time_context", "event"]);
 
+const MONTH_NAMES = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+/**
+ * Does the accepted text already carry a relation value, however it is spelled? "2024-05-29" is covered by
+ * "May 29, 2024", and "Sweden" by "Swedish". Only a value that is genuinely missing counts as detail.
+ */
+function valueCovered(acceptedText: string, value: string) {
+  if (acceptedText.includes(value)) return true;
+  const date = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(value);
+  if (date) {
+    const [, year, month, day] = date;
+    const name = MONTH_NAMES[Number(month) - 1];
+    const words = acceptedText.replace(/[,.]/g, " ").split(/\s+/);
+    const hasMonth = Boolean(name) && words.some((word) => word === name || word === name.slice(0, 3));
+    return acceptedText.includes(year) && hasMonth && (!day || words.includes(String(Number(day))) || words.includes(day));
+  }
+  const parts = value.split(/[^\p{L}\p{N}]+/u).filter((part) => part.length >= 4);
+  return parts.length > 0 && parts.every((part) => acceptedText.includes(part.slice(0, 4)));
+}
+
 /** The specifics a proposal adds to the accepted statement; empty when it only rewords or narrows. */
 export function addedDetail(accepted: string, proposed: string, relations: SignalRelationValue[] = []): string[] {
   const known = new Set(tokens(accepted).map((token) => singular(token.key)));
   const added = new Set<string>();
   for (const token of tokens(proposed)) {
+    if (!token.numeric && LEGAL_SUFFIXES.has(token.key)) continue;
     if ((token.entity || token.numeric) && !known.has(singular(token.key))) added.add(token.key);
   }
   const acceptedText = accepted.toLowerCase();
   for (const relation of relations) {
     if (!DETAIL_RELATIONS.has(relation.relationType)) continue;
     const value = relation.value.trim().toLowerCase();
-    if (value && !acceptedText.includes(value)) added.add(value);
+    if (value && !valueCovered(acceptedText, value)) added.add(value);
   }
   return [...added];
 }

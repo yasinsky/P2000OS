@@ -124,6 +124,8 @@ export interface SignalStore extends FeedbackSink, EvidenceProductStore {
   insertSignalCandidates(rows: SignalInsert[]): Promise<void>;
   addSignalOccurrences(signalId: string, refs: SignalEvidenceRef[], now: string): Promise<number>;
   listProposedSignalsForSet(companyId: string, setId: string): Promise<StoredSignalCandidate[]>;
+  /** Every proposed signal of the company across open sets, with evidence and relations. */
+  listProposedSignalsForCompany?(companyId: string): Promise<StoredSignalCandidate[]>;
   /** Proposed signals of every open review set, so a new run does not queue the same claim again. */
   listPendingSignalsForMatching?(companyId: string): Promise<AcceptedSignalSummary[]>;
   decideSignal(input: {
@@ -991,4 +993,51 @@ export async function clearSignalQueue(
     });
   }
   return { cleared: closed.signals, sets: closed.operationIds.length };
+}
+
+export interface FoldedSignal {
+  statement: string;
+  /** The signal it was folded into, and whether that one is accepted or still waiting. */
+  into: string;
+  target: "accepted" | "waiting";
+}
+
+/**
+ * The no-AI half of a clean run: every waiting candidate that only rewords an accepted signal, or a better
+ * candidate already waiting, adds its evidence to that signal and is closed as a duplicate. Candidates that
+ * add a number, date, name or geography stay for a person. Nothing is learned from these closures.
+ */
+export async function foldSignalQueue(
+  store: SignalStore & { listProposedSignalsForCompany(companyId: string): Promise<StoredSignalCandidate[]> },
+  companyId: string,
+  now: () => Date,
+) {
+  const reviewedAt = now().toISOString();
+  const [accepted, waiting] = await Promise.all([store.listAcceptedSignalsForMatching(companyId), store.listProposedSignalsForCompany(companyId)]);
+  const ordered = [...waiting].sort((a, b) => b.confidence - a.confidence || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  const kept: StoredSignalCandidate[] = [];
+  const folded: FoldedSignal[] = [];
+  const touchedSets = new Set<string>();
+  for (const candidate of ordered) {
+    const relations = candidate.relations.map((relation) => ({ relationType: relation.relationType, value: relation.value }));
+    const asSummary = (signal: { id: string; statement: string }): AcceptedSignalSummary => ({ id: signal.id, statement: signal.statement, normalizedStatement: normalizeSignalStatement(signal.statement) });
+    const accepts = closestAccepted(accepted, candidate.statement);
+    const sibling = accepts ? undefined : closestAccepted(kept.map(asSummary), candidate.statement);
+    const target = accepts ?? sibling;
+    if (!target || addedDetail(target.statement, candidate.statement, relations).length > 0) {
+      kept.push(candidate);
+      continue;
+    }
+    await store.addSignalOccurrences(target.id, candidate.evidence, reviewedAt);
+    await store.decideSignal({ id: candidate.id, state: "rejected", rejectionReason: "duplicate", mergedIntoId: target.id, reviewedAt });
+    folded.push({ statement: candidate.statement, into: target.statement, target: accepts ? "accepted" : "waiting" });
+    touchedSets.add(candidate.operationId);
+  }
+  for (const operationId of touchedSets) {
+    const remaining = await store.countProposedSignals(operationId);
+    await store.updateOperation(operationId, remaining === 0
+      ? { state: "succeeded", stage: "completed", message: "Every candidate only reworded a signal you already have, so each was folded into it.", completedAt: reviewedAt, heartbeatAt: reviewedAt }
+      : { message: `${remaining} signal${remaining === 1 ? "" : "s"} await review. Rewordings of signals you already have were folded in.`, heartbeatAt: reviewedAt });
+  }
+  return { folded, remaining: kept.length };
 }

@@ -343,6 +343,25 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
     return result.results.map((row) => mapSignalCandidate(row, parts.evidence.get(String(row.id)) ?? [], parts.relations.get(String(row.id)) ?? []));
   }
 
+  /** Every proposed signal of a company across open sets. */
+  async listProposedSignalsForCompany(companyId: string): Promise<StoredSignalCandidate[]> {
+    const result = await this.db.prepare(`
+      SELECT id, company_id AS companyId, operation_id AS operationId, statement, claim_type AS claimType, confidence,
+        rationale, matches_signal_id AS matchesSignalId, stage_prior AS stagePrior, stage_ai AS stageAi,
+        provider_id AS providerId, model_id AS modelId, created_at AS createdAt
+      FROM ci_signals WHERE company_id = ? AND state = 'proposed' ORDER BY confidence DESC, created_at, id
+    `).bind(companyId).all<Row>();
+    const ids = result.results.map((row) => String(row.id));
+    const evidence = new Map<string, SignalEvidenceRef[]>();
+    const relations = new Map<string, SignalRelationRow[]>();
+    for (let index = 0; index < ids.length; index += 80) {
+      const parts = await this.loadCandidateParts(ids.slice(index, index + 80));
+      parts.evidence.forEach((value, key) => evidence.set(key, value));
+      parts.relations.forEach((value, key) => relations.set(key, value));
+    }
+    return result.results.map((row) => mapSignalCandidate(row, evidence.get(String(row.id)) ?? [], relations.get(String(row.id)) ?? []));
+  }
+
   /** Candidate sets with proposed items for the shared review queue (one set per signal_extraction operation). */
   async listSignalCandidateSets(companyId: string): Promise<CiSignalCandidateSet[]> {
     const sets = await this.db.prepare(`

@@ -21,6 +21,7 @@ import {
   reviewSignalCandidates,
   runSignalExtraction,
   clearSignalQueue,
+  foldSignalQueue,
   validateSignalCandidates,
   type SignalContext,
 } from "../lib/competitive-intelligence/signal-extraction";
@@ -786,5 +787,40 @@ test("a clean-run page advances by the rows it covered, so pages without a URL n
     const second = await f.ci.signals.listSignalEvidencePage("acme", first.rows, 2);
     assert.equal(second.rows, 1);
     assert.deepEqual(second.documents.map((item) => item.id), ["p2"]);
+  } finally { await f.mf.dispose(); }
+});
+
+test("the fold step folds rewordings into accepted and waiting signals without a model, and keeps real additions", async () => {
+  const f = await open();
+  try {
+    const page = await addPage(f, "p1", "/about", "Acme is headquartered in Ames, Iowa. Acme serves 6,700 customers. Acme serves over six thousand customers.");
+    const store = f.ci.signals;
+    const ref = (line: number) => ({ evidenceId: "p1", spanId: `p1:span-${String(line).padStart(3, "0")}`, excerpt: page.normalizedContent, claim: null, sourceUrl: "https://acme.com/about" });
+    const make = (id: string, statement: string, confidence: number, operationId: string) => ({
+      id, companyId: "acme", statement, normalizedStatement: normalizeSignalStatement(statement), claimType: 1 as const, confidence,
+      rationale: "stated", stagePrior: null, stageAi: null, operationId, scanId: null, matchesSignalId: null, providerId: null, modelId: null,
+      createdAt: now.toISOString(), evidence: [ref(1)], relations: [],
+    });
+    await f.run(`INSERT INTO ci_operations (id, operation_type, state, stage, message, created_at, company_id, initiator) VALUES ('opA', 'signal_extraction', 'awaiting_review', 'review', 'x', ?, 'acme', 'user'), ('opB', 'signal_extraction', 'awaiting_review', 'review', 'x', ?, 'acme', 'user')`, now.toISOString(), now.toISOString());
+    await store.insertSignalCandidates([
+      make("acc", "Acme's headquarters are in Ames, Iowa, United States.", 90, "opA"),
+      make("hq", "Acme Inc. is headquartered in Ames, Iowa, United States.", 95, "opA"),
+      make("cust", "Acme serves 6,700 customers across finance teams worldwide.", 90, "opA"),
+      make("custB", "Acme serves 6,700 customers across finance teams worldwide today.", 80, "opB"),
+    ]);
+    await store.decideSignal({ id: "acc", state: "accepted", reviewedAt: now.toISOString() });
+    const result = await foldSignalQueue(store, "acme", () => now);
+    assert.equal(result.remaining, 1);
+    assert.deepEqual(Array.from(result.folded, (item) => `${item.target}:${item.statement.slice(0, 12)}`).sort(), ["accepted:Acme Inc. is", "waiting:Acme serves "]);
+    const states = await f.all<{ id: string; state: string; merged: string | null; reason: string | null }>("SELECT id, state, merged_into_id AS merged, rejection_reason AS reason FROM ci_signals ORDER BY id");
+    same(states, [
+      { id: "acc", state: "accepted", merged: null, reason: null },
+      { id: "cust", state: "proposed", merged: null, reason: null },
+      { id: "custB", state: "rejected", merged: "cust", reason: "duplicate" },
+      { id: "hq", state: "rejected", merged: "acc", reason: "duplicate" },
+    ]);
+    const ops = await f.all<{ id: string; state: string }>("SELECT id, state FROM ci_operations ORDER BY id");
+    same(ops, [{ id: "opA", state: "awaiting_review" }, { id: "opB", state: "succeeded" }]);
+    assert.equal((await store.listSignalCorrections("acme")).rejected.length, 0, "folding teaches the model nothing");
   } finally { await f.mf.dispose(); }
 });
