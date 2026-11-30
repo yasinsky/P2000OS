@@ -1,8 +1,8 @@
 # Slack connector
 
-Send a file to the PMM OS bot in a Slack direct message. The bot reads it, replies with the company and labels it recognised, and adds it to **Dataset → Files** after you confirm. It works for the admin and for every member: a file lands in the workspace of the person who sent it.
+Send a file, or paste a web link, to the PMM OS bot in a Slack direct message. The bot reads it, replies with the company and labels it recognised, and adds it to **Dataset → Files** after you confirm. It works for the admin and for every member: a file lands in the workspace of the person who sent it.
 
-**Status (14 November 2026):** Phase 1 (file intake) is implemented and covered by `tests/slack-connector.test.ts`. It has not been deployed or exercised against a real Slack workspace. Querying insights and Signals from Slack is not built.
+**Status (14 November 2026):** Phase 1 (file intake) is implemented and covered by `tests/slack-connector.test.ts`. It has not been deployed or exercised against a real Slack workspace. Pasted links and failure records in the Issue Center are implemented the same way. Querying insights and Signals from Slack is not built.
 
 ## What happens to a file
 
@@ -14,6 +14,14 @@ Send a file to the PMM OS bot in a Slack direct message. The bot reads it, repli
 6. **Add to Dataset** runs `confirmReviewedUpload`, the same confirmation the Files page uses. A draft can be added once, however many times the button is pressed.
 
 Up to five files per message are read.
+
+## Pasted links
+
+A link in the message text (up to three per message, Slack's own hosts excluded) is read like a page the app collects: a direct fetch first, then, when the site blocks it, the browser-based capture tool (Browserless or Firecrawl) under the workspace's monthly allowance and the site's robots rules. The text becomes a Markdown draft that keeps the page address as its source and goes through the same company menu, labels and **Add to Dataset** confirmation. The feed and search-snippet routes used for registered sources are not tried for a pasted link.
+
+## Failures
+
+A failure the person cannot fix is written to **Issue Center → Slack intake** (type `slack`, one record per stage and code, repeats raise the count): download refused by Slack, a file that cannot be read, a link that did not load, an unexpected confirm error, and any file or link still unfinished after 25 seconds. At 25 seconds the bot also tells the person it was stopped, which replaces the earlier silent loss. A person's own mistake (unsupported type, over 8 MB, a login page, a robots refusal) is only answered in the thread.
 
 ## Differences from the Files page
 
@@ -109,6 +117,6 @@ components/rail/slack-settings.tsx
 
 ## Limits
 
-- Background work runs in `waitUntil`, which Cloudflare stops about 30 seconds after the reply. A conversion that takes longer is lost without a message; the person has to send the file again. There is no retry queue.
+- Background work runs in `waitUntil`, which Cloudflare stops about 30 seconds after the reply. Work still running at 25 seconds is recorded in the Issue Center and the person is told to send it again. There is no retry queue.
 - Removing a Slack workspace in Settings forgets the token and links but does not uninstall the app in Slack.
-- Only direct messages are read. Channels, mentions, pasted links and plain-text notes are ignored or answered with the help text.
+- Only direct messages are read. Channels, mentions and plain-text notes are ignored or answered with the help text.

@@ -3583,10 +3583,11 @@ export class D1CompetitiveIntelligenceRepository {
       SELECT
         SUM(CASE WHEN oi.issue_type = 'source' THEN 1 ELSE 0 END) AS source,
         SUM(CASE WHEN oi.issue_type = 'scan' THEN 1 ELSE 0 END) AS scan,
-        SUM(CASE WHEN oi.issue_type IN ('analysis','profile_extraction') THEN 1 ELSE 0 END) AS analysis
+        SUM(CASE WHEN oi.issue_type IN ('analysis','profile_extraction') THEN 1 ELSE 0 END) AS analysis,
+        SUM(CASE WHEN oi.issue_type = 'slack' THEN 1 ELSE 0 END) AS slack
       FROM ci_operational_issues oi
-      JOIN ci_companies c ON c.id = oi.company_id
-      WHERE oi.status = 'open' AND c.status = 'active'
+      LEFT JOIN ci_companies c ON c.id = oi.company_id
+      WHERE oi.status = 'open' AND (c.status = 'active' OR (oi.company_id IS NULL AND oi.issue_type = 'slack'))
     `).first<Row>();
     const review = await this.db.prepare(`
       SELECT
@@ -3601,6 +3602,7 @@ export class D1CompetitiveIntelligenceRepository {
       source: number(row?.source),
       scan: number(row?.scan),
       analysis: number(row?.analysis),
+      slack: number(row?.slack),
       review: number(review?.count),
     };
   }
@@ -3610,7 +3612,8 @@ export class D1CompetitiveIntelligenceRepository {
     includeResolved?: boolean;
     limit?: number;
   } = {}) {
-    const where = ["c.status = 'active'"];
+    // Slack failures belong to a person, not a company, so they have no company row to be active.
+    const where = ["(c.status = 'active' OR (oi.company_id IS NULL AND oi.issue_type = 'slack'))"];
     const values: unknown[] = [];
     if (!options.includeResolved) where.push("oi.status = 'open'");
     if (options.category && options.category !== "all") {
@@ -3625,7 +3628,7 @@ export class D1CompetitiveIntelligenceRepository {
     const result = await this.db.prepare(`
       SELECT oi.*, c.name AS companyName
       FROM ci_operational_issues oi
-      JOIN ci_companies c ON c.id = oi.company_id
+      LEFT JOIN ci_companies c ON c.id = oi.company_id
       WHERE ${where.join(" AND ")}
       ORDER BY oi.last_seen_at DESC LIMIT ?
     `).bind(...values).all<Row>();
