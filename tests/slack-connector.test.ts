@@ -5,6 +5,8 @@ import { Miniflare } from "miniflare";
 import { ACTIONS, EDIT_VIEW, companyOptions, draftBlocks, readSelections } from "../lib/slack/blocks";
 import { handleSlackWebhook, isSlackWebhookPath, slackConfig, type SlackEnv } from "../lib/slack/handler";
 import type { IntakeDeps } from "../lib/slack/intake";
+import type { SlackIssue } from "../lib/slack/issues";
+import { extractUrls } from "../lib/slack/links";
 import {
   claimEvent, createDraft, createLinkCode, getDraft, linkUser, linkedEmail, listLinks, moveDraft, peekLinkCode, readBotToken, redeemLinkCode,
   saveInstallation, unlinkUser,
@@ -121,19 +123,21 @@ interface Harness {
   posts: { method: string; body: PostBody }[];
   downloads: string[];
   confirmed: Record<string, unknown>[];
+  issues: SlackIssue[];
   send(path: string, body: string, contentType?: string, sign?: boolean): Promise<Response>;
   event(event: Record<string, unknown>, eventId?: string): Promise<Response>;
   action(actionId: string, value: string, state?: unknown): Promise<Response>;
   dispose(): Promise<void>;
 }
 
-async function harness(options: { confirm?: IntakeDeps["confirm"]; file?: string } = {}): Promise<Harness> {
+async function harness(options: { confirm?: IntakeDeps["confirm"]; file?: string; acquireLink?: IntakeDeps["acquireLink"]; deadlineMs?: number } = {}): Promise<Harness> {
   const { db, dispose } = await database();
   await saveInstallation(db, MASTER, { teamId: TEAM, teamName: "Acme HQ", botUserId: "B1", botToken: "xoxb-secret", installedByEmail: "me@example.com" });
   const env = { DB: db, SLACK_SIGNING_SECRET: SIGNING, SLACK_CLIENT_ID: "id", SLACK_CLIENT_SECRET: "secret", CREDENTIALS_MASTER_KEY: MASTER, APP_BASE_URL: "https://app.example" } as unknown as SlackEnv;
   const posts: Harness["posts"] = [];
   const downloads: string[] = [];
   const confirmed: Record<string, unknown>[] = [];
+  const issues: SlackIssue[] = [];
   const fetcher = async (url: string, init?: RequestInit) => {
     if (url.startsWith("https://files.slack.com/")) {
       downloads.push(url);
@@ -145,6 +149,8 @@ async function harness(options: { confirm?: IntakeDeps["confirm"]; file?: string
   };
   const deps: IntakeDeps = {
     listCompanies: async () => [{ id: "acme", name: "Acme", websiteUrl: "https://acme.example" }, { id: "beta", name: "Beta", websiteUrl: null }],
+    recordIssue: async (issue) => { issues.push(issue); },
+    acquireLink: options.acquireLink ?? (async (url) => ({ title: "Acme pricing page", finalUrl: url, text: "Acme raised its prices for the Pro plan.", transport: "direct" })),
     duplicateKeys: async () => [],
     storeOriginal: async () => null,
     classifyRelease: async () => ({ status: "new" }),
@@ -156,13 +162,13 @@ async function harness(options: { confirm?: IntakeDeps["confirm"]; file?: string
     const response = await handleSlackWebhook(new Request(`https://app.example${path}`, {
       method: "POST", body,
       headers: { "content-type": contentType, "x-slack-request-timestamp": String(timestamp), "x-slack-signature": sign ? await signSlackRequest(SIGNING, timestamp, body) : "v0=bad" },
-    }), env, (promise) => { pending.push(promise); }, { fetcher, deps, now: () => NOW });
+    }), env, (promise) => { pending.push(promise); }, { fetcher, deps, now: () => NOW, deadlineMs: options.deadlineMs });
     await Promise.all(pending);
     return response;
   };
   let events = 0;
   return {
-    db, posts, downloads, confirmed, send, dispose,
+    db, posts, downloads, confirmed, issues, send, dispose,
     event: (event, eventId = `Ev${events += 1}`) => send("/api/slack/events", JSON.stringify({ type: "event_callback", team_id: TEAM, event_id: eventId, event: { type: "message", channel_type: "im", user: USER, channel: CHANNEL, ts: "100.1", ...event } })),
     action: (actionId, value, state) => send("/api/slack/interactions", new URLSearchParams({
       payload: JSON.stringify({ type: "block_actions", trigger_id: "trig", user: { id: USER, team_id: TEAM }, team: { id: TEAM }, channel: { id: CHANNEL }, actions: [{ action_id: actionId, value }], ...(state ? { state: { values: state } } : {}) }),
@@ -299,6 +305,67 @@ test("Edit details changes the title and date of a pending draft", async () => {
     assert.equal(stored!.draft.date, "2026-10-01");
     assert.equal(h.posts.at(-1)!.method, "chat.update");
     assert.equal(h.posts.at(-1)!.body.channel, CHANNEL);
+  } finally {
+    await h.dispose();
+  }
+});
+
+test("pasted links are found in Slack's markup, Slack's own hosts are left out", () => {
+  assert.deepEqual(
+    extractUrls("see <https://acme.example/pricing?a=1&amp;b=2|their pricing> and <https://acme.example/pricing?a=1&amp;b=2> <https://files.slack.com/x> <mailto:a@b.c|a@b.c> <https://beta.example>"),
+    ["https://acme.example/pricing?a=1&b=2", "https://beta.example/"],
+  );
+  assert.deepEqual(extractUrls(undefined), []);
+});
+
+test("a pasted link becomes a draft that is confirmed with its source address", async () => {
+  const h = await harness();
+  try {
+    await linkUser(h.db, TEAM, USER, "me@example.com");
+    await h.event({ text: "look <https://acme.example/pricing|this>" });
+    assert.equal(h.posts.length, 1);
+    const id = draftIdOf(h.posts[0]);
+    assert.equal(h.posts[0].body.blocks.find((block) => block.block_id === ACTIONS.company)!.accessory!.initial_option!.value, "acme");
+    await h.action(ACTIONS.add, id);
+    assert.equal(h.confirmed.length, 1);
+    const payload = h.confirmed[0] as { content: string; fields: { sourceUrl: string }; file: { type: string } };
+    assert.equal(payload.fields.sourceUrl, "https://acme.example/pricing");
+    assert.equal(payload.file.type, "md");
+    assert.ok(payload.content.includes("Source: https://acme.example/pricing"));
+    assert.equal(h.issues.length, 0);
+  } finally {
+    await h.dispose();
+  }
+});
+
+test("failed processes are written down; a person's own mistakes are not", async () => {
+  const codes = ["SOURCE_FETCH_FAILED", "ROBOTS_BLOCKED"];
+  const h = await harness({ acquireLink: async () => { throw Object.assign(new Error("x"), { code: codes.shift() }); } });
+  try {
+    await linkUser(h.db, TEAM, USER, "me@example.com");
+    await h.event({ text: "<https://down.example/a>" });
+    assert.ok(h.posts[0].body.text.includes("did not load"));
+    assert.deepEqual(h.issues.map((issue) => [issue.stage, issue.code, issue.subject]), [["link_capture", "SOURCE_FETCH_FAILED", "down.example"]]);
+    await h.event({ text: "<https://closed.example/a>" });
+    assert.ok(h.posts[1].body.text.includes("does not allow automated reading"));
+    assert.equal(h.issues.length, 1, "a robots refusal is the site's choice, not a malfunction");
+
+    await h.event({ subtype: "file_share", files: [{ ...mdFile, url_private_download: "https://evil.example/file.md" }] });
+    assert.equal(h.issues.at(-1)!.stage, "file_download");
+    await h.event({ subtype: "file_share", files: [{ ...mdFile, name: "notes.docx" }] });
+    assert.equal(h.issues.length, 2, "an unsupported file type is not recorded");
+  } finally {
+    await h.dispose();
+  }
+});
+
+test("work that outlives the background limit is recorded and the person is told", async () => {
+  const h = await harness({ deadlineMs: 20, acquireLink: () => new Promise(() => {}) });
+  try {
+    await linkUser(h.db, TEAM, USER, "me@example.com");
+    await h.event({ text: "<https://slow.example/a>" });
+    assert.ok(h.posts[0].body.text.includes("took too long"));
+    assert.deepEqual(h.issues.map((issue) => [issue.stage, issue.code]), [["timeout", "INTAKE_TIMED_OUT"]]);
   } finally {
     await h.dispose();
   }

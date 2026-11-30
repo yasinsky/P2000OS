@@ -1,8 +1,10 @@
 import { loadWorkspaceKeys } from "../credentials/runtime";
 import { WorkspaceAccessError, resolveWorkspace, runInWorkspace, type WorkspaceEnv } from "../workspace/context";
-import { ACTIONS, EDIT_VIEW, linkPromptBlocks, readEditSubmission, textBlocks } from "./blocks";
+import { ACTIONS, EDIT_VIEW, escapeMrkdwn, linkPromptBlocks, readEditSubmission, textBlocks } from "./blocks";
 import { slackClient, type Fetcher } from "./client";
-import { HELP_TEXT, applyEdit, confirmDraft, datasetDeps, dismissDraft, openEdit, prepareFile, type IntakeContext, type IntakeDeps, type SlackFile } from "./intake";
+import { HELP_TEXT, applyEdit, confirmDraft, datasetDeps, dismissDraft, openEdit, prepareFile, prepareLink, withDeadline, type IntakeContext, type IntakeDeps, type SlackFile } from "./intake";
+import { reportIssue } from "./issues";
+import { MAX_LINKS_PER_MESSAGE, extractUrls, hostLabel } from "./links";
 import { claimEvent, createLinkCode, getDraft, linkedEmail, readBotToken } from "./store";
 import { verifySlackSignature } from "./verify";
 
@@ -40,7 +42,10 @@ export function isSlackWebhookPath(pathname: string) {
   return WEBHOOK_PATHS.has(pathname);
 }
 
-export interface SlackHandlerOptions { fetcher?: Fetcher; deps?: IntakeDeps; now?: () => number }
+export interface SlackHandlerOptions { fetcher?: Fetcher; deps?: IntakeDeps; now?: () => number; deadlineMs?: number }
+
+/** Cloudflare stops background work about 30 seconds after the reply; give up a little earlier so the person is told. */
+const DEFAULT_DEADLINE_MS = 25_000;
 
 const ack = () => new Response(null, { status: 200 });
 const refuse = (status: number, error: string) => Response.json({ error }, { status, headers: { "Cache-Control": "no-store" } });
@@ -62,7 +67,7 @@ export async function handleSlackWebhook(
     background(() => inWorkspace(env, config, options, { teamId, slackUserId, channelId }, work));
 
   try {
-    if (new URL(request.url).pathname === "/api/slack/events") return await onEvent(JSON.parse(rawBody), env, run);
+    if (new URL(request.url).pathname === "/api/slack/events") return await onEvent(JSON.parse(rawBody), env, run, options.deadlineMs ?? DEFAULT_DEADLINE_MS);
     return onInteraction(JSON.parse(new URLSearchParams(rawBody).get("payload") ?? "null"), run);
   } catch (error) {
     if (error instanceof SyntaxError) return refuse(400, "INVALID_PAYLOAD");
@@ -100,9 +105,9 @@ async function inWorkspace(
   await runInWorkspace(workspace, () => work({ ...who, client, db: workspace.db, baseUrl: config.baseUrl, deps: options.deps ?? datasetDeps() }));
 }
 
-interface MessageEvent { type?: string; channel_type?: string; subtype?: string; bot_id?: string; user?: string; channel?: string; ts?: string; files?: SlackFile[] }
+interface MessageEvent { type?: string; channel_type?: string; subtype?: string; bot_id?: string; user?: string; channel?: string; ts?: string; files?: SlackFile[]; text?: string }
 
-async function onEvent(payload: { type?: string; challenge?: string; team_id?: string; event_id?: string; event?: MessageEvent } | null, env: SlackEnv, run: Run): Promise<Response> {
+async function onEvent(payload: { type?: string; challenge?: string; team_id?: string; event_id?: string; event?: MessageEvent } | null, env: SlackEnv, run: Run, deadlineMs: number): Promise<Response> {
   if (payload?.type === "url_verification") return new Response(String(payload.challenge ?? ""), { headers: { "content-type": "text/plain" } });
   const event = payload?.event;
   const teamId = payload?.team_id;
@@ -112,17 +117,25 @@ async function onEvent(payload: { type?: string; challenge?: string; team_id?: s
   if (!(await claimEvent(env.DB, payload.event_id))) return ack();
 
   const files = event.files ?? [];
+  const links = extractUrls(event.text).slice(0, MAX_LINKS_PER_MESSAGE);
   run(teamId, event.user, event.channel, async (context) => {
-    if (!files.length) { await context.client.postMessage(context.channelId, HELP_TEXT, textBlocks(HELP_TEXT)); return; }
-    for (const file of files.slice(0, MAX_FILES_PER_MESSAGE)) {
+    if (!files.length && !links.length) { await context.client.postMessage(context.channelId, HELP_TEXT, textBlocks(HELP_TEXT)); return; }
+    const guarded = async (subject: string, work: () => Promise<void>) => {
       try {
-        await prepareFile(file, context, event.ts);
+        await withDeadline(work(), deadlineMs, async () => {
+          await reportIssue(context.deps, { stage: "timeout", code: "INTAKE_TIMED_OUT", failedWork: "Reading a file or link sent in Slack took longer than the background limit and was stopped.", subject, retryability: "The person can send it again; a very large or slow page may need to be uploaded as a file." }, context.teamId);
+          const text = `Reading *${escapeMrkdwn(subject)}* took too long and was stopped. Nothing was added; try sending it again, or upload it in Dataset Files.`;
+          await context.client.postMessage(context.channelId, text, textBlocks(text), event.ts);
+        });
       } catch (error) {
         console.error("slack_intake_prepare_failed", error instanceof Error ? error.message : "error");
-        const text = "Something went wrong while reading that file. Nothing was added; try sending it again.";
+        await reportIssue(context.deps, { stage: "unexpected", code: "INTAKE_FAILED", failedWork: "An unexpected error stopped a file or link sent in Slack from being read.", subject }, context.teamId);
+        const text = "Something went wrong while reading that. Nothing was added; try sending it again.";
         await context.client.postMessage(context.channelId, text, textBlocks(text), event.ts);
       }
-    }
+    };
+    for (const file of files.slice(0, MAX_FILES_PER_MESSAGE)) await guarded(file.name ?? "file", () => prepareFile(file, context, event.ts));
+    for (const url of links) await guarded(hostLabel(url), () => prepareLink(url, context, event.ts));
     if (files.length > MAX_FILES_PER_MESSAGE) {
       const text = `I read the first ${MAX_FILES_PER_MESSAGE} files. Send the rest in another message.`;
       await context.client.postMessage(context.channelId, text, textBlocks(text), event.ts);
