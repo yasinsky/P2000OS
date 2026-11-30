@@ -27,6 +27,26 @@ export async function reviewSignalSet(companyId: string, setId: string, decision
   });
 }
 
+/** Applies the decision lists of several review sets in turn; a set that fails stops the rest, and the ones already applied stay applied. */
+export async function reviewSignalSets(companyId: string, sets: unknown) {
+  if (!Array.isArray(sets) || !sets.length || sets.length > 40) {
+    throw new CiValidationError("Send between one and forty review sets.", "SIGNAL_SETS_INVALID");
+  }
+  const totals = { accepted: 0, merged: 0, enriched: 0, rejected: 0, occurrencesAdded: 0, setsApplied: 0 };
+  for (const entry of sets) {
+    const setId = entry && typeof entry === "object" && typeof (entry as { setId?: unknown }).setId === "string" ? (entry as { setId: string }).setId : "";
+    if (!setId) throw new CiValidationError("Each review set needs its id.", "SIGNAL_SETS_INVALID");
+    const result = await reviewSignalSet(companyId, setId, (entry as { decisions?: unknown }).decisions ?? []);
+    totals.accepted += result.accepted;
+    totals.merged += result.merged;
+    totals.enriched += result.enriched;
+    totals.rejected += result.rejected;
+    totals.occurrencesAdded += result.occurrencesAdded;
+    totals.setsApplied += 1;
+  }
+  return totals;
+}
+
 export async function extractSignalsForCompany(companyId: string, options: { onlyUnprocessed?: boolean } = {}) {
   const repository = getCiRepository();
   return runSignalExtraction(companyId, {

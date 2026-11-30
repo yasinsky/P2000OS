@@ -682,6 +682,13 @@ code, pre { font-family: "SFMono-Regular", Consolas, monospace; }
 .rail-app .ci-evidence-more[open] > summary { margin-bottom: 7px; }
 .rail-app .ci-review-toolbar--progress[data-complete] { border-color: var(--rl-success); }
 .rail-app .ci-rq-group .ci-apply-bar { display: none; }
+.rail-app .ci-page-group { display: grid; gap: 10px; margin-top: 18px; }
+.rail-app .ci-page-group-head { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; padding: 12px 14px; border: 1px solid var(--rl-line-strong); border-radius: 12px; background: var(--rl-surface); }
+.rail-app .ci-page-group-head h3 { margin: 0; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
+.rail-app .ci-page-group-head p { margin: 2px 0 0; font-size: 13px; color: var(--rl-ink-muted); }
+.rail-app .ci-page-group-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.rail-app .ci-page-group-actions .button { font-size: 13px; }
+.rail-app .ci-page-group-more { justify-self: start; padding: 8px 12px; border: 1px dashed var(--rl-line-strong); border-radius: 10px; background: transparent; font-size: 13px; color: inherit; cursor: pointer; }
 .rail-app .ci-rq-card[data-decision="accept"], .rail-app .ci-rq-card[data-decision="edit"] { border-left-color: var(--rl-success); }
 .rail-app .ci-rq-card[data-decision="reject"] { border-left-color: var(--rl-danger); opacity: .92; }
 .rail-app .ci-rq-card:focus-visible { outline: 2px solid var(--rl-brand); outline-offset: 2px; }
