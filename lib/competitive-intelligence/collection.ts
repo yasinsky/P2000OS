@@ -1,3 +1,4 @@
+import { FIRECRAWL_INTEGRATION_TAG } from "./firecrawl-integration";
 import { extractText, getDocumentProxy } from "unpdf";
 import {
   extractHtmlDocument,
@@ -158,7 +159,7 @@ export function createFirecrawlRenderer(options: {
           maxAge: 0,
           timeout: 15_000,
           proxy,
-          integration: "pmm-os",
+          integration: FIRECRAWL_INTEGRATION_TAG,
         });
       } catch (error) {
         const providerStatus = error && typeof error === "object" && "status" in error
@@ -210,6 +211,7 @@ export function createFirecrawlRenderer(options: {
             proxy,
             provider_error_code: code,
             provider_status: providerStatus,
+            provider_error_message: error instanceof Error ? error.message.slice(0, 200) : null,
             conditional_request_requested: Boolean(request.etag || request.lastModified),
           },
           raw_usage: {},
