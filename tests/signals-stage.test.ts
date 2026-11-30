@@ -26,6 +26,7 @@ import {
   validateSignalCandidates,
   type SignalContext,
 } from "../lib/competitive-intelligence/signal-extraction";
+import { applyGroupChoice, decisionListsBySet, groupByPage } from "../lib/competitive-intelligence/signal-page-groups";
 import { evidenceWindows, selectWindows } from "../lib/competitive-intelligence/evidence-windows";
 import { analyzeCompanyProfileEvidence, buildCompanyProfileEvidenceSpans } from "../lib/competitive-intelligence/profile-scan";
 import {
@@ -1025,5 +1026,55 @@ test("a help index with no item about the company's products is finished, not le
     const result = await runSignalExtraction("acme", { store, getCompany: (id) => f.ci.getCompany(id), router: routerReturning({ signalCandidates: [] }), onlyUnprocessed: true, now: () => now, id: f.id });
     assert.equal(result.status, "unresolved");
     same((await f.ci.signals.listSignalEvidence("acme", 8, { onlyUnprocessed: true })).map((doc) => doc.id), []);
+  } finally { await f.mf.dispose(); }
+});
+
+test("one page-level choice over several review sets applies every set: top candidates accepted, the rest rejected, matches updated", async () => {
+  const f = await open();
+  try {
+    const page = await addPage(f, "p1", "/news", "News page text.");
+    const store = f.ci.signals;
+    const ref = { evidenceId: "p1", spanId: "p1:span-001", excerpt: page.normalizedContent, claim: null, sourceUrl: "https://acme.com/news" };
+    const make = (id: string, statement: string, confidence: number, operationId: string, matches: string | null = null) => ({
+      id, companyId: "acme", statement, normalizedStatement: normalizeSignalStatement(statement), claimType: 1 as const, confidence,
+      rationale: "stated", stagePrior: null, stageAi: null, operationId, scanId: null, matchesSignalId: matches, providerId: null, modelId: null,
+      createdAt: now.toISOString(), evidence: [ref], relations: [],
+    });
+    await f.run(`INSERT INTO ci_operations (id, operation_type, state, stage, message, created_at, company_id, initiator) VALUES ('opA', 'signal_extraction', 'awaiting_review', 'review', 'x', ?, 'acme', 'user'), ('opB', 'signal_extraction', 'awaiting_review', 'review', 'x', ?, 'acme', 'user')`, now.toISOString(), now.toISOString());
+    await store.insertSignalCandidates([
+      make("acc", "Acme released version 4.0 in January 2026.", 90, "opA"),
+      make("c1", "Acme launched a Slack integration on 2026-03-02.", 95, "opA"),
+      make("c2", "Acme added ESEF 2025 taxonomy support on 2026-02-01.", 90, "opA"),
+      make("c3", "Acme released version 4.0 on 2026-01-05 with a redesigned dashboard.", 85, "opA", "acc"),
+      make("c4", "Acme published a minor layout fix note.", 50, "opB"),
+      make("c5", "Acme thanked its customers.", 40, "opB"),
+    ]);
+    await store.decideSignal({ id: "acc", state: "accepted", reviewedAt: now.toISOString() });
+    const view = (sets: Awaited<ReturnType<typeof store.listProposedSignalsForCompany>>) => sets;
+    const proposed = view(await store.listProposedSignalsForCompany!("acme"));
+    const toSet = (operationId: string) => ({
+      id: operationId, companyId: "acme", operationId, status: "pending_review" as const, createdAt: now.toISOString(),
+      items: proposed.filter((item) => item.operationId === operationId).map((item) => ({
+        id: item.id, companyId: "acme", status: "proposed" as const, confidence: item.confidence, rationale: item.rationale, createdAt: item.createdAt,
+        evidenceReferences: item.evidence.map((e) => ({ evidenceId: e.evidenceId, excerpt: e.excerpt, claim: e.claim ?? "", sourceUrl: e.sourceUrl })),
+        statement: item.statement, claimType: item.claimType, relations: [], matchesSignalId: item.matchesSignalId,
+      })),
+    });
+    const sets = [toSet("opA"), toSet("opB")];
+    const [group] = groupByPage(sets);
+    assert.equal(group.items.length, 5);
+    const choice = applyGroupChoice(group, "top_reject_rest", 3);
+    const lists = decisionListsBySet(sets, { decisions: choice.decisions, edits: {}, reasons: choice.reasons, matches: choice.matches });
+    assert.deepEqual(lists.map((list) => list.setId).sort(), ["opA", "opB"]);
+    for (const list of lists) await reviewSignalCandidates(store, { companyId: "acme", setId: list.setId, decisions: list.decisions, now: () => now, id: f.id });
+    const rows = await f.all<{ id: string; state: string; reason: string | null; merged: string | null }>("SELECT id, state, rejection_reason AS reason, merged_into_id AS merged FROM ci_signals ORDER BY id");
+    same(rows, [
+      { id: "acc", state: "edited", reason: null, merged: null },
+      { id: "c1", state: "accepted", reason: null, merged: null },
+      { id: "c2", state: "accepted", reason: null, merged: null },
+      { id: "c3", state: "rejected", reason: "duplicate", merged: "acc" },
+      { id: "c4", state: "rejected", reason: "insignificant", merged: null },
+      { id: "c5", state: "rejected", reason: "insignificant", merged: null },
+    ]);
   } finally { await f.mf.dispose(); }
 });
