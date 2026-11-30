@@ -37,8 +37,10 @@ export function SourceRegisterTable({ rows, ...props }: Parameters<typeof Regist
   );
 }
 
-function RegisterTable({ rows, showCompany = false, editable = true, empty, action }: {
+function RegisterTable({ rows, showCompany = false, editable = true, empty, action, changes }: {
   rows: SourceRegisterRow[];
+  /** Per source id: which pages appeared or disappeared since the previous capture. */
+  changes?: ReadonlyMap<string, string>;
   showCompany?: boolean;
   editable?: boolean;
   empty?: string;
@@ -89,6 +91,7 @@ function RegisterTable({ rows, showCompany = false, editable = true, empty, acti
                 <td className="py-3 pr-3 text-xs text-ink-muted">
                   {row.lastSuccessAt ? <>Succeeded {formatCiDate(row.lastSuccessAt)}</> : row.lastCheckedAt ? <>Checked {formatCiDate(row.lastCheckedAt)}</> : "Not checked"}
                   {row.latestStatus && !["captured", "unchanged", "not_checked"].includes(row.latestStatus) ? <><br />{row.latestStatus.replaceAll("_", " ")}</> : null}
+                  {changes?.get(row.id) ? <p className="mt-1 text-ink">{changes.get(row.id)}</p> : null}
                 </td>
                 <td className="py-3 pr-3 text-right tabular-nums text-ink">{row.evidenceCount}</td>
                 <td className="max-w-56 py-3 pr-3 text-xs text-ink-muted">
