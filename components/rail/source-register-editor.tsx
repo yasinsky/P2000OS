@@ -26,17 +26,19 @@ const fieldClass = "h-8 rounded-md border border-line-strong bg-surface px-2 tex
 
 // Inline register edit: grade override (recorded as a feedback decision by the API),
 // monitoring state and the "why this source matters" note.
-export function SourceRegisterEditor({ sourceId, defaultCode, override, monitoringState, note }: {
+export function SourceRegisterEditor({ sourceId, defaultCode, override, monitoringState, cadenceHours, note }: {
   sourceId: string;
   defaultCode: string;
   override: string | null;
   monitoringState: string;
+  cadenceHours: number | null;
   note: string | null;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [grade, setGrade] = useState(override ?? "");
   const [state, setState] = useState(monitoringState);
+  const [days, setDays] = useState(cadenceHours ? String(Math.round(cadenceHours / 24)) : "");
   const [text, setText] = useState(note ?? "");
   const [reason, setReason] = useState("");
   const [pending, setPending] = useState(false);
@@ -47,6 +49,9 @@ export function SourceRegisterEditor({ sourceId, defaultCode, override, monitori
     setError(null);
     try {
       const body: Record<string, unknown> = { monitoringState: state, registerNote: text };
+      const currentDays = cadenceHours ? Math.round(cadenceHours / 24) : null;
+      const nextDays = days.trim() ? Number(days) : null;
+      if (nextDays !== null && nextDays !== currentDays) body.cadenceHours = nextDays * 24;
       if ((grade || null) !== override) {
         body.gradeOverride = grade || null;
         if (reason.trim()) body.reason = reason.trim();
@@ -88,6 +93,13 @@ export function SourceRegisterEditor({ sourceId, defaultCode, override, monitori
         </select>
         <span className={hintClass}>{STATE_HINTS[state]}</span>
       </label>
+      {cadenceHours ? (
+        <label className="grid gap-1">
+          <span className="text-ink-muted">Scan every (days)</span>
+          <input className={fieldClass} type="number" min={1} max={30} step={1} value={days} onChange={(event) => setDays(event.target.value)} />
+          <span className={hintClass}>Currently every {Math.round(cadenceHours / 24)} days. Setting it here keeps it as you set it; 1 to 30 days.</span>
+        </label>
+      ) : null}
       <label className="grid gap-1">
         <span className="text-ink-muted">Why this source matters</span>
         <textarea className="min-h-16 rounded-md border border-line-strong bg-surface px-2 py-1 text-sm text-ink" value={text} maxLength={500} onChange={(event) => setText(event.target.value)} />
