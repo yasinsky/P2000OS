@@ -11,7 +11,7 @@ export async function POST(
   try {
     const { sourceId } = await context.params;
     return NextResponse.json(
-      await getCompetitiveIntelligenceService().scanSource(sourceId),
+      await getCompetitiveIntelligenceService().scanSource(sourceId, { userInitiated: true }),
     );
   } catch (error) {
     return ciErrorResponse(error);

@@ -1844,7 +1844,7 @@ export class CompetitiveIntelligenceService {
     return { recorded: true, terminal };
   }
 
-  async scanSource(sourceId: string) {
+  async scanSource(sourceId: string, options: { userInitiated?: boolean } = {}) {
     const source = await this.repository.getSource(sourceId);
     if (!source) {
       throw new CiValidationError("Source not found.", "SOURCE_NOT_FOUND", 404);
@@ -1874,7 +1874,7 @@ export class CompetitiveIntelligenceService {
       heartbeatAt: startedAt,
     });
     try {
-      const result = await this.performSourceScan(sourceId);
+      const result = await this.performSourceScan(sourceId, options);
       const completedAt = this.now().toISOString();
       await this.repository.updateOperation(operation.id, {
         evidenceId: result.evidenceId,
@@ -1956,7 +1956,7 @@ export class CompetitiveIntelligenceService {
     }
   }
 
-  private async performSourceScan(sourceId: string) {
+  private async performSourceScan(sourceId: string, options: { userInitiated?: boolean } = {}) {
     const source = await this.repository.getSource(sourceId);
     if (!source) {
       throw new CiValidationError("Source not found.", "SOURCE_NOT_FOUND", 404);
@@ -1989,7 +1989,7 @@ export class CompetitiveIntelligenceService {
         const ledger = await this.repository.getHostRoute(host);
         let blockedError: { code: string; httpStatus: number | null } | null = null;
         let direct: AcquiredDocument | null = null;
-        const directDue = shouldTryDirect(ledger, now);
+        const directDue = shouldTryDirect(ledger, now, options);
         if (directDue) {
           try {
             direct = await acquirePublicDocument(source.canonicalUrl, {
