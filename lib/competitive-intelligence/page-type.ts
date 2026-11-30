@@ -18,6 +18,19 @@ export type PageTypeSource = "heuristic" | "ai" | "manual" | "template";
 const LISTING_TYPES: ReadonlySet<PageType> = new Set(["blog_index", "press_index", "case_study_index", "help_index", "forum_index", "changelog"]);
 export const isListingType = (type: PageType) => LISTING_TYPES.has(type);
 
+/**
+ * How signal extraction reads a listing page, by its type. The list of items stands in for the prose:
+ * titles for news, blog and press roots (each new article is read from its own page); title plus the opening
+ * lines for changelogs (the important change comes first); and only the items about the company's products
+ * for help and forum indexes.
+ */
+export type ListingReadMode = "titles" | "lead" | "products";
+export const LISTING_READ_MODE: Partial<Record<PageType, ListingReadMode>> = {
+  blog_index: "titles", press_index: "titles", case_study_index: "titles",
+  changelog: "lead", help_index: "products", forum_index: "products",
+};
+export const LISTING_PAGE_TYPES = Object.keys(LISTING_READ_MODE) as PageType[];
+
 export const PAGE_TYPE_CONFIDENT = 0.7;
 
 /** What the classifier needs; satisfied by a parsed page or by a stored ci_page_structures row. */

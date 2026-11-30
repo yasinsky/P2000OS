@@ -134,6 +134,10 @@ export interface ProfileScanEvidenceDocument {
   evidenceTier?: "primary" | "secondary";
   title: string;
   normalizedContent: string;
+  /** Number of the first line of this text within the whole page, when the text is one window of a longer page. Default 1. */
+  spanStart?: number;
+  /** For a listing page read as its list of items (one title per line): the published date of each line, null when none is stated. */
+  lineDates?: Array<string | null>;
 }
 
 export interface CompanyProfileScanRepository {
@@ -1084,15 +1088,17 @@ export interface ProfileScanEvidenceSpan {
   evidenceId: string;
   evidenceSpanId: string;
   text: string;
+  /** Listing items only: the date the page states for this item. */
+  published?: string;
 }
 
-const CI_PROFILE_EVIDENCE_SPAN_LIMITS = {
+export const CI_PROFILE_EVIDENCE_SPAN_LIMITS = {
   maxChars: 700,
   maxPerDocument: 120,
   maxTotal: 360,
 } as const;
 
-function splitEvidenceLine(line: string) {
+export function splitEvidenceLine(line: string) {
   const chunks: string[] = [];
   let remaining = line.trim();
   while (remaining.length > CI_PROFILE_EVIDENCE_SPAN_LIMITS.maxChars) {
@@ -1115,24 +1121,27 @@ export function buildCompanyProfileEvidenceSpans(
 ) {
   const spans: ProfileScanEvidenceSpan[] = [];
   for (const document of evidence) {
-    let documentSpanCount = 0;
+    const firstSpan = Math.max(1, document.spanStart ?? 1);
+    let documentSpanCount = firstSpan - 1;
     const lines = normalizeEvidenceText(document.normalizedContent)
       .split("\n")
       .flatMap(splitEvidenceLine)
       .filter(Boolean);
     for (const line of lines) {
       if (
-        documentSpanCount >= CI_PROFILE_EVIDENCE_SPAN_LIMITS.maxPerDocument ||
+        documentSpanCount - (firstSpan - 1) >= CI_PROFILE_EVIDENCE_SPAN_LIMITS.maxPerDocument ||
         spans.length >= CI_PROFILE_EVIDENCE_SPAN_LIMITS.maxTotal
       ) {
         break;
       }
       documentSpanCount += 1;
+      const published = document.lineDates?.[documentSpanCount - firstSpan] ?? undefined;
       spans.push({
         evidenceId: document.id,
         evidenceSpanId:
           `${document.id}:span-${String(documentSpanCount).padStart(3, "0")}`,
         text: line,
+        ...(published ? { published } : {}),
       });
     }
     if (spans.length >= CI_PROFILE_EVIDENCE_SPAN_LIMITS.maxTotal) break;

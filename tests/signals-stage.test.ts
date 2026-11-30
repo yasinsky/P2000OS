@@ -22,9 +22,11 @@ import {
   runSignalExtraction,
   clearSignalQueue,
   foldSignalQueue,
+  CI_SIGNAL_INSTRUCTIONS,
   validateSignalCandidates,
   type SignalContext,
 } from "../lib/competitive-intelligence/signal-extraction";
+import { evidenceWindows, selectWindows } from "../lib/competitive-intelligence/evidence-windows";
 import { analyzeCompanyProfileEvidence, buildCompanyProfileEvidenceSpans } from "../lib/competitive-intelligence/profile-scan";
 import {
   AXIS_CANDIDATE_READINESS,
@@ -278,7 +280,7 @@ test("the same pricing claim on five pages yields one accepted signal with five 
     assert.equal(first.candidateCount, 1);
     const [proposed] = await store.listProposedSignalsForSet("acme", first.operationId);
     const reviewed = await reviewSignalCandidates(store, { companyId: "acme", setId: first.operationId, decisions: [{ itemId: proposed!.id, decision: "accept" }], now: () => now, id: f.id });
-    same(reviewed, { accepted: 1, merged: 0, rejected: 0, occurrencesAdded: 0 });
+    same(reviewed, { accepted: 1, merged: 0, enriched: 0, rejected: 0, occurrencesAdded: 0 });
     const signalId = proposed!.id;
     // Runs 2 to 4 restate it with different punctuation: exact-normalized, so they link without review.
     for (const n of [2, 3, 4]) {
@@ -765,7 +767,8 @@ test("clearing the queue closes waiting candidates and their sets, teaches nothi
     const corrections = await store.listSignalCorrections("acme");
     assert.equal(corrections.rejected.length, 0, "a reset is not a rejection the model should learn from");
 
-    // A clean run reads every page again, ignoring read markers, and the same claim comes back once.
+    // A clean run forgets what was read, reads every page again, and the same claim comes back once.
+    await store.clearSignalCoverage("acme");
     const pageOne = await store.listSignalEvidencePage("acme", 0, 8);
     assert.equal(pageOne.total, 1);
     const again = await runSignalExtraction("acme", deps(routerReturning({ signalCandidates: [candidate()] })));
@@ -822,5 +825,205 @@ test("the fold step folds rewordings into accepted and waiting signals without a
     const ops = await f.all<{ id: string; state: string }>("SELECT id, state FROM ci_operations ORDER BY id");
     same(ops, [{ id: "opA", state: "awaiting_review" }, { id: "opB", state: "succeeded" }]);
     assert.equal((await store.listSignalCorrections("acme")).rejected.length, 0, "folding teaches the model nothing");
+  } finally { await f.mf.dispose(); }
+});
+
+// --- Complete first pass: a long page is read to its end; detail is added to the signal you have ------------
+
+const longPage = (lines: number, specific: { at: number; text: string }) =>
+  Array.from({ length: lines }, (_, i) => (i + 1 === specific.at ? specific.text : `Filler line number ${i + 1} about general company news and unrelated items.`)).join("\n");
+
+test("a long page is read in windows, window 0 keeps the old span ids, and a changed window is read again", () => {
+  const doc = { id: "long", canonicalUrl: "https://acme.com/news", title: "News", normalizedContent: longPage(300, { at: 250, text: "Rejlers reported on 2024-06-24 that CSRD applies from the first year." }) };
+  const windows = evidenceWindows(doc);
+  assert.deepEqual(windows.map((window) => window.spanCount), [120, 120, 60]);
+  const old = buildCompanyProfileEvidenceSpans([doc]);
+  assert.equal(old.length, 120, "the old reader stopped after 120 lines");
+  const w0 = buildCompanyProfileEvidenceSpans([windows[0].document]);
+  assert.deepEqual(w0.map((span) => span.evidenceSpanId), old.map((span) => span.evidenceSpanId));
+  assert.deepEqual(w0.map((span) => span.text), old.map((span) => span.text));
+  const w2 = buildCompanyProfileEvidenceSpans([windows[2].document]);
+  assert.equal(w2[0].evidenceSpanId, "long:span-241");
+  assert.ok(w2.some((span) => span.evidenceSpanId === "long:span-250" && span.text.includes("2024-06-24")));
+  const coverage = new Map([["long", new Map(windows.map((window) => [window.index, window.hash]))]]);
+  assert.equal(selectWindows([doc], coverage).selected.length, 0, "everything read, nothing to read again");
+  coverage.get("long")!.set(1, "stale");
+  same(selectWindows([doc], coverage).selected.map((window) => window.index), [1], "only the window whose text changed");
+});
+
+test("a page longer than one call can read takes several runs, and is marked read only when its end is read", async () => {
+  const f = await open();
+  try {
+    const content = longPage(400, { at: 390, text: "Rejlers (a leading engineering consultancy) said on 2024-06-24 that CSRD applies from the first year." });
+    await addPage(f, "long", "/guest-blog", content, "Guest blog");
+    const store = f.ci.signals;
+    const seenSpans: string[][] = [];
+    const router = {
+      execute: async (task: { input: { evidence: Array<{ spans: Array<{ evidenceSpanId: string; text: string }> }> } }) => {
+        const spans = task.input.evidence.flatMap((item) => item.spans);
+        seenSpans.push(spans.map((span) => span.evidenceSpanId));
+        const hit = spans.find((span) => span.text.includes("2024-06-24"));
+        return {
+          status: "completed", taskId: "t", attempts: [{}], routing: { policyVersion: "p" }, selectedProviderId: "a", selectedModelId: "m",
+          output: { signalCandidates: hit ? [{
+            statement: "Rejlers, a leading engineering consultancy, reported on 2024-06-24 that CSRD applies from the first year.",
+            claimType: 3, confidence: 80, rationale: "Stated in a guest blog.", relations: [{ relationType: "taxonomy_term", value: "customer-story" }], matchesSignalId: null,
+            evidenceReferences: [{ evidenceId: "long", evidenceSpanId: hit.evidenceSpanId, claim: "Dated claim", sourceUrl: "https://acme.com/guest-blog" }],
+          }] : [] },
+        };
+      },
+    } as never;
+    const run = () => runSignalExtraction("acme", { store, getCompany: (id) => f.ci.getCompany(id), router, onlyUnprocessed: true, now: () => now, id: f.id });
+    const first = await run();
+    assert.equal(first.windowsLeft, 1, "three windows read, one left");
+    assert.equal(seenSpans[0].length, 360);
+    assert.equal(first.candidateCount, 0, "the dated line is in the last window");
+    assert.ok((await store.listSignalEvidence("acme", 8, { onlyUnprocessed: true })).some((doc) => doc.id === "long"), "a partly read page stays unread");
+    const second = await run();
+    assert.equal(second.windowsLeft, 0);
+    assert.equal(second.candidateCount, 1, "the end of the page is read and its dated claim is found");
+    same((await store.listSignalEvidence("acme", 8, { onlyUnprocessed: true })).map((doc) => doc.id), []);
+    assert.equal((await run()).status, "unresolved", "nothing left to read, no model call");
+    assert.equal(seenSpans.length, 2);
+    assert.equal((await f.all("SELECT 1 FROM ci_signal_coverage WHERE evidence_id = 'long'")).length, 4);
+    await store.clearSignalCoverage("acme");
+    assert.equal((await f.all("SELECT 1 FROM ci_signal_coverage")).length, 0, "a clean run forgets what was read");
+  } finally { await f.mf.dispose(); }
+});
+
+test("the instructions ask for the date, the speaker and the speaker's kind whenever the page states them", () => {
+  assert.match(CI_SIGNAL_INSTRUCTIONS, /YYYY-MM-DD/);
+  assert.match(CI_SIGNAL_INSTRUCTIONS, /who said it/);
+  assert.match(CI_SIGNAL_INSTRUCTIONS, /never add one the page does not state/i);
+});
+
+test("'same signal, add the new detail' writes the fuller wording into the signal you have and creates no second signal", async () => {
+  const f = await open();
+  try {
+    const page = await addPage(f, "p1", "/blog", "Rejlers guest blog: CSRD applies from the first year. Published 2024-06-24.");
+    const store = f.ci.signals;
+    const ref = (line: number) => ({ evidenceId: "p1", spanId: `p1:span-${String(line).padStart(3, "0")}`, excerpt: page.normalizedContent, claim: null, sourceUrl: "https://acme.com/blog" });
+    const make = (id: string, statement: string, operationId: string, matches: string | null, relations: Array<{ relationType: "taxonomy_term" | "time_context"; value: string; refId: string | null }>) => ({
+      id, companyId: "acme", statement, normalizedStatement: normalizeSignalStatement(statement), claimType: 3 as const, confidence: 80,
+      rationale: "stated", stagePrior: null, stageAi: null, operationId, scanId: null, matchesSignalId: matches, providerId: null, modelId: null,
+      createdAt: now.toISOString(), evidence: [ref(1)], relations,
+    });
+    await f.run(`INSERT INTO ci_operations (id, operation_type, state, stage, message, created_at, company_id, initiator) VALUES ('opA', 'signal_extraction', 'awaiting_review', 'review', 'x', ?, 'acme', 'user')`, now.toISOString());
+    await store.insertSignalCandidates([
+      make("acc", "Xplir published a guest blog by Rejlers saying they are affected by CSRD from the first year.", "opA", null, [{ relationType: "taxonomy_term", value: "customer-story", refId: null }]),
+      make("new", "Rejlers (a leading engineering consultancy) reported they are affected by CSRD from the first year in a guest blog published on Xplir's site (2024-06-24).", "opA", "acc", [{ relationType: "time_context", value: "2024-06-24", refId: null }]),
+    ]);
+    await store.decideSignal({ id: "acc", state: "accepted", reviewedAt: now.toISOString() });
+    const result = await reviewSignalCandidates(store, {
+      companyId: "acme", setId: "opA", now: () => now, id: f.id,
+      decisions: [{ itemId: "new", decision: "accept", matchDecision: "update" }],
+    });
+    assert.equal(result.enriched, 1);
+    assert.equal(result.accepted, 0);
+    const rows = await f.all<{ id: string; state: string; statement: string; original: string | null; merged: string | null }>("SELECT id, state, statement, original_statement AS original, merged_into_id AS merged FROM ci_signals ORDER BY id");
+    assert.equal(rows.find((row) => row.id === "acc")!.state, "edited");
+    assert.match(rows.find((row) => row.id === "acc")!.statement, /leading engineering consultancy.*2024-06-24/);
+    assert.match(rows.find((row) => row.id === "acc")!.original ?? "", /^Xplir published a guest blog/, "the old wording is kept as history");
+    assert.equal(rows.find((row) => row.id === "new")!.merged, "acc");
+    assert.equal(rows.filter((row) => row.state === "accepted" || row.state === "edited").length, 1, "no second signal");
+    same((await f.all<{ value: string }>("SELECT value FROM ci_signal_relations WHERE signal_id = 'acc' ORDER BY value")).map((row) => row.value), ["2024-06-24", "customer-story"]);
+    assert.equal((await store.listSignalCorrections("acme")).rejected.length, 0, "an update teaches the model nothing");
+  } finally { await f.mf.dispose(); }
+});
+
+test("a news root is read as its list of titles and dates, not as prose, and a new article shows up as a new title", async () => {
+  const f = await open();
+  try {
+    const titles = Array.from({ length: 150 }, (_, i) => `Article ${i + 1} about reporting software`);
+    const prose = titles.map((title, i) => `${title}\nA long teaser for article ${i + 1} that goes on about many general things for a while.`).join("\n");
+    await addPage(f, "news", "/news", prose, "News");
+    const writeStructure = async (items: string[]) => {
+      await f.run("DELETE FROM ci_page_items WHERE evidence_id = 'news'");
+      for (const [i, title] of items.entries()) {
+        await f.run("INSERT INTO ci_page_items (evidence_id, ordinal, title, url, date_iso, date_precision) VALUES ('news', ?, ?, ?, ?, ?)", i, title, `https://acme.com/news/a-${i}`, i === 0 ? "2024-06-24" : i === 1 ? "2024-05-01" : null, i === 0 ? "day" : i === 1 ? "month" : null);
+      }
+    };
+    await f.run(`INSERT INTO ci_page_structures (evidence_id, company_id, canonical_url, extractor_version, template_key, path_pattern, skeleton_hash, title, created_at, page_type)
+      VALUES ('news', 'acme', 'https://acme.com/news', '2', 'acme.com/news#x', 'acme.com/news', 'x', 'News', ?, 'press_index')`, now.toISOString());
+    await writeStructure(titles);
+    const store = f.ci.signals;
+    const seen: Array<Array<{ evidenceSpanId: string; text: string; published?: string }>> = [];
+    const router = {
+      execute: async (task: { input: { evidence: Array<{ title: string; spans: Array<{ evidenceSpanId: string; text: string; published?: string }> }> } }) => {
+        seen.push(task.input.evidence.flatMap((item) => item.spans));
+        return { status: "completed", taskId: "t", attempts: [{}], routing: { policyVersion: "p" }, selectedProviderId: "a", selectedModelId: "m", output: { signalCandidates: [] } };
+      },
+    } as never;
+    const run = () => runSignalExtraction("acme", { store, getCompany: (id) => f.ci.getCompany(id), router, now: () => now, id: f.id });
+    const first = await run();
+    assert.equal(first.windowsLeft, 0, "150 titles fit one call; the prose of the page was not read");
+    assert.equal(seen[0].length, 150);
+    assert.equal(seen[0][0].text, "Article 1 about reporting software");
+    assert.equal(seen[0][0].published, "2024-06-24");
+    assert.equal(seen[0][1].published, "2024-05", "a month is never turned into a day");
+    assert.equal(seen[0][2].published, undefined);
+    assert.equal((await run()).status, "unresolved", "the same list is not read twice");
+    await writeStructure(["A brand new article about CSRD", ...titles]);
+    await run();
+    assert.ok(seen[1].some((span) => span.text === "A brand new article about CSRD"), "the new title is read");
+  } finally { await f.mf.dispose(); }
+});
+
+test("a changelog is read as titles with their opening lines, and a help index only for items about the company's products", async () => {
+  const f = await open();
+  try {
+    const addStructure = async (id: string, pageType: string, items: Array<{ title: string; teaser: string; date?: string }>) => {
+      await f.run(`INSERT INTO ci_page_structures (evidence_id, company_id, canonical_url, extractor_version, template_key, path_pattern, skeleton_hash, title, created_at, page_type)
+        VALUES (?, 'acme', ?, '2', ?, ?, 'x', ?, ?, ?)`, id, `https://acme.com/${id}`, `acme.com/${id}#x`, `acme.com/${id}`, id, now.toISOString(), pageType);
+      for (const [i, item] of items.entries()) {
+        await f.run("INSERT INTO ci_page_items (evidence_id, ordinal, title, url, date_iso, date_precision, teaser) VALUES (?, ?, ?, ?, ?, ?, ?)", id, i, item.title, `https://acme.com/${id}/${i}`, item.date ?? null, item.date ? "day" : null, item.teaser);
+      }
+    };
+    await addPage(f, "changelog", "/changelog", "Changelog prose that is never read as prose.\n".repeat(50), "Changelog");
+    await addStructure("changelog", "changelog", [
+      { title: "Version 4.2", teaser: "New Slack integration for approvals. Also fixes small layout issues in the editor and improves the speed of exports a bit.", date: "2026-03-02" },
+      { title: "Version 4.1", teaser: "Support for ESEF 2025 taxonomy added.", date: "2026-02-01" },
+      { title: "Version 4.0", teaser: "A redesigned dashboard.", date: "2026-01-05" },
+    ]);
+    await addPage(f, "help", "/help", "Help index prose that is never read as prose.\n".repeat(50), "Help");
+    await addStructure("help", "help_index", [
+      { title: "Set up Ledger consolidation", teaser: "How to configure the Ledger module for your entities." },
+      { title: "Reset your password", teaser: "Use the login page to reset it." },
+      { title: "Change the interface language", teaser: "Open the user menu." },
+      { title: "Ledger intercompany eliminations", teaser: "Match and eliminate balances." },
+    ]);
+    const store = Object.assign(Object.create(f.ci.signals), { listProductNames: async () => ["Ledger"] }) as typeof f.ci.signals;
+    const spans: Array<{ text: string; published?: string }> = [];
+    const router = {
+      execute: async (task: { input: { evidence: Array<{ title: string; spans: Array<{ text: string; published?: string }> }> } }) => {
+        for (const item of task.input.evidence) spans.push(...item.spans.map((span) => ({ ...span, text: `${item.title.split(" (")[1] ?? ""}|${span.text}` })));
+        return { status: "completed", taskId: "t", attempts: [{}], routing: { policyVersion: "p" }, selectedProviderId: "a", selectedModelId: "m", output: { signalCandidates: [] } };
+      },
+    } as never;
+    await runSignalExtraction("acme", { store, getCompany: (id) => f.ci.getCompany(id), router, now: () => now, id: f.id });
+    const changelog = spans.filter((span) => span.text.startsWith("list of 3 entries)"));
+    assert.equal(changelog.length, 3);
+    assert.match(changelog[0].text, /Version 4\.2 New Slack integration for approvals\./);
+    assert.equal(changelog[0].published, "2026-03-02");
+    const help = spans.filter((span) => span.text.startsWith("list of 2 items about the company's products)")).map((span) => span.text.split("|")[1]);
+    assert.deepEqual(help.map((text) => text.split(" ").slice(0, 3).join(" ")), ["Set up Ledger", "Ledger intercompany eliminations"]);
+    assert.ok(!spans.some((span) => /Reset your password/.test(span.text)), "items about nothing the company sells are not read");
+    // Nothing is left waiting: both lists are read, so the unattended run has nothing more to read.
+    same((await f.ci.signals.listSignalEvidence("acme", 8, { onlyUnprocessed: true })).map((doc) => doc.id), []);
+  } finally { await f.mf.dispose(); }
+});
+
+test("a help index with no item about the company's products is finished, not left waiting forever", async () => {
+  const f = await open();
+  try {
+    await addPage(f, "help", "/help", "Help index prose.\n".repeat(30), "Help");
+    await f.run(`INSERT INTO ci_page_structures (evidence_id, company_id, canonical_url, extractor_version, template_key, path_pattern, skeleton_hash, title, created_at, page_type) VALUES ('help', 'acme', 'https://acme.com/help', '2', 'k', 'acme.com/help', 'x', 'Help', ?, 'help_index')`, now.toISOString());
+    for (const [i, title] of ["Reset password", "Change language", "Close account"].entries()) {
+      await f.run("INSERT INTO ci_page_items (evidence_id, ordinal, title, url, teaser) VALUES ('help', ?, ?, ?, '')", i, title, `https://acme.com/help/${i}`);
+    }
+    const store = Object.assign(Object.create(f.ci.signals), { listProductNames: async () => ["Ledger"] }) as typeof f.ci.signals;
+    const result = await runSignalExtraction("acme", { store, getCompany: (id) => f.ci.getCompany(id), router: routerReturning({ signalCandidates: [] }), onlyUnprocessed: true, now: () => now, id: f.id });
+    assert.equal(result.status, "unresolved");
+    same((await f.ci.signals.listSignalEvidence("acme", 8, { onlyUnprocessed: true })).map((doc) => doc.id), []);
   } finally { await f.mf.dispose(); }
 });

@@ -5,7 +5,6 @@ import { recordDecision, type FeedbackSink } from "./feedback";
 import { markProcessed, type EvidenceProductStore } from "./evidence-products";
 import {
   buildCompanyProfileEvidenceSpans,
-  buildCompanyProfileScanInput,
   classifyDiscoverySource,
   evidenceReferenceSchema,
   type ProfileScanEvidenceDocument,
@@ -36,6 +35,8 @@ import {
   type CiSignalCandidate,
 } from "./types";
 import { boundedText, normalizePublicUrl } from "./validation";
+import { listingDocument, selectWindows } from "./evidence-windows";
+import { LISTING_READ_MODE, type PageType } from "./page-type";
 
 /**
  * Signal extraction (signals PRD, plan 5.D). A signal is a statement made meaningful by
@@ -139,6 +140,15 @@ export interface SignalStore extends FeedbackSink, EvidenceProductStore {
     reviewedAt: string;
   }): Promise<void>;
   countProposedSignals(setId: string): Promise<number>;
+  /** Writes a fuller wording into an accepted signal (the old wording is kept) and adds relations it did not have. */
+  enrichSignal(signalId: string, input: { statement: string; normalizedStatement: string; relations: SignalRelationRow[]; reviewedAt: string }): Promise<void>;
+  /** Hash of the text read in each window of each page; absent in test doubles, which means nothing was read. */
+  listSignalCoverage?(evidenceIds: string[]): Promise<Map<string, Map<number, string>>>;
+  /** Items of the pages that are listings of articles; absent in test doubles, which means every page is read as prose. */
+  listListingItems?(evidenceIds: string[]): Promise<Map<string, { pageType: string; items: Array<{ title: string; dateIso: string | null; teaser: string }> }>>;
+  /** Names of the products on the company profile; help and forum indexes are read only for items about them. */
+  listProductNames?(company: { id: string; name: string; productUrls: string[] }): Promise<string[]>;
+  markSignalCoverage?(rows: Array<{ evidenceId: string; windowIndex: number; hash: string }>, operationId: string, now: string): Promise<void>;
 }
 
 // --- Schema --------------------------------------------------------------------
@@ -198,6 +208,9 @@ export const CI_SIGNAL_INSTRUCTIONS = [
   "relations use only these relationType values: role, persona, segment, geography, time_context, buying_stage, taxonomy_term, event. buying_stage values must be one of the supplied buyingStages slugs. taxonomy_term values must be one of the supplied taxonomy slugs. persona values must be one of the supplied persona titles exactly. event values must be one of the supplied event ids. role, segment, geography and time_context are short free text taken from the evidence.",
   "If a signal restates one of the supplied acceptedSignals (same claim, possibly worded differently), set matchesSignalId to that signal's id exactly as supplied; otherwise set it to null. Do not invent ids.",
   "Every signal cites one or more supplied evidence spans using evidenceSpanId exactly as supplied. Do not return excerpt text; the application resolves each evidenceSpanId to its verbatim text.",
+  "Make every signal complete on the first reading. When the page states them, the statement names who said it and what kind of organisation or role they are, the date it was published or applies (as YYYY-MM-DD), and where it appeared. Never leave out a stated date, speaker or descriptor, and never add one the page does not state. When a page gives several separate facts, return each as its own signal rather than one vague summary.",
+  "A page titled as a list of articles has one span per article title, with the page's published date for it in published. Use the title and date to say what was published and when; the article itself is read from its own page when it is new, so do not guess its content.",
+  "A page titled as a list of entries is a changelog: each span is an entry's title and its opening lines, where the most important change comes first. Say what was released (a new feature, an extension, an integration, a fix) and when; do not guess what the rest of the entry says. A page titled as a list of items about the company's products is a help or forum index: report only what the titles and opening lines state about those products.",
   "If the same claim appears on several supplied pages, return it once and cite a span from each page.",
   "Confidence uses the 0-to-100 scale. Return an empty signalCandidates array when the evidence supports none.",
 ].join(" ");
@@ -598,6 +611,8 @@ export async function failSignalOperation(
 export interface SignalSettleResult {
   /** Past corrections this run was given, shown so their effect can be judged. */
   correctionsUsed?: number;
+  /** Windows of the supplied pages this run did not reach; read them with another call. */
+  windowsLeft?: number;
   operationId: string;
   status: "awaiting_review" | "succeeded" | "unresolved";
   candidateCount: number;
@@ -715,9 +730,21 @@ export async function runSignalExtraction(
     return { operationId, status: "unresolved", candidateCount: 0, autoLinkedCount: 0, rewordedCount: 0, occurrencesAdded: 0, rejected: [] };
   };
   try {
-    const documents = buildCompanyProfileScanInput(
-      dependencies.evidence ?? await store.listSignalEvidence(companyId, 8, { onlyUnprocessed: dependencies.onlyUnprocessed }),
-    );
+    // A long page is read in windows, so its end is read too; a window already read with the same text is skipped.
+    const supplied = dependencies.evidence ?? await store.listSignalEvidence(companyId, 8, { onlyUnprocessed: dependencies.onlyUnprocessed });
+    // A news, blog, press, changelog, help or forum root is a list: read its items, not the teasers as prose.
+    const listings = store.listListingItems ? await store.listListingItems(supplied.map((item) => item.id)).catch(() => new Map()) : new Map();
+    const products = listings.size && store.listProductNames ? await store.listProductNames({ id: company.id, name: company.name, productUrls: company.productUrls ?? [] }) : [];
+    const fetched = supplied.map((item) => {
+      const listing = listings.get(item.id);
+      const mode = listing ? LISTING_READ_MODE[listing.pageType as PageType] : undefined;
+      return (listing && mode && listingDocument(item, { mode, items: listing.items, products })) || item;
+    });
+    const coverage = store.listSignalCoverage ? await store.listSignalCoverage(fetched.map((item) => item.id)) : null;
+    const selection = selectWindows(fetched, coverage);
+    const documents = selection.selected.map((window) => window.document);
+    // A listing with nothing about the company's products has nothing to read: it is finished, not waiting.
+    if (!documents.length) await markProcessed(store, selection.completedEvidenceIds, { type: "signal", id: operationId }, now());
     if (!documents.length) return await unresolved("NO_EVIDENCE", "This company has no stored evidence to extract signals from. Collect a source first.");
     let router: AiReasoningRouter | null | undefined = dependencies.router;
     if (router === undefined) {
@@ -730,7 +757,6 @@ export async function runSignalExtraction(
     if (!router) return await unresolved("SIGNAL_MODEL_UNAVAILABLE", "No eligible AI model is configured, so signals were not extracted. Stage priors still classify evidence.");
 
     const context = await loadSignalContext(store, companyId);
-    const spans = buildCompanyProfileEvidenceSpans(documents);
     const workflowId = `ci-signals-${operationId}`;
     const result = await router.execute<Record<string, unknown>, { signalCandidates: unknown[] }>({
       taskId: id(),
@@ -748,7 +774,7 @@ export async function runSignalExtraction(
           sourceUrl: item.canonicalUrl,
           permittedSourceUrls: item.sourceUrls ?? [item.canonicalUrl],
           title: item.title,
-          spans: spans.filter((span) => span.evidenceId === item.id).map(({ evidenceSpanId, text }) => ({ evidenceSpanId, text })),
+          spans: buildCompanyProfileEvidenceSpans([item]).map(({ evidenceSpanId, text, published }) => ({ evidenceSpanId, text, ...(published ? { published } : {}) })),
         })),
       },
       instructions: ["Extract signals from the supplied evidence for a product marketing team.", CI_SIGNAL_INSTRUCTIONS, "Provide concise rationale only, never chain-of-thought."].join(" "),
@@ -799,8 +825,10 @@ export async function runSignalExtraction(
       id,
     });
     // Every page this run read is read, whatever it produced: repeats and rejections must not bring it back tomorrow.
-    await markProcessed(store, documents.map((item) => item.id), { type: "signal", id: operationId }, now());
-    return { ...settled, correctionsUsed: correctionCount(context.corrections) };
+    // A page is read once every window of it has been read; a long page that is only partly read stays unread for the next run.
+    await store.markSignalCoverage?.(selection.selected.map((window) => ({ evidenceId: window.evidenceId, windowIndex: window.index, hash: window.hash })), operationId, now().toISOString());
+    await markProcessed(store, selection.completedEvidenceIds, { type: "signal", id: operationId }, now());
+    return { ...settled, correctionsUsed: correctionCount(context.corrections), windowsLeft: selection.pendingAfter };
   } catch (error) {
     if (error instanceof CiValidationError) {
       await failSignalOperation(store, operationId, { code: error.code, reason: error.message, now });
@@ -821,6 +849,8 @@ export interface SignalReviewDecision {
   reasonCode: string | null;
   /** True when the reviewer confirmed "same as existing signal". */
   sameAs: string | null;
+  /** The existing signal that takes this candidate's wording, when the reviewer chose "same signal, add the new detail". */
+  enrichId: string | null;
 }
 
 /** Pure: checks the shared decision list against the set's proposed items. */
@@ -846,14 +876,15 @@ export function resolveSignalReview(candidates: StoredSignalCandidate[], rawDeci
       if (typeof entry.reasonCode !== "string" || !validRejectionReasons.has(entry.reasonCode)) {
         throw new CiValidationError("A rejection reason is required (for example: factually wrong, irrelevant, insignificant).", "REJECTION_REASON_REQUIRED");
       }
-      return { candidate, decision, statement: candidate.statement, reasonCode: entry.reasonCode, sameAs: null };
+      return { candidate, decision, statement: candidate.statement, reasonCode: entry.reasonCode, sameAs: null, enrichId: null };
     }
     const statement = decision === "edit"
       ? boundedText(entry.editedValue, "Signal statement", { required: true, max: 400 })
       : candidate.statement;
     // Merging is explicit: only a confirmed match of a model-proposed signal adds an occurrence.
     const sameAs = entry.matchDecision === "same" && candidate.matchesSignalId ? candidate.matchesSignalId : null;
-    return { candidate, decision, statement, reasonCode: null, sameAs };
+    const enrichId = entry.matchDecision === "update" && candidate.matchesSignalId ? candidate.matchesSignalId : null;
+    return { candidate, decision, statement, reasonCode: null, sameAs, enrichId };
   });
 }
 
@@ -898,6 +929,7 @@ export async function reviewSignalCandidates(
   const policyVersions = { signalExtraction: CI_SIGNAL_EXTRACTION_VERSION, signalSchema: CI_SIGNAL_SCHEMA_VERSION, signalInstruction: CI_SIGNAL_INSTRUCTION_VERSION };
   let accepted = 0;
   let merged = 0;
+  let enriched = 0;
   let occurrencesAdded = 0;
   let rejected = 0;
   for (const item of resolved) {
@@ -913,6 +945,29 @@ export async function reviewSignalCandidates(
         pattern: signalPattern(candidate),
       }, { id: input.id, now: input.now });
       rejected += 1;
+      continue;
+    }
+    if (item.enrichId) {
+      // The same signal with more detail: the existing signal takes the fuller wording, keeps its old wording as history,
+      // gains this candidate's relations and evidence, and no second signal is created.
+      await store.enrichSignal(item.enrichId, {
+        statement: item.statement,
+        normalizedStatement: normalizeSignalStatement(item.statement),
+        relations: candidate.relations,
+        reviewedAt,
+      });
+      occurrencesAdded += await store.addSignalOccurrences(item.enrichId, candidate.evidence, reviewedAt);
+      await store.decideSignal({ id: candidate.id, state: "rejected", rejectionReason: "duplicate", mergedIntoId: item.enrichId, reviewedAt });
+      await markProcessed(store, candidate.evidence.map((ref) => ref.evidenceId), { type: "signal", id: item.enrichId }, input.now());
+      await recordDecision(store, {
+        entityType: "signal",
+        entityId: candidate.id,
+        decision: "accept",
+        reason: "enriched_existing",
+        policyVersions,
+        pattern: signalPattern(candidate, { merged: true, mergedInto: item.enrichId }),
+      }, { id: input.id, now: input.now });
+      enriched += 1;
       continue;
     }
     if (item.sameAs) {
@@ -956,12 +1011,12 @@ export async function reviewSignalCandidates(
     await store.updateOperation(input.setId, {
       state: "succeeded",
       stage: "completed",
-      message: `Signals reviewed: ${accepted} accepted, ${merged} merged into existing signals, ${rejected} rejected.`,
+      message: `Signals reviewed: ${accepted} accepted, ${merged + enriched} merged into existing signals${enriched ? ` (${enriched} with new detail)` : ""}, ${rejected} rejected.`,
       completedAt,
       heartbeatAt: completedAt,
     });
   }
-  return { accepted, merged, rejected, occurrencesAdded };
+  return { accepted, merged, enriched, rejected, occurrencesAdded };
 }
 
 export type { CiReviewDecisionList, CiSignalCandidate, CiCompanySuggestionEvidence };
