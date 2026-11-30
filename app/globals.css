@@ -107,18 +107,21 @@ code, pre { font-family: "SFMono-Regular", Consolas, monospace; }
 .ci-issue-list { display: grid; gap: 10px; }
 .ci-operational-issue { padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
 .ci-operational-issue.review { border-color: #b9d5cb; }
-.ci-operational-issue h2 { margin: 12px 0 8px; font-size: 14px; }
-.ci-operational-issue > p { color: var(--muted); font-size: 10px; }
+.ci-operational-issue h2 { margin: 12px 0 8px; font-size: 18px; }
+.ci-operational-issue > p { color: var(--muted); font-size: 14px; }
 .ci-issue-heading { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
-.ci-issue-heading time { color: var(--faint); font-size: 8px; }
+.ci-issue-heading time { color: var(--faint); font-size: 13px; }
 .ci-preserved-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
 .ci-preserved-grid > div { padding: 10px; border-radius: 8px; background: #f2f7f5; }
 .ci-preserved-grid > div + div { background: #fbf4f2; }
-.ci-preserved-grid strong { font-size: 9px; }
-.ci-preserved-grid p { margin: 5px 0 0; color: var(--muted); font-size: 9px; line-height: 1.45; }
+.ci-preserved-grid strong { font-size: 14px; }
+.ci-preserved-grid p { margin: 5px 0 0; color: var(--muted); font-size: 15px; line-height: 1.5; }
+.ci-issue-cause { margin: 12px 0; padding: 12px 14px; border-left: 4px solid var(--accent); border-radius: 8px; background: #f3f2fb; }
+.ci-issue-cause strong { font-size: 14px; }
+.ci-issue-cause p { margin: 4px 0 6px; font-size: 15px; line-height: 1.5; }
 .ci-issue-actions, .ci-alternative-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.ci-alternative-actions > strong { width: 100%; font-size: 9px; }
-.ci-alternative-actions a { color: var(--accent); font-size: 9px; font-weight: 750; }
+.ci-alternative-actions > strong { width: 100%; font-size: 14px; }
+.ci-alternative-actions a { color: var(--accent); font-size: 14px; font-weight: 750; }
 .ci-recovery-details { margin-top: 12px; padding: 10px; border: 1px solid #d8cba8; border-radius: 8px; background: #fffaf0; }
 .ci-recovery-details summary { color: #725817; font-size: 10px; font-weight: 800; cursor: pointer; }
 .ci-recovery-details form { margin-top: 12px; }
@@ -159,14 +162,14 @@ code, pre { font-family: "SFMono-Regular", Consolas, monospace; }
 .ci-form input:focus, .ci-form textarea:focus, .ci-form select:focus { outline: 3px solid rgba(22,117,102,.16); border-color: var(--accent); }
 .ci-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
 .ci-form-footer { display: flex; align-items: center; gap: 10px; min-height: 38px; }
-.ci-form-help { margin: -3px 0 0; color: var(--faint); font-size: 9px; line-height: 1.5; }
+.ci-form-help { margin: -3px 0 0; color: var(--faint); font-size: 13px; line-height: 1.5; }
 .ci-checkbox-field { display: flex; flex-direction: row; align-items: center; gap: 8px; }
 .ci-checkbox-field input { width: auto; margin: 0; }
-.ci-form-message { margin: 0; font-size: 10px; line-height: 1.35; }
+.ci-form-message { margin: 0; font-size: 14px; line-height: 1.4; }
 .ci-form-message--success { color: var(--accent-dark); }
 .ci-form-message--error { color: var(--red); }
 .ci-inline-action { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ci-inline-action .ci-form-message { max-width: 220px; }
+.ci-inline-action .ci-form-message { max-width: 420px; }
 .ci-capture-panel { scroll-margin-top: 78px; }
 .ci-taxonomy-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
 .ci-check { display: flex !important; align-items: center; gap: 7px; min-height: 34px; padding: 7px 8px; border: 1px solid var(--border); border-radius: 7px; background: #fafbfa; cursor: pointer; }
@@ -203,6 +206,9 @@ code, pre { font-family: "SFMono-Regular", Consolas, monospace; }
 .ci-timeline-duplicates-note { margin: 10px 0 0; color: var(--faint); font-size: 9px; }
 .ci-evidence-text { max-height: 520px; margin: 0; padding: 14px; overflow: auto; border: 1px solid var(--border); border-radius: 9px; background: #f8faf9; color: #35443f; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; line-height: 1.6; white-space: pre-wrap; }
 .ci-detail-single { grid-template-columns: 1fr; }
+.rail-app .ci-operational-issue .detail-list dt { font-size: 13px; }
+.rail-app .ci-operational-issue .detail-list dd { font-size: 15px; }
+.rail-app .ci-operational-issue .badge { font-size: 13px; min-height: 26px; }
 .ci-history-list { display: grid; }
 .ci-history-list > div { display: grid; grid-template-columns: 8px 1fr; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
 .ci-history-list > div:first-child { border-top: 0; padding-top: 0; }

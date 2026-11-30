@@ -113,3 +113,11 @@ test("official-channel search is limited to the regulator's own hosts and kept a
   const none = await searchOfficialChannels("?", { ...company, websiteUrl: null, dataSources: [], updateSources: [] }, { discover: async () => { throw new Error("no"); }, insertEvidence: async () => undefined });
   assert.equal(none.status, "unresolved");
 });
+
+test("a search report's semicolon-joined deadlines become one statement each", async () => {
+  const { splitStatements } = await import("../lib/statements");
+  const report = "Upcoming ESMA consultations include: a technical advice paper on selected KPIs under the Taxonomy Disclosures Delegated Act running from 01 July 2026 to 12 August 2026 (deadline 12 August 2026); a consultation on amendments to the Guidelines on standardised procedures and messaging protocols under the CSDR running from 26 May 2026 to 07 July 2026 (deadline 07 July 2026); and a consultation on updating the Guidelines on disclosure requirements under the Prospectus Regulation running from 09 September 2026 to 09 November 2026 (deadline 09 November 2026).";
+  const statements = splitStatements(report);
+  assert.equal(statements.length, 3);
+  assert.ok(statements.every((text) => /deadline/.test(text)));
+});

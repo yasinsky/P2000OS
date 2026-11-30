@@ -5,6 +5,7 @@ import {
   type FormEvent,
   type ReactNode,
   useEffect,
+  useRef,
   useState,
   useTransition,
 } from "react";
@@ -59,6 +60,12 @@ export function useApiAction() {
   const [tone, setTone] = useState<"success" | "error">("success");
   const [fix, setFix] = useState<ProblemFix | undefined>(undefined);
   const toast = useToast();
+  const controller = useRef<AbortController | null>(null);
+
+  /** Stops waiting for the running request; the server is told too, so it records the stop instead of a failure. */
+  function stop() {
+    controller.current?.abort();
+  }
 
   async function act(
     endpoint: string,
@@ -80,10 +87,12 @@ export function useApiAction() {
     startTransition(async () => {
       let failedFix: ProblemFix | undefined;
       try {
+        controller.current = new AbortController();
         const response = await fetch(endpoint, {
           method: options.method ?? "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),
+          signal: controller.current.signal,
         });
         const result = await response.json() as ActionResult;
         if (!response.ok) {
@@ -128,6 +137,14 @@ export function useApiAction() {
         router.refresh();
         options.onSuccess?.(result);
       } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") {
+          const stopped = "Stopped. Nothing was saved from this run; you can start it again any time.";
+          setTone("success");
+          setMessage(stopped);
+          toast?.show({ message: stopped, tone: "info" });
+          router.refresh();
+          return;
+        }
         const failure = error instanceof Error ? error.message : "The action could not be completed.";
         setTone("error");
         setMessage(failure);
@@ -139,7 +156,7 @@ export function useApiAction() {
     });
   }
 
-  return { act, pending, message, tone, fix, setMessage };
+  return { act, stop, pending, message, tone, fix, setMessage };
 }
 
 export function StatusMessage({ message, tone, fix }: { message: string | null; tone: "success" | "error"; fix?: ProblemFix }) {
@@ -869,6 +886,7 @@ export function ApiActionButton({
   className = "button secondary",
   redirectResult,
   method,
+  stoppable = false,
 }: {
   endpoint: string;
   body?: Record<string, unknown>;
@@ -876,13 +894,15 @@ export function ApiActionButton({
   pendingLabel?: string;
   success?: string;
   className?: string;
+  /** Shows a Stop button while the request runs (long AI work). */
+  stoppable?: boolean;
   redirectResult?: {
     key: string;
     prefix: string;
   };
   method?: string;
 }) {
-  const { act, pending, message, tone, fix } = useApiAction();
+  const { act, stop, pending, message, tone, fix } = useApiAction();
   const redirect = redirectResult
     ? (result: ActionResult) => {
         const value = result[redirectResult.key];
@@ -899,6 +919,7 @@ export function ApiActionButton({
       >
         {pending ? pendingLabel : children}
       </button>
+      {pending && stoppable ? <button type="button" className="button secondary" onClick={stop}>Stop</button> : null}
       <StatusMessage message={message} tone={tone} fix={fix} />
     </div>
   );

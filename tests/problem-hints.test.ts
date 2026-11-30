@@ -34,3 +34,10 @@ test("no eligible model names the real cause and its fix", () => {
   assert.equal(explainProblem({ message: budget })?.fix?.href, "/settings?tab=budgets");
   assert.equal(explainProblem({ message: "No AI key is connected, so no model is available to run this." })?.fix?.href, "/settings?tab=keys");
 });
+
+test("a schema failure points at models, not at the AI key", () => {
+  const hint = explainProblem({ message: "The output did not satisfy the required schema." });
+  assert.equal(hint?.fix?.href, "/settings?tab=models");
+  assert.match(hint?.message ?? "", /not a key problem/);
+  assert.match(explainProblem({ code: "RETRY_LIMIT_REACHED" })?.message ?? "", /Your key works/);
+});

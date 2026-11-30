@@ -5,13 +5,13 @@ import { getCompetitiveIntelligenceService } from "@/lib/competitive-intelligenc
 export const dynamic = "force-dynamic";
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ evidenceId: string }> },
 ) {
   try {
     const { evidenceId } = await context.params;
     return NextResponse.json(
-      await getCompetitiveIntelligenceService().analyzeEvidence(evidenceId),
+      await getCompetitiveIntelligenceService().analyzeEvidence(evidenceId, { signal: request.signal }),
     );
   } catch (error) {
     return ciErrorResponse(error);
