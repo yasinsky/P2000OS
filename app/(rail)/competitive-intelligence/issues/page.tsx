@@ -126,6 +126,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
         </Section>
       ) : null}
       {category === "review" ? (
+        <div id="review-sets" className="scroll-mt-4">
         <Section title="Awaiting your decision" description={`${reviews.length} review set${reviews.length === 1 ? "" : "s"} across ${reviewGroups.length} compan${reviewGroups.length === 1 ? "y" : "ies"}. A set is one extraction run with suggestions to accept, edit or reject; open a company to work through its sets.`}>
           <div className="ci-issue-list">
             {reviewGroups.length ? reviewGroups.map((group) => {
@@ -147,6 +148,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
             }) : <div className="empty-state"><strong>No reviews are waiting</strong><p>Empty valid proposals are recorded as honest outcomes and do not become failures.</p></div>}
           </div>
         </Section>
+        </div>
       ) : (
         <Section
           title={query.code ? `Filtered by ${query.code}` : "Current operational issues"}
