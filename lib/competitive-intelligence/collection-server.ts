@@ -1,5 +1,5 @@
 import { workspaceDb, perWorkspace } from "../workspace/server";
-import { Firecrawl } from "firecrawl";
+import { createFirecrawlSdkClient } from "./firecrawl-client";
 import { D1UsageEventTelemetry } from "../ai-telemetry/d1-usage-telemetry";
 import {
   createFirecrawlRenderer,
@@ -22,13 +22,9 @@ export function getServerFirecrawlRenderer() {
   const proxy = requestedProxy === "basic" || requestedProxy === "stealth"
     || requestedProxy === "enhanced" || requestedProxy === "auto"
     ? requestedProxy
-    : "auto";
+    : "basic";
   return perWorkspace(rendererCache, () => createFirecrawlRenderer({
-    client: new Firecrawl({
-      apiKey,
-      timeoutMs: CI_RENDERER_TIMEOUT_MS,
-      maxRetries: 0,
-    }),
+    client: createFirecrawlSdkClient({ apiKey, timeoutMs: CI_RENDERER_TIMEOUT_MS }),
     proxy,
     telemetry: new D1UsageEventTelemetry(workspaceDb()),
   }), `${keysVersion()}|${apiKey.slice(-6)}`);
