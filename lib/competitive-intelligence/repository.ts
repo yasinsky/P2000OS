@@ -3690,6 +3690,13 @@ export class D1CompetitiveIntelligenceRepository {
     }));
   }
 
+  /** Open issues whose fingerprint starts with a prefix (one issue per unreadable new page). */
+  async openIssueIdsByFingerprintPrefix(prefix: string) {
+    const { results } = await this.db.prepare("SELECT id, fingerprint FROM ci_operational_issues WHERE status = 'open' AND substr(fingerprint, 1, ?) = ?")
+      .bind(prefix.length, prefix).all<Row>();
+    return results.map((row) => ({ id: String(row.id), fingerprint: String(row.fingerprint) }));
+  }
+
   async findOpenOperationalIssueIds(options: {
     issueTypes?: string[];
     companyId?: string;

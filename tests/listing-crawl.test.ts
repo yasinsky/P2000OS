@@ -51,7 +51,7 @@ const html = (main: string, title = "Acme") => `<!doctype html><html lang="en"><
 const card = (n: number) => `<article><h2><a href="/blog/p${n}">Post number ${n}</a></h2><time datetime="2026-10-0${n}">Oct ${n}</time><p>Teaser for post number ${n}.</p></article>`;
 const body = (n: number) => html(`<h1>Post number ${n}</h1><p>${`Acme announced something notable in post ${n}. `.repeat(12)}</p>`, `Post number ${n}`);
 
-async function open(listingSource: string | (() => string)) {
+async function open(listingSource: string | (() => string), blockedPaths: string[] = []) {
   const mf = new Miniflare({ modules: true, script: "export default { fetch() { return new Response('ok'); } }", d1Databases: ["DB"] });
   const db = (await mf.getD1Database("DB")) as unknown as D1Database;
   for (const file of (await readdir("drizzle")).filter((name) => name.endsWith(".sql")).sort()) {
@@ -69,6 +69,7 @@ async function open(listingSource: string | (() => string)) {
     requested.push(url);
     if (url.endsWith("/robots.txt")) return new Response("User-agent: *\nAllow: /");
     const path = new URL(url).pathname;
+    if (blockedPaths.includes(path)) return new Response("blocked", { status: 403 });
     const post = /^\/blog\/p(\d)$/.exec(path);
     return new Response(path === "/blog" ? (typeof listingSource === "function" ? listingSource() : listingSource) : post ? body(Number(post[1])) : "not found", { status: path === "/blog" || post ? 200 : 404, headers: { "content-type": "text/html" } });
   };
@@ -137,6 +138,31 @@ test("page-list change: a new post on the blog root is reported against the prev
       assert.equal(change.kept, 3);
       assert.match(change.summary, /^1 new page/);
     }
+  } finally {
+    await f.mf.dispose();
+  }
+});
+
+test("a new post is read right after the scan that finds it; an unreadable one becomes an import request that closes when the page is stored", async () => {
+  let posts = [1, 2, 3];
+  const f = await open(() => html(`<h1>Blog</h1>${posts.map(card).join("")}`), ["/blog/p5"]);
+  try {
+    await f.db.prepare("UPDATE ci_sources SET monitoring_state = 'monitor' WHERE id = ?").bind(f.source.id).run();
+    await f.service.scanSource(f.source.id);
+    const pages = async () => (await f.db.prepare("SELECT canonical_url AS url, json_extract(metadata_json, '$.discovered_by') AS by FROM ci_evidence WHERE company_id = 'acme' AND source_id IS NULL ORDER BY canonical_url").all<{ url: string; by: string | null }>()).results;
+    assert.deepEqual(await pages(), [], "the first capture only records the list");
+
+    posts = [1, 2, 3, 4, 5];
+    await f.service.scanSource(f.source.id);
+    assert.deepEqual((await pages()).map((row) => [row.url, row.by]), [["https://acme.com/blog/p4", "page_list_diff"]], "the readable new post is stored, the blocked one is not");
+    const open = async () => (await f.db.prepare("SELECT safe_error_code AS code, substr(fingerprint, instr(fingerprint, 'http')) AS url, primary_action AS action FROM ci_operational_issues WHERE status = 'open' AND stage = 'new_page'").all<{ code: string; url: string; action: string }>()).results;
+    assert.deepEqual(await open(), [{ code: "NEW_PAGE_BLOCKED", url: "https://acme.com/blog/p5", action: "Import this page" }]);
+
+    // The person imports the page by hand; the next change closes the request.
+    await f.db.prepare("INSERT INTO ci_evidence (id, company_id, source_id, version_number, original_url, canonical_url, title, media_type, retrieved_at, original_content, normalized_content, original_hash, normalized_hash, metadata_json, created_at) VALUES ('manual-p5', 'acme', NULL, 1, 'https://acme.com/blog/p5', 'https://acme.com/blog/p5', 'Post 5', 'text/html', '2026-11-17T10:00:00.000Z', 'x', 'x', 'h5', 'h5', '{}', '2026-11-17T10:00:00.000Z')").run();
+    posts = [1, 2, 3, 4, 5, 6];
+    await f.service.scanSource(f.source.id);
+    assert.deepEqual(await open(), [], "the request closes once the page is stored");
   } finally {
     await f.mf.dispose();
   }

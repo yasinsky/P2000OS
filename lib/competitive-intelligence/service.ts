@@ -1,7 +1,7 @@
 import { perWorkspace } from "../workspace/server";
 import { ANSWER_ENTITY_TYPE, questionCompanyId } from "./assistant-questions";
 import { selectBackfillEntries } from "./backfill";
-import { selectListingItems } from "./listing-crawl";
+import { comparableUrl, selectListingItems } from "./listing-crawl";
 import { diffPageLists } from "./page-list-diff";
 import { PAGE_TYPES, isListingType } from "./page-type";
 import { parseFeed, type FeedEntry } from "./feed-adapter";
@@ -136,6 +136,10 @@ function safeHost(url: string) {
     return null;
   }
 }
+
+/** New pages read per scan; the rest wait for the next change or a manual run. */
+const NEW_PAGES_PER_SCAN = 5;
+const NEW_PAGE_IMPORT_ROUTE = "/competitive-intelligence/evidence#capture";
 
 export class CompetitiveIntelligenceService {
   private readonly repository: D1CompetitiveIntelligenceRepository;
@@ -2130,6 +2134,8 @@ export class CompetitiveIntelligenceService {
         checkedAt,
         durationMs: Date.now() - startedAt,
       }, nextDueAt);
+      // A changed listing may list new pages: read them now, or ask for an import. Never fails the scan.
+      await this.followNewListingPages(source).catch(() => undefined);
       return { status: "captured" as const, evidenceId };
     } catch (error) {
       const acquisition =
@@ -2328,6 +2334,89 @@ export class CompetitiveIntelligenceService {
     return { total, captured, failed };
   }
 
+  /** Fetches one page found on a listing and stores it as its own evidence page. Throws when it cannot be read. */
+  private async storeListingItem(
+    source: CiSource,
+    entry: { url: string; title: string; publishedAt: string | null },
+    discoveredBy: "listing" | "page_list_diff" = "listing",
+  ) {
+    const acquired = await acquirePublicDocument(entry.url, { fetcher: this.fetcher });
+    await this.persistAndProcessEvidence({
+      id: this.id(),
+      companyId: source.companyId,
+      sourceId: null,
+      versionNumber: 1,
+      previousEvidenceId: null,
+      duplicateOfId: await this.repository.findEvidenceByHash(source.companyId, acquired.normalizedHash, source.id),
+      originalUrl: acquired.requestedUrl,
+      canonicalUrl: acquired.finalUrl,
+      title: acquired.title || entry.title,
+      author: null,
+      language: acquired.language,
+      mediaType: acquired.contentType?.split(";")[0] ?? "text/html",
+      publishedAt: entry.publishedAt,
+      retrievedAt: this.now().toISOString(),
+      originalContent: acquired.originalContent,
+      normalizedContent: acquired.normalizedContent,
+      originalHash: acquired.originalHash,
+      normalizedHash: acquired.normalizedHash,
+      isOfficialSource: source.isOfficialSource,
+      metadata: { acquisition: "listing_item", listing_source_id: source.id, discovered_by: discoveredBy, transport: acquired.transport, provider_credits: acquired.providerCredits },
+    });
+  }
+
+  /**
+   * After a scan stored a changed listing page: fetch the pages that appeared on it (a few per scan)
+   * and, for any that cannot be read, raise one plain request to import that page by hand. Best effort:
+   * never fails the scan. A request is closed once the page is stored.
+   */
+  private async followNewListingPages(source: CiSource) {
+    if (source.monitoringState !== "monitor") return;
+    const prefix = `new_page|${source.id}|`;
+    const change = await this.pageListChange(source.id);
+    const stored = new Set<string>();
+    for (const url of await this.repository.storedEvidenceUrls(source.companyId)) { const comparable = comparableUrl(url); if (comparable) stored.add(comparable); }
+    // Close import requests for pages that are stored now (imported by hand, or found another way).
+    for (const issue of await this.repository.openIssueIdsByFingerprintPrefix(prefix)) {
+      const url = comparableUrl(issue.fingerprint.slice(prefix.length));
+      if (!url || !stored.has(url)) continue;
+      await this.repository.resolveOperationalIssue({
+        issueId: issue.id, signalId: this.id(), operationId: null, replacementOperationId: null, chosenAction: "page_stored",
+        outcome: "resolved", userReason: "The page is stored now.", pipelineVersion: CI_PIPELINE_VERSION,
+        createdAt: this.now().toISOString(), terminal: true,
+      });
+    }
+    if (!change.comparable) return;
+    const fresh = change.added.filter((page) => !stored.has(page.url)).slice(0, NEW_PAGES_PER_SCAN);
+    for (const page of fresh) {
+      try {
+        await this.storeListingItem(source, { url: page.url, title: page.title, publishedAt: null }, "page_list_diff");
+      } catch (error) {
+        const code = error instanceof SourceAcquisitionError && isBlockedFailure(error.code, error.httpStatus) ? "NEW_PAGE_BLOCKED" : "NEW_PAGE_UNREADABLE";
+        const occurredAt = this.now().toISOString();
+        await this.repository.recordOperationalIssue({
+          id: this.id(),
+          eventId: this.id(),
+          fingerprint: `${prefix}${page.url}`,
+          issueType: "source",
+          companyId: source.companyId,
+          stage: "new_page",
+          safeErrorCode: code,
+          preservedWork: "The page list and every earlier capture are stored.",
+          failedWork: `A new page appeared on "${source.label}" but we could not read it: ${page.title || page.url} (${page.url}).`,
+          retryability: "Not retried automatically. Open the page in your browser and import it; the request closes by itself once the page is stored.",
+          primaryAction: "Import this page",
+          primaryActionRoute: NEW_PAGE_IMPORT_ROUTE,
+          alternativeActions: [{ label: "Open the page", route: page.url }],
+          canonicalUrl: page.url,
+          safeDetails: { page_url: page.url, listing_source_id: source.id },
+          pipelineVersion: CI_PIPELINE_VERSION,
+          occurredAt,
+        });
+      }
+    }
+  }
+
   /** Items on a source's latest listing capture whose pages are not stored yet. */
   private async listingItemsOf(source: CiSource) {
     const latest = await this.repository.latestEvidenceForSource(source.id);
@@ -2397,29 +2486,7 @@ export class CompetitiveIntelligenceService {
     let failed = 0;
     for (const entry of found.selection.pages) {
       try {
-        const acquired = await acquirePublicDocument(entry.url, { fetcher: this.fetcher });
-        await this.persistAndProcessEvidence({
-          id: this.id(),
-          companyId: source.companyId,
-          sourceId: null,
-          versionNumber: 1,
-          previousEvidenceId: null,
-          duplicateOfId: await this.repository.findEvidenceByHash(source.companyId, acquired.normalizedHash, source.id),
-          originalUrl: acquired.requestedUrl,
-          canonicalUrl: acquired.finalUrl,
-          title: acquired.title || entry.title,
-          author: null,
-          language: acquired.language,
-          mediaType: acquired.contentType?.split(";")[0] ?? "text/html",
-          publishedAt: entry.publishedAt,
-          retrievedAt: this.now().toISOString(),
-          originalContent: acquired.originalContent,
-          normalizedContent: acquired.normalizedContent,
-          originalHash: acquired.originalHash,
-          normalizedHash: acquired.normalizedHash,
-          isOfficialSource: source.isOfficialSource,
-          metadata: { acquisition: "listing_item", listing_source_id: source.id, transport: acquired.transport, provider_credits: acquired.providerCredits },
-        });
+        await this.storeListingItem(source, entry);
         captured += 1;
       } catch {
         failed += 1;
