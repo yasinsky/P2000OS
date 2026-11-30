@@ -13,7 +13,7 @@ const table = loadServerModule<typeof import("../components/rail/source-register
   "components/rail/source-register-table.tsx", {
     "./working-context-link": { WorkingContextLink: ({ children, href }: { children: ReactNode; href: string }) => createElement("a", { href }, children) },
     "./grade-badge": { GradeBadge: stub("grade"), GradeKey: stub("grade-key") },
-    "./expandable-row": { ExpandableRow: ({ cells, detail }: { cells: ReactNode; detail: ReactNode }) => createElement("tr", null, cells, detail) },
+    "./expandable-row": { ExpandableRow: ({ cells, detail }: { cells: ReactNode; detail: ReactNode }) => createElement("tr", null, cells, createElement("td", null, detail)) },
     "./primitives": { Pill: ({ children }: { children: ReactNode }) => createElement("span", null, children) },
     "./source-register-editor": { SourceRegisterEditor: stub("editor") },
     "./source-candidate-actions": { SourceCandidateActions: stub("candidate-actions") },

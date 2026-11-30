@@ -23,6 +23,7 @@ const categories = [
   ["source", "Source & access"],
   ["scan", "Scan & persistence"],
   ["analysis", "Unresolved AI"],
+  ["slack", "Slack intake"],
   ["review", "Awaiting review"],
 ] as const;
 
@@ -97,8 +98,9 @@ export default async function CompetitiveIntelligenceIssuesPage({
             value === "source" ? counts.source :
             value === "scan" ? counts.scan :
             value === "analysis" ? counts.analysis :
+            value === "slack" ? counts.slack :
             value === "review" ? reviews.length :
-            counts.source + counts.scan + counts.analysis;
+            counts.source + counts.scan + counts.analysis + counts.slack;
           return (
             <Link prefetch={false}
               key={value}
@@ -168,7 +170,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
                   </div>
                   <time>{date(issue.lastSeenAt)}</time>
                 </div>
-                <h2>{issue.companyName ?? "Market dossier"} · {issue.stage.replaceAll("_", " ")}</h2>
+                <h2>{issue.companyName ?? (issue.issueType === "slack" ? "Slack" : "Market dossier")} · {issue.stage.replaceAll("_", " ")}</h2>
                 <div className="ci-preserved-grid">
                   <div><strong>Preserved and safe</strong><p>{issue.preservedWork}</p></div>
                   <div><strong>Did not complete</strong><p>{issue.failedWork}</p></div>
