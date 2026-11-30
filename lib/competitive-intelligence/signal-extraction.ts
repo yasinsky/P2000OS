@@ -124,6 +124,8 @@ export interface SignalStore extends FeedbackSink, EvidenceProductStore {
   insertSignalCandidates(rows: SignalInsert[]): Promise<void>;
   addSignalOccurrences(signalId: string, refs: SignalEvidenceRef[], now: string): Promise<number>;
   listProposedSignalsForSet(companyId: string, setId: string): Promise<StoredSignalCandidate[]>;
+  /** Proposed signals of every open review set, so a new run does not queue the same claim again. */
+  listPendingSignalsForMatching?(companyId: string): Promise<AcceptedSignalSummary[]>;
   decideSignal(input: {
     id: string;
     state: "accepted" | "edited" | "rejected";
@@ -213,6 +215,8 @@ export function signalPromptInput(context: SignalContext) {
 
 export interface SignalContext {
   acceptedSignals: AcceptedSignalSummary[];
+  /** Candidates already waiting for review in other sets of this company. */
+  pendingSignals?: AcceptedSignalSummary[];
   personas: Array<{ id: string; title: string }>;
   eventIds: Set<string> | null;
   /** What this workspace corrected before, so the same mistakes are not repeated. */
@@ -232,13 +236,14 @@ export function correctionCount(corrections: SignalCorrections) {
 }
 
 export async function loadSignalContext(store: SignalStore, companyId: string): Promise<SignalContext> {
-  const [acceptedSignals, personas, eventIds, corrections] = await Promise.all([
+  const [acceptedSignals, pendingSignals, personas, eventIds, corrections] = await Promise.all([
     store.listAcceptedSignalsForMatching(companyId),
+    store.listPendingSignalsForMatching?.(companyId).catch(() => []) ?? [],
     store.listPersonaTitles().catch(() => []),
     store.listEventIds(companyId).catch(() => null),
     store.listSignalCorrections?.(companyId).catch(noCorrections) ?? noCorrections(),
   ]);
-  return { acceptedSignals, personas, eventIds, corrections };
+  return { acceptedSignals, pendingSignals, personas, eventIds, corrections };
 }
 
 export type SignalRejectionCode =
@@ -270,6 +275,8 @@ export interface AutoLinkedSignal {
   refs: SignalEvidenceRef[];
   /** True when the model proposed the match and the wording differs only cosmetically. */
   reworded?: boolean;
+  /** The match is a candidate still waiting for review, not an accepted signal: evidence joins that candidate. */
+  pending?: boolean;
 }
 
 export interface SignalValidationResult {
@@ -461,6 +468,17 @@ export function validateSignalCandidates(
       duplicate.confidence = Math.max(duplicate.confidence, Math.round(confidence));
       continue;
     }
+    // The same claim worded differently twice in one run is still one candidate: only added specifics make a second.
+    if (input.absorbRewordings !== false) {
+      const sibling = [...batch.values()].find((other) => sharedShare(other.statement, statement) >= RESTATEMENT_MIN_SHARE && addedDetail(other.statement, statement, relations).length === 0);
+      if (sibling) {
+        for (const ref of refs) {
+          if (!sibling.evidence.some((known) => known.evidenceId === ref.evidenceId && known.spanId === ref.spanId)) sibling.evidence.push(ref);
+        }
+        sibling.confidence = Math.max(sibling.confidence, Math.round(confidence));
+        continue;
+      }
+    }
     // A model-proposed match must name a signal that was supplied; an invented id is dropped.
     const matchId = typeof candidate.matchesSignalId === "string" && acceptedById.has(candidate.matchesSignalId)
       ? candidate.matchesSignalId
@@ -474,6 +492,16 @@ export function validateSignalCandidates(
         if (!existing.refs.some((known) => known.evidenceId === ref.evidenceId && known.spanId === ref.spanId)) existing.refs.push(ref);
       }
       autoLinked.set(matched.id, existing);
+      continue;
+    }
+    // Likewise a rewording of a candidate that an earlier run already queued adds evidence to that candidate.
+    const waiting = input.absorbRewordings !== false ? closestAccepted(input.context.pendingSignals ?? [], statement) : undefined;
+    if (waiting && addedDetail(waiting.statement, statement, relations).length === 0) {
+      const existing = autoLinked.get(waiting.id) ?? { signalId: waiting.id, statement: waiting.statement, refs: [], reworded: true, pending: true };
+      for (const ref of refs) {
+        if (!existing.refs.some((known) => known.evidenceId === ref.evidenceId && known.spanId === ref.spanId)) existing.refs.push(ref);
+      }
+      autoLinked.set(waiting.id, existing);
       continue;
     }
     const first = evidenceById.get(refs[0]!.evidenceId)!;
@@ -620,9 +648,11 @@ export async function settleSignalExtraction(
     ? ` ${validated.rejected.length} candidate${validated.rejected.length === 1 ? " was" : "s were"} dropped by validation.`
     : "";
   const rewordedCount = validated.autoLinked.filter((link) => link.reworded).length;
-  const linkedNote = validated.autoLinked.length
-    ? ` ${validated.autoLinked.length} matched an accepted signal and gained ${occurrencesAdded} occurrence${occurrencesAdded === 1 ? "" : "s"}${rewordedCount ? ` (${rewordedCount} only reworded it)` : ""}.`
-    : "";
+  const acceptedLinks = validated.autoLinked.filter((link) => !link.pending).length;
+  const pendingLinks = validated.autoLinked.length - acceptedLinks;
+  const linkedNote = (acceptedLinks
+    ? ` ${acceptedLinks} matched an accepted signal and gained ${occurrencesAdded} occurrence${occurrencesAdded === 1 ? "" : "s"}${rewordedCount ? ` (${rewordedCount} only reworded it)` : ""}.`
+    : "") + (pendingLinks ? ` ${pendingLinks} only reworded a signal already waiting for review and was folded into it.` : "");
   const queued = validated.candidates.length;
   await store.updateOperation(input.operationId, {
     state: queued ? "awaiting_review" : "succeeded",
@@ -933,3 +963,32 @@ export async function reviewSignalCandidates(
 }
 
 export type { CiReviewDecisionList, CiSignalCandidate, CiCompanySuggestionEvidence };
+
+
+// --- Clean run -------------------------------------------------------------------
+
+/** Rejection reason for candidates closed by a queue reset. It is not a judgement, so it never teaches the model. */
+export const QUEUE_RESET_REASON = "queue_reset";
+
+/**
+ * Closes every candidate still waiting for review in a company, with no accept or reject learning, and
+ * finishes the review sets they belonged to. Stored evidence and accepted signals are untouched.
+ */
+export async function clearSignalQueue(
+  store: SignalStore & { closeProposedSignals(companyId: string, input: { reason: string; reviewedAt: string }): Promise<{ signals: number; operationIds: string[] }> },
+  companyId: string,
+  now: () => Date,
+) {
+  const reviewedAt = now().toISOString();
+  const closed = await store.closeProposedSignals(companyId, { reason: QUEUE_RESET_REASON, reviewedAt });
+  for (const operationId of closed.operationIds) {
+    await store.updateOperation(operationId, {
+      state: "succeeded",
+      stage: "queue_reset",
+      message: "Cleared in a clean run. The evidence was read again and only material changes were queued.",
+      completedAt: reviewedAt,
+      heartbeatAt: reviewedAt,
+    });
+  }
+  return { cleared: closed.signals, sets: closed.operationIds.length };
+}
