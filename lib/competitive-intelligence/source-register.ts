@@ -26,6 +26,8 @@ export interface SourceRegisterRow {
   grade: CiEffectiveGrade;
   gradeExplanation: string;
   monitoringState: SourceRegisterState;
+  /** Sources only: hours between scheduled scans. */
+  cadenceHours: number | null;
   /** Candidates only: how the scan classified access. */
   accessMode: CiScanManifestEntry["accessMode"] | null;
   latestStatus: string | null;
@@ -106,6 +108,7 @@ export function buildSourceRegister(input: {
       grade,
       gradeExplanation: explainGrade(grade.grade),
       monitoringState: source.monitoringState ?? "monitor",
+      cadenceHours: source.cadenceHours,
       accessMode: null,
       latestStatus: source.latestStatus,
       lastCheckedAt: source.lastCheckedAt,
@@ -144,6 +147,7 @@ export function buildSourceRegister(input: {
       grade,
       gradeExplanation: explainGrade(base),
       monitoringState: candidateState(candidate),
+      cadenceHours: null,
       accessMode: candidate.accessMode,
       latestStatus: null,
       lastCheckedAt: candidate.createdAt,

@@ -1,6 +1,6 @@
 import { getServerAiRouter } from "../ai-routing/service";
 import { getCiRepository } from "./repository";
-import { reviewSignalCandidates, runSignalExtraction } from "./signal-extraction";
+import { clearSignalQueue, reviewSignalCandidates, runSignalExtraction } from "./signal-extraction";
 import { CiValidationError } from "./types";
 
 // Server wiring for signal review and the standalone extraction run. The libraries take a
@@ -34,4 +34,43 @@ export async function extractSignalsForCompany(companyId: string, options: { onl
     resolveRouter: getServerAiRouter,
     onlyUnprocessed: options.onlyUnprocessed,
   });
+}
+
+/** Evidence pages read per model call in a clean run; the same size the standalone run uses. */
+export const CLEAN_RUN_BATCH = 8;
+
+/** What a clean run would do, per active company: pending candidates to clear and evidence pages to read. */
+export async function cleanRunPlan() {
+  const repository = getCiRepository();
+  const companies = (await repository.listCompanies()).filter((company) => company.status === "active");
+  return Promise.all(companies.map(async (company) => {
+    const pending = await repository.signals.listPendingSignalsForMatching(company.id);
+    const { total } = await repository.signals.listSignalEvidencePage(company.id, 0, 1);
+    return { companyId: company.id, name: company.name, pendingCandidates: pending.length, evidencePages: total, batches: Math.ceil(total / CLEAN_RUN_BATCH) };
+  }));
+}
+
+/** Closes a company's waiting candidates without any learning. Evidence and accepted signals stay. */
+export async function clearCompanySignalQueue(companyId: string) {
+  const repository = getCiRepository();
+  const company = await repository.getCompany(companyId);
+  if (!company) throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
+  if (company.status === "archived") throw new CiValidationError("Archived companies are read-only.", "COMPANY_ARCHIVED", 409);
+  return clearSignalQueue(repository.signals, companyId, () => new Date());
+}
+
+/** Reads one batch of the company's evidence with the material-change check; call again with `nextOffset` until it is null. */
+export async function cleanRunBatch(companyId: string, offset: number) {
+  const repository = getCiRepository();
+  const page = await repository.signals.listSignalEvidencePage(companyId, offset, CLEAN_RUN_BATCH);
+  if (!page.documents.length) return { total: page.total, read: 0, nextOffset: null, result: null };
+  const result = await runSignalExtraction(companyId, {
+    store: repository.signals,
+    getCompany: (id) => repository.getCompany(id),
+    resolveRouter: getServerAiRouter,
+    evidence: page.documents,
+    initiator: "clean_run",
+  });
+  const next = offset + page.documents.length;
+  return { total: page.total, read: page.documents.length, nextOffset: next < page.total ? next : null, result };
 }

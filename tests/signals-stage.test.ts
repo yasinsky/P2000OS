@@ -20,6 +20,7 @@ import {
 import {
   reviewSignalCandidates,
   runSignalExtraction,
+  clearSignalQueue,
   validateSignalCandidates,
   type SignalContext,
 } from "../lib/competitive-intelligence/signal-extraction";
@@ -718,4 +719,55 @@ test("the unattended run reads only pages no run has read, and marks every page 
   } finally {
     await f.mf.dispose();
   }
+});
+
+// --- Clean run: only material changes reach review ---------------------------------------
+
+const LUCANET_OLD = "Lucanet's website presents strengths including combining consolidation, planning, ESG, tax, and treasury in one platform.";
+const LUCANET_NEW = "Lucanet combines consolidation, planning, ESG, tax, and treasury capabilities in one platform.";
+
+test("a rewording of a candidate already waiting in another set is folded into it, not queued again", () => {
+  const context: SignalContext = { ...baseContext, pendingSignals: [{ id: "sig-waiting", statement: LUCANET_OLD, normalizedStatement: normalizeSignalStatement(LUCANET_OLD) }] };
+  const reworded = validate([candidate({ statement: LUCANET_NEW })], context);
+  assert.equal(reworded.candidates.length, 0);
+  assert.equal(reworded.autoLinked[0]?.signalId, "sig-waiting");
+  assert.equal(reworded.autoLinked[0]?.pending, true);
+  const added = validate([candidate({ statement: `${LUCANET_NEW} Available in Germany from 2027.` })], context);
+  assert.equal(added.candidates.length, 1, "a new country and date still reach a person");
+});
+
+test("two cosmetic versions of one claim in the same run make one candidate with both pieces of evidence", () => {
+  const result = validate([
+    candidate({ statement: LUCANET_OLD, evidenceReferences: [signalRef("p1", "/pricing", 1)] }),
+    candidate({ statement: LUCANET_NEW, evidenceReferences: [signalRef("p1", "/pricing", 2)] }),
+  ]);
+  assert.equal(result.candidates.length, 1);
+  assert.equal(result.candidates[0]!.evidence.length, 2);
+});
+
+test("clearing the queue closes waiting candidates and their sets, teaches nothing, and keeps evidence and accepted signals", async () => {
+  const f = await open();
+  try {
+    const page = await addPage(f, "p1", "/pricing", PRICE);
+    const store = f.ci.signals;
+    const deps = (router: unknown) => ({ store, getCompany: (id: string) => f.ci.getCompany(id), router: router as never, evidence: [page], now: () => now, id: f.id });
+    const first = await runSignalExtraction("acme", deps(routerReturning({ signalCandidates: [candidate()] })));
+    assert.equal(first.status, "awaiting_review");
+    assert.equal((await store.listPendingSignalsForMatching("acme")).length, 1);
+
+    const cleared = await clearSignalQueue(store, "acme", () => now);
+    same(cleared, { cleared: 1, sets: 1 });
+    assert.equal((await store.listPendingSignalsForMatching("acme")).length, 0);
+    const operation = await f.first<{ state: string; stage: string }>("SELECT state, stage FROM ci_operations WHERE id = ?", first.operationId);
+    same(operation, { state: "succeeded", stage: "queue_reset" });
+    assert.equal((await f.first<{ n: number }>("SELECT COUNT(*) AS n FROM ci_evidence"))?.n, 1, "stored evidence is untouched");
+    const corrections = await store.listSignalCorrections("acme");
+    assert.equal(corrections.rejected.length, 0, "a reset is not a rejection the model should learn from");
+
+    // A clean run reads every page again, ignoring read markers, and the same claim comes back once.
+    const pageOne = await store.listSignalEvidencePage("acme", 0, 8);
+    assert.equal(pageOne.total, 1);
+    const again = await runSignalExtraction("acme", deps(routerReturning({ signalCandidates: [candidate()] })));
+    assert.equal(again.candidateCount, 1);
+  } finally { await f.mf.dispose(); }
 });

@@ -116,6 +116,7 @@ function RegisterTable({ rows, showCompany = false, editable = true, empty, acti
                     defaultCode={`${row.grade.defaultGrade.reliability}${row.grade.defaultGrade.claimType}`}
                     override={row.grade.origin === "override" ? row.grade.code : null}
                     monitoringState={row.monitoringState}
+                    cadenceHours={row.cadenceHours}
                     note={row.note}
                   />
                 ) : null}
