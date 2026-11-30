@@ -9,7 +9,7 @@ import {
   dateMentionedIn,
 } from "./event-extraction";
 import { relationFor, suggestLinks, type CiEventLink, type CiEventLinkSuggestion } from "./event-links";
-import { CI_EVENT_DESCRIPTION_MAX, isEventType, normalizeEventDate, parseManualEventInput, type CiEvent, type CiEventInsert } from "./events";
+import { CI_EVENT_DATE_LABEL_MAX, CI_EVENT_DESCRIPTION_MAX, CI_EVENT_MAX_DATES, isEventType, normalizeEventDate, parseManualEventInput, type CiEvent, type CiEventDate, type CiEventInsert } from "./events";
 import { listEvidenceForEvents, type D1EventRepository } from "./events-repository";
 import { markProcessed } from "./evidence-products";
 import { recordDecision } from "./feedback";
@@ -235,6 +235,53 @@ export class CiEventService {
       pattern: { eventType: previous.eventType, origin: previous.origin, host: host(previous.citations[0]?.sourceUrl) },
     }, { id: this.id, now: this.now });
     return { event };
+  }
+
+  /**
+   * Merges a duplicate into the event that stays: the kept event gets a new version carrying every date of both
+   * (each headline date keeps a label), and the duplicate is retired by a new rejected version that points at it.
+   * Nothing is deleted: both earlier versions stay in the history, and links of the duplicate move to the kept event.
+   */
+  async mergeEvents(keepId: string, body: Record<string, unknown>) {
+    const dropId = typeof body.mergeId === "string" ? body.mergeId : "";
+    const note = typeof body.note === "string" ? body.note.trim().slice(0, 1_000) : "";
+    if (!dropId) throw new CiValidationError("Choose the duplicate to merge in.", "EVENT_MERGE_TARGET_REQUIRED");
+    if (!note) throw new CiValidationError("Say why these are the same event.", "EVENT_FIELD_REQUIRED");
+    const [keep, drop] = await Promise.all([this.deps.events.currentVersion(keepId), this.deps.events.currentVersion(dropId)]);
+    if (!keep || !drop) throw new CiValidationError("Event not found.", "EVENT_NOT_FOUND", 404);
+    if (keep.id === drop.id) throw new CiValidationError("An event cannot be merged into itself.", "EVENT_MERGE_SELF", 400);
+    if (keep.companyId !== drop.companyId) throw new CiValidationError("Only events of the same organisation can be merged.", "EVENT_MERGE_COMPANY", 409);
+    if (keep.state !== "accepted" || drop.state !== "accepted") throw new CiValidationError("Only accepted events can be merged.", "EVENT_MERGE_NOT_ACCEPTED", 409);
+    await this.activeCompany(keep.companyId);
+    const label = (value: unknown, fallback: string) => (typeof value === "string" && value.trim() ? value.trim().replace(/\s+/g, " ").slice(0, CI_EVENT_DATE_LABEL_MAX) : fallback);
+    const withHeadline = (event: CiEvent, headlineLabel: string) => (event.dates.some((entry) => entry.date === event.eventDate && entry.datePrecision === event.datePrecision)
+      ? event.dates
+      : [...event.dates, { label: headlineLabel, date: event.eventDate, datePrecision: event.datePrecision }]);
+    const dates: CiEventDate[] = [];
+    for (const entry of [...withHeadline(keep, label(body.keepLabel, "Date")), ...withHeadline(drop, label(body.mergeLabel, "Date"))]) {
+      if (!dates.some((known) => known.date === entry.date && known.datePrecision === entry.datePrecision)) dates.push(entry);
+    }
+    dates.sort((a, b) => a.date.localeCompare(b.date)).splice(CI_EVENT_MAX_DATES);
+    const description = typeof body.description === "string" && body.description.trim() ? body.description.trim().replace(/\s+/g, " ") : keep.description;
+    if (description.length > CI_EVENT_DESCRIPTION_MAX) throw new CiValidationError(`Description must be at most ${CI_EVENT_DESCRIPTION_MAX} characters.`, "EVENT_FIELD_TOO_LONG");
+    const createdAt = this.now().toISOString();
+    const keptId = this.id();
+    const kept: CiEventInsert = { ...this.toInsert(keep), id: keptId, description, state: "accepted", supersedesId: keep.id, manualNote: note, createdAt, reviewedAt: createdAt, dates };
+    const retired: CiEventInsert = { ...this.toInsert(drop), id: this.id(), state: "rejected", supersedesId: drop.id, manualNote: note, rejectionReason: `merged_into:${keptId}`, createdAt, reviewedAt: createdAt, dates: drop.dates };
+    const movedLinks = await this.deps.events.listLinks(drop.id);
+    await this.deps.events.supersedeEvent(keep.id, kept);
+    await this.deps.events.supersedeEvent(drop.id, retired);
+    for (const link of movedLinks) {
+      if (link.event.id !== keep.id) await this.deps.events.addLink({ id: this.id(), eventId: keptId, linkedEventId: link.event.id, relation: link.relation, note: link.note, verifiedAt: link.verifiedAt });
+    }
+    for (const [event, decision] of [[keep, "correct"], [drop, "reject"]] as const) {
+      await recordDecision(this.deps.repository, {
+        entityType: "event", entityId: event.id, decision, reason: `Merged duplicate events: ${note}`,
+        taskId: event.taskId, policyVersions: { eventExtractionSchema: CI_EVENT_CANDIDATES_SCHEMA_VERSION },
+        pattern: { eventType: event.eventType, origin: event.origin, host: host(event.citations[0]?.sourceUrl) },
+      }, { id: this.id, now: this.now });
+    }
+    return { event: await this.deps.events.getEvent(keptId), retiredEventId: retired.id };
   }
 
   // --- Links between events -----------------------------------------------------
