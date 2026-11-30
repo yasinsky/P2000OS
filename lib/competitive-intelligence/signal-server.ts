@@ -57,7 +57,10 @@ export async function clearCompanySignalQueue(companyId: string) {
   const company = await repository.getCompany(companyId);
   if (!company) throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
   if (company.status === "archived") throw new CiValidationError("Archived companies are read-only.", "COMPANY_ARCHIVED", 409);
-  return clearSignalQueue(repository.signals, companyId, () => new Date());
+  const cleared = await clearSignalQueue(repository.signals, companyId, () => new Date());
+  // A clean run reads every page whole again, so what was read before is forgotten.
+  await repository.signals.clearSignalCoverage(companyId);
+  return cleared;
 }
 
 /** Reads one batch of the company's evidence with the material-change check; call again with `nextOffset` until it is null. */
@@ -65,7 +68,7 @@ export async function cleanRunBatch(companyId: string, offset: number) {
   const repository = getCiRepository();
   const page = await repository.signals.listSignalEvidencePage(companyId, offset, CLEAN_RUN_BATCH);
   const next = offset + page.rows;
-  const nextOffset = page.rows > 0 && next < page.total ? next : null;
+  let nextOffset = page.rows > 0 && next < page.total ? next : null;
   // Pages without a URL (search-grounded reports) cannot be read by signal extraction; skip them and carry on.
   if (!page.documents.length) return { total: page.total, read: 0, nextOffset, result: null };
   const result = await runSignalExtraction(companyId, {
@@ -75,7 +78,9 @@ export async function cleanRunBatch(companyId: string, offset: number) {
     evidence: page.documents,
     initiator: "clean_run",
   });
-  return { total: page.total, read: page.documents.length, nextOffset, result };
+  // A long page takes several calls: stay on this batch until every window of it is read.
+  if (result.status !== "unresolved" && (result.windowsLeft ?? 0) > 0) nextOffset = offset;
+  return { total: page.total, read: page.documents.length, nextOffset, windowsLeft: result.windowsLeft ?? 0, result };
 }
 
 /** Folds a company's waiting rewordings into the signals they restate, without any AI call. */

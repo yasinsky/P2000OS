@@ -978,6 +978,16 @@ export const ciNamedThingReads = sqliteTable("ci_named_thing_reads", {
   found: integer("found").notNull().default(0),
 });
 
+export const ciSignalCoverage = sqliteTable("ci_signal_coverage", {
+  evidenceId: text("evidence_id").notNull().references(() => ciEvidence.id),
+  windowIndex: integer("window_index").notNull(),
+  contentHash: text("content_hash").notNull(),
+  operationId: text("operation_id"),
+  coveredAt: text("covered_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.evidenceId, table.windowIndex] }),
+]);
+
 export const ciEventLinks = sqliteTable("ci_event_links", {
   id: text("id").primaryKey(),
   eventId: text("event_id").notNull().references(() => ciEvents.id),

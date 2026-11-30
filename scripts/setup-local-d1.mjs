@@ -70,6 +70,7 @@ const files = [
   resolve(root, "drizzle/0063_host_route_ledger.sql"),
   resolve(root, "drizzle/0064_event_dates_and_links.sql"),
   resolve(root, "drizzle/0065_named_things.sql"),
+  resolve(root, "drizzle/0066_signal_coverage.sql"),
 ];
 
 // Column-adding migrations cannot be re-run; skip each once its column exists.

@@ -156,7 +156,7 @@ export function buildDecisionList(
     reasons?: Record<string, string | undefined>;
     defaults?: Record<string, string>;
     /** Signals: per-item answer to "Same as existing signal?". */
-    matches?: Record<string, "same" | "new" | undefined>;
+    matches?: Record<string, "same" | "new" | "update" | undefined>;
   },
 ): CiReviewDecisionList {
   return itemIds.map((itemId) => {

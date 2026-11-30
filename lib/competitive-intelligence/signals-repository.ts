@@ -1,6 +1,7 @@
 import { tableExists } from "../table-exists";
 import { ERROR_PAGE_SQL } from "./capture-quality";
 import { D1GeoRepository } from "./geo-repository";
+import { LISTING_PAGE_TYPES } from "./page-type";
 import { GEO_LADDER_VERSION, geoLayerEnabled, signalGeoCandidates } from "./geo-shadow";
 import type { CiEvidenceProduct } from "./evidence-products";
 import type { CiFeedbackRecord } from "./feedback";
@@ -170,6 +171,68 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
     return { signals: Number(result.meta?.changes ?? 0), operationIds: sets.results.map((row) => String(row.operationId)) };
   }
 
+  /** For pages a page-type pass classified as a listing, the type and the items found, in page order. */
+  async listListingItems(evidenceIds: string[]): Promise<Map<string, { pageType: string; items: Array<{ title: string; dateIso: string | null; teaser: string }> }>> {
+    const listings = new Map<string, { pageType: string; items: Array<{ title: string; dateIso: string | null; teaser: string }> }>();
+    if (!evidenceIds.length || !(await this.tableExists("ci_page_items")) || !(await this.tableExists("ci_page_structures"))) return listings;
+    const types = [...LISTING_PAGE_TYPES];
+    for (let i = 0; i < evidenceIds.length; i += 60) {
+      const chunk = evidenceIds.slice(i, i + 60);
+      const { results } = await this.db.prepare(`
+        SELECT it.evidence_id AS evidenceId, ps.page_type AS pageType, it.title AS title, it.teaser AS teaser,
+          CASE WHEN it.date_precision = 'month' THEN substr(it.date_iso, 1, 7) ELSE it.date_iso END AS dateIso
+        FROM ci_page_items it JOIN ci_page_structures ps ON ps.evidence_id = it.evidence_id
+        WHERE it.evidence_id IN (${chunk.map(() => "?").join(",")}) AND ps.page_type IN (${types.map(() => "?").join(",")})
+        ORDER BY it.evidence_id, it.ordinal
+      `).bind(...chunk, ...types).all<Row>();
+      for (const row of results) {
+        const id = String(row.evidenceId);
+        if (!listings.has(id)) listings.set(id, { pageType: String(row.pageType), items: [] });
+        listings.get(id)!.items.push({ title: String(row.title ?? ""), dateIso: row.dateIso ? String(row.dateIso) : null, teaser: String(row.teaser ?? "") });
+      }
+    }
+    return listings;
+  }
+
+  /** The names of the products on the company profile, for reading help and forum indexes. */
+  async listProductNames(company: { id: string; name: string; productUrls: string[] }): Promise<string[]> {
+    try {
+      const { listCompanyProducts } = await import("./company-products");
+      return (await listCompanyProducts(this.db, company)).products.map((product) => product.name).filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
+  /** For each page, the hash of the text read in each window. */
+  async listSignalCoverage(evidenceIds: string[]): Promise<Map<string, Map<number, string>>> {
+    const coverage = new Map<string, Map<number, string>>();
+    const ids = [...new Set(evidenceIds)];
+    for (let i = 0; i < ids.length; i += 80) {
+      const chunk = ids.slice(i, i + 80);
+      const { results } = await this.db.prepare(`SELECT evidence_id AS evidenceId, window_index AS windowIndex, content_hash AS hash FROM ci_signal_coverage WHERE evidence_id IN (${chunk.map(() => "?").join(",")})`).bind(...chunk).all<Row>();
+      for (const row of results) {
+        const id = String(row.evidenceId);
+        if (!coverage.has(id)) coverage.set(id, new Map());
+        coverage.get(id)!.set(num(row.windowIndex), String(row.hash));
+      }
+    }
+    return coverage;
+  }
+
+  async markSignalCoverage(rows: Array<{ evidenceId: string; windowIndex: number; hash: string }>, operationId: string, now: string) {
+    if (!rows.length) return;
+    await this.db.batch(rows.map((row) => this.db.prepare(`
+      INSERT INTO ci_signal_coverage (evidence_id, window_index, content_hash, operation_id, covered_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(evidence_id, window_index) DO UPDATE SET content_hash = excluded.content_hash, operation_id = excluded.operation_id, covered_at = excluded.covered_at
+    `).bind(row.evidenceId, row.windowIndex, row.hash, operationId, now)));
+  }
+
+  /** Forgets what was read of a company's pages, so the next clean run reads them whole. */
+  async clearSignalCoverage(companyId: string) {
+    await this.db.prepare("DELETE FROM ci_signal_coverage WHERE evidence_id IN (SELECT id FROM ci_evidence WHERE company_id = ?)").bind(companyId).run();
+  }
+
   /** One page of the company's usable evidence for a clean run, newest first; read markers are ignored. */
   async listSignalEvidencePage(companyId: string, offset: number, limit: number) {
     const base = `
@@ -218,7 +281,10 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
         AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
         AND e.normalized_content <> ''
         AND NOT ${ERROR_PAGE_SQL}
-        ${options.onlyUnprocessed ? "AND NOT EXISTS (SELECT 1 FROM ci_evidence_products p WHERE p.evidence_id = e.id AND p.product_type = 'signal')" : ""}
+        ${options.onlyUnprocessed ? `AND (
+          NOT EXISTS (SELECT 1 FROM ci_evidence_products p WHERE p.evidence_id = e.id AND p.product_type = 'signal')
+          OR (LENGTH(e.normalized_content) > 40000 AND NOT EXISTS (SELECT 1 FROM ci_signal_coverage c WHERE c.evidence_id = e.id AND c.window_index > 0))
+        )` : ""}
       ORDER BY CASE WHEN EXISTS (
           SELECT 1 FROM ci_evidence_products p WHERE p.evidence_id = e.id AND p.product_type = 'signal'
         ) THEN 1 ELSE 0 END,
@@ -452,6 +518,20 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
       input.state, input.statement ?? null, input.normalizedStatement ?? null, input.originalStatement ?? null,
       input.rejectionReason ?? null, input.mergedIntoId ?? null, input.reviewedAt, input.id,
     )];
+    await this.db.batch(statements);
+  }
+
+  async enrichSignal(signalId: string, input: { statement: string; normalizedStatement: string; relations: SignalRelationRow[]; reviewedAt: string }) {
+    const statements = [this.db.prepare(`
+      UPDATE ci_signals SET original_statement = COALESCE(original_statement, statement), statement = ?, normalized_statement = ?,
+        state = 'edited', reviewed_at = ?
+      WHERE id = ? AND state IN ('accepted','edited')
+    `).bind(input.statement, input.normalizedStatement, input.reviewedAt, signalId)];
+    for (const relation of input.relations) {
+      statements.push(this.db.prepare(`
+        INSERT OR IGNORE INTO ci_signal_relations (signal_id, relation_type, value, ref_id) VALUES (?, ?, ?, ?)
+      `).bind(signalId, relation.relationType, relation.value, relation.refId));
+    }
     await this.db.batch(statements);
   }
 

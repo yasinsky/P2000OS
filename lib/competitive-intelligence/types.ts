@@ -261,8 +261,8 @@ export interface CiReviewDecisionEntry {
   editedEvent?: { eventDate: string; datePrecision: "day" | "month"; eventType: string };
   reasonCode?: string;
   mergeMode?: CiSuggestionMergeMode;
-  /** Signals only: "same" confirms a proposed match (adds an occurrence), anything else keeps a new signal. */
-  matchDecision?: "same" | "new";
+  /** Signals only: "same" confirms a proposed match (adds an occurrence), "update" is the same signal with the new detail written into it, anything else keeps a new signal. */
+  matchDecision?: "same" | "new" | "update";
 }
 export type CiReviewDecisionList = CiReviewDecisionEntry[];
 

@@ -41,7 +41,7 @@ import {
 } from "./shared";
 
 type CandidateGroup = Extract<CiProfileReviewGroup, { kind: "event" | "signal" }>;
-type MatchMap = Record<string, "same" | "new" | undefined>;
+type MatchMap = Record<string, "same" | "new" | "update" | undefined>;
 
 const CLAIM_TYPE_LABELS: Record<CiSignalCandidate["claimType"], string> = {
   1: "verifiable fact",
@@ -118,7 +118,7 @@ export function CandidateSetReview({ company, review, position }: { company: CiC
     state.reason(id, value);
     settle(id, { reasons: { ...state.reasons, [id]: value } });
   }
-  function answerMatch(id: string, value: "same" | "new") {
+  function answerMatch(id: string, value: "same" | "new" | "update") {
     const next = { ...matches, [id]: value };
     setMatches(next);
     if (state.decisions[id] === "edit") setOpenId(id);
@@ -260,8 +260,8 @@ export function EventCandidateCard({ candidate, open, status, pending, decision,
 
 export function SignalCandidateCard({ candidate, open, status, pending, decision, edited, reason, onOpen, onDecide, onEdit, onReason, onDone, match, onMatch }: ItemState & {
   candidate: CiSignalCandidate;
-  match?: "same" | "new";
-  onMatch?: (id: string, value: "same" | "new") => void;
+  match?: "same" | "new" | "update";
+  onMatch?: (id: string, value: "same" | "new" | "update") => void;
 }) {
   const hasMatch = Boolean(candidate.matchesSignalId);
   const incomingText = decision === "edit" && edited !== undefined ? edited : candidate.statement;
@@ -326,8 +326,14 @@ export function SignalCandidateCard({ candidate, open, status, pending, decision
           <div className="ci-match-choice" role="group" aria-label="Same as the existing signal?" data-answered={match ? true : undefined}>
             <h4>2 · Is it the same signal as the one you already have?</h4>
             <div className="ci-feedback-choice ci-decision-choice">
+              {identical ? null : (
+                <button type="button" className={match === "update" ? "active" : ""} aria-pressed={match === "update"} disabled={pending} onClick={() => onMatch?.(candidate.id, "update")}>
+                  <span>Yes, same signal, add the new detail</span>
+                  <small>Update its wording and add this evidence</small>
+                </button>
+              )}
               <button type="button" className={match === "same" ? "active" : ""} aria-pressed={match === "same"} disabled={pending} onClick={() => onMatch?.(candidate.id, "same")}>
-                <span>Yes, same signal</span>
+                <span>{identical ? "Yes, same signal" : "Yes, same signal, keep its wording"}</span>
                 <small>Add this evidence to it</small>
               </button>
               <button type="button" className={match === "new" ? "active" : ""} aria-pressed={match === "new"} disabled={pending} onClick={() => onMatch?.(candidate.id, "new")}>
