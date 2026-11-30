@@ -4,7 +4,11 @@ import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadServerModule } from "./helpers/server-module";
 
-const stub = (name: string) => () => createElement("span", null, name);
+function stub(name: string) {
+  const Stub = () => createElement("span", null, name);
+  Stub.displayName = name;
+  return Stub;
+}
 const table = loadServerModule<typeof import("../components/rail/source-register-table")>(
   "components/rail/source-register-table.tsx", {
     "./working-context-link": { WorkingContextLink: ({ children, href }: { children: ReactNode; href: string }) => createElement("a", { href }, children) },
