@@ -51,7 +51,7 @@ const html = (main: string, title = "Acme") => `<!doctype html><html lang="en"><
 const card = (n: number) => `<article><h2><a href="/blog/p${n}">Post number ${n}</a></h2><time datetime="2026-10-0${n}">Oct ${n}</time><p>Teaser for post number ${n}.</p></article>`;
 const body = (n: number) => html(`<h1>Post number ${n}</h1><p>${`Acme announced something notable in post ${n}. `.repeat(12)}</p>`, `Post number ${n}`);
 
-async function open(listing: string) {
+async function open(listingSource: string | (() => string)) {
   const mf = new Miniflare({ modules: true, script: "export default { fetch() { return new Response('ok'); } }", d1Databases: ["DB"] });
   const db = (await mf.getD1Database("DB")) as unknown as D1Database;
   for (const file of (await readdir("drizzle")).filter((name) => name.endsWith(".sql")).sort()) {
@@ -70,7 +70,7 @@ async function open(listing: string) {
     if (url.endsWith("/robots.txt")) return new Response("User-agent: *\nAllow: /");
     const path = new URL(url).pathname;
     const post = /^\/blog\/p(\d)$/.exec(path);
-    return new Response(path === "/blog" ? listing : post ? body(Number(post[1])) : "not found", { status: path === "/blog" || post ? 200 : 404, headers: { "content-type": "text/html" } });
+    return new Response(path === "/blog" ? (typeof listingSource === "function" ? listingSource() : listingSource) : post ? body(Number(post[1])) : "not found", { status: path === "/blog" || post ? 200 : 404, headers: { "content-type": "text/html" } });
   };
   let counter = 0;
   const Service = loadCiService();
@@ -112,6 +112,31 @@ test("a source whose latest page is not a listing is refused with a reason", asy
     const preview = await f.service.previewListingItems(f.source.id);
     assert.equal(preview.unseen, 0);
     assert.ok("reason" in preview && preview.reason);
+  } finally {
+    await f.mf.dispose();
+  }
+});
+
+test("page-list change: a new post on the blog root is reported against the previous capture", async () => {
+  let posts = [1, 2, 3];
+  const f = await open(() => html(`<h1>Blog</h1>${posts.map(card).join("")}`));
+  try {
+    await f.service.scanSource(f.source.id);
+    const first = await f.service.pageListChange(f.source.id);
+    assert.equal(first.comparable, false, "one capture has nothing to compare against");
+
+    posts = [1, 2, 3, 4];
+    const second = await f.service.scanSource(f.source.id);
+    assert.equal(second.status, "captured");
+    const change = await f.service.pageListChange(f.source.id);
+    assert.ok(change.comparable);
+    if (change.comparable) {
+      assert.equal(change.basis, "items");
+      assert.deepEqual(change.added.map((page) => page.url), ["https://acme.com/blog/p4"]);
+      assert.equal(change.removed.length, 0);
+      assert.equal(change.kept, 3);
+      assert.match(change.summary, /^1 new page/);
+    }
   } finally {
     await f.mf.dispose();
   }

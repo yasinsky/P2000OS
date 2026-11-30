@@ -2124,6 +2124,21 @@ export class D1CompetitiveIntelligenceRepository {
     return Number(result.meta.changes ?? 0) === 1;
   }
 
+  /** The newest stored captures of a source, newest first. */
+  async recentEvidenceForSource(sourceId: string, limit: number) {
+    const { results } = await this.db.prepare(`
+      SELECT id, version_number AS versionNumber, retrieved_at AS retrievedAt, canonical_url AS canonicalUrl
+      FROM ci_evidence WHERE source_id = ?
+      ORDER BY version_number DESC LIMIT ?
+    `).bind(sourceId, limit).all<Row>();
+    return results.map((row) => ({
+      id: String(row.id),
+      versionNumber: number(row.versionNumber),
+      retrievedAt: String(row.retrievedAt),
+      canonicalUrl: text(row.canonicalUrl),
+    }));
+  }
+
   async latestEvidenceForSource(sourceId: string) {
     const row = await this.db.prepare(`
       SELECT id, version_number AS versionNumber, normalized_hash AS normalizedHash
