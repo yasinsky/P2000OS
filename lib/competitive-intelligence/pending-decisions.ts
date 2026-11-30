@@ -43,7 +43,7 @@ export function pendingDecisionGroups(input: PendingDecisionInput): PendingDecis
     {
       kind: "company_review", label: "Company proposals", unit: "sets",
       count: input.reviewSets === null ? null : input.reviewSets.length,
-      href: "/competitive-intelligence/issues?category=review", items: [...sets.values()],
+      href: "/competitive-intelligence/issues?category=review#review-sets", items: [...sets.values()],
     },
     {
       kind: "partners", label: "Partner names", unit: "names",
