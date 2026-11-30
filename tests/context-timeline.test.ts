@@ -43,7 +43,7 @@ function event(patch: Partial<CiEvent> & Pick<CiEvent, "id">): CiEvent {
     eventDate: "2026-03-12", datePrecision: "day", eventType: "release", appearanceRole: null, description: "Shipped Atlas 4",
     context: null, state: "accepted", origin: "manual", manualNote: "Seen at launch", sourceUrl: null, confidence: null,
     rationale: null, supersedesId: null, supersededById: null, relation: null, relatedEventId: null, operationId: null, taskId: null, schemaVersion: null,
-    rejectionReason: null, createdAt: "2026-03-12T00:00:00.000Z", reviewedAt: null, citations: [], ...patch,
+    rejectionReason: null, createdAt: "2026-03-12T00:00:00.000Z", reviewedAt: null, citations: [], dates: [], ...patch,
   };
 }
 

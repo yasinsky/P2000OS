@@ -934,6 +934,31 @@ export const ciEventEvidence = sqliteTable("ci_event_evidence", {
   index("ci_event_evidence_evidence_idx").on(table.evidenceId),
 ]);
 
+// Several dates per event and verified links between events (migration 0064).
+export const ciEventDates = sqliteTable("ci_event_dates", {
+  id: text("id").primaryKey(),
+  eventId: text("event_id").notNull().references(() => ciEvents.id),
+  label: text("label").notNull(),
+  date: text("date").notNull(),
+  datePrecision: text("date_precision").notNull().default("day"),
+  position: integer("position").notNull().default(0),
+  createdAt: text("created_at").notNull(),
+}, (table) => [
+  index("ci_event_dates_event_idx").on(table.eventId, table.position),
+]);
+
+export const ciEventLinks = sqliteTable("ci_event_links", {
+  id: text("id").primaryKey(),
+  eventId: text("event_id").notNull().references(() => ciEvents.id),
+  linkedEventId: text("linked_event_id").notNull().references(() => ciEvents.id),
+  relation: text("relation").notNull(),
+  note: text("note"),
+  verifiedAt: text("verified_at").notNull(),
+}, (table) => [
+  index("ci_event_links_event_idx").on(table.eventId),
+  index("ci_event_links_linked_idx").on(table.linkedEventId),
+]);
+
 export const ciTrends = sqliteTable("ci_trends", {
   id: text("id").primaryKey(),
   companyId: text("company_id").references(() => ciCompanies.id),

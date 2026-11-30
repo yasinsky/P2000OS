@@ -4,6 +4,7 @@ import { isAutoFiled, reviewStatus } from "../../../lib/competitive-intelligence
 import { AutoFiledControls } from "../auto-filed-controls";
 import { useEffect, useState } from "react";
 import { CI_EVENT_TYPE_LABELS, formatEventDate, type CiEvent } from "../../../lib/competitive-intelligence/events";
+import { CI_EVENT_LINK_RELATION_LABELS, linkedKindLabel, type CiEventLink, type CiEventLinkSuggestion } from "../../../lib/competitive-intelligence/event-links";
 import { StatusMessage, useApiAction } from "../../competitive-intelligence-actions";
 import { Modal } from "../interactive";
 import { EventThread } from "./event-thread";
@@ -74,6 +75,8 @@ function EventDetail({ event, events, onPick, readOnly, unavailable }: { event: 
       </dl>
       {event.context ? <p className="text-ink">{event.context}</p> : null}
 
+      <EventDates event={event} />
+
       {isAutoFiled(event) ? <div className="space-y-1"><AutoFiledControls entity="event" id={event.id} showPill={false} />{reviewStatus(event).hint ? <p className="text-xs text-ink-muted">{reviewStatus(event).hint}</p> : null}</div> : null}
       <section>
         <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-muted">Evidence</h3>
@@ -109,6 +112,8 @@ function EventDetail({ event, events, onPick, readOnly, unavailable }: { event: 
         </dl>
       </section>
 
+      <EventLinks event={event} events={events} onPick={onPick} readOnly={readOnly} />
+
       <EventThread event={event} events={events} onPick={onPick} unavailable={unavailable} />
 
       <section>
@@ -127,6 +132,104 @@ function EventDetail({ event, events, onPick, readOnly, unavailable }: { event: 
 
       {event.state === "accepted" && !readOnly ? <CorrectionForm event={event} /> : null}
     </div>
+  );
+}
+
+/** Every date the event states, each with its label. Older events carry one date and show just that. */
+function EventDates({ event }: { event: CiEvent }) {
+  const dates = event.dates.length ? event.dates : [{ label: "Date", date: event.eventDate, datePrecision: event.datePrecision }];
+  return (
+    <section>
+      <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-muted">Dates</h3>
+      <ul className="divide-y divide-line rounded-lg border border-line">
+        {dates.map((entry) => {
+          const headline = entry.date === event.eventDate && entry.datePrecision === event.datePrecision;
+          return (
+            <li key={`${entry.label}-${entry.date}`} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-3 py-2">
+              <span className="text-ink">{entry.label}{headline && dates.length > 1 ? <span className="ml-2 text-xs text-ink-muted">shown on the timeline</span> : null}</span>
+              <span className="font-medium text-ink">{formatEventDate({ eventDate: entry.date, datePrecision: entry.datePrecision })}{entry.datePrecision === "month" ? <span className="ml-1 text-xs font-normal text-ink-muted">(month)</span> : null}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function EventHref({ event, children }: { event: CiEvent; children: React.ReactNode }) {
+  return <WorkingContextLink className="text-brand-ink hover:underline" href={`/context?tab=timeline&market=1&event=${encodeURIComponent(event.id)}`}>{children}</WorkingContextLink>;
+}
+
+/**
+ * Events connected to this one, such as a regulatory update and the vendor webinar, whitepaper, blog post
+ * or LinkedIn post that answers it. A link exists only after a reviewer verifies it here; suggestions are
+ * computed from wording and timing and are never saved until verified.
+ */
+function EventLinks({ event, events, onPick, readOnly }: { event: CiEvent; events: Map<string, CiEvent>; onPick: (id: string) => void; readOnly: boolean }) {
+  const [state, setState] = useState<{ links: CiEventLink[]; suggestions: CiEventLinkSuggestion[] } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [dismissed, setDismissed] = useState<Set<string>>(new Set());
+  const { act, pending, message, tone } = useApiAction();
+  const base = `/api/v1/competitive-intelligence/events/${event.id}/links`;
+  useEffect(() => {
+    let cancelled = false;
+    fetch(base)
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error("load"))))
+      .then((body: { links: CiEventLink[]; suggestions: CiEventLinkSuggestion[] }) => { if (!cancelled) setState(body); })
+      .catch(() => { if (!cancelled) setFailed(true); });
+    return () => { cancelled = true; };
+  }, [base]);
+  async function refresh() {
+    const response = await fetch(base);
+    if (response.ok) setState(await response.json());
+  }
+  const open = (other: CiEvent, label: React.ReactNode) => events.has(other.id)
+    ? <button type="button" className="text-left text-brand-ink hover:underline" onClick={() => onPick(other.id)}>{label}</button>
+    : <EventHref event={other}>{label}</EventHref>;
+  const suggestions = (state?.suggestions ?? []).filter((item) => !dismissed.has(item.event.id));
+  return (
+    <section>
+      <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-muted">Linked events</h3>
+      {failed ? <p className="text-ink-muted">Linked events could not be loaded.</p> : !state ? <p className="text-ink-muted">Loading…</p> : (
+        <div className="space-y-3">
+          {state.links.length ? (
+            <ul className="space-y-2">
+              {state.links.map((link) => (
+                <li key={link.id} className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-line p-3">
+                  <div className="min-w-0">
+                    <p className="text-xs text-ink-muted">{linkedKindLabel(link.event)} · {CI_EVENT_LINK_RELATION_LABELS[link.relation]} · verified {link.verifiedAt.slice(0, 10)}</p>
+                    <p>{open(link.event, link.event.description)}</p>
+                    <p className="text-xs text-ink-muted">{link.event.companyName} · {formatEventDate(link.event)}</p>
+                  </div>
+                  {!readOnly ? <button type="button" className="text-sm text-ink-muted hover:underline" disabled={pending} onClick={() => void act(base, { linkId: link.id }, { method: "DELETE", success: "Link removed.", onSuccess: () => void refresh() })}>Remove link</button> : null}
+                </li>
+              ))}
+            </ul>
+          ) : <p className="text-ink-muted">No verified links yet.</p>}
+          {event.state !== "accepted" ? (
+            <p className="text-xs text-ink-muted">Review this event first. Links can be verified once it is accepted.</p>
+          ) : !readOnly && suggestions.length ? (
+            <div>
+              <p className="mb-1 text-xs font-medium text-ink">Possibly connected. Verify to link.</p>
+              <ul className="space-y-2">
+                {suggestions.map((item) => (
+                  <li key={item.event.id} className="rounded-lg bg-subtle p-3">
+                    <p className="text-xs text-ink-muted">{linkedKindLabel(item.event)} · would be linked as {CI_EVENT_LINK_RELATION_LABELS[item.relation].toLowerCase()}</p>
+                    <p>{open(item.event, item.event.description)}</p>
+                    <p className="text-xs text-ink-muted">{item.event.companyName} · {formatEventDate(item.event)} · {item.reason}</p>
+                    <div className="mt-2 flex gap-3">
+                      <button type="button" className="button secondary" disabled={pending} onClick={() => void act(base, { linkedEventId: item.event.id }, { success: "Link verified.", onSuccess: () => void refresh() })}>Verify link</button>
+                      <button type="button" className="text-sm text-ink-muted hover:underline" onClick={() => setDismissed((current) => new Set(current).add(item.event.id))}>Not connected</button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          <StatusMessage message={message} tone={tone} />
+        </div>
+      )}
+    </section>
   );
 }
 

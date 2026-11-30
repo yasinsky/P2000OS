@@ -62,6 +62,16 @@ export interface CiEventCitation {
   retrievedAt: string | null;
 }
 
+/** One date an event states, with a plain label such as "Consultation opens" or "Deadline". */
+export interface CiEventDate {
+  label: string;
+  date: string;
+  datePrecision: CiDatePrecision;
+}
+
+export const CI_EVENT_DATE_LABEL_MAX = 80;
+export const CI_EVENT_MAX_DATES = 8;
+
 export interface CiEvent {
   id: string;
   companyId: string;
@@ -93,13 +103,16 @@ export interface CiEvent {
   createdAt: string;
   reviewedAt: string | null;
   citations: CiEventCitation[];
+  /** Every stated date, headline date included. Empty for events stored before several dates existed. */
+  dates: CiEventDate[];
 }
 
 export type CiEventInsert = Omit<
   CiEvent,
-  "companyName" | "companyCategory" | "companyIsSelf" | "companyArchived" | "supersededById" | "citations" | "relation" | "relatedEventId"
+  "companyName" | "companyCategory" | "companyIsSelf" | "companyArchived" | "supersededById" | "citations" | "relation" | "relatedEventId" | "dates"
 > & {
   citations: Array<Pick<CiEventCitation, "evidenceId" | "excerpt" | "evidenceSpanId">>;
+  dates?: CiEventDate[];
   claimKey?: string | null;
   relation?: CiEvent["relation"];
   relatedEventId?: string | null;

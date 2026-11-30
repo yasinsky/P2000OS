@@ -1,6 +1,7 @@
 import { perWorkspace } from "../workspace/server";
 import { ERROR_PAGE_SQL } from "./capture-quality";
-import type { CiEvent, CiEventCitation, CiEventInsert, CiEventState, CiEventType } from "./events";
+import type { CiEvent, CiEventCitation, CiEventDate, CiEventInsert, CiEventState, CiEventType } from "./events";
+import type { CiEventLink, CiEventLinkRelation } from "./event-links";
 import { getCiRepository } from "./repository";
 
 /**
@@ -65,7 +66,7 @@ function placeholders(values: unknown[]) {
   return values.map(() => "?").join(", ");
 }
 
-function mapEvent(row: Row, citations: CiEventCitation[]): CiEvent {
+function mapEvent(row: Row, citations: CiEventCitation[], dates: CiEventDate[] = []): CiEvent {
   return {
     id: String(row.id),
     companyId: String(row.companyId),
@@ -96,6 +97,7 @@ function mapEvent(row: Row, citations: CiEventCitation[]): CiEvent {
     createdAt: String(row.createdAt),
     reviewedAt: str(row.reviewedAt),
     citations,
+    dates,
   };
 }
 
@@ -131,8 +133,84 @@ export class D1EventRepository {
       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
       ORDER BY e.event_date, e.created_at, e.id
     `).bind(...values).all<Row>();
-    const citations = await this.listCitations(result.results.map((row) => String(row.id)));
-    return result.results.map((row) => mapEvent(row, citations.get(String(row.id)) ?? []));
+    const ids = result.results.map((row) => String(row.id));
+    const [citations, dates] = await Promise.all([this.listCitations(ids), this.listDates(ids)]);
+    return result.results.map((row) => mapEvent(row, citations.get(String(row.id)) ?? [], dates.get(String(row.id)) ?? []));
+  }
+
+  private async listDates(eventIds: string[]) {
+    const map = new Map<string, CiEventDate[]>();
+    for (let index = 0; index < eventIds.length; index += 80) {
+      const slice = eventIds.slice(index, index + 80);
+      const result = await this.db.prepare(`
+        SELECT event_id AS eventId, label, date, date_precision AS datePrecision
+        FROM ci_event_dates WHERE event_id IN (${placeholders(slice)})
+        ORDER BY position, date, label
+      `).bind(...slice).all<Row>();
+      for (const row of result.results) {
+        const list = map.get(String(row.eventId)) ?? [];
+        list.push({ label: String(row.label), date: String(row.date), datePrecision: row.datePrecision === "month" ? "month" : "day" });
+        map.set(String(row.eventId), list);
+      }
+    }
+    return map;
+  }
+
+  /** Ids of this event and every version it replaced: links made on an earlier version still belong to it. */
+  async versionIds(id: string): Promise<string[]> {
+    return (await this.getSupersessionChain(id)).map((version) => version.id);
+  }
+
+  /** The newest version of an event, following corrections. */
+  async currentVersion(id: string): Promise<CiEvent | null> {
+    let event = await this.getEvent(id);
+    for (let hops = 0; event?.supersededById && hops < 50; hops += 1) event = await this.getEvent(event.supersededById);
+    return event;
+  }
+
+  /** Verified links of one event, each resolved to the current version of the event on the other side. */
+  async listLinks(eventId: string): Promise<CiEventLink[]> {
+    const ids = await this.versionIds(eventId);
+    if (!ids.length) return [];
+    const rows = await this.db.prepare(`
+      SELECT id, event_id AS eventId, linked_event_id AS linkedEventId, relation, note, verified_at AS verifiedAt
+      FROM ci_event_links WHERE event_id IN (${placeholders(ids)}) OR linked_event_id IN (${placeholders(ids)})
+      ORDER BY verified_at, id
+    `).bind(...ids, ...ids).all<Row>();
+    const own = new Set(ids);
+    const links: CiEventLink[] = [];
+    for (const row of rows.results) {
+      const otherId = own.has(String(row.eventId)) ? String(row.linkedEventId) : String(row.eventId);
+      const other = await this.currentVersion(otherId);
+      if (!other || other.state === "rejected") continue;
+      links.push({ id: String(row.id), relation: row.relation === "vendor_response" ? "vendor_response" : "related", note: str(row.note), verifiedAt: String(row.verifiedAt), event: other });
+    }
+    return links;
+  }
+
+  /** Stores a verified link. Returns false when the pair is already linked. */
+  async addLink(link: { id: string; eventId: string; linkedEventId: string; relation: CiEventLinkRelation; note: string | null; verifiedAt: string }) {
+    const [a, b] = await Promise.all([this.versionIds(link.eventId), this.versionIds(link.linkedEventId)]);
+    const existing = await this.db.prepare(`
+      SELECT 1 FROM ci_event_links
+      WHERE (event_id IN (${placeholders(a)}) AND linked_event_id IN (${placeholders(b)}))
+         OR (event_id IN (${placeholders(b)}) AND linked_event_id IN (${placeholders(a)})) LIMIT 1
+    `).bind(...a, ...b, ...b, ...a).first();
+    if (existing) return false;
+    await this.db.prepare(`
+      INSERT INTO ci_event_links (id, event_id, linked_event_id, relation, note, verified_at) VALUES (?, ?, ?, ?, ?, ?)
+    `).bind(link.id, link.eventId, link.linkedEventId, link.relation, link.note, link.verifiedAt).run();
+    return true;
+  }
+
+  /** Removes a link by id; it must belong to the given event (any version). */
+  async removeLink(eventId: string, linkId: string) {
+    const ids = await this.versionIds(eventId);
+    if (!ids.length) return false;
+    const result = await this.db.prepare(`
+      DELETE FROM ci_event_links WHERE id = ? AND (event_id IN (${placeholders(ids)}) OR linked_event_id IN (${placeholders(ids)}))
+    `).bind(linkId, ...ids, ...ids).run();
+    return Number(result.meta?.changes ?? 0) > 0;
   }
 
   async getEvent(id: string) {
@@ -210,6 +288,10 @@ export class D1EventRepository {
         ...(deduplicate ? [event.companyId, event.eventType, event.eventDate, event.datePrecision, event.claimKey ?? null, event.claimKey ?? null] : []),
         ...(reviewOf ? [reviewOf] : []),
       ),
+      ...(event.dates ?? []).map((entry, position) => this.db.prepare(`
+        INSERT OR IGNORE INTO ci_event_dates (id, event_id, label, date, date_precision, position, created_at)
+        SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ci_events WHERE id = ?)
+      `).bind(`${event.id}:${position}`, event.id, entry.label, entry.date, entry.datePrecision, position, event.createdAt, event.id)),
       ...event.citations.map((citation) => this.db.prepare(`
         INSERT OR IGNORE INTO ci_event_evidence (event_id, evidence_id, excerpt, evidence_span_id, created_at)
         SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ci_events WHERE id = ?)
