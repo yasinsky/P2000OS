@@ -3,7 +3,7 @@ import { reviewCountLabel } from "../../../lib/competitive-intelligence/profile-
 import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
 import { ApiActionButton, CompanyProfileScanAction } from "../../../components/competitive-intelligence-actions";
 import { CompanyLogo } from "../../../components/company-logo";
-import { formatCiDate } from "../../../components/competitive-intelligence-ui";
+import { LocalDateTime } from "../../../components/local-datetime";
 import { ArchiveSection, DismissButton } from "../../../components/rail/archive-controls";
 import { DatasetActions } from "../../../components/rail/dataset-actions";
 import { isAdmin } from "../../../lib/workspace/server";
@@ -199,7 +199,7 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
                 .map((slug) => ({ slug, count: company.evidenceCategoryCounts[slug] ?? 0 }))
                 .filter((item) => item.count > 0)
                 .slice(0, 3);
-              const lastUpdated = company.latestSuccessfulUpdateAt ? formatCiDate(company.latestSuccessfulUpdateAt) : company.scanState === "unscanned" ? "Not scanned" : "No updates found";
+              const lastUpdated = company.latestSuccessfulUpdateAt ? <LocalDateTime value={company.latestSuccessfulUpdateAt} /> : company.scanState === "unscanned" ? "Not scanned" : "No updates found";
               return (
                 <li key={company.id} className="flex items-center gap-2 hover:bg-subtle">
                   <Link prefetch={false} href={`/competitive-intelligence/companies/${company.id}`} className="flex min-w-0 flex-1 items-center gap-4 py-3">
@@ -207,7 +207,7 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-ink">{company.name}</p>
                       <p className="text-xs text-ink-muted">
-                        {company.evidenceCount ? `${company.evidenceCount} evidence item${company.evidenceCount === 1 ? "" : "s"}` : "No evidence"} · Last updated: {lastUpdated}
+                        {company.evidenceCount ? `${company.evidenceCount} evidence item${company.evidenceCount === 1 ? "" : "s"}` : "No evidence"} · Data last refreshed: {lastUpdated}
                       </p>
                       {company.status === "active" && company.scanState === "failed" ? <p className="mt-1 text-xs text-danger">{stalledWorkHint("scan").message}</p> : null}
                       {highlights.length ? <p className="mt-1 text-xs text-ink-muted">{highlights.map((item) => `${evidenceLabels[item.slug]} ${item.count}`).join(" · ")}</p> : null}

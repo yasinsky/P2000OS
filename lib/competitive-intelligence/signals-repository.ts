@@ -171,7 +171,7 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
     return new Set(result.results.map((row) => String(row.id)));
   }
 
-  async listSignalEvidence(companyId: string, limit: number): Promise<ProfileScanEvidenceDocument[]> {
+  async listSignalEvidence(companyId: string, limit: number, options: { onlyUnprocessed?: boolean } = {}): Promise<ProfileScanEvidenceDocument[]> {
     const result = await this.db.prepare(`
       SELECT e.id, e.title, COALESCE(e.canonical_url, e.original_url) AS url, e.normalized_content AS content
       FROM ci_evidence e
@@ -179,6 +179,7 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
         AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
         AND e.normalized_content <> ''
         AND NOT ${ERROR_PAGE_SQL}
+        ${options.onlyUnprocessed ? "AND NOT EXISTS (SELECT 1 FROM ci_evidence_products p WHERE p.evidence_id = e.id AND p.product_type = 'signal')" : ""}
       ORDER BY CASE WHEN EXISTS (
           SELECT 1 FROM ci_evidence_products p WHERE p.evidence_id = e.id AND p.product_type = 'signal'
         ) THEN 1 ELSE 0 END,

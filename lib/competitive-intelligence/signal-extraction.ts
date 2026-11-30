@@ -1,6 +1,6 @@
 import type { AiReasoningRouter } from "../ai-routing/router";
 import { CI_PROFILE_SCAN_QUOTA_SCOPE } from "../ai-routing/quota-advisor";
-import { wordingMateriality } from "../text-diff";
+import { addedDetail, RESTATEMENT_MIN_SHARE, sharedShare } from "./signal-detail";
 import { recordDecision, type FeedbackSink } from "./feedback";
 import { markProcessed, type EvidenceProductStore } from "./evidence-products";
 import {
@@ -285,6 +285,17 @@ function normalizedKey(value: string) {
   return value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 }
 
+/** The accepted signal a proposal mostly restates, if any. */
+function closestAccepted(accepted: AcceptedSignalSummary[], statement: string) {
+  let best: AcceptedSignalSummary | undefined;
+  let bestShare = RESTATEMENT_MIN_SHARE;
+  for (const signal of accepted) {
+    const share = sharedShare(signal.statement, statement);
+    if (share >= bestShare) { best = signal; bestShare = share; }
+  }
+  return best;
+}
+
 function permittedUrls(document: ProfileScanEvidenceDocument) {
   return (document.sourceUrls?.length ? document.sourceUrls : [document.canonicalUrl]).flatMap((url) => {
     try {
@@ -454,10 +465,10 @@ export function validateSignalCandidates(
     const matchId = typeof candidate.matchesSignalId === "string" && acceptedById.has(candidate.matchesSignalId)
       ? candidate.matchesSignalId
       : null;
-    // A proposed match that only rewords the accepted signal (a proofread, an inflection) adds
-    // evidence to it instead of asking a person to compare the two.
-    const matched = matchId ? acceptedById.get(matchId) : undefined;
-    if (matched && input.absorbRewordings !== false && wordingMateriality(matched.statement, statement).verdict !== "changed") {
+    // A restatement of an accepted signal (the model said so, or the words overlap) that adds no
+    // specifics (number, date, name, geography) adds evidence to it instead of asking a person to compare.
+    const matched = matchId ? acceptedById.get(matchId) : closestAccepted(input.context.acceptedSignals, statement);
+    if (matched && input.absorbRewordings !== false && addedDetail(matched.statement, statement, relations).length === 0) {
       const existing = autoLinked.get(matched.id) ?? { signalId: matched.id, statement: matched.statement, refs: [], reworded: true };
       for (const ref of refs) {
         if (!existing.refs.some((known) => known.evidenceId === ref.evidenceId && known.spanId === ref.spanId)) existing.refs.push(ref);
@@ -638,7 +649,8 @@ export async function settleSignalExtraction(
 
 export interface SignalEvidenceSource {
   /** Recent usable evidence with content, newest first. */
-  listSignalEvidence(companyId: string, limit: number): Promise<ProfileScanEvidenceDocument[]>;
+  /** onlyUnprocessed: pages no signal run has read yet (the unattended daily run reads nothing else). */
+  listSignalEvidence(companyId: string, limit: number, options?: { onlyUnprocessed?: boolean }): Promise<ProfileScanEvidenceDocument[]>;
 }
 
 /** Signals-only extraction over a company's stored evidence (backfill and the "Find signals" button). */
@@ -653,6 +665,8 @@ export async function runSignalExtraction(
     now?: () => Date;
     id?: () => string;
     initiator?: string;
+    /** Read only pages no earlier run has read, so unchanged pages are never asked about twice. */
+    onlyUnprocessed?: boolean;
   },
 ): Promise<SignalSettleResult> {
   const now = dependencies.now ?? (() => new Date());
@@ -670,7 +684,7 @@ export async function runSignalExtraction(
   };
   try {
     const documents = buildCompanyProfileScanInput(
-      dependencies.evidence ?? await store.listSignalEvidence(companyId, 8),
+      dependencies.evidence ?? await store.listSignalEvidence(companyId, 8, { onlyUnprocessed: dependencies.onlyUnprocessed }),
     );
     if (!documents.length) return await unresolved("NO_EVIDENCE", "This company has no stored evidence to extract signals from. Collect a source first.");
     let router: AiReasoningRouter | null | undefined = dependencies.router;
@@ -752,6 +766,8 @@ export async function runSignalExtraction(
       now,
       id,
     });
+    // Every page this run read is read, whatever it produced: repeats and rejections must not bring it back tomorrow.
+    await markProcessed(store, documents.map((item) => item.id), { type: "signal", id: operationId }, now());
     return { ...settled, correctionsUsed: correctionCount(context.corrections) };
   } catch (error) {
     if (error instanceof CiValidationError) {

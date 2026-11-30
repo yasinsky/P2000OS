@@ -26,11 +26,12 @@ export async function reviewSignalSet(companyId: string, setId: string, decision
   });
 }
 
-export async function extractSignalsForCompany(companyId: string) {
+export async function extractSignalsForCompany(companyId: string, options: { onlyUnprocessed?: boolean } = {}) {
   const repository = getCiRepository();
   return runSignalExtraction(companyId, {
     store: repository.signals,
     getCompany: (id) => repository.getCompany(id),
     resolveRouter: getServerAiRouter,
+    onlyUnprocessed: options.onlyUnprocessed,
   });
 }

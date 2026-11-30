@@ -228,6 +228,18 @@ test("exact-normalized matches auto-link, an invented match id is dropped, and r
   assert.equal(other.candidates[0]!.evidence.length, 2);
 });
 
+test("restatements and slices that add no specifics fold into the accepted signal, even without the model's match", () => {
+  const statement = "Oneflow is ISO 27001 and SOC 2 certified and GDPR-compliant; data never leaves the EU or is used to train external models.";
+  const context: SignalContext = { ...baseContext, acceptedSignals: [{ id: "sig-old", statement, normalizedStatement: normalizeSignalStatement(statement) }] };
+  const propose = (text: string, matchesSignalId: string | null = null) => validate([candidate({ statement: text, matchesSignalId })], context);
+  const says = propose("Oneflow is ISO 27001 and SOC 2 certified and GDPR-compliant; Oneflow says customer data never leaves the EU or is used to train external models.");
+  assert.equal(says.candidates.length, 0, "added attribution is not news");
+  assert.equal(says.autoLinked[0]?.signalId, "sig-old");
+  assert.equal(propose("Oneflow data never leaves the EU or is used to train external models.", "sig-old").candidates.length, 0, "a shorter version is not news");
+  const tier = propose("Oneflow is ISO 27001 and SOC 2 certified and GDPR-compliant for Enterprise customers; data never leaves the EU.");
+  assert.equal(tier.candidates.length, 1, "a named tier is a detail worth a review");
+});
+
 test("a proposed match that only rewords an accepted signal links without review; a real change stays in the queue", () => {
   const statement = "The Academy offers a resources hub with guides and video tutorials.";
   const context: SignalContext = { ...baseContext, acceptedSignals: [{ id: "sig-old", statement, normalizedStatement: normalizeSignalStatement(statement) }] };
@@ -236,8 +248,9 @@ test("a proposed match that only rewords an accepted signal links without review
   assert.equal(reworded.candidates.length, 0, "a proofread is not a review item");
   assert.equal(reworded.autoLinked[0]?.signalId, "sig-old");
   assert.equal(reworded.autoLinked[0]?.reworded, true);
-  const changed = propose("The Academy offers a resources hub with guides, video tutorials and live training.");
-  assert.equal(changed.candidates.length, 1, "new material still reaches a person");
+  const added = propose("The Academy offers a resources hub with guides and video tutorials, and live training in Germany from 2027.");
+  assert.equal(added.candidates.length, 1, "a new country and date still reach a person");
+  const changed = added;
   assert.equal(changed.candidates[0]!.matchesSignalId, "sig-old");
   const off = propose("The Academy is a resources hub offering guides and video tutorials.", { absorbRewordings: false });
   assert.equal(off.candidates.length, 1, "the kill switch restores the old behaviour");
@@ -274,15 +287,12 @@ test("the same pricing claim on five pages yields one accepted signal with five 
       assert.equal(outcome.autoLinkedCount, 1);
       assert.equal(outcome.occurrencesAdded, 1);
     }
-    // Run 5 words it differently; the model proposes the match and the reviewer confirms it.
+    // Run 5 words it differently and the model names the match: no specifics added, so it links without review too.
     const fifth = await runSignalExtraction("acme", deps(routerReturning({ signalCandidates: [candidate({
       statement: "Pricing for Acme begins at $49 per seat", matchesSignalId: signalId, evidenceReferences: [signalRef("p5", "/pricing/5")],
     })] }), [pages[4]!]));
-    assert.equal(fifth.status, "awaiting_review");
-    const [maybe] = await store.listProposedSignalsForSet("acme", fifth.operationId);
-    assert.equal(maybe!.matchesSignalId, signalId);
-    const confirmed = await reviewSignalCandidates(store, { companyId: "acme", setId: fifth.operationId, decisions: [{ itemId: maybe!.id, decision: "accept", matchDecision: "same" }], now: () => now, id: f.id });
-    same(confirmed, { accepted: 0, merged: 1, rejected: 0, occurrencesAdded: 1 });
+    assert.equal(fifth.status, "succeeded");
+    assert.equal(fifth.rewordedCount, 1);
 
     const signals = await store.listSignals({ companyId: "acme" });
     assert.equal(signals.length, 1, "one signal, not five");
@@ -291,12 +301,10 @@ test("the same pricing claim on five pages yields one accepted signal with five 
     assert.equal(signals[0]!.evidence.filter((span) => span.isOccurrence).length, 4);
     same(signals[0]!.evidence.map((span) => span.evidenceId).sort(), ["p1", "p2", "p3", "p4", "p5"]);
     const states = await f.all<{ state: string; n: number }>("SELECT state, COUNT(*) AS n FROM ci_signals GROUP BY state ORDER BY state");
-    same(states, [{ state: "accepted", n: 1 }, { state: "rejected", n: 1 }], "the confirmed match is closed, never a second signal");
-    const merged = await f.first<{ mergedIntoId: string }>("SELECT merged_into_id AS mergedIntoId FROM ci_signals WHERE id = ?", maybe!.id);
-    assert.equal(merged?.mergedIntoId, signalId);
+    same(states, [{ state: "accepted", n: 1 }], "never a second signal");
     // Contributing evidence is processed and linked to the signal (D7).
     for (const n of [1, 2, 3, 4, 5]) {
-      same((await f.ci.listEvidenceProducts(`p${n}`)).map((product) => [product.type, product.id]), [["signal", signalId]]);
+      assert.ok((await f.ci.listEvidenceProducts(`p${n}`)).some((product) => product.type === "signal" && product.id === signalId), `p${n} links to the signal`);
     }
     // Decisions were recorded as structured feedback with policy versions.
     const feedback = await store.listFeedbackEvents();
@@ -328,7 +336,7 @@ test("a rejected signal needs a reason, an incomplete decision list is refused, 
     assert.equal(record!.pattern.claimType, 1);
     assert.equal(record!.pattern.host, "acme.com");
     assert.equal(record!.pattern.providerId, "provider-a");
-    assert.equal(await f.ci.getEvidenceProcessedAt("p1"), null, "a rejected signal does not mark evidence processed");
+    assert.ok(await f.ci.getEvidenceProcessedAt("p1"), "a page that was read is read, so a rejection does not bring it back tomorrow");
   } finally {
     await f.mf.dispose();
   }
@@ -685,6 +693,28 @@ test("timeline layers date a signal by its earliest evidence and stages by evide
     assert.equal(layers.signals[0]!.occurrenceCount, 2);
     same(layers.stageItems, [{ evidenceId: "t2", companyId: "acme", date: "2026-07-01T00:00:00.000Z", stage: "supplier_selection" }]);
     same(await f.ci.signals.listTimelineLayers([]), { signals: [], stageItems: [] });
+  } finally {
+    await f.mf.dispose();
+  }
+});
+
+test("the unattended run reads only pages no run has read, and marks every page it read", async () => {
+  const f = await open();
+  try {
+    await addPage(f, "p1", "/pricing", PRICE, "Pricing");
+    const store = f.ci.signals;
+    const seen: string[][] = [];
+    const run = () => runSignalExtraction("acme", {
+      store, getCompany: (id) => f.ci.getCompany(id), router: routerReturning({ signalCandidates: [] }), onlyUnprocessed: true, now: () => now, id: f.id,
+    });
+    assert.ok((await store.listSignalEvidence("acme", 8, { onlyUnprocessed: true })).map((doc) => doc.id).includes("p1"));
+    await run();
+    seen.push((await store.listSignalEvidence("acme", 8, { onlyUnprocessed: true })).map((doc) => doc.id));
+    same(seen[0], [], "an unchanged page is not read twice");
+    const again = await run();
+    assert.equal(again.status, "unresolved", "nothing new, so no model call");
+    await addPage(f, "p2", "/pricing-new", `${PRICE} Now with a Team tier.`, "Pricing v2");
+    same((await store.listSignalEvidence("acme", 8, { onlyUnprocessed: true })).map((doc) => doc.id), ["p2"]);
   } finally {
     await f.mf.dispose();
   }
