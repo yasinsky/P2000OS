@@ -68,11 +68,12 @@ export function diffPageLists(
 }
 
 export function describePageListDiff(counts: { added: number; removed: number; kept: number; addedAlreadyStored: number }) {
-  if (!counts.added && !counts.removed) return counts.kept ? `No pages added or removed (${counts.kept} listed).` : "No pages found on either capture.";
+  if (!counts.added && !counts.removed) return counts.kept ? `No pages added or removed (${counts.kept} listed).` : "";
   const parts: string[] = [];
   if (counts.added) {
     const fresh = counts.added - counts.addedAlreadyStored;
-    parts.push(`${counts.added} new page${counts.added === 1 ? "" : "s"}${counts.addedAlreadyStored ? ` (${fresh} not yet stored)` : ""}`);
+    const stored = !counts.addedAlreadyStored ? "" : fresh ? ` (${fresh} not stored yet)` : counts.added === 1 ? " (already stored)" : " (all already stored)";
+    parts.push(`${counts.added} new page${counts.added === 1 ? "" : "s"}${stored}`);
   }
   if (counts.removed) parts.push(`${counts.removed} removed`);
   return `${parts.join(", ")}.`;
