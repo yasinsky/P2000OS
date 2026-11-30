@@ -36,6 +36,7 @@ import { FunnelCoverageBar } from "../../../../../components/rail/funnel-coverag
 import { CompanyPartners } from "../../../../../components/rail/company-partners";
 import { SourceRegisterTable } from "../../../../../components/rail/source-register-table";
 import { getCiRepository } from "../../../../../lib/competitive-intelligence/repository";
+import { getCompetitiveIntelligenceService } from "../../../../../lib/competitive-intelligence/service";
 import { getEventService } from "../../../../../lib/competitive-intelligence/event-service-server";
 import { getEventRepository } from "../../../../../lib/competitive-intelligence/events-repository";
 import { CI_EVENT_TYPE_LABELS, formatEventDate, type CiEvent } from "../../../../../lib/competitive-intelligence/events";
@@ -508,6 +509,20 @@ async function SourcesTab({ companyId, active, category }: { companyId: string; 
       .filter((row) => row.kind === "source" && isIdentityHeld({ monitoringState: row.monitoringState, registerNote: row.note }))
       .map(async (row) => { try { impacts.set(row.id, impactLabel(await sourceImpact(db, row.id))); } catch (error) { logFailure("page", "company.source_impact", error); } }));
   }
+  // Pages that appeared or disappeared since the previous capture, for sources captured at least twice.
+  const changes = new Map<string, string>();
+  if (register) {
+    const service = getCompetitiveIntelligenceService();
+    await Promise.all(register
+      .filter((row) => row.kind === "source" && row.evidenceCount >= 2 && (row.monitoringState === "monitor" || row.monitoringState === "collect_once"))
+      .slice(0, 12)
+      .map(async (row) => {
+        try {
+          const change = await service.pageListChange(row.id);
+          if (change.comparable) changes.set(row.id, `${change.summary} Compared with ${formatCiDate(change.previous.retrievedAt)}.`);
+        } catch (error) { logFailure("page", "company.page_list_change", error); }
+      }));
+  }
   return (
     <>
       <Section
@@ -518,6 +533,7 @@ async function SourcesTab({ companyId, active, category }: { companyId: string; 
         {register ? (
           <SourceRegisterTable
             rows={register}
+            changes={changes}
             editable={active}
             action={(row) => row.kind !== "source"
               ? null
