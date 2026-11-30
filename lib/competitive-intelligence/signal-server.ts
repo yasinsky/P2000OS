@@ -63,7 +63,10 @@ export async function clearCompanySignalQueue(companyId: string) {
 export async function cleanRunBatch(companyId: string, offset: number) {
   const repository = getCiRepository();
   const page = await repository.signals.listSignalEvidencePage(companyId, offset, CLEAN_RUN_BATCH);
-  if (!page.documents.length) return { total: page.total, read: 0, nextOffset: null, result: null };
+  const next = offset + page.rows;
+  const nextOffset = page.rows > 0 && next < page.total ? next : null;
+  // Pages without a URL (search-grounded reports) cannot be read by signal extraction; skip them and carry on.
+  if (!page.documents.length) return { total: page.total, read: 0, nextOffset, result: null };
   const result = await runSignalExtraction(companyId, {
     store: repository.signals,
     getCompany: (id) => repository.getCompany(id),
@@ -71,6 +74,5 @@ export async function cleanRunBatch(companyId: string, offset: number) {
     evidence: page.documents,
     initiator: "clean_run",
   });
-  const next = offset + page.documents.length;
-  return { total: page.total, read: page.documents.length, nextOffset: next < page.total ? next : null, result };
+  return { total: page.total, read: page.documents.length, nextOffset, result };
 }

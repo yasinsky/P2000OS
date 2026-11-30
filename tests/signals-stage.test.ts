@@ -771,3 +771,20 @@ test("clearing the queue closes waiting candidates and their sets, teaches nothi
     assert.equal(again.candidateCount, 1);
   } finally { await f.mf.dispose(); }
 });
+
+test("a clean-run page advances by the rows it covered, so pages without a URL never stop or repeat a run", async () => {
+  const f = await open();
+  try {
+    await addPage(f, "p1", "/a", "Acme sells finance software to large teams worldwide.");
+    await f.run(`INSERT INTO ci_evidence (id, company_id, title, retrieved_at, original_content, normalized_content, original_hash, normalized_hash)
+      VALUES ('nourl', 'acme', 'Report without a URL', '2026-09-02T00:00:00.000Z', 'Report text.', 'Report text.', 'nourl-o', 'nourl-n')`);
+    await addPage(f, "p2", "/b", "Acme runs an academy with guides and video tutorials for customers.");
+    const first = await f.ci.signals.listSignalEvidencePage("acme", 0, 2);
+    assert.equal(first.total, 3);
+    assert.equal(first.rows, 2, "two rows covered");
+    assert.equal(first.documents.length, 1, "only the page with a URL can be read");
+    const second = await f.ci.signals.listSignalEvidencePage("acme", first.rows, 2);
+    assert.equal(second.rows, 1);
+    assert.deepEqual(second.documents.map((item) => item.id), ["p2"]);
+  } finally { await f.mf.dispose(); }
+});
