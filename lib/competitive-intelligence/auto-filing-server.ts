@@ -24,7 +24,7 @@ export function runAutoFiling() {
     listCompaniesWithNewEvidence: async (limit) => {
       const rows = await workspaceDb().prepare(`
         SELECT c.id FROM ci_companies c
-        WHERE c.status = 'active' AND c.category = 'competitor'
+        WHERE c.status = 'active' AND c.category = 'competitor' AND COALESCE(c.is_self, 0) = 0
           AND EXISTS (SELECT 1 FROM ci_evidence e WHERE e.company_id = c.id AND e.retrieved_at > ?
             AND NOT EXISTS (SELECT 1 FROM ci_evidence_products p WHERE p.evidence_id = e.id AND p.product_type = 'signal'))
         ORDER BY COALESCE((SELECT MAX(o.created_at) FROM ci_operations o WHERE o.company_id = c.id AND o.operation_type = 'signal_extraction'), '')
@@ -32,7 +32,7 @@ export function runAutoFiling() {
       `).bind(new Date(Date.now() - RECENT_EVIDENCE_MS).toISOString(), limit).all<{ id: string }>();
       return rows.results.map((row) => row.id);
     },
-    extractSignals: extractSignalsForCompany,
+    extractSignals: (companyId) => extractSignalsForCompany(companyId, { onlyUnprocessed: true }),
     listProposedSignals: (companyId, operationId) => signals.listProposedSignalsForSet(companyId, operationId),
     fileSignal: (id) => signals.fileAutomatically(id),
     markSignalProcessed: (evidenceIds, id) => signals.markEvidenceProcessed(evidenceIds, { type: "signal", id }, new Date().toISOString()),
