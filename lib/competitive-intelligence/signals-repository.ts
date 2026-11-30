@@ -185,6 +185,8 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
     ]);
     return {
       total: num(total?.n),
+      /** Rows this page covered, including pages without a URL that cannot be read. The next offset advances by this. */
+      rows: page.results.length,
       documents: page.results.flatMap((row) => row.url ? [{ id: String(row.id), canonicalUrl: String(row.url), title: String(row.title ?? ""), normalizedContent: String(row.content ?? "") }] : []),
     };
   }
