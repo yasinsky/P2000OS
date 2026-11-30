@@ -8,30 +8,9 @@ import { CI_SOURCE_CLASSES, type CiSource, type CiSourceClass } from "./types";
  * A grade is a treatment hint for downstream consumers, never a good/bad score.
  */
 
-export const CI_RELIABILITY_GRADES = ["A", "B", "C", "D", "E"] as const;
-export type CiReliabilityGrade = (typeof CI_RELIABILITY_GRADES)[number];
-export const CI_CLAIM_TYPES = [1, 2, 3, 4] as const;
-export type CiClaimType = (typeof CI_CLAIM_TYPES)[number];
-
-export interface CiSourceGrade {
-  reliability: CiReliabilityGrade;
-  claimType: CiClaimType;
-}
-
-export const CI_RELIABILITY_LABELS: Record<CiReliabilityGrade, string> = {
-  A: "Official record",
-  B: "Structured third party",
-  C: "Company-owned media",
-  D: "Affiliated individuals",
-  E: "Unverified public",
-};
-
-export const CI_CLAIM_TYPE_LABELS: Record<CiClaimType, string> = {
-  1: "verifiable fact",
-  2: "self-description",
-  3: "third-party experience",
-  4: "opinion or speculation",
-};
+export { CI_RELIABILITY_GRADES, CI_CLAIM_TYPES, CI_RELIABILITY_LABELS, CI_CLAIM_TYPE_LABELS, formatGrade, parseGrade, explainGrade, describeGradeCode, GRADE_LEGEND } from "./grade-text";
+export type { CiReliabilityGrade, CiClaimType, CiSourceGrade } from "./grade-text";
+import { formatGrade, parseGrade, type CiClaimType, type CiReliabilityGrade, type CiSourceGrade } from "./grade-text";
 
 const DEFAULT_GRADES: Record<CiSourceClass, CiSourceGrade> = {
   corporate_website: { reliability: "C", claimType: 2 },
@@ -60,34 +39,6 @@ const DEFAULT_GRADES: Record<CiSourceClass, CiSourceGrade> = {
 export function defaultGrade(sourceClass: CiSourceClass, options: { isOfficialSource?: boolean } = {}): CiSourceGrade {
   if (options.isOfficialSource) return { reliability: "A", claimType: 1 };
   return DEFAULT_GRADES[sourceClass] ?? DEFAULT_GRADES.corporate_website;
-}
-
-export function formatGrade(grade: CiSourceGrade) {
-  return `${grade.reliability}${grade.claimType}`;
-}
-
-export function parseGrade(value: string | null | undefined): CiSourceGrade | null {
-  if (!value) return null;
-  const match = /^([A-E])([1-4])$/.exec(value.trim().toUpperCase());
-  if (!match) return null;
-  return {
-    reliability: match[1] as CiReliabilityGrade,
-    claimType: Number(match[2]) as CiClaimType,
-  };
-}
-
-/** Plain-language tooltip for a grade, e.g. "Company-owned source, self-description. …". */
-export function explainGrade(grade: CiSourceGrade) {
-  const who = CI_RELIABILITY_LABELS[grade.reliability];
-  const what = CI_CLAIM_TYPE_LABELS[grade.claimType];
-  const hint = grade.claimType === 2
-    ? "Tells you what they promise, not what the product verifiably does."
-    : grade.claimType === 1
-      ? "Treat as checkable facts: dates, versions, published prices, entities."
-      : grade.claimType === 3
-        ? "Reported experience of others; corroborate across several accounts."
-        : "Opinion or speculation; useful as a signal of narrative, not of fact.";
-  return `${who}, ${what}. ${hint}`;
 }
 
 /** Legacy ci_sources.source_type values map onto the controlled source classes. */

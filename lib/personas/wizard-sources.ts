@@ -1,5 +1,5 @@
 import { extractText, getDocumentProxy } from "unpdf";
-import { extractHtmlDocument } from "../competitive-intelligence/content";
+import { descriptiveTitle, extractHtmlDocument } from "../competitive-intelligence/content";
 import { normalizePublicUrl } from "../competitive-intelligence/validation";
 import { MAX_FILE_BYTES, fileTypeOf } from "../dataset-files";
 import { PersonaError } from "./knowledge";
@@ -86,7 +86,7 @@ export async function fetchLink(input: string, fetcher: typeof fetch = fetch): P
   }
   const document = extractHtmlDocument(new TextDecoder().decode(bytes));
   if (!document.text?.trim()) throw new PersonaError("That page has no readable text. Download the document and upload the file instead.");
-  return { title: document.title.replace(/\s+/g, " ").trim().slice(0, 200) || baseName(name), text: document.text, fileName: null, fileType: null, bytes: null, sourceUrl: url };
+  return { title: descriptiveTitle(document.title, url).slice(0, 200), text: document.text, fileName: null, fileType: null, bytes: null, sourceUrl: url };
 }
 
 /** A first guess from the file name and opening text; the person confirms or corrects it. */

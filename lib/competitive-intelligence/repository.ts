@@ -63,6 +63,7 @@ function restrictCompanies(where: string[], values: unknown[], column: string, c
 
 const PUBLIC_ACQUISITIONS = ["public_source", "backfill", "company_profile_scan", "search_grounded_discovery", "user_selected_public_snapshot"];
 import { ERROR_PAGE_SQL, looksLikeErrorPage } from "./capture-quality";
+import { descriptiveTitle } from "./content";
 
 const NOT_DISCOVERY = "COALESCE(json_extract(e.metadata_json, '$.acquisition'), '') != 'search_grounded_discovery'";
 
@@ -961,7 +962,8 @@ export class D1CompetitiveIntelligenceRepository {
         e.metadata_json AS metadataJson, length(trim(e.normalized_content)) > 0 AS hasText, substr(e.normalized_content, 1, 2100) AS contentHead,
         (SELECT pr.status FROM ci_processing_runs pr WHERE pr.evidence_id = e.id
           ORDER BY pr.started_at DESC LIMIT 1) AS processingStatus,
-        (SELECT GROUP_CONCAT(l.label, '||') FROM ci_evidence_labels l WHERE l.evidence_id = e.id) AS labels
+        (SELECT GROUP_CONCAT(l.label, '||') FROM ci_evidence_labels l WHERE l.evidence_id = e.id) AS labels,
+        (SELECT s.url FROM ci_sources s WHERE s.id = e.source_id) AS sourceUrl
       FROM ci_evidence e
       JOIN ci_companies c ON c.id = e.company_id
     `, where, values, "e.retrieved_at DESC, e.id", options, 200, 500);
@@ -975,7 +977,8 @@ export class D1CompetitiveIntelligenceRepository {
       const status = filePreparationStatus(processing, Boolean(row.hasText) && metadata.file?.textReady !== false, errorPage);
       rows.push({
         id: String(row.id),
-        name: String(row.title),
+        // A captured page with no real title ("Untitled source") is named by its address, so it can be traced back.
+        name: type === "web" && text(row.sourceUrl) ? descriptiveTitle(String(row.title), String(row.sourceUrl)) : String(row.title),
         originalName: metadata.file?.name,
         type,
         companyId: String(row.companyId),
@@ -2931,6 +2934,7 @@ export class D1CompetitiveIntelligenceRepository {
       registerNote?: string | null;
       monitoringState?: CiSource["monitoringState"];
       reliabilityGrade?: string | null;
+      cadenceHours?: number;
     },
     updatedAt: string,
   ) {
@@ -2940,6 +2944,7 @@ export class D1CompetitiveIntelligenceRepository {
     if ("registerNote" in input) { sets.push("register_note = ?"); params.push(input.registerNote ?? null); }
     if ("monitoringState" in input && input.monitoringState) { sets.push("monitoring_state = ?"); params.push(input.monitoringState); }
     if ("reliabilityGrade" in input) { sets.push("reliability_grade = ?"); params.push(input.reliabilityGrade ?? null); }
+    if (typeof input.cadenceHours === "number") { sets.push("cadence_hours = ?"); params.push(input.cadenceHours); }
     if (!sets.length) return this.getSource(id);
     sets.push("updated_at = ?");
     params.push(updatedAt, id);
