@@ -103,3 +103,29 @@ test("extraction keeps further dates only when a cited excerpt states them", () 
   assert.equal(result.rejections.length, 0);
   assert.deepEqual(Array.from(result.candidates[0].dates, (entry) => `${entry.label} ${entry.date}`), ["Consultation opens 2026-05-26", "Deadline 2026-07-07"]);
 });
+
+test("merging a duplicate keeps one event with both dates, retires the other and keeps history", async () => {
+  const { mf, events, service } = await open();
+  try {
+    await events.insertEvents([
+      { ...base, id: "opens", companyId: "esma", eventType: "other", eventDate: "2026-09-09", description: "Consultation opens on Prospectus Regulation disclosure guidelines", dates: [] },
+      { ...base, id: "closes", companyId: "esma", eventType: "other", eventDate: "2026-11-09", description: "Consultation deadline for Prospectus Regulation disclosure guidelines", dates: [] },
+      { ...base, id: "web", companyId: "vendor", eventType: "event_appearance", eventDate: "2026-11-20", description: "Webinar on Prospectus Regulation disclosure guidelines", dates: [] },
+      { ...base, id: "other", companyId: "vendor", eventType: "other", eventDate: "2026-11-20", description: "Something else", dates: [] },
+    ]);
+    await service.verifyEventLink("opens", { linkedEventId: "web" });
+    await assert.rejects(() => service.mergeEvents("closes", { mergeId: "other", note: "x" }), /same organisation/);
+    await assert.rejects(() => service.mergeEvents("closes", { mergeId: "opens", note: "" }), /why/);
+    const merged = await service.mergeEvents("closes", { mergeId: "opens", note: "Same consultation: opening and closing date", keepLabel: "Deadline", mergeLabel: "Consultation opens", description: "Prospectus Regulation disclosure guidelines consultation, open 9 Sep to 9 Nov" });
+    assert.deepEqual(Array.from(merged.event?.dates ?? [], (entry) => `${entry.label} ${entry.date}`), ["Consultation opens 2026-09-09", "Deadline 2026-11-09"]);
+    assert.equal(merged.event?.eventDate, "2026-11-09");
+    const visible = await events.listEvents({ companyIds: ["esma"], states: ["accepted"] });
+    assert.deepEqual(Array.from(visible, (event) => event.id), [merged.event!.id]);
+    const history = await events.getSupersessionChain(merged.retiredEventId);
+    assert.equal(history[0].state, "rejected");
+    assert.match(history[0].rejectionReason ?? "", /^merged_into:/);
+    assert.equal(history.at(-1)?.id, "opens");
+    const links = await service.eventLinks(merged.event!.id);
+    assert.deepEqual(Array.from(links.links, (link) => link.event.id), ["web"]);
+  } finally { await mf.dispose(); }
+});
