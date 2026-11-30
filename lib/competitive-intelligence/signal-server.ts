@@ -1,6 +1,6 @@
 import { getServerAiRouter } from "../ai-routing/service";
 import { getCiRepository } from "./repository";
-import { clearSignalQueue, reviewSignalCandidates, runSignalExtraction } from "./signal-extraction";
+import { clearSignalQueue, foldSignalQueue, reviewSignalCandidates, runSignalExtraction } from "./signal-extraction";
 import { CiValidationError } from "./types";
 
 // Server wiring for signal review and the standalone extraction run. The libraries take a
@@ -75,4 +75,13 @@ export async function cleanRunBatch(companyId: string, offset: number) {
     initiator: "clean_run",
   });
   return { total: page.total, read: page.documents.length, nextOffset, result };
+}
+
+/** Folds a company's waiting rewordings into the signals they restate, without any AI call. */
+export async function foldCompanySignalQueue(companyId: string) {
+  const repository = getCiRepository();
+  const company = await repository.getCompany(companyId);
+  if (!company) throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
+  if (company.status === "archived") throw new CiValidationError("Archived companies are read-only.", "COMPANY_ARCHIVED", 409);
+  return foldSignalQueue(repository.signals, companyId, () => new Date());
 }
