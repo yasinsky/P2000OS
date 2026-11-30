@@ -17,7 +17,7 @@ const success = (parsedOutput: unknown) => ({ status: "success", parsedOutput })
 
 test("nullable schema fields accept null and a value: event candidates are no longer rejected by the validator", () => {
   const event = {
-    eventDate: "2026-01-13", datePrecision: "day", eventType: "release", appearanceRole: null,
+    eventDate: "2026-01-13", datePrecision: "day", dateLabel: "Release", dates: [], eventType: "release", appearanceRole: null,
     description: "Docusign unveils next-gen eSignature with AI", context: null, confidence: 92, rationale: "Stated in the release notes.",
     evidence: [{ evidenceId: "e1", evidenceSpanId: "e1:s1" }],
   };

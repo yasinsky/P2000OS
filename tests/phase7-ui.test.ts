@@ -36,7 +36,7 @@ const event = (patch: Partial<CiEvent> & Pick<CiEvent, "id" | "description">): C
   companyId: "acme", companyName: "Acme", companyCategory: "competitor", companyIsSelf: false, companyArchived: false,
   eventDate: "2026-03-12", datePrecision: "day", eventType: "release", appearanceRole: null, context: null, state: "accepted", origin: "manual",
   manualNote: "n", sourceUrl: null, confidence: null, rationale: null, supersedesId: null, supersededById: null, relation: null, relatedEventId: null,
-  operationId: null, taskId: null, schemaVersion: null, rejectionReason: null, createdAt: "2026-03-12T00:00:00.000Z", reviewedAt: null, citations: [], ...patch,
+  operationId: null, taskId: null, schemaVersion: null, rejectionReason: null, createdAt: "2026-03-12T00:00:00.000Z", reviewedAt: null, citations: [], dates: [], ...patch,
 });
 
 test("an event shows the earlier event it updates and the later events that update it", () => {

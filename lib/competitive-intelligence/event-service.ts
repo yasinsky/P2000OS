@@ -8,6 +8,7 @@ import {
   summarizeRejections,
   dateMentionedIn,
 } from "./event-extraction";
+import { relationFor, suggestLinks, type CiEventLink, type CiEventLinkSuggestion } from "./event-links";
 import { CI_EVENT_DESCRIPTION_MAX, isEventType, normalizeEventDate, parseManualEventInput, type CiEvent, type CiEventInsert } from "./events";
 import { listEvidenceForEvents, type D1EventRepository } from "./events-repository";
 import { markProcessed } from "./evidence-products";
@@ -225,6 +226,7 @@ export class CiEventService {
       createdAt,
       reviewedAt: createdAt,
       citations: previous.citations.map(({ evidenceId, excerpt, evidenceSpanId }) => ({ evidenceId, excerpt, evidenceSpanId })),
+      dates: previous.dates,
     };
     const event = await this.deps.events.supersedeEvent(previous.id, replacement);
     await recordDecision(this.deps.repository, {
@@ -233,6 +235,46 @@ export class CiEventService {
       pattern: { eventType: previous.eventType, origin: previous.origin, host: host(previous.citations[0]?.sourceUrl) },
     }, { id: this.id, now: this.now });
     return { event };
+  }
+
+  // --- Links between events -----------------------------------------------------
+
+  /** Verified links of an event plus reviewed events a person could verify as connected. Suggestions are never stored. */
+  async eventLinks(eventId: string): Promise<{ links: CiEventLink[]; suggestions: CiEventLinkSuggestion[] }> {
+    const event = await this.deps.events.currentVersion(eventId);
+    if (!event) throw new CiValidationError("Event not found.", "EVENT_NOT_FOUND", 404);
+    const links = await this.deps.events.listLinks(event.id);
+    if (event.state !== "accepted") return { links, suggestions: [] };
+    const [candidates, own] = await Promise.all([
+      this.deps.events.listEvents({ states: ["accepted"] }),
+      this.deps.events.versionIds(event.id),
+    ]);
+    return { links, suggestions: suggestLinks(event, candidates, new Set(links.map((link) => link.event.id)), new Set(own)) };
+  }
+
+  /** A reviewer confirms that two reviewed events are connected. The relation follows from who published each. */
+  async verifyEventLink(eventId: string, body: Record<string, unknown>) {
+    const linkedId = typeof body.linkedEventId === "string" ? body.linkedEventId : "";
+    if (!linkedId) throw new CiValidationError("Choose the event to link.", "EVENT_LINK_TARGET_REQUIRED");
+    const [event, other] = await Promise.all([this.deps.events.currentVersion(eventId), this.deps.events.currentVersion(linkedId)]);
+    if (!event || !other) throw new CiValidationError("Event not found.", "EVENT_NOT_FOUND", 404);
+    if (event.id === other.id) throw new CiValidationError("An event cannot be linked to itself.", "EVENT_LINK_SELF", 400);
+    if (event.state !== "accepted" || other.state !== "accepted") {
+      throw new CiValidationError("Only reviewed (accepted) events can be linked. Review both events first.", "EVENT_LINK_NOT_REVIEWED", 409);
+    }
+    await this.activeCompany(event.companyId);
+    const note = typeof body.note === "string" && body.note.trim() ? body.note.trim().slice(0, 500) : null;
+    const created = await this.deps.events.addLink({ id: this.id(), eventId: event.id, linkedEventId: other.id, relation: relationFor(event, other), note, verifiedAt: this.now().toISOString() });
+    if (!created) throw new CiValidationError("These events are already linked.", "EVENT_LINK_EXISTS", 409);
+    return this.eventLinks(event.id);
+  }
+
+  async removeEventLink(eventId: string, linkId: string) {
+    const event = await this.deps.events.currentVersion(eventId);
+    if (!event) throw new CiValidationError("Event not found.", "EVENT_NOT_FOUND", 404);
+    await this.activeCompany(event.companyId);
+    if (!await this.deps.events.removeLink(event.id, linkId)) throw new CiValidationError("That link was not found.", "EVENT_LINK_NOT_FOUND", 404);
+    return this.eventLinks(event.id);
   }
 
   // --- Extraction -------------------------------------------------------------
@@ -505,6 +547,7 @@ export class CiEventService {
       operationId: event.operationId, taskId: event.taskId, schemaVersion: event.schemaVersion,
       rejectionReason: event.rejectionReason, createdAt: event.createdAt, reviewedAt: event.reviewedAt,
       citations: event.citations.map(({ evidenceId, excerpt, evidenceSpanId }) => ({ evidenceId, excerpt, evidenceSpanId })),
+      dates: event.dates,
     };
   }
 

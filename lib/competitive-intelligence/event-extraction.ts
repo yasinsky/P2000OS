@@ -4,13 +4,16 @@ import { classifyClaim, claimKey } from "./claim-key";
 import { selectDelta, type DeltaSelection } from "./extraction-delta";
 import {
   CI_APPEARANCE_ROLES,
+  CI_EVENT_DATE_LABEL_MAX,
   CI_EVENT_DESCRIPTION_MAX,
+  CI_EVENT_MAX_DATES,
   CI_EVENT_TYPES,
   isEventType,
   normalizeEventDate,
   type CiAppearanceRole,
   type CiDatePrecision,
   type CiEvent,
+  type CiEventDate,
   type CiEventInsert,
   type CiEventType,
 } from "./events";
@@ -43,11 +46,26 @@ export const ciEventCandidatesOutputSchema = {
       maxItems: CI_EVENT_EXTRACTION_LIMITS.maxCandidates,
       items: {
         type: "object",
-        required: ["eventDate", "datePrecision", "eventType", "appearanceRole", "description", "context", "confidence", "rationale", "evidence"],
+        required: ["eventDate", "datePrecision", "dateLabel", "dates", "eventType", "appearanceRole", "description", "context", "confidence", "rationale", "evidence"],
         additionalProperties: false,
         properties: {
           eventDate: { type: "string", minLength: 7, maxLength: 10 },
           datePrecision: { type: "string", enum: ["day", "month"] },
+          dateLabel: { type: "string", minLength: 1, maxLength: CI_EVENT_DATE_LABEL_MAX },
+          dates: {
+            type: "array",
+            maxItems: CI_EVENT_MAX_DATES,
+            items: {
+              type: "object",
+              required: ["label", "date", "datePrecision"],
+              additionalProperties: false,
+              properties: {
+                label: { type: "string", minLength: 1, maxLength: CI_EVENT_DATE_LABEL_MAX },
+                date: { type: "string", minLength: 7, maxLength: 10 },
+                datePrecision: { type: "string", enum: ["day", "month"] },
+              },
+            },
+          },
           eventType: { type: "string", enum: [...CI_EVENT_TYPES] },
           appearanceRole: { type: ["string", "null"], enum: [...CI_APPEARANCE_ROLES, null] },
           description: { type: "string", minLength: 1, maxLength: CI_EVENT_DESCRIPTION_MAX },
@@ -139,6 +157,8 @@ export function dateInMetadata(publishedAt: string | null, isoDate: string, prec
 }
 
 export interface EventCandidateDraft {
+  /** Every stated date including the headline one, oldest first. */
+  dates: CiEventDate[];
   eventDate: string;
   datePrecision: CiDatePrecision;
   eventType: CiEventType;
@@ -153,6 +173,32 @@ export interface EventCandidateDraft {
   /** "update": a similar claim is already stored well apart in time. Linked, not dropped. */
   relation: "new" | "update";
   relatedEventId: string | null;
+}
+
+/**
+ * The dates an event states, headline date first labelled, then every further date the model listed
+ * (an opening date next to a deadline, say). A further date counts only when a cited excerpt itself
+ * states it; anything else is dropped without rejecting the event. Result is oldest first.
+ */
+function collectDates(item: Record<string, unknown>, headline: { eventDate: string; precision: CiDatePrecision; citations: Array<{ excerpt: string }> }): CiEventDate[] {
+  const clean = (value: unknown, fallback: string) => {
+    const label = typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, CI_EVENT_DATE_LABEL_MAX) : "";
+    return label || fallback;
+  };
+  const dates: CiEventDate[] = [{ label: clean(item.dateLabel, "Event date"), date: headline.eventDate, datePrecision: headline.precision }];
+  const extra = Array.isArray(item.dates) ? item.dates : [];
+  for (const raw of extra) {
+    if (dates.length >= CI_EVENT_MAX_DATES) break;
+    if (!raw || typeof raw !== "object") continue;
+    const entry = raw as Record<string, unknown>;
+    const precision: CiDatePrecision = entry.datePrecision === "month" ? "month" : "day";
+    const date = normalizeEventDate(entry.date, precision);
+    if (!date) continue;
+    if (!headline.citations.some((citation) => dateMentionedIn(citation.excerpt, date, precision))) continue;
+    if (dates.some((known) => known.date === date && known.datePrecision === precision)) continue;
+    dates.push({ label: clean(entry.label, "Date"), date, datePrecision: precision });
+  }
+  return dates.sort((a, b) => a.date.localeCompare(b.date));
 }
 
 /**
@@ -215,6 +261,7 @@ export function validateEventCandidates(
     if (!inExcerpt && !inMetadata) {
       return reject("DATE_NOT_IN_EVIDENCE", `The date ${eventDate} appears neither in a cited excerpt nor in the cited evidence's published date.`);
     }
+    const dates = collectDates(item, { eventDate, precision, citations });
     const claim = classifyClaim({ eventType: item.eventType, eventDate, datePrecision: precision, description, dateSource: inExcerpt ? "excerpt" : "metadata" }, known);
     if (claim.relation === "repeat") {
       rejections.push({ index, code: "DUPLICATE_EVENT", message: `A similar ${item.eventType.replace(/_/g, " ")} around ${eventDate} already exists.`, ...(claim.relatedId ? { existingEventId: claim.relatedId } : {}) });
@@ -226,6 +273,7 @@ export function validateEventCandidates(
       : null;
     const confidence = Math.round(Math.min(100, Math.max(0, Number(item.confidence) || 0)));
     candidates.push({
+      dates,
       eventDate,
       datePrecision: precision,
       eventType: item.eventType,
@@ -337,10 +385,10 @@ export async function extractEventCandidates(input: {
         "Find dated events about the named organisation in the supplied evidence: releases, feature announcements, partnerships, M&A, funding, event appearances (sponsor, keynote or attendee), leadership changes, pricing changes, regulations published or taking effect, and market events.",
         "Use only an eventType from allowedEventTypes. Use other only when no type fits.",
         "Every event must have a date that is stated in a cited span, or equal to the cited evidence's publishedAt. Use datePrecision month when only the month is stated, and give eventDate as YYYY-MM-DD for day precision or YYYY-MM for month precision.",
-        ...(input.chatQuestion !== undefined ? ["These are the exact excerpts read in chat. Include deadlines and consultation windows; use other or market_event if no more specific controlled type fits, and distinguish a deadline from an occurrence. Publication and effective dates are different events: never substitute a publication date for an effective date. No metadata or retrieval date can supply the occurrence date here. Never infer a missing year or day from today or nearby unrelated dates. Leave undated/ambiguous occurrences out; the reviewer must resolve their source date first. For a dated window (a consultation, offer or comment period) propose ONE event, dated on its stated end/deadline, because that is the date a reader acts on. Put the opening date in the description (for example \"Consultation on X open from 26 May; closes 7 Jul\") and explain it in context. Propose the start date alone only when no end or deadline is stated. Never create a second event for the other end of the same window. Never guess a boundary. The reading question is context, not evidence."] : []),
+        ...(input.chatQuestion !== undefined ? ["These are the exact excerpts read in chat. Include deadlines and consultation windows; use other or market_event if no more specific controlled type fits, and distinguish a deadline from an occurrence. Publication and effective dates are different events: never substitute a publication date for an effective date. No metadata or retrieval date can supply the occurrence date here. Never infer a missing year or day from today or nearby unrelated dates. Leave undated/ambiguous occurrences out; the reviewer must resolve their source date first. For a dated window (a consultation, offer or comment period) propose ONE event, dated on its stated end/deadline, because that is the date a reader acts on. Put the opening date in the description (for example \"Consultation on X open from 26 May; closes 7 Jul\") and explain it in context. Propose the start date alone only when no end or deadline is stated. Never create a second event for the other end of the same window. Never guess a boundary. List every date the cited excerpt states for that event in dates, each with a short plain label (for example \"Consultation opens\", \"Deadline\", \"Response due\", \"Applies from\"); dateLabel names the headline eventDate in the same way, and the headline date may be repeated in dates. The reading question is context, not evidence."] : []),
         "Future dates are valid when the evidence announces them (planned launches, effective dates).",
         "Cite one to three evidenceSpanIds exactly as supplied, with the evidenceId they belong to. Do not return excerpt text: the application resolves each span to its preserved verbatim text.",
-        "description is one plain sentence of at most 140 characters. context is optional background of one or two sentences, or null.",
+        "For any event that states more than one date, fill dates with all of them, using only dates written in the cited spans; otherwise leave dates empty. description is one plain sentence of at most 140 characters. context is optional background of one or two sentences, or null.",
         "Do not repeat an event listed in existingEvents. Return an empty events array when the evidence states no dated event.",
         "Confidence uses the 0-to-100 scale. Provide a concise rationale only, never chain-of-thought.",
       ].join(" "),
@@ -406,6 +454,7 @@ export async function extractEventCandidates(input: {
     createdAt,
     reviewedAt: null,
     citations: candidate.citations,
+    dates: candidate.dates,
   }));
   return {
     status: events.length ? "proposed" : "none",
