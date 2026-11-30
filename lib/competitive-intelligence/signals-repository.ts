@@ -152,6 +152,43 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
     return result.results.map((row) => ({ id: String(row.id), statement: String(row.statement), normalizedStatement: String(row.normalizedStatement) }));
   }
 
+  /** Proposed signals of every open set: the claims already waiting for a decision. */
+  async listPendingSignalsForMatching(companyId: string): Promise<AcceptedSignalSummary[]> {
+    const result = await this.db.prepare(`
+      SELECT id, statement, normalized_statement AS normalizedStatement FROM ci_signals
+      WHERE company_id = ? AND state = 'proposed' ORDER BY created_at DESC LIMIT 200
+    `).bind(companyId).all<Row>();
+    return result.results.map((row) => ({ id: String(row.id), statement: String(row.statement), normalizedStatement: String(row.normalizedStatement) }));
+  }
+
+  /** Closes every proposed signal of a company without a judgement; returns the review sets they belonged to. */
+  async closeProposedSignals(companyId: string, input: { reason: string; reviewedAt: string }) {
+    const sets = await this.db.prepare("SELECT DISTINCT operation_id AS operationId FROM ci_signals WHERE company_id = ? AND state = 'proposed' AND operation_id IS NOT NULL").bind(companyId).all<Row>();
+    const result = await this.db.prepare(`
+      UPDATE ci_signals SET state = 'rejected', rejection_reason = ?, reviewed_at = ? WHERE company_id = ? AND state = 'proposed'
+    `).bind(input.reason, input.reviewedAt, companyId).run();
+    return { signals: Number(result.meta?.changes ?? 0), operationIds: sets.results.map((row) => String(row.operationId)) };
+  }
+
+  /** One page of the company's usable evidence for a clean run, newest first; read markers are ignored. */
+  async listSignalEvidencePage(companyId: string, offset: number, limit: number) {
+    const base = `
+      FROM ci_evidence e
+      WHERE e.company_id = ? AND e.duplicate_of_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
+        AND e.normalized_content <> ''
+        AND NOT ${ERROR_PAGE_SQL}`;
+    const [total, page] = await Promise.all([
+      this.db.prepare(`SELECT COUNT(*) AS n ${base}`).bind(companyId).first<Row>(),
+      this.db.prepare(`SELECT e.id, e.title, COALESCE(e.canonical_url, e.original_url) AS url, e.normalized_content AS content ${base} ORDER BY e.retrieved_at DESC, e.id LIMIT ? OFFSET ?`)
+        .bind(companyId, Math.min(20, Math.max(1, limit)), Math.max(0, offset)).all<Row>(),
+    ]);
+    return {
+      total: num(total?.n),
+      documents: page.results.flatMap((row) => row.url ? [{ id: String(row.id), canonicalUrl: String(row.url), title: String(row.title ?? ""), normalizedContent: String(row.content ?? "") }] : []),
+    };
+  }
+
   async listPersonaTitles() {
     if (!await this.tableExists("persona_profiles")) return [];
     const result = await this.db.prepare("SELECT id, profile_json AS profileJson FROM persona_profiles ORDER BY created_at, id").all<Row>();
@@ -350,7 +387,7 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
     const [signals, notes] = await Promise.all([
       this.db.prepare(`
         SELECT statement, original_statement AS originalStatement, state FROM ci_signals
-        WHERE company_id = ? AND ((state = 'rejected' AND merged_into_id IS NULL) OR state = 'edited')
+        WHERE company_id = ? AND ((state = 'rejected' AND merged_into_id IS NULL AND COALESCE(rejection_reason, '') <> 'queue_reset') OR state = 'edited')
         ORDER BY reviewed_at DESC LIMIT 12
       `).bind(companyId).all<Row>(),
       this.db.prepare(`

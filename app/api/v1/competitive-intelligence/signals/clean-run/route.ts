@@ -1,0 +1,37 @@
+import { NextResponse } from "next/server";
+import { ciErrorResponse, readRequestObject } from "@/lib/competitive-intelligence/http";
+import { cleanRunBatch, cleanRunPlan, clearCompanySignalQueue } from "@/lib/competitive-intelligence/signal-server";
+import { CiValidationError } from "@/lib/competitive-intelligence/types";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 300;
+
+/** What a clean run would do per active company. Reads only; nothing changes. */
+export async function GET() {
+  try {
+    return NextResponse.json({ companies: await cleanRunPlan() });
+  } catch (error) {
+    return ciErrorResponse(error);
+  }
+}
+
+/**
+ * One step of a clean run, for one company at a time so each request stays short.
+ * `clear` closes the candidates waiting for review without any learning; `extract` reads one batch of
+ * stored evidence with the material-change check and returns `nextOffset` until the evidence is read.
+ */
+export async function POST(request: Request) {
+  try {
+    const body = await readRequestObject(request);
+    const companyId = typeof body.companyId === "string" ? body.companyId : "";
+    if (!companyId) throw new CiValidationError("Choose a company.", "COMPANY_REQUIRED");
+    if (body.action === "clear") return NextResponse.json(await clearCompanySignalQueue(companyId));
+    if (body.action === "extract") {
+      const offset = Number.isInteger(body.offset) && Number(body.offset) >= 0 ? Number(body.offset) : 0;
+      return NextResponse.json(await cleanRunBatch(companyId, offset));
+    }
+    throw new CiValidationError("Action must be clear or extract.", "CLEAN_RUN_ACTION_INVALID");
+  } catch (error) {
+    return ciErrorResponse(error);
+  }
+}
