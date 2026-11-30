@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { ciErrorResponse, readRequestObject } from "@/lib/competitive-intelligence/http";
-import { cleanRunBatch, cleanRunPlan, clearCompanySignalQueue, foldCompanySignalQueue } from "@/lib/competitive-intelligence/signal-server";
+import { checkCompanyNames, cleanRunBatch, cleanRunPlan, clearCompanySignalQueue, foldCompanySignalQueue, readCompanyNames } from "@/lib/competitive-intelligence/signal-server";
 import { CiValidationError } from "@/lib/competitive-intelligence/types";
 
 export const dynamic = "force-dynamic";
@@ -26,12 +26,15 @@ export async function POST(request: Request) {
     const companyId = typeof body.companyId === "string" ? body.companyId : "";
     if (!companyId) throw new CiValidationError("Choose a company.", "COMPANY_REQUIRED");
     if (body.action === "clear") return NextResponse.json(await clearCompanySignalQueue(companyId));
+    // names reads one batch of unread evidence for product and project names (call again while `remaining` > 0); gone queues the names no website page contains any more (no AI).
+    if (body.action === "names") return NextResponse.json(await readCompanyNames(companyId));
+    if (body.action === "gone") return NextResponse.json(await checkCompanyNames(companyId));
     if (body.action === "fold") return NextResponse.json(await foldCompanySignalQueue(companyId));
     if (body.action === "extract") {
       const offset = Number.isInteger(body.offset) && Number(body.offset) >= 0 ? Number(body.offset) : 0;
       return NextResponse.json(await cleanRunBatch(companyId, offset));
     }
-    throw new CiValidationError("Action must be clear, extract or fold.", "CLEAN_RUN_ACTION_INVALID");
+    throw new CiValidationError("Action must be clear, extract, fold, names or gone.", "CLEAN_RUN_ACTION_INVALID");
   } catch (error) {
     return ciErrorResponse(error);
   }

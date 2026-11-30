@@ -1,4 +1,5 @@
 import { getServerAiRouter } from "../ai-routing/service";
+import { queueGoneSignals, readNamedThings } from "./named-things";
 import { getCiRepository } from "./repository";
 import { clearSignalQueue, foldSignalQueue, reviewSignalCandidates, runSignalExtraction } from "./signal-extraction";
 import { CiValidationError } from "./types";
@@ -84,4 +85,24 @@ export async function foldCompanySignalQueue(companyId: string) {
   if (!company) throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
   if (company.status === "archived") throw new CiValidationError("Archived companies are read-only.", "COMPANY_ARCHIVED", 409);
   return foldSignalQueue(repository.signals, companyId, () => new Date());
+}
+
+async function activeCompany(companyId: string) {
+  const repository = getCiRepository();
+  const company = await repository.getCompany(companyId);
+  if (!company) throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
+  if (company.status === "archived") throw new CiValidationError("Archived companies are read-only.", "COMPANY_ARCHIVED", 409);
+  return { repository, company };
+}
+
+/** Reads one batch of stored evidence for the names the company gives its products and projects; call again while `remaining` is above zero. */
+export async function readCompanyNames(companyId: string) {
+  const { repository, company } = await activeCompany(companyId);
+  return readNamedThings(repository.namedThings, { company, resolveRouter: getServerAiRouter });
+}
+
+/** Queues a signal for every known name that no current page of the company's website contains. No AI call. */
+export async function checkCompanyNames(companyId: string) {
+  const { repository, company } = await activeCompany(companyId);
+  return queueGoneSignals(repository.namedThings, repository.signals, { company });
 }

@@ -10,7 +10,7 @@ import { CI_SOURCE_CLASS_LABELS } from "./onboarding-vocabulary";
 import { refreshCompetitorSources } from "./refresh";
 import { getCiRepository } from "./repository";
 import { getCompetitiveIntelligenceService } from "./service";
-import { extractSignalsForCompany } from "./signal-server";
+import { checkCompanyNames, extractSignalsForCompany, readCompanyNames } from "./signal-server";
 
 /** Evidence that yields nothing is retried only this long, so history can drain batch by batch without looping forever. */
 const RECENT_EVIDENCE_MS = 14 * 86_400_000;
@@ -32,7 +32,13 @@ export function runAutoFiling() {
       `).bind(new Date(Date.now() - RECENT_EVIDENCE_MS).toISOString(), limit).all<{ id: string }>();
       return rows.results.map((row) => row.id);
     },
-    extractSignals: (companyId) => extractSignalsForCompany(companyId, { onlyUnprocessed: true }),
+    extractSignals: async (companyId) => {
+      const result = await extractSignalsForCompany(companyId, { onlyUnprocessed: true });
+      // Names are read one batch a day and the check needs no AI; neither may stop the signal run.
+      await readCompanyNames(companyId).catch(() => undefined);
+      await checkCompanyNames(companyId).catch(() => undefined);
+      return result;
+    },
     listProposedSignals: (companyId, operationId) => signals.listProposedSignalsForSet(companyId, operationId),
     fileSignal: (id) => signals.fileAutomatically(id),
     markSignalProcessed: (evidenceIds, id) => signals.markEvidenceProcessed(evidenceIds, { type: "signal", id }, new Date().toISOString()),

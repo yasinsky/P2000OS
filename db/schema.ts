@@ -947,6 +947,37 @@ export const ciEventDates = sqliteTable("ci_event_dates", {
   index("ci_event_dates_event_idx").on(table.eventId, table.position),
 ]);
 
+export const ciNamedThings = sqliteTable("ci_named_things", {
+  id: text("id").primaryKey(),
+  companyId: text("company_id").notNull().references(() => ciCompanies.id),
+  name: text("name").notNull(),
+  normalizedName: text("normalized_name").notNull(),
+  kind: text("kind").notNull().default("other"),
+  state: text("state").notNull().default("tracked"),
+  firstSeenAt: text("first_seen_at").notNull(),
+  lastSeenAt: text("last_seen_at").notNull(),
+  flaggedAt: text("flagged_at"),
+  signalId: text("signal_id"),
+}, (table) => [
+  uniqueIndex("ci_named_things_company_name_idx").on(table.companyId, table.normalizedName),
+]);
+
+export const ciNamedThingMentions = sqliteTable("ci_named_thing_mentions", {
+  thingId: text("thing_id").notNull().references(() => ciNamedThings.id),
+  evidenceId: text("evidence_id").notNull().references(() => ciEvidence.id),
+  excerpt: text("excerpt").notNull(),
+  createdAt: text("created_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.thingId, table.evidenceId] }),
+  index("ci_named_thing_mentions_evidence_idx").on(table.evidenceId),
+]);
+
+export const ciNamedThingReads = sqliteTable("ci_named_thing_reads", {
+  evidenceId: text("evidence_id").primaryKey().references(() => ciEvidence.id),
+  readAt: text("read_at").notNull(),
+  found: integer("found").notNull().default(0),
+});
+
 export const ciEventLinks = sqliteTable("ci_event_links", {
   id: text("id").primaryKey(),
   eventId: text("event_id").notNull().references(() => ciEvents.id),
