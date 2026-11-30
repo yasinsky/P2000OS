@@ -17,7 +17,20 @@ import { recordEvidenceStage } from "./stage-classification";
 import { CI_STAGE_POLICY_VERSION, isBuyingStageSlug } from "./stage-prior";
 import { acquireLinkedInSnippets, isLinkedInCompanyUrl } from "./linkedin-snippets";
 import {
+  BLOCKED_ISSUE_COPY,
+  BLOCKED_RETRY_MS,
+  ROUTE_EVIDENCE_NOTES,
+  describeBlockedAttempts,
+  isBlockedFailure,
+  nextDirectRetryAt,
+  orderedRoutes,
+  runFallbackLadder,
+  shouldTryDirect,
+} from "./blocked-routes";
+import { BlockedAfterFallbackError, acquireFeedRoute, acquireSnippetRoute } from "./blocked-route-acquire";
+import {
   acquirePublicDocument,
+  type AcquiredDocument,
   type FetchLike,
   SourceAcquisitionError,
 } from "./collection";
@@ -1889,7 +1902,9 @@ export class CompetitiveIntelligenceService {
       const completedAt = this.now().toISOString();
       const safeErrorCode =
         error instanceof CiValidationError ? error.code : "SOURCE_SCAN_FAILED";
+      const ladderFailed = error instanceof BlockedAfterFallbackError;
       const blocked =
+        ladderFailed ||
         safeErrorCode === "ROBOTS_BLOCKED" ||
         safeErrorCode === "AUTHENTICATION_REQUIRED";
       await this.repository.updateOperation(operation.id, {
@@ -1915,19 +1930,25 @@ export class CompetitiveIntelligenceService {
         stage: "live_source_collection",
         safeErrorCode,
         preservedWork: "Source configuration and earlier immutable evidence remain available.",
-        failedWork: "The latest live-source collection did not produce evidence.",
-        retryability: blocked
-          ? "No automatic retry. A user may recheck policy or choose an allowed alternative."
-          : "A user-initiated retry is safe.",
-        primaryAction: blocked ? "Use archived snapshot" : "Retry source",
-        primaryActionRoute: `/competitive-intelligence/issues?category=source&code=${encodeURIComponent(safeErrorCode)}`,
-        alternativeActions: [
+        failedWork: ladderFailed
+          ? describeBlockedAttempts(error.tried)
+          : "The latest live-source collection did not produce evidence.",
+        retryability: ladderFailed
+          ? BLOCKED_ISSUE_COPY.retryability
+          : blocked
+            ? "No automatic retry. A user may recheck policy or choose an allowed alternative."
+            : "A user-initiated retry is safe.",
+        primaryAction: ladderFailed ? BLOCKED_ISSUE_COPY.primaryAction : blocked ? "Use archived snapshot" : "Retry source",
+        primaryActionRoute: ladderFailed
+          ? BLOCKED_ISSUE_COPY.nextActionRoute
+          : `/competitive-intelligence/issues?category=source&code=${encodeURIComponent(safeErrorCode)}`,
+        alternativeActions: ladderFailed ? [] : [
           { label: "Add an allowed source", route: `/competitive-intelligence/companies/${source.companyId}` },
           { label: "Submit public text", route: "/competitive-intelligence/evidence#capture" },
         ],
         operationId: operation.id,
         canonicalUrl: source.canonicalUrl,
-        safeDetails: { source_id: source.id },
+        safeDetails: { source_id: source.id, ...(ladderFailed ? { automatic_routes_tried: error.tried } : {}) },
         pipelineVersion: CI_PIPELINE_VERSION,
         occurredAt: completedAt,
       });
@@ -1949,23 +1970,71 @@ export class CompetitiveIntelligenceService {
       );
     }
     const startedAt = Date.now();
-    const nextDueAt = new Date(
+    let nextDueAt = new Date(
       this.now().getTime() + source.cadenceHours * 3_600_000,
     ).toISOString();
     try {
       if (isIdentityHeld(source)) {
         throw new SourceAcquisitionError("This source is held because it may belong to a different organisation. Confirm it on the company's Sources tab to resume.", "SOURCE_IDENTITY_MISMATCH");
       }
-      const acquired = isLinkedInCompanyUrl(source.canonicalUrl)
-        ? await acquireLinkedInSnippets(source.canonicalUrl, {
-            fetcher: this.fetcher as typeof fetch | undefined,
-          })
-        : await acquirePublicDocument(source.canonicalUrl, {
-            fetcher: this.fetcher,
-            etag: source.etag,
-            lastModified: source.lastModified,
-            robotsOverride: await this.repository.hostOverrideActive(new URL(source.canonicalUrl).hostname, this.now().getTime()),
+      let acquired: AcquiredDocument;
+      if (isLinkedInCompanyUrl(source.canonicalUrl)) {
+        acquired = await acquireLinkedInSnippets(source.canonicalUrl, {
+          fetcher: this.fetcher as typeof fetch | undefined,
+        });
+      } else {
+        const host = new URL(source.canonicalUrl).hostname;
+        const now = this.now();
+        const robotsOverride = await this.repository.hostOverrideActive(host, now.getTime());
+        const ledger = await this.repository.getHostRoute(host);
+        let blockedError: { code: string; httpStatus: number | null } | null = null;
+        let direct: AcquiredDocument | null = null;
+        const directDue = shouldTryDirect(ledger, now);
+        if (directDue) {
+          try {
+            direct = await acquirePublicDocument(source.canonicalUrl, {
+              fetcher: this.fetcher,
+              etag: source.etag,
+              lastModified: source.lastModified,
+              robotsOverride,
+            });
+          } catch (error) {
+            if (error instanceof SourceAcquisitionError && isBlockedFailure(error.code, error.httpStatus)) {
+              blockedError = { code: error.code, httpStatus: error.httpStatus };
+            } else {
+              throw error;
+            }
+          }
+        } else {
+          blockedError = { code: ledger?.blockedCode ?? "ROBOTS_BLOCKED", httpStatus: null };
+        }
+        if (direct) {
+          acquired = direct;
+          if (ledger?.state === "blocked") {
+            await this.repository.recordHostRoute({
+              host, state: "ok", lastRoute: "direct", blockedCode: null, directAttempted: true,
+              nextDirectRetryAt: null, tried: null, now: now.toISOString(),
+            });
+          }
+        } else {
+          const ladder = await runFallbackLadder(orderedRoutes(ledger), {
+            feed: () => acquireFeedRoute(source.canonicalUrl, { fetcher: this.fetcher, robotsOverride }),
+            search_snippets: () => acquireSnippetRoute(source.canonicalUrl, { fetcher: this.fetcher }),
           });
+          // A blocked host is looked at weekly, not daily, whatever the route result.
+          nextDueAt = new Date(Math.max(Date.parse(nextDueAt), now.getTime() + BLOCKED_RETRY_MS)).toISOString();
+          await this.repository.recordHostRoute({
+            host, state: "blocked", lastRoute: ladder.ok ? ladder.route : null,
+            blockedCode: blockedError?.code ?? "ROBOTS_BLOCKED", directAttempted: directDue,
+            nextDirectRetryAt: directDue ? nextDirectRetryAt(now) : ledger?.nextDirectRetryAt ?? nextDirectRetryAt(now),
+            tried: ladder.tried, now: now.toISOString(),
+          });
+          if (!ladder.ok) {
+            throw new BlockedAfterFallbackError(blockedError?.code ?? "ROBOTS_BLOCKED", blockedError?.httpStatus ?? null, ladder.tried);
+          }
+          acquired = ladder.document;
+        }
+      }
       const latest = await this.repository.latestEvidenceForSource(source.id);
       if (acquired.status !== "unchanged") {
         const company = await this.repository.getCompany(source.companyId);
@@ -2030,6 +2099,8 @@ export class CompetitiveIntelligenceService {
           http_status: acquired.httpStatus,
           transport: acquired.transport,
           provider_credits: acquired.providerCredits,
+          capture_route: acquired.captureRoute ?? "direct",
+          ...(acquired.captureRoute ? { route_note: ROUTE_EVIDENCE_NOTES[acquired.captureRoute] } : {}),
         },
       });
       await this.repository.recordSourceCheck({

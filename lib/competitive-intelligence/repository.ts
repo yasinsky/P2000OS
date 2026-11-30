@@ -1,4 +1,5 @@
 import { workspaceDb, perWorkspace } from "../workspace/server";
+import type { HostRouteEntry } from "./blocked-routes";
 import { listProductOverrides } from "./company-product-overrides";
 import { ANSWER_ENTITY_TYPE, type UnsureItem } from "./assistant-questions";
 import { AUTO_FILE_MIN_CONFIDENCE } from "./auto-filing";
@@ -4146,6 +4147,54 @@ export class D1CompetitiveIntelligenceRepository {
   async hostOverrideActive(host: string, now: number) {
     const row = await this.db.prepare("SELECT override_until AS until FROM ci_host_access WHERE host = ?").bind(host).first<Row>().catch(() => null);
     return Number(row?.until ?? 0) > now;
+  }
+
+  /** Per-host memory of which route reads a host that blocks our crawler. Absent table (pre-migration) reads as no memory. */
+  async getHostRoute(host: string): Promise<HostRouteEntry | null> {
+    const row = await this.db.prepare(
+      "SELECT host, state, last_route AS lastRoute, blocked_code AS blockedCode, blocked_since AS blockedSince, next_direct_retry_at AS nextDirectRetryAt FROM ci_host_routes WHERE host = ?",
+    ).bind(host).first<Row>().catch(() => null);
+    if (!row) return null;
+    return {
+      host: String(row.host),
+      state: row.state === "blocked" ? "blocked" : "ok",
+      lastRoute: (text(row.lastRoute) as HostRouteEntry["lastRoute"]) ?? null,
+      blockedCode: text(row.blockedCode),
+      blockedSince: text(row.blockedSince),
+      nextDirectRetryAt: text(row.nextDirectRetryAt),
+    };
+  }
+
+  async recordHostRoute(input: {
+    host: string;
+    state: "blocked" | "ok";
+    lastRoute: string | null;
+    blockedCode: string | null;
+    directAttempted: boolean;
+    nextDirectRetryAt: string | null;
+    tried: unknown;
+    now: string;
+  }) {
+    await this.db.prepare(`
+      INSERT INTO ci_host_routes (host, state, last_route, blocked_code, blocked_since, last_direct_attempt_at, next_direct_retry_at, tried_json, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(host) DO UPDATE SET
+        state = excluded.state,
+        last_route = excluded.last_route,
+        blocked_code = excluded.blocked_code,
+        blocked_since = CASE
+          WHEN excluded.state = 'ok' THEN NULL
+          ELSE COALESCE(ci_host_routes.blocked_since, excluded.blocked_since) END,
+        last_direct_attempt_at = COALESCE(excluded.last_direct_attempt_at, ci_host_routes.last_direct_attempt_at),
+        next_direct_retry_at = excluded.next_direct_retry_at,
+        tried_json = excluded.tried_json,
+        updated_at = excluded.updated_at
+    `).bind(
+      input.host, input.state, input.lastRoute, input.blockedCode,
+      input.state === "blocked" ? input.now : null,
+      input.directAttempted ? input.now : null,
+      input.nextDirectRetryAt, JSON.stringify(input.tried ?? null), input.now,
+    ).run().catch(() => null);
   }
 
   async storedEvidenceUrls(companyId: string) {

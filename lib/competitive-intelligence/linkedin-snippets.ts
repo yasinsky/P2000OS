@@ -91,5 +91,6 @@ export async function acquireLinkedInSnippets(
     normalizedHash: await sha256(normalizedContent),
     transport: "search",
     providerCredits: response.usage?.credits ?? null,
+    captureRoute: "search_snippets",
   };
 }

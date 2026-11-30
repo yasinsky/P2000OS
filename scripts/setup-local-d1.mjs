@@ -67,6 +67,7 @@ const files = [
   resolve(root, "drizzle/0059_certifications_research.sql"),
   resolve(root, "drizzle/0060_geo_language_layer.sql"),
   resolve(root, "drizzle/0061_evidence_dates.sql"),
+  resolve(root, "drizzle/0063_host_route_ledger.sql"),
 ];
 
 // Column-adding migrations cannot be re-run; skip each once its column exists.
