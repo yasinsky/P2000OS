@@ -1,6 +1,6 @@
 import { providerKey } from "../../credentials/runtime";
 import { perWorkspace, workspaceDb } from "../../workspace/server";
-import { Firecrawl } from "firecrawl";
+import { createFirecrawlSdkClient } from "../firecrawl-client";
 import { D1UsageEventTelemetry } from "../../ai-telemetry/d1-usage-telemetry";
 import { captureCredits } from "./capture-credits";
 import { assertRobotsAllowed, robotsTextFromProviderBody, SourceAcquisitionError, type RobotsFallback } from "../collection";
@@ -59,7 +59,7 @@ export function configuredCaptureTools(): CaptureToolRegistry {
   const registry: CaptureToolRegistry = {};
   const firecrawlKey = providerKey("firecrawl");
   if (firecrawlKey) {
-    registry.firecrawl = withUsage(createFirecrawlCaptureTransport(new Firecrawl({ apiKey: firecrawlKey, timeoutMs: 20_000, maxRetries: 0 }) as unknown as FirecrawlMapClient, [firecrawlKey]), db, [firecrawlKey]);
+    registry.firecrawl = withUsage(createFirecrawlCaptureTransport(createFirecrawlSdkClient({ apiKey: firecrawlKey, timeoutMs: 20_000 }) as unknown as FirecrawlMapClient, [firecrawlKey]), db, [firecrawlKey]);
   }
   const browserlessToken = providerKey("browserless");
   if (browserlessToken) {
