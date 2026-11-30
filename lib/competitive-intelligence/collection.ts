@@ -52,6 +52,8 @@ export interface AcquiredDocument {
   normalizedHash: string;
   transport: "direct" | "firecrawl" | "search" | "browserless";
   providerCredits: number | null;
+  /** Set when the text came from a fallback route rather than the page itself. */
+  captureRoute?: "feed" | "search_snippets";
 }
 
 export interface RenderedPageResponse {

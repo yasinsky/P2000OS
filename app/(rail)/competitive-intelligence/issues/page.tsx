@@ -195,7 +195,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
                     <IssueResolutionAction issueId={issue.id} action="acknowledge">Acknowledge</IssueResolutionAction>
                   ) : null}
                 </div>
-                {issue.status === "open" && (
+                {issue.status === "open" && !issue.events.some((event) => event.safeDetails.automatic_routes_tried) && (
                   issue.safeErrorCode === "ROBOTS_BLOCKED" ||
                   issue.issueType === "source" ||
                   issue.issueType === "scan"

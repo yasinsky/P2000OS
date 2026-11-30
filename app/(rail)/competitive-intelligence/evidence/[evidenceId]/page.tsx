@@ -150,6 +150,7 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
           <h2>What this is</h2>
           <p><strong>{evidence.title}</strong></p>
           <p>A stored copy of a {searchGrounded ? "search-grounded report" : evidence.originalUrl ? "public page" : "document"} about {evidence.companyName}, retrieved {formatCiDate(evidence.retrievedAt)}. It is never edited; corrections are added next to it.</p>
+          {typeof evidence.metadata.route_note === "string" ? <p><strong>{evidence.metadata.capture_route === "search_snippets" ? "Snippet only." : "Feed only."}</strong> {evidence.metadata.route_note}</p> : null}
         </div>
         <div>
           <h2>What it has produced</h2>
