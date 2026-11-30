@@ -59,7 +59,11 @@ export function splitStatements(content: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const unit of paragraphs(content)) {
-    for (const piece of unit.split(/(?<=[.!?])\s+(?=[\p{Lu}\p{N}"“(])/u)) {
+    // Search reports pack several dated items into one sentence joined by semicolons: split those too.
+    const sentences = unit.split(/(?<=[.!?])\s+(?=[\p{Lu}\p{N}"“(])/u).flatMap((sentence) => (
+      sentence.length > MAX_STATEMENT_CHARS ? sentence.split(/;\s+(?:and\s+)?/).map((part) => part.charAt(0).toUpperCase() + part.slice(1)) : [sentence]
+    ));
+    for (const piece of sentences) {
       const text = piece.trim().replace(LEADING_PAGE_MARKER, "");
       const words = text.split(/\s+/).length;
       if (text.length < MIN_STATEMENT_CHARS || text.length > MAX_STATEMENT_CHARS || words < 6) continue;

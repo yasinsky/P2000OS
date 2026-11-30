@@ -40,6 +40,8 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
     ? await repository.getLatestUnresolvedReason(evidenceId).catch(() => null)
     : null;
   const unresolvedHint = unresolvedReason ? explainProblem({ message: unresolvedReason }) : null;
+  // A known cause names its own fix; the key link is only the fallback when the reason is unknown.
+  const unresolvedShown = unresolvedHint ?? (unresolvedReason ? { message: unresolvedReason, fix: { label: "Check models & routing", href: "/settings?tab=models" } } : stalledWorkHint("analysis"));
   const isGovernance = evidence.companyCategory === "industry_governance";
   let connections: RegulatoryConnections | null = null;
   if (isGovernance) {
@@ -105,6 +107,7 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
           pendingLabel="Analyzing… (up to a minute)"
           success="Evidence processing finished."
           className="button primary"
+          stoppable
         >
           {evidence.processingStatus === "unresolved" ? "Retry AI analysis" : "Run AI analysis"}
         </ApiActionButton> : null}
@@ -122,9 +125,9 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
         <aside className="ci-arrival" role="alert" aria-label="Why analysis did not finish">
           <div>
             <span className="ci-eyebrow">Why AI analysis did not finish</span>
-            <p>{unresolvedHint?.message ?? unresolvedReason ?? stalledWorkHint("analysis").message}</p>
+            <p>{unresolvedShown.message}</p>
             <p className="ci-form-help">The stored evidence is safe. Analysis takes up to a minute; stay on the page until it reports back.</p>
-            {(unresolvedHint?.fix ?? stalledWorkHint("analysis").fix) ? <Link prefetch={false} className="button secondary" href={(unresolvedHint?.fix ?? stalledWorkHint("analysis").fix)!.href}>{(unresolvedHint?.fix ?? stalledWorkHint("analysis").fix)!.label} →</Link> : null}
+            {unresolvedShown.fix ? <Link prefetch={false} className="button secondary" href={unresolvedShown.fix.href}>{unresolvedShown.fix.label} →</Link> : null}
           </div>
         </aside>
       ) : null}

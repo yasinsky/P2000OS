@@ -66,6 +66,11 @@ import { ERROR_PAGE_SQL, looksLikeErrorPage } from "./capture-quality";
 import { descriptiveTitle } from "./content";
 
 const NOT_DISCOVERY = "COALESCE(json_extract(e.metadata_json, '$.acquisition'), '') != 'search_grounded_discovery'";
+/**
+ * Statements skip background discovery lookups, but not an official-channel search a person asked for:
+ * its report is the answer they wanted read (deadlines, consultations), so it must reach Statements and Timeline.
+ */
+const NOT_BACKGROUND_DISCOVERY = `(${NOT_DISCOVERY} OR json_extract(e.metadata_json, '$.asked_in') IS NOT NULL)`;
 
 function text(value: unknown) {
   return value == null ? null : String(value);
@@ -998,7 +1003,7 @@ export class D1CompetitiveIntelligenceRepository {
   }
 
   async listStatementSourcesPage(options: PageOptions & { evidenceIds?: string[] } = {}): Promise<ResultPage<StatementSource>> {
-    const where = ["c.status = 'active'", "e.duplicate_of_id IS NULL", "NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)", NOT_DISCOVERY, `NOT ${ERROR_PAGE_SQL}`];
+    const where = ["c.status = 'active'", "e.duplicate_of_id IS NULL", "NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)", NOT_BACKGROUND_DISCOVERY, `NOT ${ERROR_PAGE_SQL}`];
     const values: unknown[] = [];
     restrictCompanies(where, values, "e.company_id", options.companyIds);
     if (options.evidenceIds !== undefined) {

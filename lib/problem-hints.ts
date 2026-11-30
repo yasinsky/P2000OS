@@ -35,8 +35,16 @@ const BY_CODE: Record<string, ProblemHint> = {
     fix: MODELS_FIX,
   },
   OUTPUT_PARSE_FAILED: { message: "The AI answer could not be read. Retry; it usually works the second time." },
-  OUTPUT_SCHEMA_FAILED: { message: "The AI answer was incomplete. Retry; it usually works the second time." },
+  OUTPUT_SCHEMA_FAILED: {
+    message: "The AI answered, but not in the structure the app needs, so nothing was saved. This is not a key problem. Retry; if it repeats, try another model in routing.",
+    fix: MODELS_FIX,
+  },
   OUTPUT_QUALITY_FAILED: { message: "The AI answer did not pass quality checks. Retry, or try another model in routing.", fix: MODELS_FIX },
+  RETRY_LIMIT_REACHED: {
+    message: "The AI tried this several times and every answer was unusable (cut off or in the wrong shape). Your key works. Retrying later usually succeeds; if it keeps failing, switch to a stronger model in routing.",
+    fix: MODELS_FIX,
+  },
+  WORKER_SUBREQUEST_LIMIT: { message: "This text was too large to analyse in one go. Retry; if it repeats, split the document into smaller parts." },
   AUTHENTICATION_REQUIRED: {
     message: "The site blocks automated access or needs a login. Connect a page-fetching service (Firecrawl or Browserless) and retry, or add the document by upload instead.",
     fix: PAGE_KEYS_FIX,
@@ -52,6 +60,10 @@ const BY_TEXT: Array<[RegExp, string]> = [
   [/timed out/i, "PROVIDER_TIMEOUT"],
   [/requires authentication or blocks access/i, "AUTHENTICATION_REQUIRED"],
   [/could not be parsed|invalid json/i, "OUTPUT_PARSE_FAILED"],
+  [/did not satisfy the required schema/i, "OUTPUT_SCHEMA_FAILED"],
+  [/incomplete output/i, "OUTPUT_SCHEMA_FAILED"],
+  [/quality validation/i, "OUTPUT_QUALITY_FAILED"],
+  [/retry policy was exhausted|retry limit/i, "RETRY_LIMIT_REACHED"],
 ];
 
 export const BUDGETS_FIX: ProblemFix = { label: "Check budgets & quotas", href: "/settings?tab=budgets" };

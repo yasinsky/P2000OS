@@ -13,6 +13,7 @@ import { getCiRepository } from "../../../../lib/competitive-intelligence/reposi
 import { openCapturedEmailCount, pendingRegulationNameCount } from "../../../../lib/competitive-intelligence/pending-counts";
 import { listImportableEmails } from "../../../../lib/dataset-files-import";
 import { countWithUnit, pendingDecisionGroups } from "../../../../lib/competitive-intelligence/pending-decisions";
+import { explainProblem } from "../../../../lib/problem-hints";
 import { operationHref } from "../../../../lib/competitive-intelligence/operation-navigation";
 
 export const metadata: Metadata = { title: "Issue Center · Market dossier" };
@@ -160,7 +161,10 @@ export default async function CompetitiveIntelligenceIssuesPage({
             : <Link prefetch={false} className="text-link" href={`/competitive-intelligence/issues?category=${category}&status=all`}>Include resolved</Link>}
         >
           <div className="ci-issue-list">
-            {issues.length ? issues.map((issue) => (
+            {issues.length ? issues.map((issue) => {
+              const hint = explainProblem({ code: issue.safeErrorCode, message: issue.failedWork });
+              const retryAnalysis = issue.issueType === "analysis" && Boolean(issue.evidenceId);
+              return (
               <article className="ci-operational-issue" key={issue.id}>
                 <div className="ci-issue-heading">
                   <div className="badge-row">
@@ -171,6 +175,13 @@ export default async function CompetitiveIntelligenceIssuesPage({
                   <time>{date(issue.lastSeenAt)}</time>
                 </div>
                 <h2>{issue.companyName ?? (issue.issueType === "slack" ? "Slack" : "Market dossier")} · {issue.stage.replaceAll("_", " ")}</h2>
+                {hint ? (
+                  <div className="ci-issue-cause">
+                    <strong>What went wrong and what to do</strong>
+                    <p>{hint.message}</p>
+                    {hint.fix ? <WorkingContextLink className="text-link" href={hint.fix.href}>{hint.fix.label} →</WorkingContextLink> : null}
+                  </div>
+                ) : null}
                 <div className="ci-preserved-grid">
                   <div><strong>Preserved and safe</strong><p>{issue.preservedWork}</p></div>
                   <div><strong>Did not complete</strong><p>{issue.failedWork}</p></div>
@@ -185,16 +196,18 @@ export default async function CompetitiveIntelligenceIssuesPage({
                   issue.companyId &&
                   issue.scanId
                     ? <ProfileScanRetryAction issue={issue} />
-                    : <WorkingContextLink className="button primary" href={issue.primaryActionRoute}>{issue.primaryAction}</WorkingContextLink>}
-                  {issue.evidenceId && issue.safeErrorCode === "RETRY_LIMIT_REACHED" ? (
-                    <ApiActionButton
-                      endpoint={`/api/v1/competitive-intelligence/evidence/${issue.evidenceId}/process`}
-                      pendingLabel="Retrying…"
-                      success="Evidence analysis retry finished."
-                    >
-                      Retry analysis
-                    </ApiActionButton>
-                  ) : null}
+                    : retryAnalysis ? (
+                      <ApiActionButton
+                        endpoint={`/api/v1/competitive-intelligence/evidence/${issue.evidenceId}/process`}
+                        pendingLabel="Analyzing… (up to a minute)"
+                        success="Evidence analysis retry finished."
+                        className="button primary"
+                        stoppable
+                      >
+                        Retry analysis
+                      </ApiActionButton>
+                    ) : <WorkingContextLink className="button primary" href={issue.primaryActionRoute}>{issue.primaryAction}</WorkingContextLink>}
+                  {retryAnalysis ? <WorkingContextLink className="button secondary" href={`/competitive-intelligence/evidence/${issue.evidenceId}`}>Open the evidence</WorkingContextLink> : null}
                   {issue.status === "open" ? (
                     <IssueResolutionAction issueId={issue.id} action="acknowledge">Acknowledge</IssueResolutionAction>
                   ) : null}
@@ -227,7 +240,8 @@ export default async function CompetitiveIntelligenceIssuesPage({
                   <ul>{issue.events.map((event) => <li key={event.id}>{date(event.occurredAt)} · {event.safeErrorCode}{event.canonicalUrl ? ` · ${event.canonicalUrl}` : ""}</li>)}</ul>
                 </details>
               </article>
-            )) : <div className="empty-state"><strong>No matching current issues</strong><p>Insufficient or empty-but-valid data does not inflate malfunction counts.</p></div>}
+              );
+            }) : <div className="empty-state"><strong>No matching current issues</strong><p>Insufficient or empty-but-valid data does not inflate malfunction counts.</p></div>}
           </div>
         </Section>
       )}

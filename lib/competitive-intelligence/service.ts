@@ -2495,7 +2495,7 @@ export class CompetitiveIntelligenceService {
     return { unseen: found.selection.total, captured, failed, remaining: Math.max(0, found.selection.total - captured - failed) };
   }
 
-  async analyzeEvidence(evidenceId: string) {
+  async analyzeEvidence(evidenceId: string, options: { signal?: AbortSignal } = {}) {
     const evidence = await this.repository.getEvidence(evidenceId);
     if (!evidence || evidence.archivedAt) {
       throw new CiValidationError("Evidence not found.", "EVIDENCE_NOT_FOUND", 404);
@@ -2521,12 +2521,35 @@ export class CompetitiveIntelligenceService {
       heartbeatAt: startedAt,
     });
     try {
-      const result = await processEvidence(evidenceId, {
+      // A person can stop the run: stop waiting, record it as stopped (not as a failure) and raise no issue.
+      const stopped = Symbol("stopped");
+      const running = processEvidence(evidenceId, {
         repository: this.repository,
         router: this.router,
         now: this.now,
         id: this.id,
       });
+      const outcome = await Promise.race([
+        running,
+        new Promise<typeof stopped>((resolve) => {
+          if (options.signal?.aborted) resolve(stopped);
+          else options.signal?.addEventListener("abort", () => resolve(stopped), { once: true });
+        }),
+      ]);
+      if (outcome === stopped) {
+        running.catch(() => undefined);
+        const stoppedAt = this.now().toISOString();
+        await this.repository.updateOperation(operation.id, {
+          state: "stale",
+          stage: "stopped_by_user",
+          message: "You stopped this analysis. The evidence is unchanged; run it again whenever you like.",
+          retryable: true,
+          completedAt: stoppedAt,
+          heartbeatAt: stoppedAt,
+        });
+        return { status: "stopped" as const, operationId: operation.id };
+      }
+      const result = outcome;
       const completedAt = this.now().toISOString();
       await this.repository.updateOperation(operation.id, {
         analysisId: result.analysisId,
