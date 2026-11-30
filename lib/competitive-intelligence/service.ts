@@ -2,6 +2,7 @@ import { perWorkspace } from "../workspace/server";
 import { ANSWER_ENTITY_TYPE, questionCompanyId } from "./assistant-questions";
 import { selectBackfillEntries } from "./backfill";
 import { selectListingItems } from "./listing-crawl";
+import { diffPageLists } from "./page-list-diff";
 import { PAGE_TYPES, isListingType } from "./page-type";
 import { parseFeed, type FeedEntry } from "./feed-adapter";
 import { detectFeedLinks } from "./source-discovery";
@@ -2336,6 +2337,40 @@ export class CompetitiveIntelligenceService {
         now: this.now(),
       }),
       itemCount: items.length,
+    };
+  }
+
+  /**
+   * What appeared or disappeared on a source's page between its last two stored captures. A scan
+   * that finds the page unchanged stores no new version, so "no new pages" also means "no change".
+   */
+  async pageListChange(sourceId: string) {
+    const source = await this.repository.getSource(sourceId);
+    if (!source) throw new CiValidationError("Source not found.", "SOURCE_NOT_FOUND", 404);
+    const [latest, previous] = await this.repository.recentEvidenceForSource(sourceId, 2);
+    if (!latest) return { comparable: false as const, reason: "This source has no captured page yet." };
+    if (!previous) return { comparable: false as const, reason: "Only one capture is stored, so there is nothing to compare yet." };
+    const structures = this.repository.pageStructures;
+    const [latestStructure, previousStructure] = await Promise.all([structures.get(latest.id), structures.get(previous.id)]);
+    if (!latestStructure || !previousStructure) return { comparable: false as const, reason: "A capture has no stored page structure yet." };
+    const listedOf = async (evidenceId: string) => {
+      const items = await structures.items(evidenceId);
+      if (items.length) return { basis: "items" as const, pages: items.filter((item) => item.url).map((item) => ({ url: item.url as string, title: item.title, dateIso: item.dateIso })) };
+      const links = await structures.sameSiteLinks(evidenceId);
+      return { basis: "links" as const, pages: links.map((link) => ({ url: link.href, title: link.text })) };
+    };
+    const [next, before] = await Promise.all([listedOf(latest.id), listedOf(previous.id)]);
+    if (!next.pages.length && !before.pages.length) return { comparable: false as const, reason: "No listed pages or links were found on either capture." };
+    const listingUrl = typeof latestStructure.canonical_url === "string" && latestStructure.canonical_url ? latestStructure.canonical_url : source.canonicalUrl;
+    const diff = diffPageLists({
+      previous: before.pages, next: next.pages, basis: next.basis, listingUrl,
+      storedUrls: await this.repository.storedEvidenceUrls(source.companyId),
+    });
+    return {
+      comparable: true as const,
+      latest: { evidenceId: latest.id, retrievedAt: latest.retrievedAt },
+      previous: { evidenceId: previous.id, retrievedAt: previous.retrievedAt },
+      ...diff,
     };
   }
 

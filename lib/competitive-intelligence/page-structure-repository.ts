@@ -115,6 +115,14 @@ export class D1PageStructureRepository {
     return results;
   }
 
+  /** In-content and call-to-action links to the same site, in page order (site chrome is not stored). */
+  async sameSiteLinks(evidenceId: string): Promise<Array<{ href: string; text: string }>> {
+    if (!(await this.ready())) return [];
+    const { results } = await this.db.prepare("SELECT href, text FROM ci_page_links WHERE evidence_id = ? AND same_site = 1 AND kind IN ('content', 'cta') ORDER BY ordinal")
+      .bind(evidenceId).all<{ href: string; text: string }>();
+    return results;
+  }
+
   private multiInsert(table: string, columns: string[], rows: unknown[][]): D1PreparedStatement[] {
     const perStatement = Math.max(1, Math.floor(MAX_PARAMS / columns.length));
     const statements: D1PreparedStatement[] = [];
