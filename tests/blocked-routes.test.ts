@@ -71,6 +71,8 @@ test("a blocked host is re-probed directly only once a week", () => {
   assert.equal(shouldTryDirect(null, now), true);
   assert.equal(shouldTryDirect({ ...blocked(null), state: "ok" }, now), true);
   assert.equal(shouldTryDirect(blocked(nextDirectRetryAt(now)), now), false);
+  // A person pressing Capture now is waiting for the real page: re-probe even before the weekly date.
+  assert.equal(shouldTryDirect(blocked(nextDirectRetryAt(now)), now, { userInitiated: true }), true);
   assert.equal(shouldTryDirect(blocked(nextDirectRetryAt(new Date(now.getTime() - BLOCKED_RETRY_MS))), now), true);
   assert.equal(BLOCKED_RETRY_MS, 7 * 24 * 3_600_000);
 });

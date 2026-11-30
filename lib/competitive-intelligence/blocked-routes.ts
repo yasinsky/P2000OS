@@ -42,8 +42,13 @@ export interface HostRouteEntry {
   nextDirectRetryAt: string | null;
 }
 
-/** Skip the direct fetch while a blocked host's weekly re-probe is not yet due. */
-export function shouldTryDirect(entry: HostRouteEntry | null, now: Date) {
+/**
+ * Skip the direct fetch while a blocked host's weekly re-probe is not yet due, unless a person
+ * asked for this capture themselves: they are waiting for the real page, and a transport fixed
+ * since the last weekly probe would otherwise stay unused for up to a week.
+ */
+export function shouldTryDirect(entry: HostRouteEntry | null, now: Date, options: { userInitiated?: boolean } = {}) {
+  if (options.userInitiated) return true;
   if (!entry || entry.state !== "blocked" || !entry.nextDirectRetryAt) return true;
   return Date.parse(entry.nextDirectRetryAt) <= now.getTime();
 }
