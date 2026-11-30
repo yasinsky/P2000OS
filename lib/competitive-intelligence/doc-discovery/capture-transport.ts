@@ -1,3 +1,4 @@
+import { FIRECRAWL_INTEGRATION_TAG } from "../firecrawl-integration";
 import {
   CAPTURE_PROVIDERS,
   DocDiscoveryError,
@@ -89,7 +90,7 @@ export function createFirecrawlCaptureTransport(client: FirecrawlMapClient, secr
     provider: "firecrawl",
     async mapStructure(rootUrl, { limit }) {
       try {
-        const result = await client.map(rootUrl, { limit, sitemap: "include", integration: "pmm-os" });
+        const result = await client.map(rootUrl, { limit, sitemap: "include", integration: FIRECRAWL_INTEGRATION_TAG });
         const entries = (result.links ?? []).map((link) => ({ url: link.url, title: link.title ?? null, description: link.description ?? null }));
         return { entries, structureSource: "sitemap", transport: "firecrawl", httpStatus: 200, body: "", retryAfterMs: null };
       } catch (error) {
@@ -104,7 +105,7 @@ export function createFirecrawlCaptureTransport(client: FirecrawlMapClient, secr
       try {
         const doc = await client.scrape(url, {
           formats: ["rawHtml", "markdown"], onlyMainContent: false, maxAge: 0, timeout: 15_000,
-          proxy: FIRECRAWL_PROXY_BY_LEVEL[level], integration: "pmm-os",
+          proxy: FIRECRAWL_PROXY_BY_LEVEL[level], integration: FIRECRAWL_INTEGRATION_TAG,
         });
         const body = doc.rawHtml ?? doc.html ?? doc.markdown ?? "";
         return {

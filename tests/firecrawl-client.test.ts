@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
 import { FIRECRAWL_SDK_MAX_RETRIES, createFirecrawlSdkClient } from "../lib/competitive-intelligence/firecrawl-client";
+import { FIRECRAWL_INTEGRATION_TAG } from "../lib/competitive-intelligence/firecrawl-integration";
 
 test("the Firecrawl SDK client actually sends the request (maxRetries 0 sends nothing)", async () => {
   assert.ok(FIRECRAWL_SDK_MAX_RETRIES >= 1);
@@ -22,4 +23,8 @@ test("the Firecrawl SDK client actually sends the request (maxRetries 0 sends no
   } finally {
     server.close();
   }
+});
+
+test("the integration tag is one Firecrawl accepts (custom tags must start with an underscore)", () => {
+  assert.match(FIRECRAWL_INTEGRATION_TAG, /^_.+$/);
 });
