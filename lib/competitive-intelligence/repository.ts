@@ -37,6 +37,7 @@ import { STATEMENT_SENTIMENT_UPSERT_SQL, isSentiment, type SentimentRecord } fro
 import { buildCascadeDelete, type ArchiveEntity, type ArchivedItem, type ForeignKey } from "./archive";
 import { enforceActiveOrganisationLimit, latestSuccessfulUpdate } from "./portfolio";
 import { markProcessedStatements, type CiEvidenceProduct, type CiEvidenceProductLink } from "./evidence-products";
+import { D1NamedThingRepository } from "./named-things-repository";
 import { D1SignalRepository } from "./signals-repository";
 import { D1PageStructureRepository } from "./page-structure-repository";
 import { recordPageStructureShadow } from "./page-structure-shadow";
@@ -471,6 +472,13 @@ export class D1CompetitiveIntelligenceRepository {
   get signals(): D1SignalRepository {
     this.signalRepository ??= new D1SignalRepository(this.db, this);
     return this.signalRepository;
+  }
+
+  private namedThingRepository?: D1NamedThingRepository;
+  /** Names a company gives its products and projects, and where they were read (migration 0065). */
+  get namedThings(): D1NamedThingRepository {
+    this.namedThingRepository ??= new D1NamedThingRepository(this.db);
+    return this.namedThingRepository;
   }
 
   private entityRepository?: D1EntityRepository;
