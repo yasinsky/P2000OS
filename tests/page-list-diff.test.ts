@@ -47,5 +47,12 @@ test("added pages we already hold are counted separately", () => {
     basis: "items", listingUrl, storedUrls: ["https://www.example.com/solutions/b"],
   });
   assert.equal(diff.addedAlreadyStored, 1);
-  assert.equal(diff.summary, "2 new pages (1 not yet stored).");
+  assert.equal(diff.summary, "2 new pages (1 not stored yet).");
+});
+
+test("summary wording: all stored, nothing listed", () => {
+  const stored = diffPageLists({ previous: [page("/solutions/a")], next: [page("/solutions/a"), page("/solutions/b")], basis: "items", listingUrl, storedUrls: ["https://www.example.com/solutions/b"] });
+  assert.equal(stored.summary, "1 new page (already stored).");
+  const empty = diffPageLists({ previous: [], next: [], basis: "links", listingUrl });
+  assert.equal(empty.summary, "", "nothing listed on either capture: say nothing");
 });

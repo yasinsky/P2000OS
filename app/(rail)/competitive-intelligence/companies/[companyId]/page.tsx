@@ -519,7 +519,7 @@ async function SourcesTab({ companyId, active, category }: { companyId: string; 
       .map(async (row) => {
         try {
           const change = await service.pageListChange(row.id);
-          if (change.comparable) changes.set(row.id, `${change.summary} Compared with ${formatCiDate(change.previous.retrievedAt)}.`);
+          if (change.comparable && change.summary) changes.set(row.id, `${change.summary} Compared with ${formatCiDate(change.previous.retrievedAt)}.`);
         } catch (error) { logFailure("page", "company.page_list_change", error); }
       }));
   }
