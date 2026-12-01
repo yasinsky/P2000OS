@@ -115,20 +115,30 @@ export interface CoverageCell {
   updatedAt: string | null;
   /** The address being watched, for a monitored release-notes lane. */
   monitoredUrl: string | null;
+  /** True when the lane counts as monitored because the company already has that source, with no workstream behind it. */
+  derived: boolean;
 }
 
 export interface CoverageRow { companyId: string; companyName: string; hasWebsite: boolean; lanes: CoverageCell[] }
 
 /** One row per company with each startable lane's state, null when nothing was ever started. */
-export function coverageRows(companies: ReadonlyArray<{ id: string; name: string; hasWebsite: boolean }>, workstreams: readonly DiscoveryWorkstream[]): CoverageRow[] {
+export function coverageRows(
+  companies: ReadonlyArray<{ id: string; name: string; hasWebsite: boolean }>,
+  workstreams: readonly DiscoveryWorkstream[],
+  /** A company's monitored release-notes source found before discovery existed, by company id. It counts as the lane being covered. */
+  existingReleaseNotes: ReadonlyMap<string, { url: string; updatedAt: string }> = new Map(),
+): CoverageRow[] {
   return companies.map((company) => ({
     companyId: company.id, companyName: company.name, hasWebsite: company.hasWebsite,
     lanes: STARTABLE_LANES.map((lane): CoverageCell => {
       const found = workstreams.find((item) => item.companyId === company.id && item.lane === lane);
+      const existing = lane === "release_notes" && (!found || found.state === "proposed") ? existingReleaseNotes.get(company.id) : undefined;
+      if (existing) return { lane, state: "monitoring", workstreamId: found?.id ?? null, dismissedReason: null, updatedAt: existing.updatedAt, monitoredUrl: existing.url, derived: true };
       return {
         lane, state: found?.state ?? null, workstreamId: found?.id ?? null, dismissedReason: found?.dismissedReason ?? null,
         updatedAt: found?.updatedAt ?? null,
         monitoredUrl: found?.state === "monitoring" ? ((found.chosen[0] as { url?: string } | undefined)?.url ?? null) : null,
+        derived: false,
       };
     }),
   }));

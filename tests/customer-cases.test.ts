@@ -150,3 +150,21 @@ test("upkeep collects the next stories for a monitored directory once a month, a
     assert.equal((await repository.get(workstream.id))?.state, "stale");
   } finally { await mf.dispose(); }
 });
+
+test("a directory the company already monitors is adopted instead of reported as not found", async () => {
+  const { mf, repository } = await open();
+  try {
+    const result = await proposeCustomerCases(casesDeps(repository, {
+      existingCanonicalUrls: new Set(["https://vicosight.com/customers"]),
+      existingSourceAt: async (url) => (url === "https://vicosight.com/customers" ? { id: "src-9", url, label: "Customers" } : null),
+    }), { origin: "on_demand" });
+    assert.equal(result.adopted, true);
+    assert.equal(result.workstream.state, "monitoring");
+    assert.equal((result.workstream.chosen[0] as { sourceId: string }).sourceId, "src-9");
+    assert.equal((result.workstream.chosen[0] as { stories: number }).stories, 3);
+
+    // Without an existing source the same page is simply found.
+    const fresh = await proposeCustomerCases(casesDeps(repository), { origin: "on_demand", refresh: true });
+    assert.equal(fresh.adopted, undefined);
+  } finally { await mf.dispose(); }
+});

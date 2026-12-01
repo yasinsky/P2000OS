@@ -130,3 +130,26 @@ test("confirm registers a monthly source once, accepts an already-monitored addr
     await assert.rejects(confirmReleaseNotes(deps, { workstreamId: workstream.id, url: "https://vicosight.com/changelog" }), /not waiting/);
   } finally { await mf.dispose(); }
 });
+
+test("a company that already monitors its release notes is settled without a search, even from a waiting empty proposal", async () => {
+  const { mf, repository } = await open();
+  try {
+    let searches = 0;
+    const base = {
+      repository, company, existingCanonicalUrls: new Set<string>(), now,
+      search: async () => { searches++; return []; },
+      readPage: async () => null,
+    };
+    // Discovery ran before the existing source was noticed: nothing found, waiting for a decision.
+    const waiting = await proposeReleaseNotes(base, { origin: "on_demand" });
+    assert.equal(waiting.workstream.state, "awaiting_confirm");
+    const searchesBefore = searches;
+
+    const adopted = await proposeReleaseNotes({ ...base, existingSource: async () => ({ id: "src-old", url: "https://vicosight.com/release-notes", label: "Release notes" }) }, { origin: "on_demand", refresh: true });
+    assert.equal(adopted.adopted, true);
+    assert.equal(adopted.workstream.state, "monitoring");
+    assert.equal((adopted.workstream.chosen[0] as { sourceId: string; entered: string }).sourceId, "src-old");
+    assert.equal((adopted.workstream.chosen[0] as { entered: string }).entered, "existing");
+    assert.equal(searches, searchesBefore, "no search was spent");
+  } finally { await mf.dispose(); }
+});

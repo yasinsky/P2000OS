@@ -2,6 +2,7 @@ import { providerKey } from "../../credentials/runtime";
 import { getCiRepository } from "../repository";
 import { getCompetitiveIntelligenceService } from "../service";
 import { CiValidationError } from "../types";
+import { sameAddress } from "./customer-cases";
 import { readHtml } from "./gated-downloads-wiring";
 import { confirmCustomerCases, proposeCustomerCases, type CasesConfirmDeps, type CasesDeps, type CasesProposeResult } from "./customer-cases-flow";
 import type { DiscoveryOrigin } from "./lifecycle";
@@ -18,6 +19,10 @@ export async function proposeCustomerCasesFor(companyId: string, options: { orig
   const deps: CasesDeps = {
     repository: getDiscoveryRepository(), company,
     existingCanonicalUrls: new Set(existing.map((source) => source.canonicalUrl)),
+    existingSourceAt: async (url) => {
+      const found = existing.find((source) => sameAddress(source.canonicalUrl, url) && source.enabled);
+      return found ? { id: found.id, url: found.url, label: found.label } : null;
+    },
     readHtml,
     ...(providerKey("tavily") ? { search: async ({ query, domain }) => tavilySearch({ query, domain }) } : {}),
     now: () => new Date().toISOString(),
