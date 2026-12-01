@@ -6,8 +6,8 @@ import { Button, Pill, type PillTone } from "./primitives";
 import { WorkingContextLink as Link } from "./working-context-link";
 
 const BASE = "/api/v1/competitive-intelligence/discovery";
-const LANE_PATH: Record<string, string> = { release_notes: "/release-notes", gated_downloads: "/gated-downloads" };
-const LANE_LABEL: Record<string, string> = { release_notes: "Release notes", gated_downloads: "Downloadable content" };
+const LANE_PATH: Record<string, string> = { release_notes: "/release-notes", customer_cases: "/customer-cases", gated_downloads: "/gated-downloads" };
+const LANE_LABEL: Record<string, string> = { release_notes: "Release notes", customer_cases: "Customer stories", gated_downloads: "Downloadable content" };
 const STATE_LABEL: Record<string, string> = {
   proposed: "Looking", awaiting_confirm: "Waiting for you", monitoring: "Monitored", awaiting_manual: "Needs a sign-up", awaiting_file: "Waiting for the file",
   done: "Done", dismissed: "Left out", snoozed: "Snoozed", stale: "Out of date", failed: "Needs attention",

@@ -36,6 +36,7 @@ export function DiscoveryStartForm({ companies, selected }: { companies: Array<{
         </select>
       </label>
       <Button variant="outlined" disabled={busy !== null || !company?.hasWebsite} onClick={() => void run("/release-notes", "notes")}>{busy === "notes" ? "Searching…" : "Find release notes"}</Button>
+      <Button variant="outlined" disabled={busy !== null || !company?.hasWebsite} onClick={() => void run("/customer-cases", "cases")}>{busy === "cases" ? "Looking…" : "Find customer stories"}</Button>
       <Button variant="outlined" disabled={busy !== null || !company?.hasWebsite} onClick={() => void run("/gated-downloads", "downloads")}>{busy === "downloads" ? "Looking…" : "Find downloadable content"}</Button>
       {company && !company.hasWebsite ? <p className="text-ink-muted">Add this company&apos;s website first.</p> : null}
       {message ? <p role="status" className="text-ink-muted">{message}</p> : null}

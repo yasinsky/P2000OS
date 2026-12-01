@@ -20,9 +20,11 @@ export interface MaintenanceDeps {
   sourceState: (sourceId: string) => Promise<{ enabled: boolean; monitoringState: string } | null>;
   /** Looks for new downloads for a finished workstream. Resolves with how many new candidates were proposed. */
   recheckDownloads: (workstream: DiscoveryWorkstream) => Promise<{ proposed: number }>;
+  /** Captures the next batch of stories from a monitored customer-stories directory. Optional: without it nothing is collected. */
+  collectStories?: (workstream: DiscoveryWorkstream) => Promise<{ captured: number }>;
 }
 
-export interface MaintenanceSummary { woken: number; staleManual: number; staleSource: number; rechecked: number; proposed: number; errors: number }
+export interface MaintenanceSummary { woken: number; staleManual: number; staleSource: number; rechecked: number; proposed: number; collected: number; errors: number }
 
 /** Why a monitored release-notes workstream no longer counts as monitored; null when it still does. */
 export async function sourceProblem(deps: Pick<MaintenanceDeps, "sourceState">, workstream: DiscoveryWorkstream): Promise<string | null> {
@@ -44,7 +46,7 @@ export function dueForRecheck(workstreams: readonly DiscoveryWorkstream[], lastL
 }
 
 export async function runMaintenance(deps: MaintenanceDeps): Promise<MaintenanceSummary> {
-  const summary: MaintenanceSummary = { woken: 0, staleManual: 0, staleSource: 0, rechecked: 0, proposed: 0, errors: 0 };
+  const summary: MaintenanceSummary = { woken: 0, staleManual: 0, staleSource: 0, rechecked: 0, proposed: 0, collected: 0, errors: 0 };
   if (!(await deps.repository.ready())) return summary;
   const now = deps.now();
   summary.woken = (await deps.repository.wakeSnoozed(now)).length;
@@ -55,7 +57,7 @@ export async function runMaintenance(deps: MaintenanceDeps): Promise<Maintenance
       if (manualStepIsStale(item.state, item.updatedAt, now)) {
         await deps.repository.transition(item.id, "mark_stale", { now, detail: { reason: "No file arrived for 30 days." } });
         summary.staleManual += 1;
-      } else if (item.lane === "release_notes" && item.state === "monitoring") {
+      } else if ((item.lane === "release_notes" || item.lane === "customer_cases") && item.state === "monitoring") {
         const problem = await sourceProblem(deps, item);
         if (problem) { await deps.repository.transition(item.id, "mark_stale", { now, detail: { reason: problem } }); summary.staleSource += 1; }
       }
@@ -78,11 +80,31 @@ export async function runMaintenance(deps: MaintenanceDeps): Promise<Maintenance
       console.error("discovery_recheck_failed", item.id, error instanceof Error ? error.message : error);
     }
   }
+
+  if (deps.collectStories) {
+    const monitored = (await deps.repository.list({ states: ["monitoring"] })).filter((item) => item.lane === "customer_cases");
+    const lastCollect = new Map<string, string | null>();
+    for (const item of monitored) lastCollect.set(item.id, await deps.repository.lastEventAt(item.id, ["stories_collected"]));
+    const cutoff = addDays(now, -RECHECK_INTERVAL_DAYS);
+    const due = monitored.filter((item) => (lastCollect.get(item.id) ?? item.updatedAt) <= cutoff)
+      .sort((a, b) => (lastCollect.get(a.id) ?? a.updatedAt).localeCompare(lastCollect.get(b.id) ?? b.updatedAt))
+      .slice(0, MAX_RECHECKS_PER_RUN);
+    for (const item of due) {
+      try {
+        const result = await deps.collectStories(item);
+        await deps.repository.annotate(item.id, { kind: "stories_collected", now, detail: { captured: result.captured } });
+        summary.collected += result.captured;
+      } catch (error) {
+        summary.errors += 1;
+        console.error("discovery_collect_failed", item.id, error instanceof Error ? error.message : error);
+      }
+    }
+  }
   return summary;
 }
 
 /** Lanes a person can start today: the ones that have a finder. */
-export const STARTABLE_LANES: readonly DiscoveryLane[] = ["release_notes", "gated_downloads"];
+export const STARTABLE_LANES: readonly DiscoveryLane[] = ["release_notes", "customer_cases", "gated_downloads"];
 
 export interface CoverageCell {
   lane: DiscoveryLane;

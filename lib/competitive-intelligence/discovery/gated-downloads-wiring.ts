@@ -13,7 +13,7 @@ import { getDiscoveryRepository } from "./server";
 
 /** Production wiring for the gated-downloads lane: the shared page reader, bounded file capture, Dataset Files storage. */
 
-async function readHtml(url: string) {
+export async function readHtml(url: string) {
   try {
     const document = await acquirePublicDocument(url);
     return { html: document.originalContent, finalUrl: document.finalUrl };

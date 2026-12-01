@@ -1,4 +1,5 @@
 import { workspaceDb } from "../../workspace/server";
+import { collectStoriesFor } from "./customer-cases-wiring";
 import { proposeGatedDownloadsFor } from "./gated-downloads-wiring";
 import { runMaintenance, type MaintenanceSummary } from "./maintenance";
 import { getDiscoveryRepository } from "./server";
@@ -16,6 +17,10 @@ export async function runDiscoveryMaintenance(): Promise<MaintenanceSummary> {
     async recheckDownloads(workstream) {
       const result = await proposeGatedDownloadsFor(workstream.companyId, { origin: "monthly", refresh: true, onlyNew: true });
       return { proposed: result.candidates.length };
+    },
+    async collectStories(workstream) {
+      const sourceId = (workstream.chosen[0] as { sourceId?: string } | undefined)?.sourceId;
+      return sourceId ? { captured: (await collectStoriesFor(sourceId, { capture: false })).captured } : { captured: 0 };
     },
   });
 }

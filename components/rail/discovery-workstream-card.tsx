@@ -10,6 +10,8 @@ const BASE = "/api/v1/competitive-intelligence/discovery";
 
 export interface CardCandidate {
   url: string; label: string; tier: string; score: number; reasons: string[]; snippet?: string; identity?: string;
+  /** Customer cases: stories listed in the directory, and a few of their titles. */
+  stories?: number; paginated?: boolean; samples?: string[]; firstCollected?: number;
   /** Gated downloads. */
   title?: string; assetType?: string; assetTypeLabel?: string; gate?: "direct" | "form" | "unknown"; landingUrl?: string | null;
   status?: "saved" | "needs_manual"; failure?: string;
@@ -48,8 +50,9 @@ export function DiscoveryWorkstreamCard({ item }: { item: CardWorkstream }) {
     finally { setBusy(null); }
   }
   const person = (action: string, reason?: string) => act(action, () => post(`/workstreams/${encodeURIComponent(item.id)}`, { action, reason }));
-  const confirm = (url: string) => act(`confirm:${url}`, () => post("/release-notes/confirm", { workstreamId: item.id, url }));
-  const search = () => act("search", () => post("/release-notes", { companyId: item.companyId, refresh: true }));
+  const laneBase = item.lane === "customer_cases" ? "/customer-cases" : "/release-notes";
+  const confirm = (url: string) => act(`confirm:${url}`, () => post(`${laneBase}/confirm`, { workstreamId: item.id, url }));
+  const search = () => act("search", () => post(laneBase, { companyId: item.companyId, refresh: true }));
   const searchDownloads = () => act("search", () => post("/gated-downloads", { companyId: item.companyId, refresh: true }));
   const choose = () => act("choose", () => post("/gated-downloads/choose", { workstreamId: item.id, urls: [...picked] }));
   const toggle = (url: string) => setPicked((current) => { const next = new Set(current); if (next.has(url)) next.delete(url); else if (next.size < 3) next.add(url); return next; });
@@ -62,17 +65,18 @@ export function DiscoveryWorkstreamCard({ item }: { item: CardWorkstream }) {
         <Pill tone={item.state === "monitoring" || item.state === "done" ? "success" : item.state === "failed" ? "danger" : item.state === "dismissed" || item.state === "snoozed" ? "neutral" : "warning"}>{item.stateLabel}</Pill>
       </div>
 
-      {waiting && item.lane === "release_notes" ? (
+      {waiting && (item.lane === "release_notes" || item.lane === "customer_cases") ? (
         <div className="mt-3 grid gap-3">
-          {item.candidates.length === 0 ? <p className="text-ink-muted">Nothing was found. Enter the address if you know it, or say this company does not publish release notes.</p> : (
+          {item.candidates.length === 0 ? <p className="text-ink-muted">{item.lane === "customer_cases" ? "No page listing customer stories was found. Enter the address if you know it, or say this company does not publish customer stories." : "Nothing was found. Enter the address if you know it, or say this company does not publish release notes."}</p> : (
             <ul className="grid gap-2">
               {item.candidates.map((candidate) => (
                 <li key={candidate.url} className="rounded border border-line p-2">
                   <a href={candidate.url} target="_blank" rel="noreferrer" className="break-all text-brand-ink underline">{candidate.url}</a>
                   <p className="mt-1 text-xs text-ink-muted">{TIER_LABEL[candidate.tier] ?? candidate.tier}{candidate.identity === "ambiguous" ? " · check this is the right company" : ""}{candidate.identity === "unread" ? " · could not be opened just now" : ""}</p>
                   {candidate.snippet ? <p className="mt-1 text-xs">{candidate.snippet}</p> : null}
+                  {candidate.stories ? <p className="mt-1 text-xs">{candidate.stories}{candidate.paginated ? "+" : ""} customer stories listed{candidate.samples?.length ? `, such as ${candidate.samples.join("; ")}` : ""}.</p> : null}
                   <p className="mt-1 text-xs text-ink-muted">{candidate.reasons.slice(0, 3).join(" · ")}</p>
-                  <div className="mt-2"><Button disabled={busy !== null} onClick={() => void confirm(candidate.url)}>{busy === `confirm:${candidate.url}` ? "Saving…" : "This is right, check it monthly"}</Button></div>
+                  <div className="mt-2"><Button disabled={busy !== null} onClick={() => void confirm(candidate.url)}>{busy === `confirm:${candidate.url}` ? "Saving…" : item.lane === "customer_cases" ? "This is right, collect and check monthly" : "This is right, check it monthly"}</Button></div>
                 </li>
               ))}
             </ul>
@@ -85,7 +89,7 @@ export function DiscoveryWorkstreamCard({ item }: { item: CardWorkstream }) {
           </div>
           <div className="flex flex-wrap gap-2">
             <Button variant="outlined" disabled={busy !== null} onClick={() => void search()}>{busy === "search" ? "Searching…" : "Search again"}</Button>
-            <Button variant="text" disabled={busy !== null} onClick={() => void person("dismiss", "not_published")}>No release notes published</Button>
+            <Button variant="text" disabled={busy !== null} onClick={() => void person("dismiss", "not_published")}>{item.lane === "customer_cases" ? "No customer stories published" : "No release notes published"}</Button>
             <Button variant="text" disabled={busy !== null} onClick={() => void person("dismiss", "excluded_by_user")}>Leave this out for now</Button>
             <Button variant="text" disabled={busy !== null} onClick={() => void person("snooze")}>Ask me later</Button>
           </div>
@@ -146,6 +150,7 @@ export function DiscoveryWorkstreamCard({ item }: { item: CardWorkstream }) {
       ) : null}
 
       {item.state === "monitoring" && item.monitoredUrl ? <p className="mt-2 break-all text-ink-muted">Checked monthly: {item.monitoredUrl}</p> : null}
+      {item.state === "monitoring" && item.lane === "customer_cases" && typeof item.chosen[0]?.firstCollected === "number" ? <p className="mt-1 text-xs text-ink-muted">{item.chosen[0].firstCollected > 0 ? `${item.chosen[0].firstCollected} stories were collected. The next ones are collected monthly.` : "No stories could be collected yet. It will be tried again monthly."}</p> : null}
       {item.state === "dismissed" ? <p className="mt-2 text-ink-muted">{item.dismissedReason === "not_published" ? "This company does not publish this." : "Left out by you."} It no longer counts as a gap.</p> : null}
       {item.state === "stale" ? <p className="mt-2 text-warning">{item.staleReason} Reopen it to decide again, or leave it out.</p> : null}
       {item.state === "stale" ? <div className="mt-2"><Button variant="text" disabled={busy !== null} onClick={() => void person("dismiss", "excluded_by_user")}>Leave this out</Button></div> : null}
