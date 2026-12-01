@@ -6,6 +6,7 @@
  * text; a window already read with the same hash is not read again.
  */
 import { normalizeEvidenceText } from "./content";
+import { historyCutoff, windowIsHistorical } from "./history-cutoff";
 import { CI_PROFILE_EVIDENCE_SPAN_LIMITS, splitEvidenceLine, type ProfileScanEvidenceDocument } from "./profile-scan";
 
 export const WINDOW_MAX_CHARS = 40_000;
@@ -92,9 +93,11 @@ export interface WindowSelection {
  * Picks the windows an extraction call reads: those not covered with the same hash, in page order,
  * until the call's character or line budget is used. At least one window is always taken.
  */
-export function selectWindows(documents: ProfileScanEvidenceDocument[], coverage: WindowCoverage | null): WindowSelection {
+export function selectWindows(documents: ProfileScanEvidenceDocument[], coverage: WindowCoverage | null, now?: Date): WindowSelection {
   const all = documents.map((document) => evidenceWindows(document));
-  const isPending = (window: EvidenceWindow) => coverage?.get(window.evidenceId)?.get(window.index) !== window.hash;
+  // A window of older history than the cutoff is not read, and does not keep its page waiting.
+  const isPending = (window: EvidenceWindow) => coverage?.get(window.evidenceId)?.get(window.index) !== window.hash
+    && !(now && windowIsHistorical(window.document.normalizedContent, window.index, now));
   const selected: EvidenceWindow[] = [];
   let chars = 0;
   let spans = 0;
@@ -151,14 +154,17 @@ export function mentionsProduct(text: string, products: string[]) {
  */
 export function listingDocument(
   document: ProfileScanEvidenceDocument,
-  input: { mode: "titles" | "lead" | "products"; items: ListingItemInput[]; products?: string[] },
+  input: { mode: "titles" | "lead" | "products"; items: ListingItemInput[]; products?: string[]; now?: Date },
 ): ProfileScanEvidenceDocument | null {
   const all = input.items
     .map((item) => ({ title: squash(item.title).slice(0, LISTING_TITLE_MAX), dateIso: item.dateIso, teaser: squash(item.teaser ?? "") }))
     .filter((item) => item.title);
   if (all.length < 3) return null;
   const products = input.products ?? [];
-  const chosen = input.mode === "products" && products.length ? all.filter((item) => mentionsProduct(`${item.title} ${item.teaser}`, products)) : all;
+  const cutoff = input.now ? historyCutoff(input.now) : null;
+  // An item dated before the cutoff is history; an undated item stays.
+  const recent = cutoff ? all.filter((item) => !item.dateIso || item.dateIso.slice(0, 10) >= cutoff || (item.dateIso.length === 7 && `${item.dateIso}-31` >= cutoff)) : all;
+  const chosen = input.mode === "products" && products.length ? recent.filter((item) => mentionsProduct(`${item.title} ${item.teaser}`, products)) : recent;
   const lead = input.mode === "lead" ? LISTING_LEAD_MAX : input.mode === "products" ? LISTING_PRODUCT_LEAD_MAX : 0;
   const kept = chosen.slice(0, LISTING_MAX_ITEMS).map((item) => ({
     line: lead && item.teaser && !item.title.includes(item.teaser) ? `${item.title} ${item.teaser}`.slice(0, item.title.length + 1 + lead) : item.title,
