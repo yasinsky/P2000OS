@@ -150,7 +150,7 @@ export function DiscoveryWorkstreamCard({ item }: { item: CardWorkstream }) {
       ) : null}
 
       {item.state === "monitoring" && item.monitoredUrl ? <p className="mt-2 break-all text-ink-muted">Checked monthly: {item.monitoredUrl}</p> : null}
-      {item.state === "monitoring" && item.lane === "customer_cases" && typeof item.chosen[0]?.firstCollected === "number" ? <p className="mt-1 text-xs text-ink-muted">{item.chosen[0].firstCollected > 0 ? `${item.chosen[0].firstCollected} stories were collected. The next ones are collected monthly.` : "No stories could be collected yet. It will be tried again monthly."}</p> : null}
+      {item.state === "monitoring" && item.lane === "customer_cases" && typeof item.chosen[0]?.firstCollected === "number" ? <p className="mt-1 text-xs text-ink-muted">{item.chosen[0].firstCollected > 0 ? `${item.chosen[0].firstCollected} stories were collected. The next ones are collected monthly.` : "No stories could be collected yet. It will be tried again monthly."} <a href={`/competitive-intelligence/customer-stories?company=${encodeURIComponent(item.companyId)}`} className="text-brand-ink underline">View stories</a></p> : null}
       {item.state === "dismissed" ? <p className="mt-2 text-ink-muted">{item.dismissedReason === "not_published" ? "This company does not publish this." : "Left out by you."} It no longer counts as a gap.</p> : null}
       {item.state === "stale" ? <p className="mt-2 text-warning">{item.staleReason} Reopen it to decide again, or leave it out.</p> : null}
       {item.state === "stale" ? <div className="mt-2"><Button variant="text" disabled={busy !== null} onClick={() => void person("dismiss", "excluded_by_user")}>Leave this out</Button></div> : null}
