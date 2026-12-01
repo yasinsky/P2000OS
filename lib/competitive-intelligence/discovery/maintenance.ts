@@ -84,13 +84,31 @@ export async function runMaintenance(deps: MaintenanceDeps): Promise<Maintenance
 /** Lanes a person can start today: the ones that have a finder. */
 export const STARTABLE_LANES: readonly DiscoveryLane[] = ["release_notes", "gated_downloads"];
 
-export interface CoverageRow { companyId: string; companyName: string; hasWebsite: boolean; lanes: Array<{ lane: DiscoveryLane; state: DiscoveryWorkstream["state"] | null }> }
+export interface CoverageCell {
+  lane: DiscoveryLane;
+  state: DiscoveryWorkstream["state"] | null;
+  workstreamId: string | null;
+  dismissedReason: DiscoveryWorkstream["dismissedReason"];
+  /** When the workstream last changed. */
+  updatedAt: string | null;
+  /** The address being watched, for a monitored release-notes lane. */
+  monitoredUrl: string | null;
+}
+
+export interface CoverageRow { companyId: string; companyName: string; hasWebsite: boolean; lanes: CoverageCell[] }
 
 /** One row per company with each startable lane's state, null when nothing was ever started. */
 export function coverageRows(companies: ReadonlyArray<{ id: string; name: string; hasWebsite: boolean }>, workstreams: readonly DiscoveryWorkstream[]): CoverageRow[] {
   return companies.map((company) => ({
     companyId: company.id, companyName: company.name, hasWebsite: company.hasWebsite,
-    lanes: STARTABLE_LANES.map((lane) => ({ lane, state: workstreams.find((item) => item.companyId === company.id && item.lane === lane)?.state ?? null })),
+    lanes: STARTABLE_LANES.map((lane): CoverageCell => {
+      const found = workstreams.find((item) => item.companyId === company.id && item.lane === lane);
+      return {
+        lane, state: found?.state ?? null, workstreamId: found?.id ?? null, dismissedReason: found?.dismissedReason ?? null,
+        updatedAt: found?.updatedAt ?? null,
+        monitoredUrl: found?.state === "monitoring" ? ((found.chosen[0] as { url?: string } | undefined)?.url ?? null) : null,
+      };
+    }),
   }));
 }
 

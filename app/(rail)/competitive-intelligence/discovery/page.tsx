@@ -7,7 +7,7 @@ import { DISCOVERY_LANES, DISCOVERY_LANE_LABELS, DISCOVERY_STATE_LABELS, isWaiti
 import { ASSET_TYPE_LABELS, type AssetType } from "../../../../lib/competitive-intelligence/discovery/gated-downloads";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
 import { DiscoveryCoverage } from "../../../../components/rail/discovery-coverage";
-import { coverageRows, coverageSummary } from "../../../../lib/competitive-intelligence/discovery/maintenance";
+import { loadDiscoveryCoverage } from "../../../../lib/competitive-intelligence/discovery/coverage-server";
 import { DiscoveryStartForm } from "../../../../components/rail/discovery-start-form";
 import { getDiscoveryRepository } from "../../../../lib/competitive-intelligence/discovery/server";
 
@@ -28,8 +28,7 @@ export default async function ContentDiscoveryPage({ searchParams }: { searchPar
     const reason = (await repository.latestDetail(item.id, "mark_stale"))?.reason;
     staleReasons.set(item.id, typeof reason === "string" ? reason : "It has been waiting too long.");
   }
-  const rows = coverageRows(companies, everything);
-  const { covered, total } = coverageSummary(rows);
+  const coverage = ready && !company ? await loadDiscoveryCoverage() : null;
   const surveys = new Map<string, CardWorkstream["survey"]>();
   for (const item of all.filter((entry) => entry.lane === "gated_downloads" && entry.state === "awaiting_confirm")) {
     const survey = (await repository.latestDetail(item.id, "propose"))?.survey as (Record<string, unknown> & { byType?: Record<string, number> }) | undefined;
@@ -62,7 +61,7 @@ export default async function ContentDiscoveryPage({ searchParams }: { searchPar
         <>
           <DiscoveryBatchButton />
           <DiscoveryStartForm companies={companies} selected={company ?? null} />
-          {!company ? <DiscoveryCoverage rows={rows} covered={covered} total={total} /> : null}
+          {coverage ? <DiscoveryCoverage rows={coverage.rows} covered={coverage.covered} total={coverage.total} heading="Baseline coverage" /> : null}
           {DISCOVERY_LANES.map((lane) => {
             const items = waiting.filter((card) => card.lane === lane);
             if (!items.length) return null;

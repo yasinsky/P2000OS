@@ -128,3 +128,9 @@ Built: a daily upkeep job (`discovery/maintenance.ts`, run by the existing 05:00
 Nudges are in the app, never automatic spend: the discovery page shows "Baseline coverage: X of Y company lanes decided" with a Find button per undecided company lane, out-of-date items show why and offer Reopen or Leave out, and the Issue Center keeps counting waiting workstreams.
 
 Not done: a Slack nudge. The bot cannot open a direct message today (no proactive messaging); adding it needs a new Slack permission and your approval, and is left out deliberately. Customer cases has a lane name but no finder yet.
+
+## Phase 7 status: coverage panel in Dataset and on the company page
+
+Built: one panel (`discovery-coverage.tsx`, fed by `coverage-server.ts`) shows each company's release-notes and downloadable-content lane with its state, the address being watched, and for a lane left out why ("Left out by you" or "This company does not publish it") and since when, with Reopen. An undecided lane offers Find, "Does not publish this" and "Leave out", so a lane can be excluded without running a search. The panel is mounted in three places: Dataset -> Sources -> Coverage ("Content discovery" card, respects the company scope), each company's Sources tab (`#content-discovery`, the anchor earlier links already pointed at), and the discovery page (baseline coverage). Reopening a left-out lane returns it to "Waiting for you" on the discovery page.
+
+Not done: customer cases still has no finder, so it is not offered; a Slack nudge (see Phase 6).

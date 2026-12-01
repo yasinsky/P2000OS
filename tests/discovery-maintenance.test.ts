@@ -153,8 +153,19 @@ test("the monthly look proposes only strong new downloads, never the ones alread
 
 test("coverage counts a lane as decided when it is monitored, finished or left out on purpose", () => {
   const companies = [{ id: "a", name: "Acme", hasWebsite: true }, { id: "b", name: "Beta", hasWebsite: true }, { id: "c", name: "NoSite", hasWebsite: false }];
-  const make = (companyId: string, lane: "release_notes" | "gated_downloads", state: string) => ({ companyId, lane, state }) as never;
-  const rows = coverageRows(companies, [make("a", "release_notes", "monitoring"), make("a", "gated_downloads", "dismissed"), make("b", "release_notes", "awaiting_confirm")]);
+  const make = (companyId: string, lane: "release_notes" | "gated_downloads", state: string, extra: Record<string, unknown> = {}) =>
+    ({ id: `${companyId}-${lane}`, companyId, lane, state, dismissedReason: null, updatedAt: "2026-11-20T10:00:00.000Z", chosen: [], ...extra }) as never;
+  const rows = coverageRows(companies, [
+    make("a", "release_notes", "monitoring", { chosen: [{ url: "https://a.example/changelog" }] }),
+    make("a", "gated_downloads", "dismissed", { dismissedReason: "not_published" }),
+    make("b", "release_notes", "awaiting_confirm"),
+  ]);
   assert.deepEqual(coverageSummary(rows), { covered: 2, total: 4 });
   assert.equal(rows[1]!.lanes[1]!.state, null);
+  assert.equal(rows[1]!.lanes[1]!.workstreamId, null);
+  // What the panel needs to explain and reopen a decision.
+  assert.equal(rows[0]!.lanes[0]!.monitoredUrl, "https://a.example/changelog");
+  assert.equal(rows[0]!.lanes[1]!.dismissedReason, "not_published");
+  assert.equal(rows[0]!.lanes[1]!.workstreamId, "a-gated_downloads");
+  assert.equal(rows[1]!.lanes[0]!.monitoredUrl, null, "only a monitored lane shows an address");
 });
