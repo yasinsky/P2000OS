@@ -81,6 +81,7 @@ export function DiscoveryCoverage({ rows, covered, total, heading = "Content dis
                         </>
                       ) : null}
                       {cell.state && WAITING.has(cell.state) ? <Link prefetch={false} href={`/competitive-intelligence/discovery?company=${encodeURIComponent(row.companyId)}`} className="text-brand-ink underline">Open</Link> : null}
+                      {cell.lane === "customer_cases" && cell.state && (cell.state === "monitoring" || cell.state === "stale" || cell.state === "done") ? <Link prefetch={false} href={`/competitive-intelligence/customer-stories?company=${encodeURIComponent(row.companyId)}`} className="text-brand-ink underline">View stories</Link> : null}
                       {cell.state && COVERED.has(cell.state) && cell.state !== "dismissed" ? <Link prefetch={false} href={`/competitive-intelligence/discovery?company=${encodeURIComponent(row.companyId)}`} className="text-brand-ink underline">Details</Link> : null}
                       {cell.state === "dismissed" && cell.workstreamId ? <Button variant="outlined" disabled={busy !== null} onClick={() => void reopen(cell, key)}>{busy === key ? "Working…" : "Reopen"}</Button> : null}
                     </span>

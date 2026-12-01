@@ -145,3 +145,13 @@ Built on a new branch (`claude/customer-cases-finder`, from the merged main). Op
 - **Where:** discovery page (start form, card), the coverage panel in all three places, routes `POST .../discovery/customer-cases` and `.../customer-cases/confirm`.
 
 Not done: stories behind a form are the gated finder's job; a story-level view (which customers, which industries) is not built.
+
+## Phase 9 status: customer stories as data
+
+Built (branch `claude/customer-stories-view`): a read-only page, `/competitive-intelligence/customer-stories`, that turns the stories collected from each company's confirmed directory into rows: customer, industry, the results the story states, and date, each linking to its evidence. It is derived when the page is read from evidence already stored (stories carry `listing_source_id`), so nothing new is saved, there is no migration, and an archived or recaptured story shows correctly at once. Archived, duplicate and captured error pages are left out.
+
+Everything is deterministic and says only what the text says; no model is called. The customer comes from a short address ("/customers/acme-bank"), else the title ("How Acme Bank cuts..."), else is left blank. An industry needs the title to name it or three separate mentions, and the words that decided it are shown; otherwise "Not stated". A result is the story's own sentence that states a figure (a percentage, "from 12 days to 5", an amount), at most three, not checked. Dates are publication dates only: an undated story shows "No date" and sorts last, because a retrieval date is never a publication date.
+
+Per company the page counts stories, how many state a result and name an industry, the industries represented (click to filter, including "Not stated") and the spread by year. Reached from "View stories" on the coverage panel and on the monitored card.
+
+Not done: correcting a customer or industry by hand, an AI reading for stories the rules cannot place, and a comparison across companies.
