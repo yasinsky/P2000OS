@@ -33,11 +33,14 @@ export async function applyPersonAction(id: string, action: unknown, input: { di
     throw new CiValidationError("This action is not available.", "UNKNOWN_ACTION");
   }
   try {
-    return await getDiscoveryRepository().transition(id, action as DiscoveryAction, {
+    const result = await getDiscoveryRepository().transition(id, action as DiscoveryAction, {
       now: new Date().toISOString(),
       ...(action === "dismiss" ? { dismissedReason: parseDismissReason(input.dismissedReason) } : {}),
       detail: { by: "user" },
     });
+    // Leaving a workstream out closes its capture address, so mail sent to it later is no longer accepted.
+    if (action === "dismiss" && result.intakeTagId) await (await import("./kit-wiring")).closeKitFor(result.id);
+    return result;
   } catch (error) {
     if (error instanceof DiscoveryTransitionError) throw new CiValidationError(error.message, "TRANSITION_NOT_ALLOWED", 409);
     throw error;

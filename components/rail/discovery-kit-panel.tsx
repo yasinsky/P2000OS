@@ -1,0 +1,112 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+import { Button, Pill } from "./primitives";
+
+const BASE = "/api/v1/competitive-intelligence/discovery/workstreams";
+
+interface Arrival { ingestionId: string; subject: string | null; receivedAt: string; outcome: string; failure?: string; confirmationLink?: { url: string; label: string | null } }
+interface Kit { available: boolean; reason?: string; address?: string | null; tagState?: string; expiresAt?: string | null; arrivals?: Arrival[] }
+
+const OUTCOME: Record<string, { label: string; tone: "success" | "warning" | "neutral" | "danger" | "info" }> = {
+  new: { label: "Arrived, not read yet", tone: "info" },
+  reading: { label: "Still being read", tone: "neutral" },
+  saved: { label: "File saved", tone: "success" },
+  needs_click: { label: "Click its confirmation link", tone: "warning" },
+  file_failed: { label: "File could not be fetched", tone: "danger" },
+  failed: { label: "Could not be read", tone: "danger" },
+  kept: { label: "Saved, nothing to download", tone: "neutral" },
+};
+
+async function call(workstreamId: string, method: "GET" | "POST", body?: unknown) {
+  const response = await fetch(`${BASE}/${encodeURIComponent(workstreamId)}/kit`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const data = await response.json().catch(() => ({})) as Record<string, unknown> & { error?: string; code?: string };
+  if (!response.ok) throw Object.assign(new Error(data.error ?? "The request could not be completed."), { code: data.code });
+  return data;
+}
+
+/** The sign-up kit for one workstream: a tagged capture address, the pages to sign up on, and what has arrived. */
+export function DiscoveryKitPanel({ workstreamId, pages }: { workstreamId: string; pages: Array<{ title: string; url: string }> }) {
+  const router = useRouter();
+  const [kit, setKit] = useState<Kit | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; code?: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const load = useCallback(async () => {
+    try { setKit(await call(workstreamId, "GET") as unknown as Kit); setError(null); }
+    catch (e) { setError({ message: e instanceof Error ? e.message : "The kit could not be loaded.", code: (e as { code?: string }).code }); }
+  }, [workstreamId]);
+  useEffect(() => {
+    let cancelled = false;
+    call(workstreamId, "GET").then((data) => { if (!cancelled) setKit(data as unknown as Kit); }, (e) => { if (!cancelled) setError({ message: e instanceof Error ? e.message : "The kit could not be loaded.", code: (e as { code?: string }).code }); });
+    return () => { cancelled = true; };
+  }, [workstreamId]);
+
+  async function act(label: string, action: "start" | "sync") {
+    setBusy(label); setError(null);
+    try { await call(workstreamId, "POST", { action }); await load(); router.refresh(); }
+    catch (e) { setError({ message: e instanceof Error ? e.message : "The request could not be completed.", code: (e as { code?: string }).code }); }
+    finally { setBusy(null); }
+  }
+  async function copy(address: string) {
+    try { await navigator.clipboard.writeText(address); setCopied(true); window.setTimeout(() => setCopied(false), 2000); } catch { setCopied(false); }
+  }
+
+  if (kit && !kit.available) return <p className="mt-3 text-xs text-ink-muted">Signing up with the workspace capture address is for workspace admins.</p>;
+  const active = kit?.tagState === "active";
+  return (
+    <div className="mt-3 grid gap-3 rounded border border-line p-3 text-sm" aria-label="Sign-up kit">
+      <p className="font-medium">Sign-up kit</p>
+      {!kit && !error ? <p className="text-ink-muted">Loading…</p> : null}
+
+      {kit?.available && !kit.address ? (
+        <div className="grid gap-2">
+          <p className="text-ink-muted">Get an address to sign up with. Mail sent to it is saved with this workstream, from any sender, until it expires.</p>
+          <div><Button disabled={busy !== null} onClick={() => void act("start", "start")}>{busy === "start" ? "Preparing…" : "Get a sign-up address"}</Button></div>
+        </div>
+      ) : null}
+
+      {kit?.address ? (
+        <div className="grid gap-3">
+          <ol className="grid list-decimal gap-1 pl-5 text-ink-muted">
+            <li>Open each page and request the download:
+              <ul className="mt-1 grid gap-1">{pages.map((page) => <li key={page.url}><a href={page.url} target="_blank" rel="noreferrer" className="break-all text-brand-ink underline">{page.title}</a></li>)}</ul>
+            </li>
+            <li>Use this as the business email, with your own name and company:</li>
+            <li>Come back and check for mail. If a confirmation email arrives, click its link, then check again.</li>
+          </ol>
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="break-all rounded bg-subtle px-2 py-1" data-kit-address>{kit.address}</code>
+            <Button variant="outlined" onClick={() => void copy(kit.address!)}>{copied ? "Copied" : "Copy"}</Button>
+            {!active ? <Pill tone="danger">{kit.tagState === "expired" ? "Expired" : "Closed"}</Pill> : kit.expiresAt ? <span className="text-xs text-ink-muted">Open until {new Date(kit.expiresAt).toISOString().slice(0, 10)}</span> : null}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={busy !== null} onClick={() => void act("sync", "sync")}>{busy === "sync" ? "Checking…" : "Check for mail"}</Button>
+            {!active ? <Button variant="outlined" disabled={busy !== null} onClick={() => void act("start", "start")}>Get a new address</Button> : null}
+          </div>
+          {kit.arrivals?.length ? (
+            <ul className="grid gap-2">
+              {kit.arrivals.map((arrival) => {
+                const outcome = OUTCOME[arrival.outcome] ?? OUTCOME.kept!;
+                return (
+                  <li key={arrival.ingestionId} className="rounded border border-line p-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{arrival.subject ?? "(no subject)"}</span><Pill tone={outcome.tone}>{outcome.label}</Pill></div>
+                    <p className="text-xs text-ink-muted">{new Date(arrival.receivedAt).toISOString().slice(0, 16).replace("T", " ")} UTC</p>
+                    {arrival.confirmationLink ? <a href={arrival.confirmationLink.url} target="_blank" rel="noreferrer" className="mt-1 inline-block break-all text-xs text-brand-ink underline">{arrival.confirmationLink.label ?? "Open the confirmation link"}</a> : null}
+                    {arrival.failure ? <p className="mt-1 text-xs text-danger">{arrival.failure}</p> : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : <p className="text-xs text-ink-muted">Nothing has arrived yet. Vendors usually send within a few minutes.</p>}
+        </div>
+      ) : null}
+
+      {error ? (
+        <p role="alert" className="text-danger">{error.message}{error.code === "NO_CAPTURE_ADDRESS" ? <> <a href="/email-intake/settings" className="underline">Open capture settings</a></> : null}</p>
+      ) : null}
+    </div>
+  );
+}

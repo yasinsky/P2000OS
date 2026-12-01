@@ -164,6 +164,23 @@ export class D1DiscoveryRepository {
     return (await this.get(id))!;
   }
 
+  /**
+   * Records something that happened without changing the state: a kit started, mail processed, a file saved.
+   * Fields passed are updated in the same write, and the event keeps the state it happened in.
+   */
+  async annotate(id: string, input: { kind: string; now: string; detail?: Record<string, unknown>; chosen?: unknown[]; intakeTagId?: string | null; expiresAt?: string | null }): Promise<DiscoveryWorkstream> {
+    const current = await this.get(id);
+    if (!current) throw new DiscoveryTransitionError("proposed", "propose");
+    await this.db.batch([
+      this.db.prepare("UPDATE ci_discovery_workstreams SET chosen_json = ?, intake_tag_id = ?, expires_at = ?, updated_at = ? WHERE id = ?").bind(
+        JSON.stringify(input.chosen ?? current.chosen), input.intakeTagId === undefined ? current.intakeTagId : input.intakeTagId,
+        input.expiresAt === undefined ? current.expiresAt : input.expiresAt, input.now, id),
+      this.db.prepare("INSERT INTO ci_discovery_events (id, workstream_id, kind, from_state, to_state, detail_json, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), id, input.kind, current.state, current.state, JSON.stringify(input.detail ?? {}), input.now),
+    ]);
+    return (await this.get(id))!;
+  }
+
   async linkEvidence(workstreamId: string, evidenceId: string, role: "email" | "landing_page" | "file" | "source_page", now: string) {
     await this.db.prepare("INSERT OR IGNORE INTO ci_discovery_evidence (workstream_id, evidence_id, role, linked_at) VALUES (?, ?, ?, ?)")
       .bind(workstreamId, evidenceId, role, now).run();

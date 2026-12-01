@@ -100,3 +100,15 @@ Decision: within this feature, the manual kit's intake path ships email-intake f
 - Privacy and terms: the user's name/email goes to the vendor; the kit states this. No CAPTCHA or form automation anywhere, the person submits the form.
 - File safety: PDF first; email attachments stay on the existing allowlist; fetched files go through the Dataset Files converter limits (8 MB).
 - Verification: unit tests for ranking and affordance detection with fixture pages, fixture-based .eml pipeline test, probe for the migration, then a browser pass of the Issue Center and Sources panel.
+
+## Phase 4 status: sign-up kit, email-intake path (workspace admin)
+
+Built: `ei_capture_tags` and `ei_ingestions.capture_tag_id` (Supabase migration `20261201100000_email_intake_capture_tags.sql`, tags made and revoked only through security-definer functions), tag parsing in `_shared/capture-address.ts`, tag acceptance in `postmark-inbound` (valid, unexpired tag owned by the same user stands in for sender verification; any other tag is ignored, never a rejection), `lib/email-intake/capture-tags.ts`, kit classification and flow (`discovery/kit*.ts`), the admin-only `.../workstreams/{id}/kit` route and the kit panel in the workstream card. Dismissing a workstream closes its address.
+
+Deployment prerequisites (not done by the code change):
+1. Apply the Supabase migration to the linked project.
+2. Redeploy the `postmark-inbound` Edge Function.
+3. Confirm with one real send that Postmark delivers `{handle}.hi+{token}@inbound.pmm.zone` with `OriginalRecipient` or `MailboxHash` intact (the function reads both). Until then the tagged path is verified only against fixtures.
+4. The admin's capture address must exist (Settings -> Email capture); the kit says so when it does not.
+
+Not in this phase: the own-email path (drop a dragged `.eml` or upload the file), Slack matching, and a manual retry for a link that stays unreachable.

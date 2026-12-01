@@ -6,7 +6,7 @@ import { workspaceDb } from "../../workspace/server";
 import { getCiRepository } from "../repository";
 import { getCompetitiveIntelligenceService } from "../service";
 import { CiValidationError } from "../types";
-import { ASSET_TYPE_LABELS } from "./gated-downloads";
+import { ASSET_TYPE_LABELS, type AssetType } from "./gated-downloads";
 import { chooseDownloads, proposeGatedDownloads, type ChooseDeps, type GatedDeps, type GatedProposeResult } from "./gated-downloads-flow";
 import type { DiscoveryOrigin } from "./lifecycle";
 import { getDiscoveryRepository } from "./server";
@@ -52,27 +52,28 @@ const fileNameOf = (url: string, title: string) => {
 };
 
 /**
- * Fetches one file the person chose and stores it as evidence: the extracted text, the original in the
- * file store, a link back to the page it was found on. A person's choice is the approval; nothing here
- * runs on a schedule.
+ * Fetches one file and stores it as evidence: the extracted text, the original in the file store, the address
+ * it came from. Used for a file the person chose that needs no sign-up, and for the link in a download email.
  */
-async function saveAsset({ companyId, asset }: Parameters<ChooseDeps["saveAsset"]>[0]) {
-  const captured = await fetchClassifiedContent(asset.url);
+export async function saveFileFromUrl(input: { companyId: string; url: string; title: string; assetType: AssetType }) {
+  const captured = await fetchClassifiedContent(input.url);
   if (!/^application\/pdf/i.test(captured.contentType)) throw new Error("The link did not lead to a PDF file.");
   if (captured.bytes.byteLength > MAX_FILE_BYTES) throw new Error("The file is larger than 8 MB.");
-  const name = fileNameOf(captured.finalUrl, asset.title);
+  const name = fileNameOf(captured.finalUrl, input.title);
   const buffer = captured.bytes.buffer.slice(captured.bytes.byteOffset, captured.bytes.byteOffset + captured.bytes.byteLength) as ArrayBuffer;
   const stored = await storeOriginal(buffer, "pdf", name);
   const result = await getCompetitiveIntelligenceService().capturePlainText({
-    companyId,
-    title: asset.title.slice(0, 300),
+    companyId: input.companyId,
+    title: input.title.slice(0, 300),
     content: captured.normalizedText,
     originalUrl: captured.finalUrl,
-    labels: [ASSET_TYPE_LABELS[asset.assetType]],
+    labels: [ASSET_TYPE_LABELS[input.assetType]],
     file: { name, type: "pdf", pages: 1, sender: null, ...(stored ? { asset: stored } : {}) },
-  }, { fields: { documentType: ASSET_TYPE_LABELS[asset.assetType], product: "", sourceUrl: captured.finalUrl } });
+  }, { fields: { documentType: ASSET_TYPE_LABELS[input.assetType], product: "", sourceUrl: captured.finalUrl } });
   return { evidenceId: result.evidenceId };
 }
+
+const saveAsset = ({ companyId, asset }: Parameters<ChooseDeps["saveAsset"]>[0]) => saveFileFromUrl({ companyId, url: asset.url, title: asset.title, assetType: asset.assetType });
 
 export function chooseDownloadsFor(workstreamId: string, urls: string[]) {
   return chooseDownloads({ repository: getDiscoveryRepository(), saveAsset, now: () => new Date().toISOString() }, { workstreamId, urls });

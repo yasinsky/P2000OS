@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button, Pill } from "./primitives";
+import { DiscoveryKitPanel } from "./discovery-kit-panel";
 import type { DiscoveryState } from "../../lib/competitive-intelligence/discovery/lifecycle";
 
 const BASE = "/api/v1/competitive-intelligence/discovery";
@@ -146,6 +147,10 @@ export function DiscoveryWorkstreamCard({ item }: { item: CardWorkstream }) {
       {item.state === "monitoring" && item.monitoredUrl ? <p className="mt-2 break-all text-ink-muted">Checked monthly: {item.monitoredUrl}</p> : null}
       {item.state === "dismissed" ? <p className="mt-2 text-ink-muted">{item.dismissedReason === "not_published" ? "This company does not publish this." : "Left out by you."} It no longer counts as a gap.</p> : null}
       {item.state === "failed" ? <p className="mt-2 text-danger">The search did not complete. Nothing was saved.</p> : null}
+
+      {(item.state === "awaiting_manual" || item.state === "awaiting_file") && item.lane === "gated_downloads" ? (
+        <DiscoveryKitPanel workstreamId={item.id} pages={item.chosen.filter((asset) => asset.status !== "saved").map((asset) => ({ title: asset.title ?? asset.url, url: asset.landingUrl ?? asset.url }))} />
+      ) : null}
 
       {item.state === "awaiting_manual" || item.state === "awaiting_file" ? (
         <div className="mt-2 flex flex-wrap gap-2">
