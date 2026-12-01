@@ -1,0 +1,102 @@
+# Content discovery workflow: plan
+
+Status: proposal, nothing built. Goal: from day one the user confirms AI discoveries, and every company gets even coverage across source types and buying stages, with the manual steps (gated downloads) kept inside a trackable, dismissible workstream.
+
+## What exists (reuse, do not rebuild)
+
+| Need | Existing piece |
+|---|---|
+| Find official sources, trust tiers, identity check | `source-discovery*.ts`, `search-discovery*.ts`, `tavily-discovery.ts`, `candidate-identity.ts` |
+| Onboarding per-class checklist (Monitor / Collect once / Ignore / Needs manual access) | `onboarding/source-checklist-step.tsx`, `coverage.ts`, `coverage-grid.tsx` |
+| Source register, cadence (`cadenceHours`), monitoring states | `source-register.ts`, `ci_sources`, daily cron `0 5 * * *` |
+| Docs/help-center mapping with approve step | `doc-discovery/*`, `doc-discovery-panel.tsx` |
+| Stage coverage (8 buying stages) | `funnel-coverage.tsx`, `signals-repository` `FunnelCoverage`, `stage-classification.ts` |
+| Personalized capture address, verified senders, raw MIME, 1200x1600 preview PNG, link resolver (e3t wrappers) | Email Intake (`lib/email-intake`, Supabase functions) |
+| Import captured email to evidence, dismiss, archive | `dataset-files-import.ts`, `ci_evidence_archive`, `ci_dismissed_imports` |
+| File/.eml/PDF drop and review queue | `files-workbench.tsx`, `dataset-files-convert.ts` |
+| Slack file/link intake as draft, issue recording | `lib/slack/intake.ts`, `lib/slack/issues.ts` |
+| Pending work with a place to return to | `ci_operations` (`awaiting_review`), Issue Center "Awaiting review", `pending-decisions.ts` |
+
+## What is missing (the actual work)
+
+1. A **workstream** object that ties discovery, manual steps and evidence together, per company and lane.
+2. **Lane runners**: "release notes by search" and "gated downloads finder".
+3. The **manual detour kit** (sign-up helper, alias, drop zone, .eml-to-file pipeline).
+4. **Nudges and coverage target** so baseline coverage is visible and prompts the next step.
+5. **Exclusions** that are reversible and count as a decision, not a gap.
+
+## Model
+
+Migration `0067_discovery_workstreams.sql` (additive, with a probe, per merge rules):
+
+- `ci_discovery_workstreams`: `id`, `company_id`, `lane`, `state`, `origin` (onboarding | on_demand | monthly | slack), `proposal_json` (candidates with why/ranking), `chosen_json`, `operation_id` (link to `ci_operations`), `expected_sender_domains`, `intake_token`, `expires_at`, `dismissed_reason`, `created_at`, `updated_at`. Unique active row per `(company_id, lane)`.
+- `ci_discovery_events`: append-only log (proposed, confirmed, kit_opened, email_received, file_saved, dismissed, reopened, refreshed) so "verify the work was done properly" has a trail.
+- Evidence provenance: `ci_evidence_links(evidence_id, workstream_id, role)` where role = `email`, `landing_page`, `file`.
+
+Lanes (v1): `release_notes`, `customer_cases`, `gated_downloads`. Later: `pricing_compare`, `events_webinars`, `newsroom`. A lane maps to source classes and the buying stages it is expected to feed, so coverage is computed per company as lane x stage.
+
+States: `proposed` -> `awaiting_confirm` -> (`monitoring` | `awaiting_manual` -> `awaiting_file`) -> `done`; side exits `dismissed` (reason: excluded by user | company does not publish this), `stale` (waiting > 30 days, or monthly refresh found a better asset), `failed`.
+
+## Lane runners
+
+**Release notes by search.** Query "{Company} release notes" (+ changelog / what's new) through the existing search discovery, classify with `classifyCandidate`, run identity check, show top 1-3 with tier badge. One click confirms: creates the `ci_sources` row (`release_notes`, monitor, `cadenceHours` 720) and the existing scan takes over. Monthly refresh is the normal scan; a changed structure re-opens the workstream as `stale`.
+
+**Gated downloads finder** (on demand per company, never part of the scheduled scan). Steps:
+1. Crawl only listing spots: `/customers`, `/case-studies`, `/resources`, `/library`, `/blog` index, sitemap hits, plus inserts found inside the latest N blog posts.
+2. Detect asset affordances from link text and attributes ("Download PDF", "Get the report", "Read the case study", `.pdf` hrefs, form modals). Banners and pop-ups are not read; their landing page is reached through these hints.
+3. Classify each: `direct` (PDF link, capture automatically through the normal capture path), `form` (needs a person), `unknown`.
+4. Rank by (a) lane x stage gap for that company, (b) recency, (c) type weight (case study, whitepaper, ebook, datasheet), (d) AI tiebreak with disclosed input. Propose top 3. Zero results is a valid outcome: offer "this company does not publish this" (dismiss).
+
+## Manual detour kit (per chosen asset)
+
+Opens from the workstream card. Contents:
+- Landing-page link and the CTA text found.
+- Identity choice: **Capture address** (admin only) or **My own email**.
+- Capture address path: "verify alias" check runs first (active handle, verified-sender policy). Vendors send from their own domain, which the current quarantine rule would hold. Fix: workstream carries `expected_sender_domains` plus a per-workstream expiring tag on the address (`{handle}.hi+{token}@...`, Postmark mailbox hash), so mail with a valid token is accepted and attached to the workstream. Everything else stays quarantined.
+- Own email path: a drop zone ("Drop the email here or upload the file") appears under the kit. Accepts `.eml` dragged from the mail client, or the downloaded PDF.
+- Detection: if the arriving email is a double opt-in confirmation, say so ("click the confirm link in it; the next email carries the file").
+
+Pipeline for an arrived or dropped email:
+1. Preserve raw `.eml` and render the preview PNG (reuse Email Intake Phase 4) as evidence of how the email looked.
+2. Extract the download link verbatim, unwrap tracking redirects with the existing resolver.
+3. Fetch the file (SSRF-safe, size cap, content-sniff, PDF first; pptx via the Dataset Files converter), store through `storeOriginal`, create evidence with `role=file` linked to the email evidence and workstream.
+4. If the link expired or needs a login, keep the email evidence, set `awaiting_file`, and prompt for a manual upload in the same drop zone.
+5. Workstream moves to `done` after the user confirms the draft in the existing review step (no silent acceptance, no AI on the critical path).
+
+Slack: `.eml` / PDF sent to the bot is matched to an open workstream by sender domain or by replying in the workstream's thread (the nudge message), else falls back to the existing draft flow. The same pipeline runs.
+
+## Where it lives in the product
+
+- **Issue Center**: new category "Discovery" (pending workstreams, stale, failed) plus a "discovery" kind in `pending-decisions.ts` for the Awaiting review view. Each row deep-links to the workstream card. Pending work is the return point.
+- **Dataset -> Sources**: new "Discovery coverage" panel, company x lane grid with state, last checked, and Excluded cells with reason and **Reopen**. Same place users already manage sources.
+- **Company page**: empty lane shows a one-line CTA ("No customer cases yet. Find them").
+
+## Entry and exit points
+
+Entry: onboarding step after the source checklist (batch propose for all selected companies, review grouped by lane); Sources panel "Find" on any cell; company page CTA; Issue Center row; monthly refresh when a lane has a stronger new asset; Slack nudge; upload in Files with no company match suggests the matching open workstream.
+
+Exit: done (evidence saved and confirmed); dismissed with reason (counts as covered-by-decision, stops nudges, reversible); snoozed 30 days; auto-closed if evidence for the same domain/URL arrives through any channel; stale after 30 days waiting, which surfaces once in Issue Center and then stops nagging.
+
+## Coverage baseline
+
+Target per company: each applicable lane is `monitoring`, `done` or `dismissed`; stages with zero evidence get a gentle prompt linked to the lane that usually feeds them. Show it as a lane x stage matrix next to `funnel-coverage`. Counts only, no good/bad colouring (matches the current convention).
+
+## Phasing (each ships alone)
+
+Decision: within this feature, the manual kit's intake path ships email-intake first (workspace admin: tagged capture address). The non-email path (own email with drop/upload, Slack matching) follows. The rest of the plan keeps its natural order, and the workstream model is channel-neutral so the second path needs no rework.
+
+1. **Foundation**: migration, workstream repo/service, events, Issue Center category, Sources panel with exclusions and reopen. Seed from existing `ci_scan_manifest` coverage so nothing starts empty.
+2. **Release-notes lane** plus onboarding batch review and monthly cadence.
+3. **Gated-downloads finder** (direct PDFs auto, forms become `awaiting_manual`), top-3 ranking, zero-result handling.
+4. **Manual kit, email-intake path (workspace admin)**: per-workstream tagged capture address, Postmark inbound tag lookup before the verified-sender check, alias verification, auto-attach of arriving mail to the workstream, email-to-file pipeline, expired-link fallback. Non-admins see the kit without the capture-address option.
+5. **Manual kit, non-email path**: own-email choice, drop zone for a dragged `.eml` or the file, same pipeline without a token; Slack matching.
+6. **Nudges, stale handling, monthly new-asset refresh.**
+
+## Risks and decisions
+
+- Quarantine vs vendor senders: **decided, tagged address.** Each workstream gets an unguessable, expiring token in the address (`{handle}.hi+{token}@...`). Mail carrying a valid token is accepted and attached to that workstream; everything else stays quarantined. Token expires with the workstream (`expires_at`) and is revoked on done or dismiss. Postmark inbound function must read the mailbox hash and look it up before the verified-sender check.
+- "Admin only" for the capture address: confirm it means workspace admin, and that non-admins only see the own-email path.
+- Cost: crawling and AI ranking run on demand with capture credits and the monthly cap (`capture-credits.ts`, `monthly-cap.ts`); show an estimate before running.
+- Privacy and terms: the user's name/email goes to the vendor; the kit states this. No CAPTCHA or form automation anywhere, the person submits the form.
+- File safety: PDF first; email attachments stay on the existing allowlist; fetched files go through the Dataset Files converter limits (8 MB).
+- Verification: unit tests for ranking and affordance detection with fixture pages, fixture-based .eml pipeline test, probe for the migration, then a browser pass of the Issue Center and Sources panel.

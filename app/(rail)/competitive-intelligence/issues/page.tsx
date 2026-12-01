@@ -14,6 +14,7 @@ import { openCapturedEmailCount, pendingRegulationNameCount } from "../../../../
 import { listImportableEmails } from "../../../../lib/dataset-files-import";
 import { countWithUnit, pendingDecisionGroups } from "../../../../lib/competitive-intelligence/pending-decisions";
 import { explainProblem } from "../../../../lib/problem-hints";
+import { getDiscoveryRepository } from "../../../../lib/competitive-intelligence/discovery/server";
 import { operationHref } from "../../../../lib/competitive-intelligence/operation-navigation";
 
 export const metadata: Metadata = { title: "Issue Center · Market dossier" };
@@ -68,17 +69,19 @@ export default async function CompetitiveIntelligenceIssuesPage({
   ));
   const reviews = activeOperations.filter((operation) => operation.state === "awaiting_review");
   const partnerCounts = category === "review" ? await repository.entities.proposedPartnerCounts().catch(() => null) : null;
-  const [regulationNames, capturedEmails] = category === "review"
+  const [regulationNames, capturedEmails, discovery] = category === "review"
     ? await Promise.all([
         pendingRegulationNameCount(repository).catch(() => null),
         listImportableEmails().then(openCapturedEmailCount).catch(() => null),
+        getDiscoveryRepository().waitingByCompany().catch(() => null),
       ])
-    : [undefined, undefined];
+    : [undefined, undefined, undefined];
   const decisionGroups = pendingDecisionGroups({
     reviewSets: reviews.map((operation) => ({ companyId: operation.companyId ?? null, companyName: operation.companyName ?? null, href: operationHref(operation) })),
     partners: partnerCounts,
     regulationNames,
     capturedEmails,
+    discovery,
   });
   // One row per company: every waiting set of a company opens the same review queue.
   const reviewGroups = [...reviews.reduce((groups, operation) => {
@@ -117,7 +120,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
         <Section title="Everything waiting for a decision" description="Each kind has its own unit, so the numbers are not added together. Kinds marked not counted here open the place where those decisions are made.">
           <ul id="pending-decisions" className="space-y-3 text-sm">
             {decisionGroups.map((group) => (
-              <li key={group.kind} id={group.kind === "partners" ? "pending-partners" : undefined}>
+              <li key={group.kind} id={group.kind === "partners" ? "pending-partners" : group.kind === "discovery" ? "discovery" : undefined}>
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <span className="font-medium">{group.label} · {group.count === null ? "unavailable" : group.count === undefined ? "not counted here" : countWithUnit(group.count, group.unit)}</span>
                   <Link prefetch={false} className="text-link" href={group.href}>{group.count ? "Open" : "Open place"}</Link>

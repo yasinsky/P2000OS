@@ -97,6 +97,7 @@ const columnProbes = {
   "0056_regulation_links.sql": ["ci_regulation_proposals", "slug"],
   "0058_formats.sql": ["ci_regulations", "kind"],
   "0059_certifications_research.sql": ["ci_regulation_research", "slug"],
+  "0067_discovery_workstreams.sql": ["ci_discovery_workstreams", "lane"],
 };
 
 for (const file of files) {
