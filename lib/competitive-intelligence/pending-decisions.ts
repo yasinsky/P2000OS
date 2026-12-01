@@ -58,8 +58,8 @@ export function pendingDecisionGroups(input: PendingDecisionInput): PendingDecis
     {
       kind: "discovery", label: "Content discovery", unit: "workstreams",
       count: input.discovery === undefined ? undefined : input.discovery === null ? null : input.discovery.reduce((sum, row) => sum + row.count, 0),
-      href: "/competitive-intelligence/issues?category=review#discovery",
-      items: (input.discovery ?? []).map((row) => ({ label: row.companyName, count: row.count, href: `/competitive-intelligence/companies/${encodeURIComponent(row.companyId)}#content-discovery` })),
+      href: "/competitive-intelligence/discovery",
+      items: (input.discovery ?? []).map((row) => ({ label: row.companyName, count: row.count, href: `/competitive-intelligence/discovery?company=${encodeURIComponent(row.companyId)}` })),
     },
     { kind: "captured_files", label: "Captured emails", unit: "emails", count: input.capturedEmails, href: "/dataset?tab=files#captured-emails", items: [] },
   ];

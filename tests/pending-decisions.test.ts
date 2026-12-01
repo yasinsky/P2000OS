@@ -55,7 +55,7 @@ test("discovery workstreams are counted in their own unit and linked per company
   const discovery = groups.find((group) => group.kind === "discovery")!;
   assert.equal(discovery.count, 3);
   assert.equal(discovery.unit, "workstreams");
-  assert.equal(discovery.items[0]!.href, "/competitive-intelligence/companies/a#content-discovery");
+  assert.equal(discovery.items[0]!.href, "/competitive-intelligence/discovery?company=a");
   assert.equal(hasPendingDecisions(groups), true);
   assert.equal(pendingDecisionGroups({ reviewSets: [], partners: [] }).find((group) => group.kind === "discovery")!.count, undefined);
   assert.equal(pendingDecisionGroups({ reviewSets: [], partners: [], discovery: null }).find((group) => group.kind === "discovery")!.count, null);

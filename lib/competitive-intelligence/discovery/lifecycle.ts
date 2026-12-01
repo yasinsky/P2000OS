@@ -46,7 +46,7 @@ type Transition = { from: readonly DiscoveryState[]; to: DiscoveryState };
 const ACTIVE: readonly DiscoveryState[] = ["proposed", "awaiting_confirm", "monitoring", "awaiting_manual", "awaiting_file", "stale", "failed"];
 
 const TRANSITIONS: Record<DiscoveryAction, Transition> = {
-  propose: { from: ["proposed", "stale", "failed", "snoozed", "dismissed", "done", "monitoring"], to: "awaiting_confirm" },
+  propose: { from: ["proposed", "awaiting_confirm", "stale", "failed", "snoozed", "dismissed", "done", "monitoring"], to: "awaiting_confirm" },
   confirm_monitor: { from: ["awaiting_confirm"], to: "monitoring" },
   confirm_manual: { from: ["awaiting_confirm", "awaiting_file"], to: "awaiting_manual" },
   mail_arrived: { from: ["awaiting_manual"], to: "awaiting_file" },

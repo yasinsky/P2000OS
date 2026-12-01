@@ -1,0 +1,144 @@
+import { assessSourceIdentity } from "../source-discovery";
+import { conventionalSourceUrls } from "../site-structure";
+import { CiValidationError, type CiCompany } from "../types";
+import { normalizePublicUrl } from "../validation";
+import type { D1DiscoveryRepository, DiscoveryWorkstream } from "./repository";
+import {
+  RELEASE_NOTES_CADENCE_HOURS, needsProbing, rankReleaseNotes, releaseNotesQueries, ownDomain,
+  type RawHit, type ReleaseNotesCandidate,
+} from "./release-notes-lane";
+import type { DiscoveryOrigin } from "./lifecycle";
+
+/**
+ * Release-notes lane: find candidates, then (after a person confirms one) register it as a monitored source.
+ * Everything that touches the network or the source register is injected, so the flow runs offline in tests.
+ */
+
+export interface ReleaseNotesDeps {
+  repository: D1DiscoveryRepository;
+  company: Pick<CiCompany, "id" | "name" | "websiteUrl" | "status">;
+  aliases?: string[];
+  existingCanonicalUrls: ReadonlySet<string>;
+  /** Web search; absent when no search provider is configured. Returns hits, never throws on "no results". */
+  search?: (input: { query: string; domain: string | null }) => Promise<Array<{ url: string; title?: string; snippet?: string }>>;
+  /** Reads a page; null when it cannot be read (missing, blocked, not public). */
+  readPage: (url: string) => Promise<{ title: string; text: string; finalUrl: string } | null>;
+  now: () => string;
+}
+
+const MAX_IDENTITY_READS = 4;
+const MAX_PROBES = 3;
+
+async function gatherHits(deps: ReleaseNotesDeps): Promise<{ hits: RawHit[]; searched: boolean }> {
+  const hits: RawHit[] = [];
+  let searched = false;
+  if (deps.search) {
+    const domain = ownDomain(deps.company.websiteUrl);
+    const queries = releaseNotesQueries(deps.company.name);
+    const settled = await Promise.allSettled([
+      deps.search({ query: queries[0]!, domain: null }),
+      ...(domain ? [deps.search({ query: queries[1]!, domain })] : []),
+    ]);
+    for (const result of settled) {
+      if (result.status !== "fulfilled") continue;
+      searched = true;
+      for (const hit of result.value) hits.push({ ...hit, origin: "search" });
+    }
+  }
+  return { hits, searched };
+}
+
+/** Looks for conventional release-notes addresses (/release-notes, /changelog, ...) and keeps the ones that load. */
+async function probeConventional(deps: ReleaseNotesDeps): Promise<RawHit[]> {
+  if (!deps.company.websiteUrl) return [];
+  const probes = conventionalSourceUrls(deps.company.websiteUrl, "en", ["release_notes"], MAX_PROBES);
+  const found = await Promise.all(probes.map(async ({ url }): Promise<RawHit | null> => {
+    const page = await deps.readPage(url).catch(() => null);
+    return page ? { url: page.finalUrl, title: page.title, origin: "conventional" } : null;
+  }));
+  return found.filter((hit): hit is RawHit => hit !== null);
+}
+
+/** Reads the top candidates and drops the ones that are clearly about another organisation with the same name. */
+async function checkIdentity(candidates: ReleaseNotesCandidate[], deps: ReleaseNotesDeps): Promise<ReleaseNotesCandidate[]> {
+  const checked: ReleaseNotesCandidate[] = [];
+  for (const [index, candidate] of candidates.entries()) {
+    if (index >= MAX_IDENTITY_READS) { checked.push({ ...candidate, identity: "unread" }); continue; }
+    const page = await deps.readPage(candidate.url).catch(() => null);
+    if (!page) { checked.push({ ...candidate, identity: "unread", reasons: [...candidate.reasons, "The page could not be read just now"] }); continue; }
+    const assessment = assessSourceIdentity({
+      companyName: deps.company.name, aliases: deps.aliases ?? [], tier: candidate.tier,
+      linkedFromOfficial: false, reciprocal: false, title: page.title, text: page.text,
+    });
+    if (assessment.verdict === "rejected") continue;
+    checked.push({ ...candidate, identity: assessment.verdict, reasons: [...candidate.reasons, ...assessment.reasons.slice(0, 2)] });
+  }
+  return checked;
+}
+
+export interface ProposeResult {
+  workstream: DiscoveryWorkstream;
+  candidates: ReleaseNotesCandidate[];
+  /** True when nothing was run because a proposal is already waiting for the person. */
+  reused: boolean;
+}
+
+/**
+ * Runs the lane for one company. A proposal already waiting is returned as it is, unless `refresh` is set,
+ * so opening the page twice never spends search credits twice. No candidates is a valid outcome: the person
+ * can paste an address or mark the lane as not published.
+ */
+export async function proposeReleaseNotes(deps: ReleaseNotesDeps, options: { origin: DiscoveryOrigin; refresh?: boolean }): Promise<ProposeResult> {
+  if (deps.company.status !== "active") throw new CiValidationError("Archived companies are read-only.", "COMPANY_ARCHIVED", 409);
+  const { workstream: started } = await deps.repository.ensure({ companyId: deps.company.id, lane: "release_notes", origin: options.origin, now: deps.now() });
+  if (started.state === "awaiting_confirm" && !options.refresh) {
+    return { workstream: started, candidates: started.proposal as ReleaseNotesCandidate[], reused: true };
+  }
+  try {
+    const context = { companyName: deps.company.name, aliases: deps.aliases, websiteUrl: deps.company.websiteUrl, existingUrls: deps.existingCanonicalUrls };
+    const { hits } = await gatherHits(deps);
+    let ranked = rankReleaseNotes(hits, context);
+    if (needsProbing(ranked)) ranked = rankReleaseNotes([...hits, ...(await probeConventional(deps))], context);
+    const candidates = await checkIdentity(ranked, deps);
+    const workstream = await deps.repository.transition(started.id, "propose", {
+      now: deps.now(), proposal: candidates, detail: { found: candidates.length, searched: Boolean(deps.search) },
+    });
+    return { workstream, candidates, reused: false };
+  } catch (error) {
+    if (started.state === "proposed" || started.state === "awaiting_confirm" || started.state === "monitoring") {
+      await deps.repository.transition(started.id, "fail", { now: deps.now(), detail: { code: "PROPOSE_FAILED" } }).catch(() => undefined);
+    }
+    throw error;
+  }
+}
+
+export interface ConfirmDeps {
+  repository: D1DiscoveryRepository;
+  createSource: (input: { companyId: string; url: string; label: string; cadenceHours: number }) => Promise<{ id: string; url: string; label: string }>;
+  /** The company's existing source at this address, when it is already monitored. */
+  findSource: (companyId: string, canonicalUrl: string) => Promise<{ id: string; url: string; label: string } | null>;
+  noteSource: (sourceId: string, note: string) => Promise<void>;
+  now: () => string;
+}
+
+/**
+ * The person picked a candidate (or pasted an address): register it, monitored monthly. An address that is
+ * already monitored is accepted as the answer rather than refused, so the lane can still be closed.
+ */
+export async function confirmReleaseNotes(deps: ConfirmDeps, input: { workstreamId: string; url: string }): Promise<DiscoveryWorkstream> {
+  const workstream = await deps.repository.get(input.workstreamId);
+  if (!workstream || workstream.lane !== "release_notes") throw new CiValidationError("This release-notes workstream could not be found.", "WORKSTREAM_NOT_FOUND", 404);
+  if (workstream.state !== "awaiting_confirm") throw new CiValidationError("This workstream is not waiting for a choice.", "TRANSITION_NOT_ALLOWED", 409);
+  const canonicalUrl = normalizePublicUrl(input.url);
+  const proposed = (workstream.proposal as ReleaseNotesCandidate[]).find((candidate) => candidate.url === canonicalUrl || candidate.url === input.url);
+  const label = proposed?.label ?? "Release notes";
+  let source = await deps.findSource(workstream.companyId, canonicalUrl);
+  if (!source) {
+    source = await deps.createSource({ companyId: workstream.companyId, url: canonicalUrl, label, cadenceHours: RELEASE_NOTES_CADENCE_HOURS });
+    await deps.noteSource(source.id, `Confirmed in content discovery${proposed ? ` · ${proposed.reasons.slice(0, 2).join("; ")}` : " · address entered by hand"}`.slice(0, 500));
+  }
+  return deps.repository.transition(workstream.id, "confirm_monitor", {
+    now: deps.now(), chosen: [{ sourceId: source.id, url: source.url, label: source.label, entered: proposed ? "proposed" : "manual" }],
+    detail: { sourceId: source.id, entered: proposed ? "proposed" : "manual" },
+  });
+}
