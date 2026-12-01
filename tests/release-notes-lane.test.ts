@@ -153,3 +153,38 @@ test("a company that already monitors its release notes is settled without a sea
     assert.equal(searches, searchesBefore, "no search was spent");
   } finally { await mf.dispose(); }
 });
+
+test("release-notes pages the earlier scan already found are offered first, with no search spent unless asked", async () => {
+  const { mf, repository } = await open();
+  try {
+    let searches = 0;
+    const deps: ReleaseNotesDeps = {
+      repository, company, existingCanonicalUrls: new Set(), now,
+      knownHits: async () => [{ url: "https://vicosight.com/whats-new", title: "What's new in Vicosight" }, { url: "https://vicosight.com/product", title: "Product" }],
+      search: async () => { searches++; return [{ url: "https://vicosight.com/release-notes/2026-05", title: "Vicosight Release Notes" }]; },
+      readPage: async (url) => ({ title: "Vicosight release notes", text: "Vicosight shipped new features", finalUrl: url }),
+    };
+    const first = await proposeReleaseNotes(deps, { origin: "on_demand" });
+    assert.equal(searches, 0, "a known page on the company's own site settles what to offer");
+    assert.deepEqual(first.candidates.map((candidate) => candidate.url), ["https://vicosight.com/whats-new"]);
+    assert.match(first.candidates[0]!.reasons.join(" "), /earlier scan/);
+
+    const again = await proposeReleaseNotes(deps, { origin: "on_demand", refresh: true });
+    assert.equal(searches, 2, "Search again does search");
+    assert.ok(again.candidates.some((candidate) => candidate.url === "https://vicosight.com/release-notes"));
+  } finally { await mf.dispose(); }
+});
+
+test("with nothing known, the search runs as before", async () => {
+  const { mf, repository } = await open();
+  try {
+    let searches = 0;
+    const result = await proposeReleaseNotes({
+      repository, company, existingCanonicalUrls: new Set(), now, knownHits: async () => [],
+      search: async () => { searches++; return [{ url: "https://vicosight.com/changelog", title: "Vicosight Changelog" }]; },
+      readPage: async (url) => ({ title: "Vicosight Changelog", text: "Vicosight", finalUrl: url }),
+    }, { origin: "on_demand" });
+    assert.ok(searches > 0);
+    assert.deepEqual(result.candidates.map((candidate) => candidate.url), ["https://vicosight.com/changelog"]);
+  } finally { await mf.dispose(); }
+});

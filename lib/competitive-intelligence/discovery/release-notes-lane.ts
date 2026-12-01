@@ -13,7 +13,7 @@ export interface RawHit {
   url: string;
   title?: string;
   snippet?: string;
-  origin: "search" | "conventional";
+  origin: "search" | "conventional" | "known";
 }
 
 export interface ReleaseNotesCandidate {
@@ -104,6 +104,8 @@ export function scoreHit(hit: RawHit, context: Context): ReleaseNotesCandidate |
   const depth = parsed.pathname.split("/").filter(Boolean).length;
   score -= Math.min(10, Math.max(0, depth - 1) * 3);
   if (hit.origin === "conventional") reasons.push("A conventional address that exists on the site");
+  // The earlier scan of the company's site already found this page: known without spending a search, and a person ignored it only if they said so.
+  if (hit.origin === "known") { score += 10; reasons.push("Found by the earlier scan of the company's site"); }
 
   return {
     url: section, label: `${context.companyName} release notes`, tier, score: Math.max(0, Math.min(100, score)),
@@ -122,7 +124,7 @@ export function rankReleaseNotes(hits: RawHit[], context: Context): ReleaseNotes
     if (existing.has(key)) continue;
     const previous = best.get(key);
     // A search hit carries the title and snippet, so it wins over the same address found by probing.
-    if (!previous || candidate.score > previous.score || (candidate.score === previous.score && candidate.origin === "search")) best.set(key, candidate);
+    if (!previous || candidate.score > previous.score || (candidate.score === previous.score && candidate.origin !== "conventional" && previous.origin === "conventional")) best.set(key, candidate);
   }
   return [...best.values()]
     .sort((a, b) => b.score - a.score || a.url.length - b.url.length)

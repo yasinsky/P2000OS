@@ -23,6 +23,8 @@ export interface ReleaseNotesDeps {
   search?: (input: { query: string; domain: string | null }) => Promise<Array<{ url: string; title?: string; snippet?: string }>>;
   /** The company's release-notes source that is already monitored, if any. Found before discovery existed, it settles the lane without a search. */
   existingSource?: () => Promise<{ id: string; url: string; label: string } | null>;
+  /** Release-notes pages the earlier scan of the company's site already found (and a person did not ignore). Free to read; they come before any search. */
+  knownHits?: () => Promise<Array<{ url: string; title?: string }>>;
   /** Reads a page; null when it cannot be read (missing, blocked, not public). */
   readPage: (url: string) => Promise<{ title: string; text: string; finalUrl: string } | null>;
   now: () => string;
@@ -31,10 +33,14 @@ export interface ReleaseNotesDeps {
 const MAX_IDENTITY_READS = 4;
 const MAX_PROBES = 3;
 
-async function gatherHits(deps: ReleaseNotesDeps): Promise<{ hits: RawHit[]; searched: boolean }> {
+async function gatherHits(deps: ReleaseNotesDeps, options: { refresh?: boolean }): Promise<{ hits: RawHit[]; searched: boolean }> {
   const hits: RawHit[] = [];
   let searched = false;
-  if (deps.search) {
+  const known = (await deps.knownHits?.().catch(() => [])) ?? [];
+  for (const hit of known) hits.push({ ...hit, origin: "known" });
+  // A release-notes page on the company's own domain that the scan already found settles what to offer: no search is spent unless asked for.
+  const ownKnown = rankReleaseNotes(hits, { companyName: deps.company.name, aliases: deps.aliases, websiteUrl: deps.company.websiteUrl, existingUrls: deps.existingCanonicalUrls }).some((candidate) => candidate.tier === "A");
+  if (deps.search && (!ownKnown || options.refresh)) {
     const domain = ownDomain(deps.company.websiteUrl);
     const queries = releaseNotesQueries(deps.company.name);
     const settled = await Promise.allSettled([
@@ -111,7 +117,7 @@ export async function proposeReleaseNotes(deps: ReleaseNotesDeps, options: { ori
   }
   try {
     const context = { companyName: deps.company.name, aliases: deps.aliases, websiteUrl: deps.company.websiteUrl, existingUrls: deps.existingCanonicalUrls };
-    const { hits } = await gatherHits(deps);
+    const { hits } = await gatherHits(deps, options);
     let ranked = rankReleaseNotes(hits, context);
     if (needsProbing(ranked)) ranked = rankReleaseNotes([...hits, ...(await probeConventional(deps))], context);
     const candidates = await checkIdentity(ranked, deps);

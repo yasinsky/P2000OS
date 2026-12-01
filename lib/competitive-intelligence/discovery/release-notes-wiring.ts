@@ -70,6 +70,17 @@ async function proposeDeps(companyId: string): Promise<ReleaseNotesDeps> {
     repository: getDiscoveryRepository(),
     company,
     existingCanonicalUrls: new Set(existing.map((source) => source.canonicalUrl)),
+    knownHits: async () => {
+      const { results } = await workspaceDb().prepare(`
+        SELECT DISTINCT COALESCE(m.final_url, m.requested_url) AS url, e.title AS title
+        FROM ci_scan_manifest m
+        JOIN ci_company_profile_scan_runs r ON r.id = m.scan_id
+        LEFT JOIN ci_evidence e ON e.id = m.evidence_id
+        WHERE r.company_id = ? AND m.source_class = 'release_notes' AND m.decision != 'ignore'
+        ORDER BY (m.evidence_id IS NOT NULL) DESC, m.created_at DESC LIMIT 12
+      `).bind(companyId).all<{ url: string; title: string | null }>();
+      return results.map((row) => ({ url: row.url, ...(row.title ? { title: row.title } : {}) }));
+    },
     existingSource: async () => {
       const found = existing.find((source) => source.sourceType === "release_notes" && source.enabled && source.monitoringState === "monitor");
       return found ? { id: found.id, url: found.url, label: found.label } : null;
