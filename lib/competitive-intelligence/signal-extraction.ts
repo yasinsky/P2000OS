@@ -36,6 +36,7 @@ import {
 } from "./types";
 import { boundedText, normalizePublicUrl } from "./validation";
 import { listingDocument, selectWindows } from "./evidence-windows";
+import { historyCutoff, outsideHistory } from "./history-cutoff";
 import { LISTING_READ_MODE, type PageType } from "./page-type";
 
 /**
@@ -211,12 +212,14 @@ export const CI_SIGNAL_INSTRUCTIONS = [
   "Make every signal complete on the first reading. When the page states them, the statement names who said it and what kind of organisation or role they are, the date it was published or applies (as YYYY-MM-DD), and where it appeared. Never leave out a stated date, speaker or descriptor, and never add one the page does not state. When a page gives several separate facts, return each as its own signal rather than one vague summary.",
   "A page titled as a list of articles has one span per article title, with the page's published date for it in published. Use the title and date to say what was published and when; the article itself is read from its own page when it is new, so do not guess its content.",
   "A page titled as a list of entries is a changelog: each span is an entry's title and its opening lines, where the most important change comes first. Say what was released (a new feature, an extension, an integration, a fix) and when; do not guess what the rest of the entry says. A page titled as a list of items about the company's products is a help or forum index: report only what the titles and opening lines state about those products.",
+  "historyCutoff is the oldest day that counts. Do not return a signal about something dated before it; older release notes and news are history. A signal with no date may still be a standing fact.",
   "If the same claim appears on several supplied pages, return it once and cite a span from each page.",
   "Confidence uses the 0-to-100 scale. Return an empty signalCandidates array when the evidence supports none.",
 ].join(" ");
 
-export function signalPromptInput(context: SignalContext) {
+export function signalPromptInput(context: SignalContext, now: Date = new Date()) {
   return {
+    historyCutoff: historyCutoff(now),
     acceptedSignals: context.acceptedSignals.slice(0, CI_SIGNAL_LIMITS.maxMatchContext).map((signal) => ({ id: signal.id, statement: signal.statement })),
     buyingStages: [...CI_BUYING_STAGE_SLUGS],
     taxonomy: CI_TAXONOMY.map(([slug]) => slug),
@@ -275,7 +278,8 @@ export type SignalRejectionCode =
   | "UNKNOWN_BUYING_STAGE"
   | "UNKNOWN_TAXONOMY_TERM"
   | "UNKNOWN_PERSONA"
-  | "UNKNOWN_EVENT";
+  | "UNKNOWN_EVENT"
+  | "OUTSIDE_HISTORY_WINDOW";
 
 export interface SignalRejection {
   index: number;
@@ -460,6 +464,12 @@ export function validateSignalCandidates(
 
     const normalized = normalizeSignalStatement(statement);
     if (!normalized) { reject("INVALID_STATEMENT", `${path}.statement`); continue; }
+
+    // History: a signal whose stated dates are all older than the cutoff is not queued.
+    if (outsideHistory({ statement, timePhrases: relations.filter((relation) => relation.relationType === "time_context").map((relation) => relation.value), now: new Date(input.createdAt) })) {
+      reject("OUTSIDE_HISTORY_WINDOW", `${path}.statement`, statement);
+      continue;
+    }
 
     // Corroboration. An exact-normalized match of an accepted signal links without review.
     const exact = acceptedByNormalized.get(normalized);
@@ -738,10 +748,10 @@ export async function runSignalExtraction(
     const fetched = supplied.map((item) => {
       const listing = listings.get(item.id);
       const mode = listing ? LISTING_READ_MODE[listing.pageType as PageType] : undefined;
-      return (listing && mode && listingDocument(item, { mode, items: listing.items, products })) || item;
+      return (listing && mode && listingDocument(item, { mode, items: listing.items, products, now: now() })) || item;
     });
     const coverage = store.listSignalCoverage ? await store.listSignalCoverage(fetched.map((item) => item.id)) : null;
-    const selection = selectWindows(fetched, coverage);
+    const selection = selectWindows(fetched, coverage, now());
     const documents = selection.selected.map((window) => window.document);
     // A listing with nothing about the company's products has nothing to read: it is finished, not waiting.
     if (!documents.length) await markProcessed(store, selection.completedEvidenceIds, { type: "signal", id: operationId }, now());
@@ -768,7 +778,7 @@ export async function runSignalExtraction(
       taskKind: "extraction",
       input: {
         company: { name: company.name },
-        ...signalPromptInput(context),
+        ...signalPromptInput(context, now()),
         evidence: documents.map((item) => ({
           evidenceId: item.id,
           sourceUrl: item.canonicalUrl,
@@ -1073,8 +1083,16 @@ export async function foldSignalQueue(
   const kept: StoredSignalCandidate[] = [];
   const folded: FoldedSignal[] = [];
   const touchedSets = new Set<string>();
+  const expired: string[] = [];
   for (const candidate of ordered) {
     const relations = candidate.relations.map((relation) => ({ relationType: relation.relationType, value: relation.value }));
+    // Older than the history cutoff: closed without a judgement, so it teaches the model nothing.
+    if (outsideHistory({ statement: candidate.statement, timePhrases: candidate.relations.filter((relation) => relation.relationType === "time_context").map((relation) => relation.value), now: now() })) {
+      await store.decideSignal({ id: candidate.id, state: "rejected", rejectionReason: QUEUE_RESET_REASON, reviewedAt });
+      expired.push(candidate.statement);
+      touchedSets.add(candidate.operationId);
+      continue;
+    }
     const asSummary = (signal: { id: string; statement: string }): AcceptedSignalSummary => ({ id: signal.id, statement: signal.statement, normalizedStatement: normalizeSignalStatement(signal.statement) });
     const accepts = closestAccepted(accepted, candidate.statement);
     const sibling = accepts ? undefined : closestAccepted(kept.map(asSummary), candidate.statement);
@@ -1091,8 +1109,8 @@ export async function foldSignalQueue(
   for (const operationId of touchedSets) {
     const remaining = await store.countProposedSignals(operationId);
     await store.updateOperation(operationId, remaining === 0
-      ? { state: "succeeded", stage: "completed", message: "Every candidate only reworded a signal you already have, so each was folded into it.", completedAt: reviewedAt, heartbeatAt: reviewedAt }
+      ? { state: "succeeded", stage: "completed", message: "Every candidate was a rewording of a signal you already have or older than the history window, so each was closed.", completedAt: reviewedAt, heartbeatAt: reviewedAt }
       : { message: `${remaining} signal${remaining === 1 ? "" : "s"} await review. Rewordings of signals you already have were folded in.`, heartbeatAt: reviewedAt });
   }
-  return { folded, remaining: kept.length };
+  return { folded, expired: expired.length, remaining: kept.length };
 }

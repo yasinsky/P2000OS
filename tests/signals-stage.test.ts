@@ -1078,3 +1078,35 @@ test("one page-level choice over several review sets applies every set: top cand
     ]);
   } finally { await f.mf.dispose(); }
 });
+
+test("a candidate dated before the history window is dropped at validation, and the fold step closes waiting ones without teaching the model", async () => {
+  const f = await open();
+  try {
+    const page = await addPage(f, "rn", "/release-notes", "Release notes for 2022.04 and 2026.03.");
+    const store = f.ci.signals;
+    const ref = { evidenceId: "rn", spanId: "rn:span-001", excerpt: page.normalizedContent, claim: null, sourceUrl: "https://acme.com/release-notes" };
+    const make = (id: string, statement: string, relations: Array<{ relationType: "time_context"; value: string; refId: null }>) => ({
+      id, companyId: "acme", statement, normalizedStatement: normalizeSignalStatement(statement), claimType: 1 as const, confidence: 90,
+      rationale: "stated", stagePrior: null, stageAi: null, operationId: "opA", scanId: null, matchesSignalId: null, providerId: null, modelId: null,
+      createdAt: now.toISOString(), evidence: [ref], relations,
+    });
+    await f.run(`INSERT INTO ci_operations (id, operation_type, state, stage, message, created_at, company_id, initiator) VALUES ('opA', 'signal_extraction', 'awaiting_review', 'review', 'x', ?, 'acme', 'user')`, now.toISOString());
+    await store.insertSignalCandidates([
+      make("old", "CtrlPrint 2022.04 added mentions on 2022-04-05.", [{ relationType: "time_context", value: "2022-04-05", refId: null }]),
+      make("new", "CtrlPrint 2026.03 added exports on 2026-03-02.", [{ relationType: "time_context", value: "2026-03-02", refId: null }]),
+    ]);
+    const result = await foldSignalQueue(store, "acme", () => now);
+    assert.equal(result.expired, 1);
+    const rows = await f.all<{ id: string; state: string; reason: string | null }>("SELECT id, state, rejection_reason AS reason FROM ci_signals ORDER BY id");
+    same(rows, [{ id: "new", state: "proposed", reason: null }, { id: "old", state: "rejected", reason: "queue_reset" }]);
+    assert.equal((await store.listSignalCorrections("acme")).rejected.length, 0, "closing old history teaches the model nothing");
+
+    const validated = validateSignalCandidates([{
+      statement: "CtrlPrint 2022.04 added mentions on 2022-04-05.", claimType: 1, confidence: 90, rationale: "r",
+      relations: [{ relationType: "time_context", value: "2022-04-05" }], matchesSignalId: null,
+      evidenceReferences: [{ evidenceId: "rn", evidenceSpanId: "rn:span-001", claim: "c", sourceUrl: "https://acme.com/release-notes" }],
+    }], { evidence: [page], companyId: "acme", operationId: "opZ", context: { acceptedSignals: [], personas: [], eventIds: null, corrections: { rejected: [], edited: [], notes: [] } }, id: f.id, createdAt: now.toISOString() });
+    assert.equal(validated.candidates.length, 0);
+    assert.equal(validated.rejected[0].code, "OUTSIDE_HISTORY_WINDOW");
+  } finally { await f.mf.dispose(); }
+});

@@ -1,9 +1,10 @@
+import { statedDays } from "./history-cutoff";
 import { buildDecisionList } from "./profile-review-queue";
 import type { CiReviewDecisionList, CiSignalCandidate, CiSignalCandidateSet } from "./types";
 
 /**
  * A page read in full can queue dozens of candidates across several review sets. This groups the waiting signals by the
- * page they came from, shows the strongest few of each page first, and lets one choice settle a whole page. Every
+ * page they came from, shows the newest few of each page first, and lets one choice settle a whole page. Every
  * candidate still gets an explicit decision: the group choice writes it, and the reviewer can open any row to change it.
  */
 
@@ -18,7 +19,7 @@ export interface PageGroupItem {
 export interface SignalPageGroup {
   key: string;
   label: string;
-  /** Strongest first. */
+  /** Newest first, then strongest. */
   items: PageGroupItem[];
 }
 
@@ -53,9 +54,21 @@ export function groupByPage(sets: CiSignalCandidateSet[]): SignalPageGroup[] {
     }
   }
   for (const group of groups.values()) {
-    group.items.sort((a, b) => b.candidate.confidence - a.candidate.confidence || a.candidate.createdAt.localeCompare(b.candidate.createdAt) || a.candidate.id.localeCompare(b.candidate.id));
+    // Newest first, so a page of release notes never shows its oldest entries among the latest. Undated claims follow, strongest first.
+    const dated = new Map(group.items.map((entry) => [entry.candidate.id, signalDay(entry.candidate)]));
+    group.items.sort((a, b) => {
+      const dayA = dated.get(a.candidate.id) ?? "";
+      const dayB = dated.get(b.candidate.id) ?? "";
+      return dayB.localeCompare(dayA) || b.candidate.confidence - a.candidate.confidence || a.candidate.createdAt.localeCompare(b.candidate.createdAt) || a.candidate.id.localeCompare(b.candidate.id);
+    });
   }
   return [...groups.values()].sort((a, b) => b.items.length - a.items.length || a.key.localeCompare(b.key));
+}
+
+/** The latest day a candidate states, or null when it states none. */
+export function signalDay(candidate: CiSignalCandidate) {
+  const days = statedDays(candidate.statement, candidate.relations.filter((relation) => relation.relationType === "time_context").map((relation) => relation.value));
+  return days.length ? days[days.length - 1] : null;
 }
 
 export interface GroupDecisions {

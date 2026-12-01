@@ -102,7 +102,7 @@ export function SignalPageReview({ company, reviews }: { company: CiCompany; rev
             <header className="ci-page-group-head">
               <div>
                 <h3>{group.label}</h3>
-                <p>{group.items.length} candidate{group.items.length === 1 ? "" : "s"}, strongest first{hidden.length ? `. The top ${GROUP_CAP} are shown.` : "."}</p>
+                <p>{group.items.length} candidate{group.items.length === 1 ? "" : "s"}, newest first{hidden.length ? `. The top ${GROUP_CAP} are shown.` : "."}</p>
               </div>
               <div className="ci-page-group-actions" role="group" aria-label={`Decide all candidates from ${group.label}`}>
                 <button type="button" className="button" disabled={pending} onClick={() => choose(group, "accept_all")}>Accept all {group.items.length}</button>
@@ -113,7 +113,7 @@ export function SignalPageReview({ company, reviews }: { company: CiCompany; rev
             {shown.map((entry) => card(entry.candidate))}
             {hidden.length ? (
               <button type="button" className="ci-page-group-more" aria-expanded={open} onClick={() => setExpanded((current) => { const next = new Set(current); if (next.has(group.key)) next.delete(group.key); else next.add(group.key); return next; })}>
-                {open ? "Hide" : "Show"} {hidden.length} more, lower confidence{decidedHidden ? ` (${decidedHidden} decided)` : ""}
+                {open ? "Hide" : "Show"} {hidden.length} more, older or undated{decidedHidden ? ` (${decidedHidden} decided)` : ""}
               </button>
             ) : null}
             {open ? hidden.map((entry) => card(entry.candidate)) : null}

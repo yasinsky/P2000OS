@@ -15,7 +15,7 @@ test("pages are compared by host and path, so tracking parameters and a trailing
   assert.equal(pageKey("https://acme.com/news"), "acme.com/news");
 });
 
-test("waiting signals of several sets are grouped by page, strongest first, biggest page first", () => {
+test("waiting signals of several sets are grouped by page, newest first then strongest, biggest page first", () => {
   const groups = groupByPage([
     set("s1", [candidate("a", 70, "https://acme.com/news"), candidate("b", 95, "https://acme.com/news/"), candidate("c", 80, "https://acme.com/blog")]),
     set("s2", [candidate("d", 85, "https://www.acme.com/news"), candidate("e", 60, "https://acme.com/blog", { status: "accepted" })]),
@@ -51,4 +51,13 @@ test("decisions are split per review set, and a set with an undecided candidate 
   assert.deepEqual(lists[0].decisions.map((entry) => [entry.itemId, entry.decision, entry.matchDecision ?? null]), [["a", "accept", null], ["b", "accept", "update"]]);
   const unmatched = decisionListsBySet(sets, { decisions: { a: "accept", b: "accept", c: "reject" }, edits: {}, reasons: { c: "irrelevant" }, matches: {} });
   assert.deepEqual(unmatched.map((list) => list.setId), ["s2"], "a candidate that restates a signal needs its match answer");
+});
+
+test("within a page the newest dated claims come first and undated ones follow", () => {
+  const dated = (id: string, confidence: number, day: string | null) => candidate(id, confidence, "https://acme.com/release-notes", {
+    statement: day ? `Acme shipped ${id} on ${day}.` : `Acme is ${id}.`,
+    relations: day ? [{ relationType: "time_context", value: day }] : [],
+  });
+  const [group] = groupByPage([set("s1", [dated("old", 99, "2024-01-05"), dated("undated", 95, null), dated("new", 60, "2026-09-01"), dated("mid", 90, "2025-03-02")])]);
+  assert.deepEqual(group.items.map((entry) => entry.candidate.id), ["new", "mid", "old", "undated"]);
 });
