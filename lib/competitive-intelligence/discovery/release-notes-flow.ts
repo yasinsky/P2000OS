@@ -21,6 +21,8 @@ export interface ReleaseNotesDeps {
   existingCanonicalUrls: ReadonlySet<string>;
   /** Web search; absent when no search provider is configured. Returns hits, never throws on "no results". */
   search?: (input: { query: string; domain: string | null }) => Promise<Array<{ url: string; title?: string; snippet?: string }>>;
+  /** The company's release-notes source that is already monitored, if any. Found before discovery existed, it settles the lane without a search. */
+  existingSource?: () => Promise<{ id: string; url: string; label: string } | null>;
   /** Reads a page; null when it cannot be read (missing, blocked, not public). */
   readPage: (url: string) => Promise<{ title: string; text: string; finalUrl: string } | null>;
   now: () => string;
@@ -79,6 +81,8 @@ async function checkIdentity(candidates: ReleaseNotesCandidate[], deps: ReleaseN
 export interface ProposeResult {
   workstream: DiscoveryWorkstream;
   candidates: ReleaseNotesCandidate[];
+  /** True when the company already monitored its release notes, so the lane was settled with that source and nothing was searched. */
+  adopted?: boolean;
   /** True when nothing was run because a proposal is already waiting for the person. */
   reused: boolean;
 }
@@ -91,6 +95,17 @@ export interface ProposeResult {
 export async function proposeReleaseNotes(deps: ReleaseNotesDeps, options: { origin: DiscoveryOrigin; refresh?: boolean }): Promise<ProposeResult> {
   if (deps.company.status !== "active") throw new CiValidationError("Archived companies are read-only.", "COMPANY_ARCHIVED", 409);
   const { workstream: started } = await deps.repository.ensure({ companyId: deps.company.id, lane: "release_notes", origin: options.origin, now: deps.now() });
+  // A company that already monitors its release notes needs no search: record that source as the answer.
+  if (["proposed", "awaiting_confirm", "stale", "failed", "snoozed"].includes(started.state)) {
+    const existing = await deps.existingSource?.().catch(() => null);
+    if (existing) {
+      const parked = started.state === "awaiting_confirm" ? started : await deps.repository.transition(started.id, "propose", { now: deps.now(), proposal: [], detail: { adopted: true } });
+      const workstream = await deps.repository.transition(parked.id, "confirm_monitor", {
+        now: deps.now(), chosen: [{ sourceId: existing.id, url: existing.url, label: existing.label, entered: "existing" }], detail: { sourceId: existing.id, entered: "existing" },
+      });
+      return { workstream, candidates: [], adopted: true, reused: false };
+    }
+  }
   if (started.state === "awaiting_confirm" && !options.refresh) {
     return { workstream: started, candidates: started.proposal as ReleaseNotesCandidate[], reused: true };
   }
