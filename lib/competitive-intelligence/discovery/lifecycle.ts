@@ -8,7 +8,7 @@ export type DiscoveryLane = (typeof DISCOVERY_LANES)[number];
 
 export const DISCOVERY_LANE_LABELS: Record<DiscoveryLane, string> = {
   release_notes: "Release notes",
-  customer_cases: "Customer cases",
+  customer_cases: "Customer stories",
   gated_downloads: "Downloadable content",
 };
 

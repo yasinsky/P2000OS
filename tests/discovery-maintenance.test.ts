@@ -160,12 +160,13 @@ test("coverage counts a lane as decided when it is monitored, finished or left o
     make("a", "gated_downloads", "dismissed", { dismissedReason: "not_published" }),
     make("b", "release_notes", "awaiting_confirm"),
   ]);
-  assert.deepEqual(coverageSummary(rows), { covered: 2, total: 4 });
-  assert.equal(rows[1]!.lanes[1]!.state, null);
-  assert.equal(rows[1]!.lanes[1]!.workstreamId, null);
+  assert.deepEqual(coverageSummary(rows), { covered: 2, total: 6 });
+  assert.deepEqual(rows[0]!.lanes.map((cell) => cell.lane), ["release_notes", "customer_cases", "gated_downloads"]);
+  assert.equal(rows[1]!.lanes[2]!.state, null);
+  assert.equal(rows[1]!.lanes[2]!.workstreamId, null);
   // What the panel needs to explain and reopen a decision.
   assert.equal(rows[0]!.lanes[0]!.monitoredUrl, "https://a.example/changelog");
-  assert.equal(rows[0]!.lanes[1]!.dismissedReason, "not_published");
-  assert.equal(rows[0]!.lanes[1]!.workstreamId, "a-gated_downloads");
+  assert.equal(rows[0]!.lanes[2]!.dismissedReason, "not_published");
+  assert.equal(rows[0]!.lanes[2]!.workstreamId, "a-gated_downloads");
   assert.equal(rows[1]!.lanes[0]!.monitoredUrl, null, "only a monitored lane shows an address");
 });

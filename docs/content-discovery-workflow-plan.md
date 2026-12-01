@@ -134,3 +134,14 @@ Not done: a Slack nudge. The bot cannot open a direct message today (no proactiv
 Built: one panel (`discovery-coverage.tsx`, fed by `coverage-server.ts`) shows each company's release-notes and downloadable-content lane with its state, the address being watched, and for a lane left out why ("Left out by you" or "This company does not publish it") and since when, with Reopen. An undecided lane offers Find, "Does not publish this" and "Leave out", so a lane can be excluded without running a search. The panel is mounted in three places: Dataset -> Sources -> Coverage ("Content discovery" card, respects the company scope), each company's Sources tab (`#content-discovery`, the anchor earlier links already pointed at), and the discovery page (baseline coverage). Reopening a left-out lane returns it to "Waiting for you" on the discovery page.
 
 Not done: customer cases still has no finder, so it is not offered; a Slack nudge (see Phase 6).
+
+## Phase 8 status: customer cases finder
+
+Built on a new branch (`claude/customer-cases-finder`, from the merged main). Open customer stories need no email, so this is not the gated finder: it finds the company's customer-stories *directory*, shows how many stories it lists, and the confirmed directory becomes a monitored source whose stories are collected by the existing listing collection.
+
+- **Finding:** directories come from the home page navigation, the conventional addresses (`/customers`, `/case-studies`, `/customer-stories`, ...) and, when a search provider is configured, a search on the company's own domain. Each is read and counted: one link per story under the directory's path, navigation and filters dropped. Fewer than three stories is a testimonial strip and is not offered. Up to three are ranked by story count, how plainly the address names customer stories, and domain; the card shows the count (a floor when the list is paginated) and sample titles.
+- **Confirming:** registers the directory as a source (checked every 720 hours, typed as a blog-style listing source, the same treatment as resources hubs), captures it, and collects the first batch of stories. The card says how many were collected, or that none could be and it will retry.
+- **Upkeep:** the daily job collects the next batch for each monitored directory once a month (two per workspace per run) and flags the lane out of date if its source is removed or turned off.
+- **Where:** discovery page (start form, card), the coverage panel in all three places, routes `POST .../discovery/customer-cases` and `.../customer-cases/confirm`.
+
+Not done: stories behind a form are the gated finder's job; a story-level view (which customers, which industries) is not built.

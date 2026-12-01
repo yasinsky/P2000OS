@@ -15,7 +15,7 @@ import type { DiscoveryOrigin } from "./lifecycle";
 
 const MAX_PAGE_TEXT = 20_000;
 
-async function tavilySearch({ query, domain }: { query: string; domain: string | null }) {
+export async function tavilySearch({ query, domain }: { query: string; domain: string | null }) {
   const apiKey = providerKey("tavily");
   if (!apiKey) return [];
   await assertWithinMonthlyCap(workspaceDb(), new Date(), ["tavily"]);
