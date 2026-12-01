@@ -170,3 +170,18 @@ test("coverage counts a lane as decided when it is monitored, finished or left o
   assert.equal(rows[0]!.lanes[2]!.workstreamId, "a-gated_downloads");
   assert.equal(rows[1]!.lanes[0]!.monitoredUrl, null, "only a monitored lane shows an address");
 });
+
+test("a company that already monitors its release notes counts as covered, unless discovery has decided otherwise", () => {
+  const companies = [{ id: "a", name: "Acme", hasWebsite: true }, { id: "b", name: "Beta", hasWebsite: true }, { id: "c", name: "Gamma", hasWebsite: true }];
+  const existing = new Map([["a", { url: "https://a.example/changelog", updatedAt: "2026-11-01T00:00:00Z" }], ["b", { url: "https://b.example/changelog", updatedAt: "2026-11-01T00:00:00Z" }]]);
+  const decided = { id: "b-rn", companyId: "b", lane: "release_notes", state: "dismissed", dismissedReason: "excluded_by_user", updatedAt: "2026-12-01T00:00:00Z", chosen: [] } as never;
+  const rows = coverageRows(companies, [decided], existing);
+  const cell = (row: number) => rows[row]!.lanes[0]!;
+  assert.equal(cell(0).state, "monitoring");
+  assert.equal(cell(0).derived, true);
+  assert.equal(cell(0).monitoredUrl, "https://a.example/changelog");
+  assert.equal(cell(1).state, "dismissed", "a person's decision wins over the existing source");
+  assert.equal(cell(1).derived, false);
+  assert.equal(cell(2).state, null);
+  assert.deepEqual(coverageSummary(rows), { covered: 2, total: 9 });
+});

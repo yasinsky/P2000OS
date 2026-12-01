@@ -60,6 +60,10 @@ export function readDirectory(html: string, pageUrl: string): DirectoryReading {
   return { url: pageUrl, stories: [...stories.values()], paginated };
 }
 
+const addressKey = (url: string) => url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/+$/, "").toLowerCase();
+/** Whether two addresses name the same page, ignoring scheme, www and a trailing slash. */
+export const sameAddress = (a: string, b: string) => addressKey(a) === addressKey(b);
+
 export interface DirectoryCandidate {
   url: string;
   label: string;
@@ -95,8 +99,7 @@ export function directoryTargets(websiteUrl: string, homeHtml: string | null, li
  */
 export function scoreDirectory(reading: DirectoryReading, context: { companyName: string; websiteUrl: string | null; existingUrls: ReadonlySet<string> }): DirectoryCandidate | null {
   if (reading.stories.length < MIN_STORIES) return null;
-  const key = (url: string) => url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/+$/, "").toLowerCase();
-  if ([...context.existingUrls].some((existing) => key(existing) === key(reading.url))) return null;
+  if ([...context.existingUrls].some((existing) => sameAddress(existing, reading.url))) return null;
   const last = new URL(reading.url).pathname.split("/").filter(Boolean).pop() ?? "";
   const reasons: string[] = [`${reading.stories.length}${reading.paginated ? "+" : ""} stories listed`];
   let score = Math.min(40, reading.stories.length * 3);

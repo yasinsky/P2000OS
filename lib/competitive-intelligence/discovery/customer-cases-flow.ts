@@ -18,6 +18,8 @@ export interface CasesDeps {
   repository: D1DiscoveryRepository;
   company: Pick<CiCompany, "id" | "name" | "websiteUrl" | "status">;
   existingCanonicalUrls: ReadonlySet<string>;
+  /** The company's source at this address when it is already monitored. A directory found that way settles the lane without another confirmation. */
+  existingSourceAt?: (url: string) => Promise<{ id: string; url: string; label: string } | null>;
   readHtml: (url: string) => Promise<{ html: string; finalUrl: string } | null>;
   /** Web search restricted to the company's own domain; absent when no provider is configured. */
   search?: (input: { query: string; domain: string }) => Promise<Array<{ url: string }>>;
@@ -27,7 +29,7 @@ export interface CasesDeps {
 const MAX_DIRECTORY_READS = 8;
 const READ_BATCH = 4;
 
-export interface CasesProposeResult { workstream: DiscoveryWorkstream; candidates: DirectoryCandidate[]; reused: boolean }
+export interface CasesProposeResult { workstream: DiscoveryWorkstream; candidates: DirectoryCandidate[]; reused: boolean; adopted?: boolean }
 
 /** A search hit inside a customers section stands for that section's directory. */
 function sectionOf(url: string): string | null {
@@ -54,14 +56,34 @@ export async function proposeCustomerCases(deps: CasesDeps, options: { origin: D
       for (const hit of hits) { const section = sectionOf(hit.url); if (section && !targets.includes(section)) targets.push(section); }
     }
     const readings: Array<DirectoryCandidate | null> = [];
+    const alreadyMonitored: DirectoryCandidate[] = [];
     const toRead = targets.slice(0, MAX_DIRECTORY_READS);
     for (let start = 0; start < toRead.length; start += READ_BATCH) {
       readings.push(...await Promise.all(toRead.slice(start, start + READ_BATCH).map(async (url) => {
         const page = await deps.readHtml(url).catch(() => null);
-        return page ? scoreDirectory(readDirectory(page.html, page.finalUrl), { companyName: company.name, websiteUrl: company.websiteUrl, existingUrls: deps.existingCanonicalUrls }) : null;
+        if (!page) return null;
+        const reading = readDirectory(page.html, page.finalUrl);
+        const fresh = scoreDirectory(reading, { companyName: company.name, websiteUrl: company.websiteUrl, existingUrls: deps.existingCanonicalUrls });
+        if (!fresh) {
+          // Not offered because it is already a source: remember it, since it may be the answer.
+          const known = scoreDirectory(reading, { companyName: company.name, websiteUrl: company.websiteUrl, existingUrls: new Set() });
+          if (known) alreadyMonitored.push(known);
+        }
+        return fresh;
       })));
     }
     const candidates = rankDirectories(readings.filter((item): item is DirectoryCandidate => item !== null));
+    if (!candidates.length && alreadyMonitored.length && deps.existingSourceAt) {
+      const best = rankDirectories(alreadyMonitored)[0]!;
+      const source = await deps.existingSourceAt(best.url).catch(() => null);
+      if (source) {
+        const parked = started.state === "awaiting_confirm" ? started : await deps.repository.transition(started.id, "propose", { now: deps.now(), proposal: [], detail: { adopted: true } });
+        const workstream = await deps.repository.transition(parked.id, "confirm_monitor", {
+          now: deps.now(), chosen: [{ sourceId: source.id, url: source.url, label: source.label, entered: "existing", stories: best.stories }], detail: { sourceId: source.id, entered: "existing" },
+        });
+        return { workstream, candidates: [], reused: false, adopted: true };
+      }
+    }
     const workstream = await deps.repository.transition(started.id, "propose", { now: deps.now(), proposal: candidates, detail: { read: toRead.length, found: candidates.length } });
     return { workstream, candidates, reused: false };
   } catch (error) {

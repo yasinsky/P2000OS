@@ -70,6 +70,10 @@ async function proposeDeps(companyId: string): Promise<ReleaseNotesDeps> {
     repository: getDiscoveryRepository(),
     company,
     existingCanonicalUrls: new Set(existing.map((source) => source.canonicalUrl)),
+    existingSource: async () => {
+      const found = existing.find((source) => source.sourceType === "release_notes" && source.enabled && source.monitoringState === "monitor");
+      return found ? { id: found.id, url: found.url, label: found.label } : null;
+    },
     ...(providerKey("tavily") ? { search: tavilySearch } : {}),
     readPage,
     now: () => new Date().toISOString(),

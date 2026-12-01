@@ -155,3 +155,7 @@ Everything is deterministic and says only what the text says; no model is called
 Per company the page counts stories, how many state a result and name an industry, the industries represented (click to filter, including "Not stated") and the spread by year. Reached from "View stories" on the coverage panel and on the monitored card.
 
 Not done: correcting a customer or industry by hand, an AI reading for stories the rules cannot place, and a comparison across companies.
+
+## Fix: existing sources count as covered
+
+A company whose release notes were already monitored (found by the earlier scan, before discovery) showed "Not started", and Find reported "nothing found" because it correctly skips an address that is already a source. Now a monitored release-notes source counts as the lane being covered on the coverage panel (shown as "Monitored", "In your sources"; a person's own decision on the lane still wins), and Find settles the lane with that existing source instead of searching: no search is spent, and a lane stuck on "nothing found" is settled by "Search again". Customer stories does the same when the directory it finds is already a source.

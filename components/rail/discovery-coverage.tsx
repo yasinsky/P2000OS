@@ -16,7 +16,7 @@ const COVERED = new Set(["monitoring", "done", "dismissed"]);
 const WAITING = new Set(["awaiting_confirm", "awaiting_manual", "awaiting_file", "stale", "failed"]);
 const tone = (state: string): PillTone => (state === "monitoring" || state === "done" ? "success" : state === "failed" ? "danger" : state === "dismissed" || state === "snoozed" ? "neutral" : "warning");
 
-export interface CoverageCell { lane: string; state: string | null; workstreamId: string | null; dismissedReason: string | null; updatedAt: string | null; monitoredUrl: string | null }
+export interface CoverageCell { lane: string; state: string | null; workstreamId: string | null; dismissedReason: string | null; updatedAt: string | null; monitoredUrl: string | null; derived?: boolean }
 export interface CoverageCompany { companyId: string; companyName: string; hasWebsite: boolean; lanes: CoverageCell[] }
 
 async function post(path: string, body: unknown) {
@@ -82,7 +82,8 @@ export function DiscoveryCoverage({ rows, covered, total, heading = "Content dis
                       ) : null}
                       {cell.state && WAITING.has(cell.state) ? <Link prefetch={false} href={`/competitive-intelligence/discovery?company=${encodeURIComponent(row.companyId)}`} className="text-brand-ink underline">Open</Link> : null}
                       {cell.lane === "customer_cases" && cell.state && (cell.state === "monitoring" || cell.state === "stale" || cell.state === "done") ? <Link prefetch={false} href={`/competitive-intelligence/customer-stories?company=${encodeURIComponent(row.companyId)}`} className="text-brand-ink underline">View stories</Link> : null}
-                      {cell.state && COVERED.has(cell.state) && cell.state !== "dismissed" ? <Link prefetch={false} href={`/competitive-intelligence/discovery?company=${encodeURIComponent(row.companyId)}`} className="text-brand-ink underline">Details</Link> : null}
+                      {cell.derived ? <Link prefetch={false} href={`/competitive-intelligence/companies/${encodeURIComponent(row.companyId)}?tab=sources`} className="text-brand-ink underline">In your sources</Link> : null}
+                      {!cell.derived && cell.state && COVERED.has(cell.state) && cell.state !== "dismissed" ? <Link prefetch={false} href={`/competitive-intelligence/discovery?company=${encodeURIComponent(row.companyId)}`} className="text-brand-ink underline">Details</Link> : null}
                       {cell.state === "dismissed" && cell.workstreamId ? <Button variant="outlined" disabled={busy !== null} onClick={() => void reopen(cell, key)}>{busy === key ? "Working…" : "Reopen"}</Button> : null}
                     </span>
                   </li>
