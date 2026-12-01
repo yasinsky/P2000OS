@@ -130,7 +130,7 @@ interface Harness {
   dispose(): Promise<void>;
 }
 
-async function harness(options: { confirm?: IntakeDeps["confirm"]; file?: string; acquireLink?: IntakeDeps["acquireLink"]; deadlineMs?: number } = {}): Promise<Harness> {
+async function harness(options: { confirm?: IntakeDeps["confirm"]; attach?: IntakeDeps["attachToDiscovery"]; file?: string; acquireLink?: IntakeDeps["acquireLink"]; deadlineMs?: number } = {}): Promise<Harness> {
   const { db, dispose } = await database();
   await saveInstallation(db, MASTER, { teamId: TEAM, teamName: "Acme HQ", botUserId: "B1", botToken: "xoxb-secret", installedByEmail: "me@example.com" });
   const env = { DB: db, SLACK_SIGNING_SECRET: SIGNING, SLACK_CLIENT_ID: "id", SLACK_CLIENT_SECRET: "secret", CREDENTIALS_MASTER_KEY: MASTER, APP_BASE_URL: "https://app.example" } as unknown as SlackEnv;
@@ -155,6 +155,7 @@ async function harness(options: { confirm?: IntakeDeps["confirm"]; file?: string
     storeOriginal: async () => null,
     classifyRelease: async () => ({ status: "new" }),
     confirm: options.confirm ?? (async (input) => { confirmed.push(input); return { evidenceId: "ev-1", status: "added" }; }),
+    ...(options.attach ? { attachToDiscovery: options.attach } : {}),
   };
   const send: Harness["send"] = async (path, body, contentType = "application/json", sign = true) => {
     const pending: Promise<unknown>[] = [];
@@ -368,5 +369,31 @@ test("work that outlives the background limit is recorded and the person is told
     assert.deepEqual(h.issues.map((issue) => [issue.stage, issue.code]), [["timeout", "INTAKE_TIMED_OUT"]]);
   } finally {
     await h.dispose();
+  }
+});
+
+test("a file added for a company with a download waiting says it counted, and a failing match never blocks the add", async () => {
+  const attached: Array<{ companyId: string; evidenceId: string }> = [];
+  const h = await harness({ attach: async (input) => { attached.push({ companyId: input.companyId, evidenceId: input.evidenceId }); return "Counted for the Acme download “State of reporting”."; } });
+  try {
+    await linkUser(h.db, TEAM, USER, "me@example.com");
+    await h.event({ subtype: "file_share", files: [mdFile] });
+    const id = draftIdOf(h.posts[0]);
+    await h.action(ACTIONS.add, id, { [ACTIONS.company]: { [ACTIONS.company]: { selected_option: { value: "acme" } } } });
+    assert.deepEqual(attached, [{ companyId: "acme", evidenceId: "ev-1" }]);
+    const update = h.posts.find((post) => post.method === "chat.update")!;
+    assert.ok(update.body.blocks[0].text!.text.includes("Counted for the Acme download"));
+  } finally {
+    await h.dispose();
+  }
+  const failing = await harness({ attach: async () => { throw new Error("boom"); } });
+  try {
+    await linkUser(failing.db, TEAM, USER, "me@example.com");
+    await failing.event({ subtype: "file_share", files: [mdFile] });
+    await failing.action(ACTIONS.add, draftIdOf(failing.posts[0]), { [ACTIONS.company]: { [ACTIONS.company]: { selected_option: { value: "acme" } } } });
+    const update = failing.posts.find((post) => post.method === "chat.update")!;
+    assert.ok(update.body.blocks[0].text!.text.includes("Added to your Dataset"));
+  } finally {
+    await failing.dispose();
   }
 });

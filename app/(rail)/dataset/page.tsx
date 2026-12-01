@@ -32,6 +32,9 @@ import { pageOffset, paramsHref } from "../../../lib/result-page";
 import { ResultPagination } from "../../../components/rail/result-pagination";
 import { stalledWorkHint } from "../../../lib/problem-hints";
 import { RegulatorsTab } from "./regulators-tab";
+import { DiscoveryCoverage } from "../../../components/rail/discovery-coverage";
+import { loadDiscoveryCoverage } from "../../../lib/competitive-intelligence/discovery/coverage-server";
+import { coverageSummary } from "../../../lib/competitive-intelligence/discovery/maintenance";
 import { CI_SOURCE_CLASSES } from "../../../lib/competitive-intelligence/types";
 import { REGISTER_STATE_LABELS } from "../../../lib/competitive-intelligence/source-register";
 
@@ -260,6 +263,8 @@ function SourcesViewToggle({ view, showArchived, scope }: { view: "list" | "cove
 
 async function CoverageView({ showArchived, scope, scopeCompanies }: { showArchived: boolean; scope: string | undefined; scopeCompanies: ScopeCompany[] }) {
   const coverage = await safe("coverage", () => getOnboardingService().coverage());
+  const discovery = await safe("discovery coverage", () => loadDiscoveryCoverage());
+  const discoveryRows = discovery ? filterByScope(discovery.rows, (row) => row.companyId, scope, scopeCompanies) : null;
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -269,6 +274,11 @@ async function CoverageView({ showArchived, scope, scopeCompanies }: { showArchi
       <Card title="Coverage by source class">
         <p className="mb-3 text-sm text-ink-muted">What each company&apos;s scan found per source class, and the decision in force. Open a company to change its decisions; gaps here become the dossier&apos;s open gaps.</p>
         {coverage ? <CoverageGrid coverage={filterByScope(coverage, (row) => row.companyId, scope, scopeCompanies)} /> : <Unavailable what="Coverage" />}
+      </Card>
+      <Card title="Content discovery">
+        <p className="mb-3 text-sm text-ink-muted">Release notes and downloadable content per company: found by search, confirmed by you, and checked again on a schedule. Leave a lane out when a company does not publish it, and reopen it any time.</p>
+        {discoveryRows ? <DiscoveryCoverage heading="Coverage" rows={discoveryRows} {...coverageSummary(discoveryRows)} /> : <p className="text-sm text-ink-muted">Content discovery needs a database update before it can show here.</p>}
+        <p className="mt-3 text-sm"><Link prefetch={false} href="/competitive-intelligence/discovery" className="text-brand-ink underline">Open content discovery</Link></p>
       </Card>
     </>
   );

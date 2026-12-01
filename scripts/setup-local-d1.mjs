@@ -71,6 +71,7 @@ const files = [
   resolve(root, "drizzle/0064_event_dates_and_links.sql"),
   resolve(root, "drizzle/0065_named_things.sql"),
   resolve(root, "drizzle/0066_signal_coverage.sql"),
+  resolve(root, "drizzle/0067_discovery_workstreams.sql"),
 ];
 
 // Column-adding migrations cannot be re-run; skip each once its column exists.
@@ -97,6 +98,7 @@ const columnProbes = {
   "0056_regulation_links.sql": ["ci_regulation_proposals", "slug"],
   "0058_formats.sql": ["ci_regulations", "kind"],
   "0059_certifications_research.sql": ["ci_regulation_research", "slug"],
+  "0067_discovery_workstreams.sql": ["ci_discovery_workstreams", "lane"],
 };
 
 for (const file of files) {

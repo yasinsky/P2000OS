@@ -28,6 +28,11 @@ export interface IntakeDeps extends IssueRecorder {
   storeOriginal(bytes: ArrayBuffer, type: string, name: string): Promise<Asset | null>;
   classifyRelease(release: ReleaseDraft, companyId: string | null): Promise<{ status: "new" | "new_version" } | { status: "skipped"; reason: string }>;
   confirm(input: Record<string, unknown>): Promise<{ evidenceId: string; status: string }>;
+  /**
+   * Called after a file was added. Returns a sentence when the file counted toward something waiting for it
+   * (a content-discovery download), shown under the confirmation. Optional; failures never block the reply.
+   */
+  attachToDiscovery?(input: { companyId: string; evidenceId: string; draft: FileDraft }): Promise<string | null>;
 }
 
 export function datasetDeps(): IntakeDeps {
@@ -66,6 +71,9 @@ export function datasetDeps(): IntakeDeps {
     },
     async confirm(input) {
       return (await import("../dataset-files-review-server")).confirmReviewedUpload(input);
+    },
+    async attachToDiscovery(input) {
+      return (await import("../competitive-intelligence/discovery/slack-attach")).attachConfirmedFile(input);
     },
   };
 }
@@ -241,7 +249,10 @@ export async function confirmDraft(draftId: string, stateValues: unknown, contex
   try {
     const result = await context.deps.confirm(confirmPayload(draft));
     await moveDraft(context.db, draftId, "confirming", "added", result.evidenceId);
-    const text = `${result.status === "already_present" ? "Already in" : "Added to"} your Dataset: *${escapeMrkdwn(draft.title)}* · ${escapeMrkdwn(company.name)}${draft.labels.length ? ` · ${draft.labels.map(escapeMrkdwn).join(", ")}` : ""}\n<${filesLink(context.baseUrl)}|Open Dataset Files in PMM OS>`;
+    const counted = result.status === "added" && draft.companyId
+      ? await context.deps.attachToDiscovery?.({ companyId: draft.companyId, evidenceId: result.evidenceId, draft }).catch(() => null)
+      : null;
+    const text = `${result.status === "already_present" ? "Already in" : "Added to"} your Dataset: *${escapeMrkdwn(draft.title)}* · ${escapeMrkdwn(company.name)}${draft.labels.length ? ` · ${draft.labels.map(escapeMrkdwn).join(", ")}` : ""}${counted ? `\n:link: ${escapeMrkdwn(counted)}` : ""}\n<${filesLink(context.baseUrl)}|Open Dataset Files in PMM OS>`;
     await show(context, messageTs, `Added ${draft.title} to your Dataset.`, textBlocks(`:white_check_mark: ${text}`));
   } catch (error) {
     await moveDraft(context.db, draftId, "confirming", "pending");

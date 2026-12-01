@@ -1,3 +1,5 @@
+import { DiscoveryCoverage } from "../../../../../components/rail/discovery-coverage";
+import { loadDiscoveryCoverage } from "../../../../../lib/competitive-intelligence/discovery/coverage-server";
 import { RemoveKnowledgeButton } from "../../../../../components/rail/remove-knowledge-button";
 import { FeatureRelevanceSelect } from "../../../../../components/rail/feature-relevance-select";
 import type { Metadata } from "next";
@@ -551,12 +553,27 @@ async function SourcesTab({ companyId, active, category }: { companyId: string; 
           />
         ) : <Unavailable what="The source register" />}
       </Section>
+      {active && category === "competitor" ? <ContentDiscoverySection companyId={companyId} /> : null}
       <div id="add-source" className="scroll-mt-24"><Section title="Add source for capture">
         {active
           ? <AddSourceForm companyId={companyId} category={category} />
           : <div className="empty-state"><strong>Archived · read-only</strong><p>Restore the company before adding a source.</p></div>}
       </Section></div>
     </>
+  );
+}
+
+async function ContentDiscoverySection({ companyId }: { companyId: string }) {
+  let coverage: Awaited<ReturnType<typeof loadDiscoveryCoverage>> = null;
+  try { coverage = await loadDiscoveryCoverage({ companyIds: [companyId] }); } catch (error) { logFailure("page", "company.content_discovery", error); }
+  if (!coverage || !coverage.rows.length) return null;
+  return (
+    <div id="content-discovery" className="scroll-mt-24">
+      <Section title="Content discovery" description="Release notes and downloadable content for this company: found by search, confirmed by you, checked again on a schedule.">
+        <DiscoveryCoverage heading="Content discovery" rows={coverage.rows} covered={coverage.covered} total={coverage.total} />
+        <p className="mt-3 text-sm"><Link prefetch={false} href={`/competitive-intelligence/discovery?company=${encodeURIComponent(companyId)}`} className="text-brand-ink underline">Open this company&apos;s workstreams</Link></p>
+      </Section>
+    </div>
   );
 }
 

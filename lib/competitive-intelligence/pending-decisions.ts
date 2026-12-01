@@ -4,7 +4,7 @@
  * A group whose read failed has a null count and shows "unavailable", never zero. Pure.
  */
 
-export type PendingDecisionKind = "company_review" | "partners" | "regulation_names" | "documentation" | "personas" | "captured_files";
+export type PendingDecisionKind = "company_review" | "partners" | "regulation_names" | "documentation" | "personas" | "captured_files" | "discovery";
 
 export interface PendingDecisionGroup {
   kind: PendingDecisionKind;
@@ -25,6 +25,8 @@ export interface PendingDecisionInput {
   regulationNames?: number | null;
   /** Captured emails not yet imported or dismissed; same convention. */
   capturedEmails?: number | null;
+  /** Content discovery workstreams waiting on a person, per company; same convention. */
+  discovery?: Array<{ companyId: string; companyName: string; count: number }> | null;
 }
 
 export function pendingDecisionGroups(input: PendingDecisionInput): PendingDecisionGroup[] {
@@ -53,6 +55,12 @@ export function pendingDecisionGroups(input: PendingDecisionInput): PendingDecis
     { kind: "regulation_names", label: "Regulation names", unit: "names", count: input.regulationNames, href: "/dataset?tab=regulators", items: [] },
     { kind: "documentation", label: "Documentation approvals", unit: "approvals", count: undefined, href: "/dataset?tab=companies", items: [] },
     { kind: "personas", label: "Persona proposals", unit: "proposals", count: undefined, href: "/personas", items: [] },
+    {
+      kind: "discovery", label: "Content discovery", unit: "workstreams",
+      count: input.discovery === undefined ? undefined : input.discovery === null ? null : input.discovery.reduce((sum, row) => sum + row.count, 0),
+      href: "/competitive-intelligence/discovery",
+      items: (input.discovery ?? []).map((row) => ({ label: row.companyName, count: row.count, href: `/competitive-intelligence/discovery?company=${encodeURIComponent(row.companyId)}` })),
+    },
     { kind: "captured_files", label: "Captured emails", unit: "emails", count: input.capturedEmails, href: "/dataset?tab=files#captured-emails", items: [] },
   ];
 }

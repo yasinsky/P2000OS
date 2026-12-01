@@ -79,6 +79,10 @@ async function runDailyJobs(workspaceId: string): Promise<void> {
       (result) => console.log(JSON.stringify({ event: label("doc_hypothesis_expiry_cron"), ...result })),
       (error) => console.error("doc_hypothesis_expiry_cron failed", workspaceId, error instanceof Error ? error.message : error),
     ),
+    import("../lib/competitive-intelligence/discovery/maintenance-wiring").then((module) => module.runDiscoveryMaintenance()).then(
+      (result) => console.log(JSON.stringify({ event: label("discovery_maintenance_cron"), ...result })),
+      (error) => console.error("discovery_maintenance_cron failed", workspaceId, error instanceof Error ? error.message : error),
+    ),
     import("../lib/competitive-intelligence/auto-filing-server").then((module) => module.runDailyWork()).then(
       (result) => console.log(JSON.stringify({ event: label("auto_filing_cron"), ...result })),
       (error) => console.error("auto_filing_cron failed", workspaceId, error instanceof Error ? error.message : error),

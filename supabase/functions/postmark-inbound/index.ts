@@ -7,7 +7,7 @@
 // added in a later phase.
 import { createClient } from "npm:@supabase/supabase-js@^2";
 import { z } from "npm:zod@^4.0.0";
-import { extractCaptureHandle } from "../_shared/capture-address.ts";
+import { extractCaptureHandle, extractCaptureTag } from "../_shared/capture-address.ts";
 import {
   buildSafeEmailPreview,
   createRawEmailPreviewPath,
@@ -290,7 +290,25 @@ Deno.serve(async (req) => {
 
   // The security boundary is explicit sender verification: a row must both
   // exist (be enabled) and be verified through the secret-link email flow.
-  const canProcessSender = Boolean(enabledAddress?.is_verified);
+  const verifiedSender = Boolean(enabledAddress?.is_verified);
+
+  // A valid, unexpired tag owned by this user is proof the owner asked for this mail (a download they
+  // requested from a vendor). It stands in for sender verification; any other tag is ignored, so a wrong
+  // or expired tag falls back to the normal rule instead of rejecting the mail.
+  const tagToken = extractCaptureTag(payload.OriginalRecipient ?? payload.To)
+    ?? (payload.MailboxHash && /^[a-z0-9]{16,32}$/i.test(payload.MailboxHash) ? payload.MailboxHash.toLowerCase() : null);
+  let captureTagId: string | null = null;
+  if (tagToken) {
+    const { data: tagRow } = await supabase
+      .from("ei_capture_tags")
+      .select("id, expires_at")
+      .eq("token", tagToken)
+      .eq("user_id", userId)
+      .eq("status", "active")
+      .maybeSingle();
+    if (tagRow && new Date(tagRow.expires_at as string).getTime() > Date.now()) captureTagId = tagRow.id as string;
+  }
+  const canProcessSender = verifiedSender || captureTagId !== null;
 
   if (!payload.RawEmail) {
     console.error("postmark-inbound: RawEmail missing from payload", {
@@ -351,6 +369,7 @@ Deno.serve(async (req) => {
     received_at: payload.Date ? new Date(payload.Date).toISOString() : new Date().toISOString(),
     status,
     quarantine_reason: quarantineReason,
+    capture_tag_id: captureTagId,
   });
 
   if (insertError) {
