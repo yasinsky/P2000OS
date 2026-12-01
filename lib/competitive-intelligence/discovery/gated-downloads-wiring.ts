@@ -27,7 +27,7 @@ async function stageCounts(companyId: string) {
   return Object.fromEntries(coverage.stages.map((stage) => [stage.slug, stage.count]));
 }
 
-export async function proposeGatedDownloadsFor(companyId: string, options: { origin: DiscoveryOrigin; refresh?: boolean }): Promise<GatedProposeResult> {
+export async function proposeGatedDownloadsFor(companyId: string, options: { origin: DiscoveryOrigin; refresh?: boolean; onlyNew?: boolean }): Promise<GatedProposeResult> {
   const repository = getCiRepository();
   const company = await repository.getCompany(companyId);
   if (!company) throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);

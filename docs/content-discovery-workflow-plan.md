@@ -112,3 +112,19 @@ Deployment prerequisites (not done by the code change):
 4. The admin's capture address must exist (Settings -> Email capture); the kit says so when it does not.
 
 Not in this phase: the own-email path (drop a dragged `.eml` or upload the file), Slack matching, and a manual retry for a link that stays unreachable.
+
+## Phase 5 status: sign-up kit, own-email path (any member)
+
+Built: the kit panel now offers "Workspace capture address" (admins) or "My own email" (everyone; the only option for members, and for an admin whose capture address is not connected). With your own email, you drag the email you receive into a drop zone as an `.eml` (or choose it), or upload the downloaded PDF or deck. A dropped email is saved verbatim (original `.eml`, readable text, sanitized HTML) as evidence and read exactly like mail that arrives at the capture address: a download link is followed and the file saved, a double opt-in confirmation shows its link for you to click, anything else is just kept. An uploaded file fills the chosen asset it belongs to (sender domain, else title overlap, else the first waiting). Each file or email is handled once by content hash. Route: `POST .../workstreams/{id}/kit/drop`.
+
+Slack: a file added in Slack for a company that has a download waiting counts toward that workstream (PDF or deck fills its asset; an `.eml` is read like a dropped email) and the confirmation says so. The match never blocks the add.
+
+Not in this phase: dropping a `.msg` (refused with a "save as .eml" hint), attachments inside a dropped email, a Slack nudge thread that matches by reply, and the Sources coverage panel.
+
+## Phase 6 status: nudges, stale handling, monthly refresh
+
+Built: a daily upkeep job (`discovery/maintenance.ts`, run by the existing 05:00 cron for every workspace). Cheap rules, no requests: snoozes that ran out come back for a decision; a manual step waiting 30 days is marked out of date once, with the reason; a release-notes lane whose monitored source was removed or turned off is marked out of date. One bounded costly rule: finished downloads lanes not looked at for 30 days get a look for new downloads, at most two companies per workspace per day, only proposing ones scoring at least 45 that were not already chosen or stored; otherwise it records `monthly_checked` and stays quiet. A lane the person left out (excluded or not published) is never revisited. Release notes need no separate monthly job: the confirmed source is already scanned every 720 hours.
+
+Nudges are in the app, never automatic spend: the discovery page shows "Baseline coverage: X of Y company lanes decided" with a Find button per undecided company lane, out-of-date items show why and offer Reopen or Leave out, and the Issue Center keeps counting waiting workstreams.
+
+Not done: a Slack nudge. The bot cannot open a direct message today (no proactive messaging); adding it needs a new Slack permission and your approval, and is left out deliberately. Customer cases has a lane name but no finder yet.

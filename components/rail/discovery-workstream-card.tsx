@@ -18,6 +18,7 @@ export interface CardWorkstream {
   id: string; companyId: string; companyName: string; lane: string; laneLabel: string; state: DiscoveryState; stateLabel: string;
   candidates: CardCandidate[]; chosen: CardCandidate[]; dismissedReason: string | null; monitoredUrl: string | null;
   survey: CardSurvey | null;
+  staleReason: string | null;
 }
 export interface CardSurvey { gated: number; unclear: number; open: number; byTypeLabels: string; pagesRead: number; capped: boolean }
 const SHOWN_FIRST = 3;
@@ -146,6 +147,8 @@ export function DiscoveryWorkstreamCard({ item }: { item: CardWorkstream }) {
 
       {item.state === "monitoring" && item.monitoredUrl ? <p className="mt-2 break-all text-ink-muted">Checked monthly: {item.monitoredUrl}</p> : null}
       {item.state === "dismissed" ? <p className="mt-2 text-ink-muted">{item.dismissedReason === "not_published" ? "This company does not publish this." : "Left out by you."} It no longer counts as a gap.</p> : null}
+      {item.state === "stale" ? <p className="mt-2 text-warning">{item.staleReason} Reopen it to decide again, or leave it out.</p> : null}
+      {item.state === "stale" ? <div className="mt-2"><Button variant="text" disabled={busy !== null} onClick={() => void person("dismiss", "excluded_by_user")}>Leave this out</Button></div> : null}
       {item.state === "failed" ? <p className="mt-2 text-danger">The search did not complete. Nothing was saved.</p> : null}
 
       {(item.state === "awaiting_manual" || item.state === "awaiting_file") && item.lane === "gated_downloads" ? (

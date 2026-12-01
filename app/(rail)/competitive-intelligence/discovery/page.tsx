@@ -6,6 +6,8 @@ import { Section } from "../../../../components/ui";
 import { DISCOVERY_LANES, DISCOVERY_LANE_LABELS, DISCOVERY_STATE_LABELS, isWaiting } from "../../../../lib/competitive-intelligence/discovery/lifecycle";
 import { ASSET_TYPE_LABELS, type AssetType } from "../../../../lib/competitive-intelligence/discovery/gated-downloads";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
+import { DiscoveryCoverage } from "../../../../components/rail/discovery-coverage";
+import { coverageRows, coverageSummary } from "../../../../lib/competitive-intelligence/discovery/maintenance";
 import { DiscoveryStartForm } from "../../../../components/rail/discovery-start-form";
 import { getDiscoveryRepository } from "../../../../lib/competitive-intelligence/discovery/server";
 
@@ -16,10 +18,18 @@ export default async function ContentDiscoveryPage({ searchParams }: { searchPar
   const { company } = await searchParams;
   const repository = getDiscoveryRepository();
   const ready = await repository.ready();
-  const all = ready ? await repository.list({ companyId: company }) : [];
+  const everything = ready ? await repository.list({}) : [];
+  const all = company ? everything.filter((item) => item.companyId === company) : everything;
   const companies = (await getCiRepository().listCompanies())
     .filter((item) => item.status === "active" && item.category !== "industry_governance")
     .map((item) => ({ id: item.id, name: item.name, hasWebsite: Boolean(item.websiteUrl) }));
+  const staleReasons = new Map<string, string>();
+  for (const item of all.filter((entry) => entry.state === "stale")) {
+    const reason = (await repository.latestDetail(item.id, "mark_stale"))?.reason;
+    staleReasons.set(item.id, typeof reason === "string" ? reason : "It has been waiting too long.");
+  }
+  const rows = coverageRows(companies, everything);
+  const { covered, total } = coverageSummary(rows);
   const surveys = new Map<string, CardWorkstream["survey"]>();
   for (const item of all.filter((entry) => entry.lane === "gated_downloads" && entry.state === "awaiting_confirm")) {
     const survey = (await repository.latestDetail(item.id, "propose"))?.survey as (Record<string, unknown> & { byType?: Record<string, number> }) | undefined;
@@ -36,6 +46,7 @@ export default async function ContentDiscoveryPage({ searchParams }: { searchPar
     candidates: (item.proposal as CardWorkstream["candidates"]).map((candidate) => ({ ...candidate, assetTypeLabel: candidate.assetType ? ASSET_TYPE_LABELS[candidate.assetType as AssetType] ?? candidate.assetType : undefined })),
     chosen: item.chosen as CardWorkstream["candidates"], dismissedReason: item.dismissedReason,
     survey: surveys.get(item.id) ?? null,
+    staleReason: staleReasons.get(item.id) ?? null,
     monitoredUrl: (item.chosen[0] as { url?: string } | undefined)?.url ?? null,
   }));
   const waiting = cards.filter((card) => isWaiting(card.state));
@@ -51,6 +62,7 @@ export default async function ContentDiscoveryPage({ searchParams }: { searchPar
         <>
           <DiscoveryBatchButton />
           <DiscoveryStartForm companies={companies} selected={company ?? null} />
+          {!company ? <DiscoveryCoverage rows={rows} covered={covered} total={total} /> : null}
           {DISCOVERY_LANES.map((lane) => {
             const items = waiting.filter((card) => card.lane === lane);
             if (!items.length) return null;

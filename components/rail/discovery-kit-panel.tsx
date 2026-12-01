@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Button, Pill } from "./primitives";
+import { DiscoveryDropZone } from "./discovery-drop-zone";
 
 const BASE = "/api/v1/competitive-intelligence/discovery/workstreams";
 
@@ -33,6 +34,7 @@ export function DiscoveryKitPanel({ workstreamId, pages }: { workstreamId: strin
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<{ message: string; code?: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [mode, setMode] = useState<"capture" | "own">("capture");
 
   const load = useCallback(async () => {
     try { setKit(await call(workstreamId, "GET") as unknown as Kit); setError(null); }
@@ -54,26 +56,48 @@ export function DiscoveryKitPanel({ workstreamId, pages }: { workstreamId: strin
     try { await navigator.clipboard.writeText(address); setCopied(true); window.setTimeout(() => setCopied(false), 2000); } catch { setCopied(false); }
   }
 
-  if (kit && !kit.available) return <p className="mt-3 text-xs text-ink-muted">Signing up with the workspace capture address is for workspace admins.</p>;
+  // Members have no capture address: they sign up with their own email and drop what they receive.
+  const ownOnly = (kit !== null && !kit.available) || error?.code === "CAPTURE_UNAVAILABLE";
+  const own = ownOnly || mode === "own";
   const active = kit?.tagState === "active";
+  const pageList = (
+    <ul className="mt-1 grid gap-1">{pages.map((page) => <li key={page.url}><a href={page.url} target="_blank" rel="noreferrer" className="break-all text-brand-ink underline">{page.title}</a></li>)}</ul>
+  );
   return (
     <div className="mt-3 grid gap-3 rounded border border-line p-3 text-sm" aria-label="Sign-up kit">
       <p className="font-medium">Sign-up kit</p>
       {!kit && !error ? <p className="text-ink-muted">Loading…</p> : null}
 
-      {kit?.available && !kit.address ? (
+      {kit?.available ? (
+        <fieldset className="flex flex-wrap gap-4">
+          <legend className="sr-only">Which email will you sign up with?</legend>
+          <label className="flex items-center gap-2"><input type="radio" name={`mode-${workstreamId}`} checked={mode === "capture"} onChange={() => setMode("capture")} />Workspace capture address</label>
+          <label className="flex items-center gap-2"><input type="radio" name={`mode-${workstreamId}`} checked={mode === "own"} onChange={() => setMode("own")} />My own email</label>
+        </fieldset>
+      ) : null}
+
+      {own && (kit || error) ? (
+        <div className="grid gap-3">
+          <ol className="grid list-decimal gap-1 pl-5 text-ink-muted">
+            <li>Open each page and request the download with your business email:{pageList}</li>
+            <li>If the vendor sends a confirmation email, click its link first.</li>
+            <li>Drag the email that carries the download into the box below, or upload the file you downloaded. PMM OS keeps the email as received, follows its download link and saves the file as evidence.</li>
+          </ol>
+          <DiscoveryDropZone workstreamId={workstreamId} />
+        </div>
+      ) : null}
+
+      {!own && kit?.available && !kit.address ? (
         <div className="grid gap-2">
           <p className="text-ink-muted">Get an address to sign up with. Mail sent to it is saved with this workstream, from any sender, until it expires.</p>
           <div><Button disabled={busy !== null} onClick={() => void act("start", "start")}>{busy === "start" ? "Preparing…" : "Get a sign-up address"}</Button></div>
         </div>
       ) : null}
 
-      {kit?.address ? (
+      {!own && kit?.address ? (
         <div className="grid gap-3">
           <ol className="grid list-decimal gap-1 pl-5 text-ink-muted">
-            <li>Open each page and request the download:
-              <ul className="mt-1 grid gap-1">{pages.map((page) => <li key={page.url}><a href={page.url} target="_blank" rel="noreferrer" className="break-all text-brand-ink underline">{page.title}</a></li>)}</ul>
-            </li>
+            <li>Open each page and request the download:{pageList}</li>
             <li>Use this as the business email, with your own name and company:</li>
             <li>Come back and check for mail. If a confirmation email arrives, click its link, then check again.</li>
           </ol>
@@ -104,7 +128,7 @@ export function DiscoveryKitPanel({ workstreamId, pages }: { workstreamId: strin
         </div>
       ) : null}
 
-      {error ? (
+      {error && !(ownOnly && own) ? (
         <p role="alert" className="text-danger">{error.message}{error.code === "NO_CAPTURE_ADDRESS" ? <> <a href="/email-intake/settings" className="underline">Open capture settings</a></> : null}</p>
       ) : null}
     </div>

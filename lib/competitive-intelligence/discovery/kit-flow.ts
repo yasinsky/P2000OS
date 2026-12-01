@@ -1,6 +1,6 @@
 import { CiValidationError } from "../types";
 import type { TagArrival } from "../../email-intake/capture-tags";
-import { classifyArrival, domainOf, pickConfirmationLink, pickDownloadLink } from "./kit";
+import { classifyArrival, domainOf, pickConfirmationLink, pickDownloadLink, type KitLink } from "./kit";
 import type { ChosenAsset } from "./gated-downloads-flow";
 import type { D1DiscoveryRepository, DiscoveryWorkstream } from "./repository";
 
@@ -68,12 +68,99 @@ export interface KitReport {
 const chosenOf = (workstream: DiscoveryWorkstream) => workstream.chosen as ChosenAsset[];
 
 /** Which asset the file belongs to: the one on the sender's domain, else the first still waiting. */
-export function matchAsset(chosen: readonly ChosenAsset[], hints: { senderDomain: string | null; fileUrl: string | null }): number {
+export function matchAsset(chosen: readonly ChosenAsset[], hints: { senderDomain: string | null; fileUrl: string | null; title?: string | null }): number {
   const waiting = chosen.map((asset, index) => ({ asset, index })).filter(({ asset }) => asset.status === "needs_manual");
   const hostOf = (url: string | null) => { try { return url ? new URL(url).hostname.replace(/^www\./, "") : null; } catch { return null; } };
   const sameSite = (a: string | null, b: string | null) => Boolean(a && b && (a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`)));
   const byDomain = waiting.find(({ asset }) => sameSite(hostOf(asset.landingUrl ?? asset.url), hints.senderDomain) || sameSite(hostOf(asset.landingUrl ?? asset.url), hostOf(hints.fileUrl)));
-  return (byDomain ?? waiting[0])?.index ?? -1;
+  if (byDomain) return byDomain.index;
+  // A file with no sender to go by: the asset whose title shares the most words with the file's title.
+  const words = (value: string) => new Set(value.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 3));
+  const wanted = words(hints.title ?? "");
+  const scored = waiting.map(({ asset, index }) => ({ index, overlap: [...words(asset.title)].filter((word) => wanted.has(word)).length })).sort((a, b) => b.overlap - a.overlap);
+  return scored[0] && scored[0].overlap >= 2 ? scored[0].index : (waiting[0]?.index ?? -1);
+}
+
+export interface MailItem {
+  /** Stable identity of this mail, so handling it twice does nothing: an ingestion id, or a hash of a dropped file. */
+  key: string;
+  subject: string | null;
+  senderEmail: string | null;
+  bodyText: string | null;
+  links: readonly KitLink[];
+  /** The evidence the email itself was saved as. */
+  emailEvidenceId: string;
+}
+
+type HandleDeps = Pick<KitDeps, "repository" | "saveFile" | "now"> & { tags?: Pick<KitTags, "revoke"> };
+
+/** Closes the workstream when every chosen file is saved, and closes its address. */
+async function finishIfComplete(deps: HandleDeps, workstream: DiscoveryWorkstream): Promise<DiscoveryWorkstream> {
+  const chosen = chosenOf(workstream);
+  if (workstream.state !== "awaiting_file" || chosen.length === 0 || !chosen.every((asset) => asset.status === "saved")) return workstream;
+  const done = await deps.repository.transition(workstream.id, "complete", { now: deps.now(), detail: { saved: chosen.length } });
+  await deps.tags?.revoke(done.id).catch(() => undefined);
+  return done;
+}
+
+/**
+ * What one saved email means: it moves the workstream to waiting for the file, and then it is a download
+ * (follow the link, save the file), a confirmation (surface the link for the person to click) or neither.
+ * Shared by the capture address and by an email dropped in by hand.
+ */
+export async function processMail(deps: HandleDeps, workstream: DiscoveryWorkstream, mail: MailItem): Promise<{ outcome: Omit<ArrivalReport, "ingestionId" | "emailId" | "subject" | "receivedAt">; workstream: DiscoveryWorkstream }> {
+  await deps.repository.linkEvidence(workstream.id, mail.emailEvidenceId, "email", deps.now());
+  if (workstream.state === "awaiting_manual") workstream = await deps.repository.transition(workstream.id, "mail_arrived", { now: deps.now(), detail: { key: mail.key } });
+
+  const kind = classifyArrival({ subject: mail.subject, bodyText: mail.bodyText, links: mail.links });
+  if (kind === "confirmation") {
+    const link = pickConfirmationLink(mail.links);
+    workstream = await deps.repository.annotate(workstream.id, { kind: "mail_processed", now: deps.now(), detail: { ingestionId: mail.key, kind } });
+    return { outcome: { outcome: "needs_click", evidenceId: mail.emailEvidenceId, ...(link ? { confirmationLink: link } : {}) }, workstream };
+  }
+  if (kind === "other") {
+    workstream = await deps.repository.annotate(workstream.id, { kind: "mail_processed", now: deps.now(), detail: { ingestionId: mail.key, kind } });
+    return { outcome: { outcome: "kept", evidenceId: mail.emailEvidenceId }, workstream };
+  }
+
+  const link = pickDownloadLink(mail.links)!;
+  const chosen = chosenOf(workstream);
+  const index = matchAsset(chosen, { senderDomain: domainOf(mail.senderEmail), fileUrl: link.url });
+  const asset = index >= 0 ? chosen[index]! : null;
+  try {
+    const saved = await deps.saveFile({ companyId: workstream.companyId, url: link.url, title: asset?.title ?? mail.subject ?? "Downloaded file", assetType: asset?.assetType ?? "other" });
+    await deps.repository.linkEvidence(workstream.id, saved.evidenceId, "file", deps.now());
+    const next = asset ? chosen.map((item, at) => (at === index ? { ...item, status: "saved" as const, evidenceId: saved.evidenceId, failure: undefined } : item)) : chosen;
+    workstream = await deps.repository.annotate(workstream.id, { kind: "mail_processed", now: deps.now(), chosen: next, detail: { ingestionId: mail.key, kind, evidenceId: saved.evidenceId } });
+    return { outcome: { outcome: "saved", evidenceId: saved.evidenceId }, workstream: await finishIfComplete(deps, workstream) };
+  } catch (error) {
+    const failure = error instanceof Error ? error.message.slice(0, 200) : "The file could not be saved.";
+    if (asset) {
+      const next = chosen.map((item, at) => (at === index ? { ...item, failure } : item));
+      workstream = await deps.repository.annotate(workstream.id, { kind: "file_failed", now: deps.now(), chosen: next, detail: { ingestionId: mail.key, failure } });
+    }
+    return { outcome: { outcome: "file_failed", failure, evidenceId: mail.emailEvidenceId }, workstream };
+  }
+}
+
+/**
+ * A downloaded file that is already saved as evidence (dropped in, or confirmed in Slack): it fills the asset it
+ * belongs to, or the first one waiting. Returns null when nothing was waiting for a file.
+ */
+export async function processFile(deps: HandleDeps, workstream: DiscoveryWorkstream, file: { key: string; title: string; evidenceId: string; senderDomain: string | null }): Promise<{ matched: ChosenAsset | null; workstream: DiscoveryWorkstream }> {
+  const chosen = chosenOf(workstream);
+  const index = matchAsset(chosen, { senderDomain: file.senderDomain, fileUrl: null, title: file.title });
+  if (index < 0) return { matched: null, workstream };
+  await deps.repository.linkEvidence(workstream.id, file.evidenceId, "file", deps.now());
+  if (workstream.state === "awaiting_manual") workstream = await deps.repository.transition(workstream.id, "mail_arrived", { now: deps.now(), detail: { key: file.key } });
+  const next = chosen.map((item, at) => (at === index ? { ...item, status: "saved" as const, evidenceId: file.evidenceId, failure: undefined } : item));
+  workstream = await deps.repository.annotate(workstream.id, { kind: "file_added", now: deps.now(), chosen: next, detail: { key: file.key, evidenceId: file.evidenceId } });
+  return { matched: next[index]!, workstream: await finishIfComplete(deps, workstream) };
+}
+
+/** Whether this key was already handled for the workstream (an email or file dropped twice, a mail synced twice). */
+export async function wasHandled(repository: D1DiscoveryRepository, workstreamId: string, key: string): Promise<boolean> {
+  return (await repository.events(workstreamId)).some((event) => (event.kind === "mail_processed" || event.kind === "file_added") && (event.detail.ingestionId === key || event.detail.key === key));
 }
 
 /**
@@ -96,53 +183,16 @@ export async function syncKit(deps: KitDeps, workstreamId: string): Promise<KitR
     if (arrival.status === "failed" || !arrival.emailId) { reports.push({ ...base, outcome: "failed", failure: "The email could not be read." }); continue; }
     if (handled.has(arrival.ingestionId)) { reports.push({ ...base, outcome: "kept" }); continue; }
 
-    let emailEvidence: string;
+    let emailEvidenceId: string;
     try {
-      emailEvidence = (await deps.importEmail({ emailId: arrival.emailId, companyId: workstream.companyId })).evidenceId;
+      emailEvidenceId = (await deps.importEmail({ emailId: arrival.emailId, companyId: workstream.companyId })).evidenceId;
     } catch (error) {
       reports.push({ ...base, outcome: "failed", failure: error instanceof Error ? error.message.slice(0, 200) : "The email could not be saved." });
       continue;
     }
-    await deps.repository.linkEvidence(workstream.id, emailEvidence, "email", deps.now());
-    if (workstream.state === "awaiting_manual") workstream = await deps.repository.transition(workstream.id, "mail_arrived", { now: deps.now(), detail: { ingestionId: arrival.ingestionId } });
-
-    const kind = classifyArrival({ subject: arrival.subject, bodyText: arrival.bodyText, links: arrival.links });
-    if (kind === "confirmation") {
-      const link = pickConfirmationLink(arrival.links);
-      await deps.repository.annotate(workstream.id, { kind: "mail_processed", now: deps.now(), detail: { ingestionId: arrival.ingestionId, kind } });
-      reports.push({ ...base, outcome: "needs_click", evidenceId: emailEvidence, ...(link ? { confirmationLink: link } : {}) });
-      continue;
-    }
-    if (kind === "other") {
-      await deps.repository.annotate(workstream.id, { kind: "mail_processed", now: deps.now(), detail: { ingestionId: arrival.ingestionId, kind } });
-      reports.push({ ...base, outcome: "kept", evidenceId: emailEvidence });
-      continue;
-    }
-
-    const link = pickDownloadLink(arrival.links)!;
-    const chosen = chosenOf(workstream);
-    const index = matchAsset(chosen, { senderDomain: domainOf(arrival.senderEmail), fileUrl: link.url });
-    const asset = index >= 0 ? chosen[index]! : null;
-    try {
-      const saved = await deps.saveFile({ companyId: workstream.companyId, url: link.url, title: asset?.title ?? arrival.subject ?? "Downloaded file", assetType: asset?.assetType ?? "other" });
-      await deps.repository.linkEvidence(workstream.id, saved.evidenceId, "file", deps.now());
-      const next = asset ? chosen.map((item, at) => (at === index ? { ...item, status: "saved" as const, evidenceId: saved.evidenceId, failure: undefined } : item)) : chosen;
-      workstream = await deps.repository.annotate(workstream.id, { kind: "mail_processed", now: deps.now(), chosen: next, detail: { ingestionId: arrival.ingestionId, kind, evidenceId: saved.evidenceId } });
-      reports.push({ ...base, outcome: "saved", evidenceId: saved.evidenceId });
-    } catch (error) {
-      const failure = error instanceof Error ? error.message.slice(0, 200) : "The file could not be saved.";
-      if (asset) {
-        const next = chosen.map((item, at) => (at === index ? { ...item, failure } : item));
-        workstream = await deps.repository.annotate(workstream.id, { kind: "file_failed", now: deps.now(), chosen: next, detail: { ingestionId: arrival.ingestionId, failure } });
-      }
-      reports.push({ ...base, outcome: "file_failed", failure, evidenceId: emailEvidence });
-    }
-  }
-
-  const chosen = chosenOf(workstream);
-  if ((workstream.state === "awaiting_file") && chosen.length > 0 && chosen.every((asset) => asset.status === "saved")) {
-    workstream = await deps.repository.transition(workstream.id, "complete", { now: deps.now(), detail: { saved: chosen.length } });
-    await deps.tags.revoke(workstream.id).catch(() => undefined);
+    const result = await processMail(deps, workstream, { key: arrival.ingestionId, subject: arrival.subject, senderEmail: arrival.senderEmail, bodyText: arrival.bodyText, links: arrival.links, emailEvidenceId });
+    workstream = result.workstream;
+    reports.push({ ...base, ...result.outcome });
   }
   return { workstream, address: tag.address, tagState: tag.state, expiresAt: tag.expiresAt, arrivals: reports.reverse() };
 }

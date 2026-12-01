@@ -38,7 +38,10 @@ export interface GatedProposeResult {
   reused: boolean;
 }
 
-export async function proposeGatedDownloads(deps: GatedDeps, options: { origin: DiscoveryOrigin; refresh?: boolean }): Promise<GatedProposeResult> {
+/** A monthly look for new downloads only proposes ones at least this strong, so it stays quiet unless something is worth a decision. */
+export const MONTHLY_MIN_SCORE = 45;
+
+export async function proposeGatedDownloads(deps: GatedDeps, options: { origin: DiscoveryOrigin; refresh?: boolean; onlyNew?: boolean }): Promise<GatedProposeResult> {
   const { company } = deps;
   if (company.status !== "active") throw new CiValidationError("Archived companies are read-only.", "COMPANY_ARCHIVED", 409);
   if (!company.websiteUrl) throw new CiValidationError("Add the company's official website first.", "COMPANY_WEBSITE_REQUIRED", 422);
@@ -54,8 +57,11 @@ export async function proposeGatedDownloads(deps: GatedDeps, options: { origin: 
     const sources = [...(home ? [{ html: home.html, url: home.finalUrl }] : []), ...pages.flatMap((page) => (page ? [{ html: page.html, url: page.finalUrl }] : []))];
     for (const source of sources) for (const asset of findAssets(source.html, source.url)) if (!all.has(asset.url)) all.set(asset.url, asset);
 
+    // A monthly look only wants what is new: not the downloads already chosen, and not what is already stored.
+    const previous = (started.chosen as Array<{ url?: string; landingUrl?: string | null }>).flatMap((asset) => [asset.url, asset.landingUrl]).filter((url): url is string => Boolean(url));
     const context = {
-      stageCounts: await deps.stageCounts?.().catch(() => undefined), now: new Date(deps.now()), storedUrls: deps.storedUrls,
+      stageCounts: await deps.stageCounts?.().catch(() => undefined), now: new Date(deps.now()),
+      storedUrls: options.onlyNew ? new Set([...(deps.storedUrls ?? []), ...previous]) : deps.storedUrls,
       productTerms: await deps.productTerms?.().catch(() => undefined),
     };
 
@@ -77,7 +83,15 @@ export async function proposeGatedDownloads(deps: GatedDeps, options: { origin: 
     }
     const resolved = [...all.values()].map((asset) => readings.get(asset.url) ?? asset);
     const survey = surveyAssets(resolved, { pagesRead: sources.length, landingPagesRead: readings.size, capped: unread.length > MAX_LANDING_READS });
-    const candidates = rankAssets(resolved, context, MAX_KEPT_CANDIDATES);
+    let candidates = rankAssets(resolved, context, MAX_KEPT_CANDIDATES);
+    if (options.onlyNew) {
+      candidates = candidates.filter((candidate) => candidate.score >= MONTHLY_MIN_SCORE);
+      if (!candidates.length) {
+        // Nothing new worth a decision: remember that it was looked at so it is not looked at again for a month.
+        const quiet = await deps.repository.annotate(started.id, { kind: "monthly_checked", now: deps.now(), detail: { survey, found: 0 } });
+        return { workstream: quiet, candidates: [], survey, reused: false };
+      }
+    }
     const workstream = await deps.repository.transition(started.id, "propose", {
       now: deps.now(), proposal: candidates, detail: { survey, shown: Math.min(candidates.length, MAX_GATED_CANDIDATES), kept: candidates.length },
     });
