@@ -108,6 +108,12 @@ export class D1DiscoveryRepository {
     }));
   }
 
+  /** Detail of the most recent event of a kind, e.g. what a search found. */
+  async latestDetail(workstreamId: string, kind: string): Promise<Record<string, unknown> | null> {
+    const row = await this.db.prepare("SELECT detail_json FROM ci_discovery_events WHERE workstream_id = ? AND kind = ? ORDER BY occurred_at DESC, id DESC LIMIT 1").bind(workstreamId, kind).first<Row>();
+    return row ? json<Record<string, unknown>>(row.detail_json, {}) : null;
+  }
+
   /**
    * Starts a workstream, or returns the one that exists. The first run puts it in `proposed`;
    * a person's later decision is never overwritten by a second request for the same lane.
