@@ -624,3 +624,28 @@ test("accepting passes the collected evidence to the knowledge proposal hook and
   await h.loop.review({ hypothesisId: id, decision: "accept", by: "pmm" });
   assert.deepEqual(seen.assessed, seen.proposed); assert.equal(seen.assessed.length, 1);
 });
+
+test("a site's robots.txt is fetched once for many pages, and a disallowed path stays disallowed from the kept copy", async () => {
+  const { clearRobotsCache } = await import("../lib/competitive-intelligence/collection");
+  const realFetch = globalThis.fetch;
+  let robotsFetches = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/robots.txt")) { robotsFetches += 1; return new Response("User-agent: *\nDisallow: /private\n", { status: 200 }); }
+    return new Response("", { status: 404 });
+  }) as typeof fetch;
+  try {
+    clearRobotsCache();
+    const origin = "https://robots-cache-test.example";
+    assert.equal(await assertRobotsAllowed(globalThis.fetch, new URL(`${origin}/a`)), true);
+    assert.equal(await assertRobotsAllowed(globalThis.fetch, new URL(`${origin}/b`)), true);
+    await assert.rejects(assertRobotsAllowed(globalThis.fetch, new URL(`${origin}/private/x`)), (e: { code: string }) => e.code === "ROBOTS_BLOCKED");
+    assert.equal(robotsFetches, 1);
+    // An injected fetcher is never served from the kept copy.
+    let injected = 0;
+    await assertRobotsAllowed((async () => { injected += 1; return new Response("User-agent: *\nDisallow:\n", { status: 200 }); }) as typeof fetch, new URL(`${origin}/a`));
+    assert.equal(injected, 1);
+  } finally {
+    globalThis.fetch = realFetch;
+    clearRobotsCache();
+  }
+});
