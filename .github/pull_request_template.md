@@ -2,9 +2,17 @@
 
 Describe the concrete problem and resulting behavior.
 
+## Acceptance criteria
+
+List what must be true for this change to be done.
+
 ## Validation
 
-Record relevant test, lint, typecheck, build, and production smoke results.
+Record relevant test, lint, typecheck, build, and production smoke results as exact command, result, and CI run link.
+
+## Handoff (when another model or session continues this PR)
+
+Branch, handoff commit SHA, done / in progress / not started, next action, and what not to touch. Format: `docs/multi-model-collaboration.md`.
 
 ## Render and deployment reliability
 

@@ -1,9 +1,9 @@
 name: CI
 
-# Minutes are metered (2,000/month included; plan is to stay inside it), so PR CI
-# is deliberately cheap: migration lint + eslint on every push (~3 min).
-# The full test suite (~10 min) runs when the PR carries the `full-ci` label, and
-# always inside the production deploy. Run `npm test` locally before merging.
+# Pre-merge gate: migration lint + eslint + the full test suite (~13 min) run on
+# every non-draft PR, so a green `check` means the tests passed before merge.
+# Mark `check` as a required status check on `main` (repo settings, not in code).
+# The production deploy runs the full suite again on the exact commit it ships.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
@@ -20,10 +20,10 @@ permissions:
 
 jobs:
   check:
-    # Skip drafts, and skip `labeled` events other than full-ci.
+    # Skip drafts, and skip `labeled` events (labels no longer change what runs).
     if: >-
       github.event.pull_request.draft == false &&
-      (github.event.action != 'labeled' || github.event.label.name == 'full-ci')
+      github.event.action != 'labeled'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -38,6 +38,5 @@ jobs:
       - run: npm run db:lint -- origin/${{ github.base_ref }}
       - run: npm ci
       - run: npm run lint
-      - name: Full test suite (full-ci label)
-        if: contains(github.event.pull_request.labels.*.name, 'full-ci')
+      - name: Full test suite
         run: npm test

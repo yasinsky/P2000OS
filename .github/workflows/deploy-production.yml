@@ -4,11 +4,6 @@ name: Deploy production
 # guard and the post-deploy smoke checks. Do not run `wrangler deploy` directly.
 on:
   workflow_dispatch:
-    inputs:
-      run_tests:
-        description: "Run the full test suite first (~10 min). PR CI no longer runs it unless labelled full-ci; untick only if tests already passed on this exact code."
-        type: boolean
-        default: true
 
 concurrency:
   group: deploy-production
@@ -30,9 +25,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run db:lint
-      # Lint already ran on the PR; the full suite runs here (once per bundled deploy).
+      # Required: tests always run on the exact commit being deployed (squash merges
+      # create a new SHA, so PR CI alone does not cover it).
       - name: Full test suite
-        if: inputs.run_tests
         run: npm test
       # deploy:production = migration-ledger check -> build -> deploy -> smoke.
       - run: npm run deploy:production
