@@ -78,7 +78,7 @@ export default async function CompanyPage({
   if (!company) notFound();
   const isRegulator = company.category === "industry_governance";
   // Products come from the site's own product section; a failure only hides the chips.
-  const { products, excluded: excludedProducts } = isRegulator ? { products: [], excluded: [] } : await listCompanyProducts(repository.db, company).catch(() => ({ products: [], excluded: [] }));
+  const { products, excluded: excludedProducts } = isRegulator ? { products: [], excluded: [] } : await listCompanyProducts(repository.db, company, { withMentions: true }).catch(() => ({ products: [], excluded: [] }));
   const tab = resolveCompanyTab(query.tab);
   const [briefEvidence, briefInsights, scans, revisions, proposals, knowledgeItems] = await Promise.all([
     repository.listEvidence({ companyId, limit: 20 }),
