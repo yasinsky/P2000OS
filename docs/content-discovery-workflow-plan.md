@@ -167,3 +167,7 @@ The gap check (your own company against each tracked competitor, by source class
 ## Consolidation, phase 3: source-class gaps on the grid
 
 A source-class gap (you hold material in a class and a competitor has none) is now shown once, on the matching cell of "Coverage by source class": a "▲ Research" mark that opens the same approval-gated gap search as the list (a gap only you can answer shows the mark without the action and says so). The list below keeps what the grid cannot show (topics, periods, and classes the grid has no column for) and says how many class gaps are marked above. The grid and the list share one research drawer (`gap-research.tsx`); the Exploration view still works on its own until phase 4 removes it. A legend line explains the mark.
+
+## Consolidation, phase 4: Gap check retired from Exploration
+
+Exploration · Ask now has Ask evidence, Regulators, Questions for you and Frameworks. The Gap check view is gone: its source-class gaps are marks on the Coverage grid and its topic and period gaps are listed beneath it, in Dataset · Sources · Coverage. An old link or bookmark to `/exploration?view=gaps` redirects there and keeps the company scope. "Questions for you" still holds the gaps a search cannot fill, built the same way as before; it links to Coverage for the ones a search can, and Coverage links back to Questions for the ones only you can answer. Deciding discovery items inline in Coverage (phase 5) is not started.

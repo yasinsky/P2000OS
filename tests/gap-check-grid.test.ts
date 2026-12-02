@@ -44,3 +44,14 @@ test("without your own company there is nothing to split", () => {
   assert.equal(inGrid.size, 0);
   assert.equal(rest.ownName, null);
 });
+
+import { ASSISTANT_VIEWS, retiredViewRedirect } from "../lib/exploration-view";
+
+test("the gap check is no longer an Ask view, and its old link goes to Coverage with the scope kept", () => {
+  assert.equal((ASSISTANT_VIEWS as readonly string[]).includes("gaps"), false);
+  assert.deepEqual([...ASSISTANT_VIEWS], ["chat", "regulators", "questions", "frameworks"]);
+  assert.equal(retiredViewRedirect({ view: "gaps" }), "/dataset?tab=sources&view=coverage");
+  assert.equal(retiredViewRedirect({ view: "gaps", scope: "b,c" }), "/dataset?tab=sources&view=coverage&scope=b%2Cc");
+  assert.equal(retiredViewRedirect({ view: "questions" }), null);
+  assert.equal(retiredViewRedirect({}), null);
+});

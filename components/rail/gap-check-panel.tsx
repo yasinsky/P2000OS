@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import type { CompanyGap, GapCheck, GapKind } from "../../lib/competitive-intelligence/gap-check";
 import { GapResearchProvider, useGapResearch } from "./gap-research";
 import { Button, Card, Pill } from "./primitives";
@@ -24,7 +25,7 @@ function GapList({ check, shownInGrid }: { check: GapCheck; shownInGrid: number 
               </div>
               {gap.researchable && open
                 ? <Button variant="outlined" onClick={() => open(gap)}>Research</Button>
-                : <span className="text-xs text-ink-muted">In Questions for you</span>}
+                : <Link prefetch={false} href="/exploration?tab=statements&view=questions" className="text-xs text-brand-ink underline">In Questions for you</Link>}
             </li>
           ))}</ul> : <p className="text-sm text-ink-muted">No other gaps against {check.ownName}.</p>}
         </Card>
