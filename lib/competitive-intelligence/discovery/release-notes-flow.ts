@@ -1,6 +1,7 @@
 import { assessSourceIdentity } from "../source-discovery";
 import { conventionalSourceUrls } from "../site-structure";
-import { companyIdentity } from "../company-identity";
+import { companyIdentity, registrableHost } from "../company-identity";
+import { deriveVocabulary } from "../company-vocabulary";
 import { CiValidationError, type CiCompany } from "../types";
 import { normalizePublicUrl } from "../validation";
 import type { D1DiscoveryRepository, DiscoveryWorkstream } from "./repository";
@@ -26,6 +27,14 @@ export interface ReleaseNotesDeps {
   existingSource?: () => Promise<{ id: string; url: string; label: string } | null>;
   /** Release-notes pages the earlier scan of the company's site already found (and a person did not ignore). Free to read; they come before any search. */
   knownHits?: () => Promise<Array<{ url: string; title?: string }>>;
+  /** Sites already decided against for this company (another organisation with a similar name). */
+  lookalikes?: {
+    list: () => Promise<Array<{ url: string; host: string; reason: string }>>;
+    remember: (input: { url: string; reason: string; decidedBy: "auto" | "person" }) => Promise<void>;
+    forget: (url: string) => Promise<void>;
+  };
+  /** Pages of the company's own site, read for the words that say what field it is in. Absent or empty: the field is unknown. */
+  ownPages?: () => Promise<Array<{ title: string; text: string }>>;
   /** Reads a page; null when it cannot be read (missing, blocked, not public). */
   readPage: (url: string) => Promise<{ title: string; text: string; finalUrl: string } | null>;
   now: () => string;
@@ -78,8 +87,18 @@ async function probeConventional(deps: ReleaseNotesDeps): Promise<RawHit[]> {
   return found.filter((hit): hit is RawHit => hit !== null);
 }
 
-/** Reads the top candidates and drops the ones that are clearly about another organisation with the same name. */
-async function checkIdentity(candidates: ReleaseNotesCandidate[], deps: ReleaseNotesDeps): Promise<ReleaseNotesCandidate[]> {
+/** The company's own words for its field, from its own pages. Undefined when no page source is wired: the built-in list applies. */
+async function vocabularyOf(deps: ReleaseNotesDeps): Promise<string[] | undefined> {
+  if (!deps.ownPages) return undefined;
+  const pages = await deps.ownPages().catch(() => []);
+  return deriveVocabulary(pages, identityOf(deps).names);
+}
+
+/**
+ * Reads the top candidates. A page that is clearly about another organisation with the same name is not dropped: it is kept as a
+ * look-alike, so a person can see why it was left out and take that back, and the site is remembered so it is not read again.
+ */
+async function checkIdentity(candidates: ReleaseNotesCandidate[], deps: ReleaseNotesDeps, vocabulary: string[] | undefined): Promise<ReleaseNotesCandidate[]> {
   const checked: ReleaseNotesCandidate[] = [];
   for (const [index, candidate] of candidates.entries()) {
     if (index >= MAX_IDENTITY_READS) { checked.push({ ...candidate, identity: "unread" }); continue; }
@@ -88,8 +107,14 @@ async function checkIdentity(candidates: ReleaseNotesCandidate[], deps: ReleaseN
     const assessment = assessSourceIdentity({
       companyName: deps.company.name, aliases: identityOf(deps).aliases, tier: candidate.tier,
       linkedFromOfficial: false, reciprocal: false, title: page.title, text: page.text,
+      ...(vocabulary ? { vocabulary } : {}),
     });
-    if (assessment.verdict === "rejected") continue;
+    if (assessment.verdict === "rejected") {
+      const reason = assessment.reasons.slice(-1)[0] ?? "Looks like another organisation";
+      await deps.lookalikes?.remember({ url: candidate.url, reason, decidedBy: "auto" }).catch(() => undefined);
+      checked.push({ ...candidate, identity: "lookalike", reasons: [...candidate.reasons.slice(0, 1), reason] });
+      continue;
+    }
     checked.push({ ...candidate, identity: assessment.verdict, reasons: [...candidate.reasons, ...assessment.reasons.slice(0, 2)] });
   }
   return checked;
@@ -129,12 +154,22 @@ export async function proposeReleaseNotes(deps: ReleaseNotesDeps, options: { ori
   try {
     const me = identityOf(deps);
     const context = { companyName: deps.company.name, aliases: me.aliases, websiteUrl: deps.company.websiteUrl, ownedDomains: me.ownedDomains, existingUrls: deps.existingCanonicalUrls };
-    const { hits } = await gatherHits(deps, options);
+    const remembered = (await deps.lookalikes?.list().catch(() => [])) ?? [];
+    // A site decided against is not offered again (and not read again), unless it is one the company declared as its own.
+    const declined = new Set(remembered.map((item) => item.host).filter((host) => !me.hosts.includes(host)));
+    const allowed = (hit: RawHit) => { const host = registrableHost(hit.url); return !host || !declined.has(host); };
+    const { hits: found } = await gatherHits(deps, options);
+    const hits = found.filter(allowed);
     let ranked = rankReleaseNotes(hits, context);
-    if (needsProbing(ranked)) ranked = rankReleaseNotes([...hits, ...(await probeConventional(deps))], context);
-    const candidates = await checkIdentity(ranked, deps);
+    if (needsProbing(ranked)) ranked = rankReleaseNotes([...hits, ...(await probeConventional(deps)).filter(allowed)], context);
+    const checked = await checkIdentity(ranked, deps, await vocabularyOf(deps));
+    const shown = new Set(checked.map((candidate) => registrableHost(candidate.url)));
+    const earlier: ReleaseNotesCandidate[] = remembered
+      .filter((item) => declined.has(item.host) && !shown.has(item.host))
+      .map((item) => ({ url: item.url, label: `${deps.company.name} release notes`, tier: "C", score: 0, origin: "known", reasons: [item.reason], identity: "lookalike", remembered: true }));
+    const candidates = [...checked, ...earlier];
     const workstream = await deps.repository.transition(started.id, "propose", {
-      now: deps.now(), proposal: candidates, detail: { found: candidates.length, searched: Boolean(deps.search) },
+      now: deps.now(), proposal: candidates, detail: { found: candidates.filter((candidate) => candidate.identity !== "lookalike").length, searched: Boolean(deps.search) },
     });
     return { workstream, candidates, reused: false };
   } catch (error) {
@@ -143,6 +178,32 @@ export async function proposeReleaseNotes(deps: ReleaseNotesDeps, options: { ori
     }
     throw error;
   }
+}
+
+/**
+ * "This is another organisation": the site is remembered for this company and the candidate moves to the look-alikes in the same
+ * proposal, with no new search. "This is ours after all" (restore) forgets the decision and puts it back as unconfirmed.
+ */
+export async function decideLookalike(
+  deps: { repository: D1DiscoveryRepository; lookalikes: NonNullable<ReleaseNotesDeps["lookalikes"]>; now: () => string },
+  input: { workstreamId: string; url: string; action: "reject" | "restore" },
+): Promise<DiscoveryWorkstream> {
+  const workstream = await deps.repository.get(input.workstreamId);
+  if (!workstream || workstream.lane !== "release_notes") throw new CiValidationError("This release-notes workstream could not be found.", "WORKSTREAM_NOT_FOUND", 404);
+  if (workstream.state !== "awaiting_confirm") throw new CiValidationError("This workstream is not waiting for a choice.", "TRANSITION_NOT_ALLOWED", 409);
+  const host = registrableHost(input.url);
+  const proposal = workstream.proposal as ReleaseNotesCandidate[];
+  if (!host || !proposal.some((candidate) => registrableHost(candidate.url) === host)) throw new CiValidationError("That address is not in this proposal.", "CANDIDATE_NOT_FOUND", 404);
+  const reason = "Marked as another organisation by a person";
+  if (input.action === "reject") await deps.lookalikes.remember({ url: input.url, reason, decidedBy: "person" });
+  else await deps.lookalikes.forget(input.url);
+  const next = proposal.map((candidate) => {
+    if (registrableHost(candidate.url) !== host) return candidate;
+    if (input.action === "reject") return { ...candidate, identity: "lookalike" as const, remembered: true, reasons: [...candidate.reasons.slice(0, 1), reason] };
+    const { remembered: _remembered, ...rest } = candidate;
+    return { ...rest, identity: "ambiguous" as const, reasons: [...candidate.reasons.slice(0, 1), "Put back by a person: check this is the right company"] };
+  });
+  return deps.repository.transition(workstream.id, "propose", { now: deps.now(), proposal: next, detail: { lookalike: input.action, host } });
 }
 
 export interface ConfirmDeps {

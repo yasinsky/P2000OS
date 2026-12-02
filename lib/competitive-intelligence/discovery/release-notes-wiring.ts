@@ -8,7 +8,8 @@ import { getCompetitiveIntelligenceService } from "../service";
 import { runTavilySearch } from "../tavily-discovery";
 import { CiValidationError } from "../types";
 import { getDiscoveryRepository } from "./server";
-import { confirmReleaseNotes, proposeReleaseNotes, type ConfirmDeps, type ProposeResult, type ReleaseNotesDeps } from "./release-notes-flow";
+import { D1LookalikeStore } from "../lookalikes";
+import { confirmReleaseNotes, decideLookalike, proposeReleaseNotes, type ConfirmDeps, type ProposeResult, type ReleaseNotesDeps } from "./release-notes-flow";
 import type { DiscoveryOrigin } from "./lifecycle";
 
 /** Production wiring for the release-notes lane: Tavily search, the shared page reader, the source register. */
@@ -61,6 +62,16 @@ async function readPage(url: string) {
   }
 }
 
+/** What is remembered as another organisation, for one company. */
+function lookalikesFor(companyId: string): NonNullable<ReleaseNotesDeps["lookalikes"]> {
+  const store = new D1LookalikeStore(workspaceDb());
+  return {
+    list: async () => (await store.list(companyId)).map((item) => ({ url: item.url, host: item.host, reason: item.reason })),
+    remember: (input) => store.remember({ companyId, ...input, now: new Date().toISOString() }),
+    forget: (url) => store.forget(companyId, url),
+  };
+}
+
 async function proposeDeps(companyId: string): Promise<ReleaseNotesDeps> {
   const repository = getCiRepository();
   const company = await repository.getCompany(companyId);
@@ -86,6 +97,12 @@ async function proposeDeps(companyId: string): Promise<ReleaseNotesDeps> {
       return found ? { id: found.id, url: found.url, label: found.label } : null;
     },
     ...(providerKey("tavily") ? { search: tavilySearch } : {}),
+    lookalikes: lookalikesFor(companyId),
+    // The company's own site says what field it is in; one page is enough, and it is only read when a candidate has to be judged.
+    ownPages: async () => {
+      const page = company.websiteUrl ? await readPage(company.websiteUrl) : null;
+      return page ? [{ title: page.title, text: page.text }] : [];
+    },
     readPage,
     now: () => new Date().toISOString(),
   };
@@ -93,6 +110,12 @@ async function proposeDeps(companyId: string): Promise<ReleaseNotesDeps> {
 
 export async function proposeReleaseNotesFor(companyId: string, options: { origin: DiscoveryOrigin; refresh?: boolean }): Promise<ProposeResult> {
   return proposeReleaseNotes(await proposeDeps(companyId), options);
+}
+
+export async function decideLookalikeFor(workstreamId: string, url: string, action: "reject" | "restore") {
+  const workstream = await getDiscoveryRepository().get(workstreamId);
+  if (!workstream) throw new CiValidationError("This release-notes workstream could not be found.", "WORKSTREAM_NOT_FOUND", 404);
+  return decideLookalike({ repository: getDiscoveryRepository(), lookalikes: lookalikesFor(workstream.companyId), now: () => new Date().toISOString() }, { workstreamId, url, action });
 }
 
 function confirmDeps(): ConfirmDeps {

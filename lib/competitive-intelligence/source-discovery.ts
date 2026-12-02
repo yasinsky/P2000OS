@@ -193,6 +193,7 @@ export interface IdentityInput {
   reciprocal: boolean;
   title: string;
   text: string;
+  /** Terms that say a page is about this company's field. Omitted: the built-in financial-reporting list. Empty: nothing is known, so the page cannot be judged by terms. */
   vocabulary?: readonly string[];
 }
 
@@ -233,6 +234,11 @@ export function assessSourceIdentity(input: IdentityInput): IdentityAssessment {
       : { score, verdict: "ambiguous", reasons, aliasCandidate: null };
   }
   // Off the company's own domain: a name match alone is exactly the same-name trap.
+  // With no vocabulary known for this company the terms cannot tell, so a name match is left for a person to judge.
+  if (nameMatch && input.vocabulary?.length === 0) {
+    reasons.push("No field terms known for this company: check the page is about the right one");
+    return { score, verdict: "ambiguous", reasons, aliasCandidate: null };
+  }
   if (!nameMatch || vocabularyHits === 0) {
     reasons.push(nameMatch ? "Name matches but no category terms: possibly a different company" : "No company name on the page");
     return { score, verdict: "rejected", reasons, aliasCandidate: null };
