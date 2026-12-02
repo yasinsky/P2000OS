@@ -19,7 +19,9 @@ function tokens(text: string): Token[] {
     if (!key) continue;
     const numeric = /\d/.test(key);
     // A capital after the first word names something (a tier, a partner, a country); so do all-caps acronyms.
-    const entity = numeric || (index > 0 && /^\p{Lu}/u.test(raw)) || (raw.length > 1 && raw === raw.toUpperCase() && /\p{L}/u.test(raw));
+    // A capital that only opens a sentence or a quotation ("...notice: 'This content...'") names nothing.
+    const opensClause = /(^|[.!?:;"'“‘(\[]\s*)$/u.test(text.slice(0, match.index ?? 0));
+    const entity = numeric || (index > 0 && !opensClause && /^\p{Lu}/u.test(raw)) || (raw.length > 1 && raw === raw.toUpperCase() && /\p{L}/u.test(raw));
     out.push({ key, entity, numeric });
     index += 1;
   }
@@ -28,6 +30,9 @@ function tokens(text: string): Token[] {
 
 /** Legal-form suffixes name nobody new: "Workiva Inc." says no more than "Workiva". */
 const LEGAL_SUFFIXES = new Set("inc incorporated ltd limited llc llp plc corp corporation co company ab ag gmbh sa sas nv bv oy oyj as asa se kg srl spa pty".split(" "));
+
+/** Generic labels for where a page says something; "Knowledge Base pages" is the same place as "documentation". */
+const GENERIC_NAMES = new Set("knowledge base help center centre documentation docs page pages notice article articles section site website portal support".split(" "));
 
 const singular = (key: string) => (key.length > 3 && key.endsWith("s") && !key.endsWith("ss") ? key.slice(0, -1) : key);
 
@@ -60,7 +65,7 @@ export function addedDetail(accepted: string, proposed: string, relations: Signa
   const known = new Set(tokens(accepted).map((token) => singular(token.key)));
   const added = new Set<string>();
   for (const token of tokens(proposed)) {
-    if (!token.numeric && LEGAL_SUFFIXES.has(token.key)) continue;
+    if (!token.numeric && (LEGAL_SUFFIXES.has(token.key) || GENERIC_NAMES.has(token.key))) continue;
     if ((token.entity || token.numeric) && !known.has(singular(token.key))) added.add(token.key);
   }
   const acceptedText = accepted.toLowerCase();

@@ -72,10 +72,10 @@ async function open() {
 
 type Fixture = Awaited<ReturnType<typeof open>>;
 
-async function addPage(f: Fixture, pageId: string, path: string, content: string, title = pageId) {
+async function addPage(f: Fixture, pageId: string, path: string, content: string, title = pageId, retrievedAt = "2026-09-01T00:00:00.000Z") {
   const url = `https://acme.com${path}`;
   await f.run(`INSERT INTO ci_evidence (id, company_id, original_url, canonical_url, title, retrieved_at, original_content, normalized_content, original_hash, normalized_hash)
-    VALUES (?, 'acme', ?, ?, ?, '2026-09-01T00:00:00.000Z', ?, ?, ?, ?)`, pageId, url, url, title, content, content, `${pageId}-o`, `${pageId}-n`);
+    VALUES (?, 'acme', ?, ?, ?, ?, ?, ?, ?, ?)`, pageId, url, url, title, retrievedAt, content, content, `${pageId}-o`, `${pageId}-n`);
   return { id: pageId, canonicalUrl: url, title, normalizedContent: content };
 }
 
@@ -1109,4 +1109,36 @@ test("a candidate dated before the history window is dropped at validation, and 
     assert.equal(validated.candidates.length, 0);
     assert.equal(validated.rejected[0].code, "OUTSIDE_HISTORY_WINDOW");
   } finally { await f.mf.dispose(); }
+});
+
+test("a footer notice an earlier page already carried is not shown to the model again, and the page's own lines keep their span ids", async () => {
+  const f = await open();
+  try {
+    const NOTICE = "This content was generated using AI and reviewed by Acme subject matter experts before publication.";
+    await addPage(f, "home", "/", `${NOTICE}\nAcme supports 120 customers in finance.`);
+    const second = await addPage(f, "news", "/whats-new", `Acme launched a quarterly close module.\n${NOTICE}`, "news", "2026-09-02T00:00:00.000Z");
+    let seen: Array<{ evidenceId: string; spans: Array<{ evidenceSpanId: string; text: string }> }> = [];
+    const router = { execute: async (task: { input: { evidence: typeof seen } }) => {
+      seen = task.input.evidence;
+      return { status: "completed", taskId: "t", output: { signalCandidates: [] }, attempts: [{}], routing: { policyVersion: "p" }, selectedProviderId: "a", selectedModelId: "m" };
+    } } as never;
+    await runSignalExtraction("acme", { store: f.ci.signals, getCompany: (id) => f.ci.getCompany(id), router, evidence: [second], now: () => now, id: f.id });
+    const spans = seen.flatMap((page) => page.spans);
+    assert.deepEqual(spans.map((span) => span.text), ["Acme launched a quarterly close module."]);
+    assert.equal(spans[0]!.evidenceSpanId, "news:span-001");
+    // The earlier page still shows its own copy of the notice.
+    const home = await addPage(f, "home2", "/home2", NOTICE, "home2", "2026-08-01T00:00:00.000Z");
+    await runSignalExtraction("acme", { store: f.ci.signals, getCompany: (id) => f.ci.getCompany(id), router, evidence: [home], now: () => now, id: f.id });
+    assert.deepEqual(seen.flatMap((page) => page.spans.map((span) => span.text)), [NOTICE]);
+    // A page that is nothing but repeats is read without a model call.
+    const echo = await addPage(f, "echo", "/echo", NOTICE, "echo", "2026-09-03T00:00:00.000Z");
+    let called = false;
+    const never = { execute: async () => { called = true; throw new Error("no call expected"); } } as never;
+    const outcome = await runSignalExtraction("acme", { store: f.ci.signals, getCompany: (id) => f.ci.getCompany(id), router: never, evidence: [echo], now: () => now, id: f.id });
+    assert.equal(called, false);
+    assert.equal(outcome.candidateCount, 0);
+    assert.ok(await f.ci.getEvidenceProcessedAt("echo"));
+  } finally {
+    await f.mf.dispose();
+  }
 });

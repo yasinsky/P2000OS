@@ -205,6 +205,22 @@ export class D1SignalRepository implements SignalStore, SignalEvidenceSource {
   }
 
   /** For each page, the hash of the text read in each window. */
+  /** The text of the company's other pages captured before this one, for spotting site-wide repeats. */
+  async listEarlierPages(evidenceId: string): Promise<string[]> {
+    const result = await this.db.prepare(`
+      SELECT substr(o.normalized_content, 1, 60000) AS content
+      FROM ci_evidence e
+      JOIN ci_evidence o ON o.company_id = e.company_id AND o.id <> e.id
+      WHERE e.id = ?
+        AND COALESCE(o.canonical_url, o.original_url) <> COALESCE(e.canonical_url, e.original_url)
+        AND o.duplicate_of_id IS NULL AND o.normalized_content <> ''
+        AND o.retrieved_at < e.retrieved_at
+        AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = o.id)
+      ORDER BY o.retrieved_at DESC LIMIT 40
+    `).bind(evidenceId).all<Row>();
+    return result.results.map((row) => String(row.content ?? ""));
+  }
+
   async listSignalCoverage(evidenceIds: string[]): Promise<Map<string, Map<number, string>>> {
     const coverage = new Map<string, Map<number, string>>();
     const ids = [...new Set(evidenceIds)];
