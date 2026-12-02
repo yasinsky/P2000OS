@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { WorkingContextLink } from "../../../components/rail/working-context-link";
 import { CoverageGrid } from "../../../components/rail/coverage-grid";
 import { CompetitorCandidates } from "../../../components/rail/onboarding/competitor-candidates";
 import { OwnCompanyStep } from "../../../components/rail/onboarding/own-company-step";
@@ -95,7 +96,7 @@ async function SourcesStepPanel({ status }: { status: OnboardingStatus }) {
         homepageError={latest?.evidence.find((item) => item.collectionStatus === "failed" && item.canonicalUrl === company.websiteUrl)?.errorCode ?? null}
         stepHref="/onboarding?step=2"
       />
-      <p className="mt-4 text-sm text-ink-muted">No release notes found for a company? <Link prefetch={false} href={`/competitive-intelligence/discovery?company=${encodeURIComponent(company.id)}`} className="text-brand-ink hover:underline">Search for them and confirm the right page →</Link></p>
+      <p className="mt-4 text-sm text-ink-muted">No release notes found for a company? <WorkingContextLink href={`/competitive-intelligence/discovery?company=${encodeURIComponent(company.id)}`} className="text-brand-ink hover:underline">Search for them and confirm the right page →</WorkingContextLink></p>
       {latest?.status === "pending_review" ? (
         <p className="mt-4 text-sm"><Link prefetch={false} href={`/competitive-intelligence/companies/${company.id}?scan=${latest.id}`} className="text-brand-ink hover:underline">Review what the scan proposes for {company.name} →</Link></p>
       ) : null}

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { WorkingContextLink } from "../../../../components/rail/working-context-link";
 import { DiscoveryBatchButton } from "../../../../components/rail/discovery-batch-button";
 import { DiscoveryWorkstreamCard, type CardWorkstream } from "../../../../components/rail/discovery-workstream-card";
 import { PageHeader } from "../../../../components/rail/primitives";
@@ -53,6 +54,7 @@ export default async function ContentDiscoveryPage({ searchParams }: { searchPar
 
   return (
     <div className="page-stack ci-page">
+      <WorkingContextLink back href="/dataset?tab=sources&view=coverage" className="text-sm text-brand-ink underline">← Back to Dataset · Sources · Coverage</WorkingContextLink>
       <PageHeader
         title="Content discovery"
         description="Sources found for each company, waiting for your confirmation. Nothing is monitored until you confirm it, and anything you leave out stays out until you reopen it."
