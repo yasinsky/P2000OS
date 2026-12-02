@@ -92,13 +92,10 @@ export function guessCompany(
   input: { senderEmail?: string | null; fileName: string; subject: string; text: string },
 ): { companyId: string | null; confidence: number } {
   const senderDomain = input.senderEmail?.includes("@") ? input.senderEmail.split("@").pop()!.toLowerCase() : null;
-  if (senderDomain) {
-    const byDomain = companies.filter((company) => {
-      const hosts = [hostOf(company.websiteUrl), ...(company.ownedDomains ?? []).map((domain) => hostOf(`https://${domain}`))].filter((host): host is string => host !== null);
-      return hosts.some((host) => senderDomain === host || senderDomain.endsWith(`.${host}`));
-    });
-    if (byDomain.length === 1) return { companyId: byDomain[0].id, confidence: 0.92 };
-  }
+  const bySender = senderDomain ? companies.filter((company) => {
+    const hosts = [hostOf(company.websiteUrl), ...(company.ownedDomains ?? []).map((domain) => hostOf(`https://${domain}`))].filter((host): host is string => host !== null);
+    return hosts.some((host) => senderDomain === host || senderDomain.endsWith(`.${host}`));
+  }) : [];
   const scored = companies
     .map((company) => {
       // The company's name and the other names it is known by: a file that says "CtrlPrint" is about Vicosight.
@@ -109,11 +106,21 @@ export function guessCompany(
       const bodyHits = patterns.reduce((sum, pattern) => sum + (prose.match(new RegExp(pattern.source, "giu")) ?? []).length, 0);
       const score = (inHeading ? 10 : 0) + Math.min(bodyHits, 5);
       // A name other organisations also use is not enough: without one of the company's own domains in the file, it is left for a person.
-      if (company.nameShared && !carriesOwnDomain({ name: company.name, websiteUrl: company.websiteUrl, ownedDomains: company.ownedDomains }, `${input.fileName}\n${input.subject}\n${input.text.slice(0, 20_000)}`)) return { company, score: 0 };
-      return { company, score };
+      if (company.nameShared && !carriesOwnDomain({ name: company.name, websiteUrl: company.websiteUrl, ownedDomains: company.ownedDomains }, `${input.fileName}\n${input.subject}\n${input.text.slice(0, 20_000)}`)) return { company, score: 0, inHeading };
+      return { company, score, inHeading };
     })
     .filter((entry) => entry.score > 0)
     .sort((left, right) => right.score - left.score);
+  if (bySender.length === 1) {
+    const sender = bySender[0]!;
+    // A sender on a company's own domain is usually that company's file. When the subject or file name names another company and not the sender's,
+    // it is a forward: a person at the company passing on what someone else sent. The sender then says who forwarded it, not who it is about.
+    const named = scored.filter((entry) => entry.inHeading && entry.company.id !== sender.id);
+    const senderNamed = scored.some((entry) => entry.company.id === sender.id && entry.inHeading);
+    if (!senderNamed && named.length === 1) return { companyId: named[0]!.company.id, confidence: 0.75 };
+    if (!senderNamed && named.length > 1) return { companyId: null, confidence: 0 };
+    return { companyId: sender.id, confidence: 0.92 };
+  }
   if (!scored.length) return { companyId: null, confidence: 0 };
   if (scored.length > 1 && scored[0].score === scored[1].score) return { companyId: null, confidence: 0 };
   return { companyId: scored[0].company.id, confidence: scored[0].score >= 10 ? 0.75 : 0.5 };

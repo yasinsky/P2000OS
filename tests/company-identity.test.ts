@@ -223,3 +223,17 @@ test("a save that names one field changes only that field; the shared-name flag 
   assert.equal(applyIdentityPatch(current, { aliases: [] }).aliases.length, 0, "an empty list clears, a missing field keeps");
   assert.equal(applyIdentityPatch(current, { nameShared: "yes" }).nameShared, false, "only a real boolean changes the flag");
 });
+
+test("a forward from a company's own staff is about the company the subject names, not the forwarder's", () => {
+  const companies = [
+    companyCandidateOf({ id: "v", name: "Vicosight", websiteUrl: "https://vicosight.com/", aliases: ["CtrlPrint"], ownedDomains: ["ctrlprint.se"] }),
+    companyCandidateOf({ id: "t", name: "Tangelo", websiteUrl: "https://tangelo.example/" }),
+    companyCandidateOf({ id: "w", name: "Workiva", websiteUrl: "https://workiva.com/" }),
+  ];
+  const sent = (subject: string, text = "Hello.", fileName = "mail.eml") => guessCompany(companies, { senderEmail: "dmitriy@ctrlprint.se", fileName, subject, text });
+  assert.deepEqual(sent("Fwd: Tangelo Pulse"), { companyId: "t", confidence: 0.75 });
+  assert.deepEqual(sent("Quarterly plan"), { companyId: "v", confidence: 0.92 }, "the company's own mail stays its own");
+  assert.deepEqual(sent("Vicosight and Tangelo compared"), { companyId: "v", confidence: 0.92 }, "it names the sender's company too");
+  assert.deepEqual(sent("Fwd: Tangelo vs Workiva"), { companyId: null, confidence: 0 }, "two others named: a person decides");
+  assert.deepEqual(sent("Fwd: news", "Tangelo launched a thing."), { companyId: "v", confidence: 0.92 }, "a name only in the body does not override the sender");
+});
