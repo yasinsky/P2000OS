@@ -87,8 +87,19 @@ export function parseSignalFilters(params: Record<string, string | undefined>) {
   };
 }
 
-export const ASSISTANT_VIEWS = ["chat", "regulators", "gaps", "questions", "frameworks"] as const;
+export const ASSISTANT_VIEWS = ["chat", "regulators", "questions", "frameworks"] as const;
 export type AssistantView = (typeof ASSISTANT_VIEWS)[number];
+
+/**
+ * The gap check moved to Dataset, Sources, Coverage, where it sits next to the source-class grid it overlaps.
+ * An old link or bookmark to the Ask view of gaps goes there, keeping the company scope.
+ */
+export function retiredViewRedirect(params: { view?: string; scope?: string }): string | null {
+  if (params.view !== "gaps") return null;
+  const query = new URLSearchParams({ tab: "sources", view: "coverage" });
+  if (params.scope) query.set("scope", params.scope);
+  return `/dataset?${query}`;
+}
 
 export const SIGNALS_PAGE_SIZE = 50;
 /** Most signals read to refine by market before paging; beyond it the result says so. */

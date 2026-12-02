@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useState } from "react";
 import type { AssistantQuestion } from "../../lib/competitive-intelligence/assistant-questions";
 import { Button, Card } from "./primitives";
@@ -14,7 +15,8 @@ export function AssistantQuestionsPanel({ questions }: { questions: AssistantQue
   const [error, setError] = useState<string | null>(null);
   const open = questions.filter((question) => !done.has(question.key));
   const current = open[0];
-  if (!current) return <Card><p className="text-sm text-ink-muted">Nothing to ask you right now.</p></Card>;
+  const coverageLink = <Link prefetch={false} href="/dataset?tab=sources&view=coverage" className="text-brand-ink underline">Dataset, Sources, Coverage</Link>;
+  if (!current) return <Card><p className="text-sm text-ink-muted">Nothing to ask you right now. Gaps against your own company that a search can fill are in {coverageLink}.</p></Card>;
 
   function next() {
     setDone(new Set([...done, current.key]));
@@ -51,7 +53,7 @@ export function AssistantQuestionsPanel({ questions }: { questions: AssistantQue
         <Button disabled={busy || !answer.trim()} onClick={() => void save()}>{busy ? "Saving…" : "Save answer"}</Button>
         <Button variant="text" disabled={busy} onClick={next}>Skip for now</Button>
       </div>
-      <p className="mt-3 text-xs text-ink-muted">Answers are saved as notes that future extraction for this company reads. Answering doesn&apos;t file or reject the item; use the review queue for that.</p>
+      <p className="mt-3 text-xs text-ink-muted">Answers are saved as notes that future extraction for this company reads. Answering doesn&apos;t file or reject the item; use the review queue for that. Gaps a search can fill are in {coverageLink}.</p>
     </Card>
   );
 }

@@ -116,3 +116,32 @@ export function runGapCheck(input: {
   });
   return { ownName: own.name, companies: companies.sort((left, right) => right.gaps.length - left.gaps.length || left.companyName.localeCompare(right.companyName)) };
 }
+
+/** The class a source-class gap is about, from its key (`{company}|gap|source_class:{class}`). */
+export function gapSourceClass(gap: CompanyGap): string | null {
+  return gap.kind === "source_class" ? (gap.key.split("source_class:")[1] ?? null) : null;
+}
+
+/** Grid cells are keyed `{companyId}:{sourceClass}`. */
+export const gapCellKey = (companyId: string, sourceClass: string) => `${companyId}:${sourceClass}`;
+
+/**
+ * Source-class gaps that fall on a column of the coverage grid are shown on that cell, so the same fact is not listed twice.
+ * Everything else (topics, periods, classes the grid has no column for) stays in the list.
+ */
+export function splitGapsForGrid(check: GapCheck, gridClasses: readonly string[]): { inGrid: Map<string, CompanyGap>; rest: GapCheck } {
+  const inGrid = new Map<string, CompanyGap>();
+  const rest: GapCheck = {
+    ...check,
+    companies: check.companies.map((company) => ({
+      ...company,
+      gaps: company.gaps.filter((gap) => {
+        const sourceClass = gapSourceClass(gap);
+        if (!sourceClass || !gridClasses.includes(sourceClass)) return true;
+        inGrid.set(gapCellKey(company.companyId, sourceClass), gap);
+        return false;
+      }),
+    })),
+  };
+  return { inGrid, rest };
+}
