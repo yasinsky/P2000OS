@@ -1,3 +1,4 @@
+import { proseOf } from "./competitive-intelligence/company-identity";
 // Shared, dependency-free parts of the Dataset "files" pipeline: a file becomes
 // Markdown + Source + Metadata, then a person confirms company and labels.
 
@@ -101,7 +102,8 @@ export function guessCompany(
       const patterns = [company.name, ...(company.aliases ?? [])].filter((name) => name.trim().length >= 2)
         .map((name) => new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(name.trim())}($|[^\\p{L}\\p{N}])`, "iu"));
       const inHeading = patterns.some((pattern) => pattern.test(`${input.fileName} ${input.subject}`));
-      const bodyHits = patterns.reduce((sum, pattern) => sum + (input.text.slice(0, 6000).match(new RegExp(pattern.source, "giu")) ?? []).length, 0);
+      const prose = proseOf(input.text.slice(0, 6000));
+      const bodyHits = patterns.reduce((sum, pattern) => sum + (prose.match(new RegExp(pattern.source, "giu")) ?? []).length, 0);
       return { company, score: (inHeading ? 10 : 0) + Math.min(bodyHits, 5) };
     })
     .filter((entry) => entry.score > 0)

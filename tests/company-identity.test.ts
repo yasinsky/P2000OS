@@ -4,7 +4,7 @@ import test from "node:test";
 import { Miniflare } from "miniflare";
 import { loadServerModule } from "./helpers/server-module";
 import { companyCandidateOf, guessCompany } from "../lib/dataset-files";
-import { companyIdentity, isOwnUrl, namesCompany, nameKey, parseAliases, parseOwnedDomains, registrableHost } from "../lib/competitive-intelligence/company-identity";
+import { companyIdentity, excerptNaming, isOwnUrl, namesCompany, nameKey, parseAliases, parseOwnedDomains, registrableHost } from "../lib/competitive-intelligence/company-identity";
 import { trustTier } from "../lib/competitive-intelligence/source-discovery";
 import { rankReleaseNotes, releaseNotesQueries } from "../lib/competitive-intelligence/discovery/release-notes-lane";
 import { ownedDomainTargets, readDirectory, scoreDirectory } from "../lib/competitive-intelligence/discovery/customer-cases";
@@ -25,6 +25,14 @@ test("a company is its name and the other names it is known by, on its website a
   assert.equal(isOwnUrl(vicosight, "https://release-notes.ctrlprint.com/"), true);
   assert.equal(isOwnUrl(vicosight, "https://ctrlprint.example.org/"), false);
   assert.equal(isOwnUrl({ name: "X", websiteUrl: "https://x.com" }, "https://release-notes.ctrlprint.com/"), false, "not declared, not owned");
+});
+
+test("only a person's own words name a company: addresses, links and mail headers do not", () => {
+  const forwarded = "**From:** D <dmitriy@ctrlprint.se>\n**To:** ctrlprint.hi@inbound.pmm.zone\n\nNew release. Sent to sarah@ctrlprint.com\nSee https://ctrlprint.com/blog and ctrlprint.com";
+  assert.equal(namesCompany(vicosight, forwarded), false);
+  assert.equal(namesCompany(vicosight, `${forwarded}\n\nUnlike CtrlPrint, we ship monthly.`), true);
+  assert.equal(excerptNaming(`${forwarded}\n\nUnlike CtrlPrint, we ship monthly.`, ["CtrlPrint"])?.excerpt, "Unlike CtrlPrint, we ship monthly.");
+  assert.equal(excerptNaming(forwarded, ["CtrlPrint"]), null);
 });
 
 test("naming the company means any of its names, as a whole word, ignoring legal suffixes", () => {
@@ -127,13 +135,23 @@ test("mentions find other companies' evidence that names the company or another 
     await db.prepare("INSERT INTO ci_evidence (id, company_id, version_number, original_url, canonical_url, title, media_type, retrieved_at, original_content, normalized_content, original_hash, normalized_hash, metadata_json, created_at) VALUES ('no5','w',1,'u','https://workiva.com/arch','Archived','text/html','2026-12-01','x','CtrlPrint archived','o5','n5','{}','x')").run();
     await db.prepare("INSERT INTO ci_evidence_archive (evidence_id, archived_at) VALUES ('no5', 'x')").run();
 
+    // A forwarded newsletter: CtrlPrint appears only in the forwarder's and recipient's addresses, not in what the newsletter says.
+    const envelope = "# Weekly update\n\n**From:** Dmitriy <dmitriy@ctrlprint.se>  \n**To:** ctrlprint.hi@inbound.pmm.zone\n\nHello, new reporting features this week.\n\nThis email was sent to sarah.punker@ctrlprint.com. Unsubscribe: https://x.example/u?e=sarah@ctrlprint.com";
+    await db.prepare("INSERT INTO ci_evidence (id, company_id, version_number, original_url, canonical_url, title, media_type, retrieved_at, original_content, normalized_content, original_hash, normalized_hash, metadata_json, created_at) VALUES ('env1','w',1,'u','https://workiva.com/news','Weekly update','text/html','2026-12-01','x',?,'o6','n6','{}','x')").bind(envelope).run();
     const mentions = await loadMentions(db, { id: "v", ...vicosight });
+    assert.equal(mentions.some((mention) => mention.evidenceId === "env1"), false, "an address in a forwarded email's envelope is not a mention");
+    assert.match(mentions.find((mention) => mention.evidenceId === "m1")!.excerpt, /CtrlPrint/);
     assert.deepEqual(mentions.map((mention) => mention.evidenceId).sort(), ["m1", "m2"]);
     assert.equal(mentions.find((mention) => mention.evidenceId === "m1")!.matched, "CtrlPrint");
     assert.equal(mentions.find((mention) => mention.evidenceId === "m2")!.companyName, "Tangelo");
     // The old brand's own domain is the company's own page, not a mention by someone else.
     assert.equal(mentions.some((mention) => mention.evidenceId === "no2"), false);
     assert.deepEqual(await loadMentions(db, { id: "v", name: "Vicosight", websiteUrl: "https://vicosight.com/" }).then((rows) => rows.map((row) => row.evidenceId)), ["m2"], "without the other name only the company's own name is searched");
+    // A legal entity named with its suffix finds pages that use the plain name: this is how production's Vicosight is set up.
+    const legalOnly = await loadMentions(db, { id: "v", name: "Vicosight", websiteUrl: "https://vicosight.com/", legalEntities: ["CtrlPrint AB", "Vicosight AB"] });
+    // (no2 sits on ctrlprint.com, which is only the company's own once that domain is declared.)
+    assert.deepEqual(legalOnly.map((row) => row.evidenceId).sort(), ["m1", "m2", "no2"]);
+    assert.equal(legalOnly.find((row) => row.evidenceId === "m1")!.matched, "CtrlPrint AB");
   } finally { await mf.dispose(); }
 });
 

@@ -210,6 +210,7 @@ export default async function CompanyPage({
                   <li key={mention.evidenceId}>
                     <Link prefetch={false} href={`/competitive-intelligence/evidence/${mention.evidenceId}`} className="text-link">{mention.title}</Link>
                     <span className="text-ink-muted"> · {mention.companyName} · names it as “{mention.matched}”{mention.publishedAt ? ` · ${mention.publishedAt.slice(0, 10)}` : ""}</span>
+                    <p className="mt-0.5 text-ink-muted">“{mention.excerpt}”</p>
                   </li>
                 ))}
               </ul>

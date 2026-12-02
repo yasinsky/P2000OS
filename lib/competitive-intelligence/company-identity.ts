@@ -65,9 +65,42 @@ export function nameKey(value: string): string {
   return value.toLowerCase().replace(/\b(inc|ltd|llc|gmbh|oy|ab|as|corp|corporation|company|software|group)\b\.?/g, " ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
+/**
+ * The words a person wrote, without the envelope the text travelled in: addresses, links, domains, mail header lines
+ * (From, To, Subject...) and delivery footers ("sent to...", "unsubscribe"). A forwarded newsletter carries the forwarder's
+ * and the recipient's own domain in that envelope; matching a company name there says who forwarded the mail, not what it says.
+ */
+const HEADER_LINE = /^[\s>*_#-]*(from|to|cc|bcc|reply-to|sender|date|sent|subject|received|return-path|delivered-to|message-id)\s*:?\**\s*:/i;
+const FOOTER_LINE = /\b(sent to|you are receiving|you received this|unsubscribe|manage (your )?(email )?preferences|view (this )?(email )?in (your )?browser|forwarded message|this email was sent)\b/i;
+export function proseOf(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .filter((line) => !HEADER_LINE.test(line) && !FOOTER_LINE.test(line))
+    .join("\n")
+    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, " ")
+    .replace(/\b(?:https?:\/\/|www\.)\S+/gi, " ")
+    .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|se|net|org|io|co|ai|app|dev|eu|de|uk|no|fi|dk|zone|cloud|info|biz)\b(?:\/\S*)?/gi, " ");
+}
+
+/** The sentence around the first whole-word use of any of the names in the prose, trimmed for a list. Null when none. */
+export function excerptNaming(text: string, names: readonly string[], max = 220): { excerpt: string; matched: string } | null {
+  const prose = proseOf(text).replace(/[ \t]+/g, " ");
+  const sentences = prose.split(/(?<=[.!?])\s+|\n+/).map((sentence) => sentence.trim()).filter(Boolean);
+  for (const sentence of sentences) {
+    const haystack = ` ${nameKey(sentence)} `;
+    for (const name of names) {
+      const key = nameKey(name);
+      if (key.length >= 3 && haystack.includes(` ${key} `)) {
+        return { excerpt: sentence.length > max ? `${sentence.slice(0, max - 1).trimEnd()}…` : sentence, matched: name };
+      }
+    }
+  }
+  return null;
+}
+
 /** Whether the text names the company by any of its names, as whole words. */
 export function namesCompany(company: CompanyIdentityInput, text: string): boolean {
-  const haystack = ` ${nameKey(text)} `;
+  const haystack = ` ${nameKey(proseOf(text))} `;
   return companyIdentity(company).names.some((name) => {
     const key = nameKey(name);
     return key.length >= 3 && haystack.includes(` ${key} `);
