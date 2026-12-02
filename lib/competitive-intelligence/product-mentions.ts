@@ -111,12 +111,11 @@ function knownPattern(name: string, brands: readonly string[]): RegExp | null {
 }
 
 /** A single plain word ("Integrate") is a product only where it is written as a name: in a heading, or mid-sentence with a capital. */
-function isNameUse(text: string, index: number, matched: string, multiWord: boolean, headings: ReadonlySet<string>, brands: readonly string[]): boolean {
+function isNameUse(text: string, index: number, matched: string, multiWord: boolean, headings: ReadonlySet<string>): boolean {
   if (/^[A-Z]/.test(matched) === false && !/[a-z][A-Z]/.test(matched)) return multiWord && matched.length >= 8;
   if (multiWord) return true;
   for (const heading of headings) if (heading.includes(matched)) return true;
   const before = text.slice(Math.max(0, index - 40), index).replace(/\s+$/, "");
-  void brands;
   return before.length > 0 && !/[.!?:\n]$/.test(before) && /[A-Za-z,;'"”’)]$/.test(before) && !/(^|\n)\s*$/.test(text.slice(Math.max(0, index - 2), index));
 }
 
@@ -147,7 +146,7 @@ export function findProductMentions(documents: readonly MentionDocument[], conte
     for (const { key, name, pattern, multiWord } of patterns) {
       pattern.lastIndex = 0;
       for (const match of text.matchAll(pattern)) {
-        if (isNameUse(text, match.index ?? 0, match[0], multiWord, headingSet, brands)) { note(known, key, name, doc); break; }
+        if (isNameUse(text, match.index ?? 0, match[0], multiWord, headingSet)) { note(known, key, name, doc); break; }
       }
     }
     // A release-notes entry says which product it is about.
@@ -168,8 +167,9 @@ export function findProductMentions(documents: readonly MentionDocument[], conte
   const added: MentionedProduct[] = [];
   const own = new Set(brands.map((brand) => offeringKey(brand)).filter(Boolean));
   for (const [key, entry] of candidates) {
-    // Clearly a product heading: written as one ("Introducing X", "<Company> X", a release note's product) or a heading that comes back.
-    if (own.has(key) || !(entry.branded || entry.hits >= 2)) continue;
+    // Clearly a product heading: written as one ("Introducing X", "<Company> X", a release note's product) or a heading that comes back in two
+    // different documents. A header repeated on every slide of one deck is a running header, not a product.
+    if (own.has(key) || !(entry.branded || entry.docs.size >= 2)) continue;
     const mentioned: MentionedProduct = { name: entry.name, key, sources: [], titles: [] };
     for (const doc of entry.docList) {
       if (!mentioned.sources.includes(doc.source)) mentioned.sources.push(doc.source);
