@@ -79,6 +79,12 @@ export class D1DiscoveryRepository {
     return tableExists(this.db, "ci_discovery_workstreams");
   }
 
+  /** Companies whose name a person marked as shared with other organisations. Empty before that column exists. */
+  async sharedNameCompanyIds(): Promise<Set<string>> {
+    const rows = await this.db.prepare("SELECT id FROM ci_companies WHERE name_shared = 1").all<{ id: string }>().catch(() => ({ results: [] as Array<{ id: string }> }));
+    return new Set(rows.results.map((row) => row.id));
+  }
+
   async get(id: string): Promise<DiscoveryWorkstream | null> {
     const row = await this.db.prepare(`${SELECT} WHERE w.id = ?`).bind(id).first<Row>();
     return row ? workstreamFrom(row) : null;

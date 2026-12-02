@@ -2,7 +2,6 @@ import type { CardWorkstream } from "../../../components/rail/discovery-workstre
 import { ASSET_TYPE_LABELS, type AssetType } from "./gated-downloads";
 import { DISCOVERY_LANE_LABELS, DISCOVERY_STATE_LABELS } from "./lifecycle";
 import type { D1DiscoveryRepository } from "./repository";
-import { getCiRepository } from "../repository";
 import { getDiscoveryRepository } from "./server";
 
 /**
@@ -30,7 +29,7 @@ export async function loadDiscoveryCards(options: { companyId?: string; reposito
     });
   }
   // Whether a company's name is already marked as shared, so a card does not suggest it again.
-  const shared = new Set((await getCiRepository().listCompanies().catch(() => [])).filter((company) => company.nameShared).map((company) => company.id));
+  const shared = await repository.sharedNameCompanyIds();
   return all.map((item) => ({
     nameShared: shared.has(item.companyId),
     id: item.id, companyId: item.companyId, companyName: item.companyName ?? "Company", lane: item.lane,
