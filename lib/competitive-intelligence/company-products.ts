@@ -302,19 +302,20 @@ export async function saveSupportOfferings(db: D1Database, companyId: string, si
 /** Stored uploaded files (slides, documents), release-notes entries and forwarded emails of one company. Reads only stored text. */
 export async function listMentionDocuments(db: D1Database, companyId: string): Promise<MentionDocument[]> {
   const result = await db.prepare(`
-    SELECT e.id AS id, e.title AS title, substr(e.normalized_content, 1, 20000) AS text, e.metadata_json AS metadata
-    FROM ci_evidence e
+    SELECT e.id AS id, e.title AS title, substr(e.normalized_content, 1, 20000) AS text, e.metadata_json AS metadata, s.source_type AS sourceType
+    FROM ci_evidence e LEFT JOIN ci_sources s ON s.id = e.source_id
     WHERE e.company_id = ? AND e.duplicate_of_id IS NULL
       AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
-      AND (json_extract(e.metadata_json, '$.importKind') = 'release_notes_file'
+      AND (s.source_type = 'release_notes'
+        OR json_extract(e.metadata_json, '$.importKind') = 'release_notes_file'
         OR json_extract(e.metadata_json, '$.file.type') IS NOT NULL
         OR json_extract(e.metadata_json, '$.emailId') IS NOT NULL)
     ORDER BY e.retrieved_at DESC LIMIT 60
-  `).bind(companyId).all<{ id: string; title: string | null; text: string | null; metadata: string | null }>().catch(() => ({ results: [] as Array<{ id: string; title: string | null; text: string | null; metadata: string | null }> }));
+  `).bind(companyId).all<{ id: string; title: string | null; text: string | null; metadata: string | null; sourceType: string | null }>().catch(() => ({ results: [] as Array<{ id: string; title: string | null; text: string | null; metadata: string | null; sourceType: string | null }> }));
   return result.results.flatMap((row) => {
     let meta: { importKind?: string; emailId?: string; product?: string; file?: { type?: string } } = {};
     try { meta = JSON.parse(row.metadata ?? "{}"); } catch { /* unreadable metadata: treat as an upload */ }
-    const source: MentionSource = meta.importKind === "release_notes_file" ? "release_notes" : meta.file?.type === "eml" || meta.emailId ? "email" : "upload";
+    const source: MentionSource = meta.importKind === "release_notes_file" || row.sourceType === "release_notes" ? "release_notes" : meta.file?.type === "eml" || meta.emailId ? "email" : "upload";
     return row.text ? [{ id: row.id, title: row.title ?? "", source, text: row.text, product: source === "release_notes" ? meta.product ?? null : null }] : [];
   });
 }
