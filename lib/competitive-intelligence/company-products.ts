@@ -3,6 +3,7 @@ import { refinedSourceClass } from "./candidate-identity";
 import { pageNameFromUrl } from "./site-structure";
 import type { CiSourceClass } from "./types";
 import { offeringKey } from "./support-offerings";
+import { findProductMentions, type MentionDocument, type MentionSource } from "./product-mentions";
 import { listProductOverrides, productUrlKey, isExcludedUrl, type ProductExclusionReason, type ProductOverride } from "./company-product-overrides";
 
 /**
@@ -27,9 +28,11 @@ export interface CompanyProduct {
   sources?: ProductSource[];
   /** The support-site page that documents it, when the support site names it. */
   supportUrl?: string;
+  /** Titles of the uploaded files, release notes and emails that name it, at most three. */
+  foundIn?: string[];
 }
 
-export type ProductSource = "website" | "support" | "manual";
+export type ProductSource = "website" | "support" | "manual" | MentionSource;
 
 /** What the support site lists under one product or feature heading. */
 export interface SupportOfferingInput { url: string; name: string; articles: number }
@@ -77,6 +80,53 @@ function rankOf(product: CompanyProduct) {
   return sources.length === 1 && sources[0] === "support" ? 0 : sources.length;
 }
 
+/** Where a product named only in a file is kept: no page of its own, so an address under the company's site that is never opened. */
+export function mentionedProductUrl(websiteUrl: string | null | undefined, key: string) {
+  let host = "product-mentions.invalid";
+  try { if (websiteUrl) host = new URL(websiteUrl.includes("://") ? websiteUrl : `https://${websiteUrl}`).hostname; } catch { /* keep the placeholder host */ }
+  return `https://${host}/mentioned-product/${key}`;
+}
+
+const FILE_SOURCES: readonly ProductSource[] = ["upload", "release_notes", "email"];
+export const isMentionOnly = (product: Pick<CompanyProduct, "sources">) => Boolean(product.sources?.length) && product.sources!.every((source) => FILE_SOURCES.includes(source));
+
+/** Uploaded files, release notes and emails: a product they name joins its other sources; a name only they use is added when it reads as a product heading. */
+function addMentions(
+  input: { companyName: string; documents?: MentionDocument[]; websiteUrl?: string | null },
+  products: CompanyProduct[],
+  excluded: ExcludedProduct[],
+  context: { byKey: Map<string, ProductOverride>; excludedKeys: Set<string>; brands: string[] },
+) {
+  if (!input.documents?.length) return;
+  const { brands } = context;
+  const byName = new Map(products.map((product) => [offeringKey(product.name, brands), product]));
+  // A hidden product stays hidden however many files name it.
+  const hidden = new Set(excluded.map((item) => offeringKey(item.name, brands)).filter(Boolean));
+  const result = findProductMentions(input.documents, { brandNames: brands, known: [...products, ...excluded].map((item) => ({ name: item.name })) });
+  const join = (product: CompanyProduct, sources: MentionSource[], titles: string[]) => {
+    product.sources = [...new Set([...(product.sources ?? ["website"]), ...sources])];
+    product.foundIn = [...new Set([...(product.foundIn ?? []), ...titles])].slice(0, 3);
+  };
+  for (const [key, found] of result.known) {
+    const match = byName.get(key);
+    if (match) join(match, found.sources, found.titles);
+  }
+  for (const found of result.added) {
+    if (hidden.has(found.key) || byName.has(found.key)) continue;
+    const url = mentionedProductUrl(input.websiteUrl, found.key);
+    const urlKey = productUrlKey(url);
+    const override = context.byKey.get(urlKey);
+    if (override?.state === "excluded") { excluded.push({ url, name: override.name ?? found.name, reason: override.reason }); continue; }
+    const product: CompanyProduct = {
+      url, name: override?.name ?? found.name, declared: false, sources: [], foundIn: [],
+      tagline: override?.tagline ?? null, edited: override?.state === "edited" || undefined,
+    };
+    join(product, found.sources, found.titles);
+    products.push(product);
+    byName.set(found.key, product);
+  }
+}
+
 export function deriveCompanyProductSet(input: {
   companyName: string;
   productUrls: string[];
@@ -87,6 +137,10 @@ export function deriveCompanyProductSet(input: {
   supportOfferings?: SupportOfferingInput[];
   /** The company's own names (its name, other names), left out when two names for one product are compared. */
   brandNames?: string[];
+  /** Uploaded files, release-notes entries and forwarded emails, read from stored evidence. */
+  documents?: MentionDocument[];
+  /** The company's website, for the address a product named only in a file is kept under. */
+  websiteUrl?: string | null;
 }): CompanyProducts {
   const overrides = input.overrides ?? [];
   const excludedKeys = new Set(overrides.filter((item) => item.state === "excluded").map((item) => item.urlKey));
@@ -146,6 +200,7 @@ export function deriveCompanyProductSet(input: {
     products.push(added);
     brandKeys.set(offeringKey(name, brands), added);
   }
+  addMentions(input, products, excluded, { byKey, excludedKeys, brands });
   products.sort((left, right) => rankOf(right) - rankOf(left));
   // A hidden product the scan no longer finds is still listed, so it can be restored.
   for (const item of overrides) {
@@ -194,10 +249,11 @@ export function deriveCompanyProducts(input: {
 }
 
 /** Stored rows for one company: its declared product URLs, every scanned URL and the head of each collected page. */
-export async function listCompanyProducts(db: D1Database, company: { id: string; name: string; productUrls: string[]; aliases?: string[] }): Promise<CompanyProducts> {
-  const [overrides, supportOfferings, manifest, evidence] = await Promise.all([
+export async function listCompanyProducts(db: D1Database, company: { id: string; name: string; productUrls: string[]; aliases?: string[]; websiteUrl?: string | null }): Promise<CompanyProducts> {
+  const [overrides, supportOfferings, documents, manifest, evidence] = await Promise.all([
     listProductOverrides(db, company.id),
     listSupportOfferings(db, company.id),
+    listMentionDocuments(db, company.id),
     db.prepare(`
       SELECT DISTINCT COALESCE(m.final_url, m.requested_url) AS url, m.source_class AS sourceClass
       FROM ci_scan_manifest m JOIN ci_company_profile_scan_runs r ON r.id = m.scan_id
@@ -212,6 +268,8 @@ export async function listCompanyProducts(db: D1Database, company: { id: string;
   return deriveCompanyProductSet({
     overrides,
     supportOfferings,
+    documents,
+    websiteUrl: company.websiteUrl ?? company.productUrls[0] ?? null,
     brandNames: [company.name, ...(company.aliases ?? [])],
     companyName: company.name,
     productUrls: company.productUrls,
@@ -235,4 +293,24 @@ export async function saveSupportOfferings(db: D1Database, companyId: string, si
       "INSERT OR REPLACE INTO ci_company_support_offerings (company_id, url_key, url, name, articles, site_url, read_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
     ).bind(companyId, productUrlKey(offering.url), offering.url, offering.name, offering.articles, siteUrl, now)),
   ]);
+}
+
+/** Stored uploaded files (slides, documents), release-notes entries and forwarded emails of one company. Reads only stored text. */
+export async function listMentionDocuments(db: D1Database, companyId: string): Promise<MentionDocument[]> {
+  const result = await db.prepare(`
+    SELECT e.id AS id, e.title AS title, substr(e.normalized_content, 1, 20000) AS text, e.metadata_json AS metadata
+    FROM ci_evidence e
+    WHERE e.company_id = ? AND e.duplicate_of_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM ci_evidence_archive ar WHERE ar.evidence_id = e.id)
+      AND (json_extract(e.metadata_json, '$.importKind') = 'release_notes_file'
+        OR json_extract(e.metadata_json, '$.file.type') IS NOT NULL
+        OR json_extract(e.metadata_json, '$.emailId') IS NOT NULL)
+    ORDER BY e.retrieved_at DESC LIMIT 60
+  `).bind(companyId).all<{ id: string; title: string | null; text: string | null; metadata: string | null }>().catch(() => ({ results: [] as Array<{ id: string; title: string | null; text: string | null; metadata: string | null }> }));
+  return result.results.flatMap((row) => {
+    let meta: { importKind?: string; emailId?: string; product?: string; file?: { type?: string } } = {};
+    try { meta = JSON.parse(row.metadata ?? "{}"); } catch { /* unreadable metadata: treat as an upload */ }
+    const source: MentionSource = meta.importKind === "release_notes_file" ? "release_notes" : meta.file?.type === "eml" || meta.emailId ? "email" : "upload";
+    return row.text ? [{ id: row.id, title: row.title ?? "", source, text: row.text, product: source === "release_notes" ? meta.product ?? null : null }] : [];
+  });
 }

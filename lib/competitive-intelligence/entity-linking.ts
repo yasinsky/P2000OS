@@ -1,4 +1,4 @@
-import { listCompanyProducts } from "./company-products";
+import { isMentionOnly, listCompanyProducts } from "./company-products";
 import { productUrlKey } from "./company-product-overrides";
 import { FORMAT_ALIASES, matchEntities, REGULATION_ALIASES, type EntityMatch, type MatchEntity } from "./entity-match";
 import type { RegulationKind } from "./regulation-candidates";
@@ -59,5 +59,5 @@ export async function linkCompanyEntities(
 
 /** The products of a company as read from its site structure, for use as link targets. */
 export function productsFromSite(db: D1Database, company: { id: string; name: string; productUrls: string[] }) {
-  return async () => (await listCompanyProducts(db, company)).products.map((product) => ({ url: product.url, name: product.name }));
+  return async () => (await listCompanyProducts(db, company)).products.filter((product) => !isMentionOnly(product)).map((product) => ({ url: product.url, name: product.name }));
 }
