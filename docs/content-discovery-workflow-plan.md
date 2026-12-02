@@ -178,3 +178,7 @@ Exploration · Ask now has Ask evidence, Regulators, Questions for you and Frame
 ## Consolidation, phase 5: decide discovery items inline in Coverage
 
 The workstream cards that wait for a person (confirm what was found, leave out, ask later, the sign-up kit, out-of-date items) now appear in Dataset · Sources · Coverage under "Waiting for your decision", inside the Content discovery card, and respect the company scope. The lane panel's "Open" becomes "Decide below" and jumps to the card; deciding refreshes the page in place, so a decision needs no navigation. One loader (`cards-server.ts`) builds the cards for both Coverage and the discovery page, so a card says the same thing in both. `/competitive-intelligence/discovery` stays as the deep link (Issue Center, onboarding) for searches across all companies and for lanes already decided, with its back link. The company page's Content discovery section still links out to that page.
+
+## Fix: release-notes candidates are sections, not posts or announcements
+
+Found walking through the production cards: Workiva's single help-center article ("Release Notes May 24 - May 30, 2025") was offered as a candidate, and the scan's press releases (a news-releases address that names the company) could pass as release notes. The finder now drops a single post (a help-center `/articles/…` page, or an address ending in a date) because monitoring a post watches nothing new, and it no longer treats "press-releases" or "news-releases" as release notes. Sections, listings and versioned release pages are still offered.
