@@ -249,11 +249,15 @@ export function deriveCompanyProducts(input: {
 }
 
 /** Stored rows for one company: its declared product URLs, every scanned URL and the head of each collected page. */
-export async function listCompanyProducts(db: D1Database, company: { id: string; name: string; productUrls: string[]; aliases?: string[]; websiteUrl?: string | null }): Promise<CompanyProducts> {
+/**
+ * `withMentions` also reads the company's stored files, release notes and emails (up to 60 documents) for product names. Only the
+ * profile page shows them, so other callers leave it off and skip that read.
+ */
+export async function listCompanyProducts(db: D1Database, company: { id: string; name: string; productUrls: string[]; aliases?: string[]; websiteUrl?: string | null }, options: { withMentions?: boolean } = {}): Promise<CompanyProducts> {
   const [overrides, supportOfferings, documents, manifest, evidence] = await Promise.all([
     listProductOverrides(db, company.id),
     listSupportOfferings(db, company.id),
-    listMentionDocuments(db, company.id),
+    options.withMentions ? listMentionDocuments(db, company.id) : Promise.resolve([] as MentionDocument[]),
     db.prepare(`
       SELECT DISTINCT COALESCE(m.final_url, m.requested_url) AS url, m.source_class AS sourceClass
       FROM ci_scan_manifest m JOIN ci_company_profile_scan_runs r ON r.id = m.scan_id

@@ -69,3 +69,11 @@ test("hidden products stay hidden, however many files name them, and a rename st
   const renamed = deriveCompanyProductSet({ ...base, overrides: [{ url, urlKey: "vicosight.com/mentioned-product/xbrltagger", state: "edited", name: "Tagger", tagline: "Tags reports", reason: null }] });
   assert.equal(renamed.products.find((item) => item.url === url)?.name, "Tagger");
 });
+
+test("a header repeated on every slide of one deck is not a product, but a heading in two documents is", () => {
+  const running: MentionDocument = { id: "d9", title: "Board deck.pptx", source: "upload", text: Array.from({ length: 4 }, (_, i) => `## Slide ${i + 1}\nBoard Update\nBody ${i + 1}.`).join("\n\n") };
+  assert.deepEqual(findProductMentions([running], { brandNames: BRANDS, known: [] }).added, []);
+  const second: MentionDocument = { id: "d10", title: "Q4 deck.pptx", source: "upload", text: "## Slide 1\nSupply Chain Radar\nBody." };
+  const third: MentionDocument = { id: "d11", title: "Kickoff.pptx", source: "upload", text: "## Slide 1\nSupply Chain Radar\nBody." };
+  assert.deepEqual(findProductMentions([second, third], { brandNames: BRANDS, known: [] }).added.map((item) => item.name), ["Supply Chain Radar"]);
+});
