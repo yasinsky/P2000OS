@@ -1,5 +1,5 @@
 import PostalMime from "postal-mime";
-import { MAX_FILE_BYTES } from "../../dataset-files";
+import { MAX_FILE_BYTES, companyCandidateOf } from "../../dataset-files";
 import { convertFile } from "../../dataset-files-convert";
 import { storeOriginal } from "../../file-assets";
 import { classifyEmailLink, extractLinksFromHtml } from "../../../supabase/functions/_shared/link-evidence";
@@ -16,7 +16,7 @@ import { getDiscoveryRepository } from "./server";
 async function companyCandidate(companyId: string) {
   const company = await getCiRepository().getCompany(companyId);
   if (!company || company.status !== "active") throw new CiValidationError("Choose an active company.", "COMPANY_NOT_FOUND", 404);
-  return [{ id: company.id, name: company.name, websiteUrl: company.websiteUrl }];
+  return [companyCandidateOf(company)];
 }
 
 /** Links of an email, classified by shape the same way as mail that arrives at the capture address. */

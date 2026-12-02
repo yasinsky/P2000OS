@@ -1,7 +1,8 @@
+import { companyIdentity } from "../company-identity";
 import { CiValidationError, type CiCompany } from "../types";
 import { normalizePublicUrl } from "../validation";
 import {
-  caseStoryQueries, directoryTargets, ownDomain, rankDirectories, readDirectory, scoreDirectory,
+  caseStoryQueries, directoryTargets, ownedDomainTargets, rankDirectories, readDirectory, scoreDirectory,
   type DirectoryCandidate,
 } from "./customer-cases";
 import type { DiscoveryOrigin } from "./lifecycle";
@@ -16,7 +17,7 @@ import { RELEASE_NOTES_CADENCE_HOURS } from "./release-notes-lane";
 
 export interface CasesDeps {
   repository: D1DiscoveryRepository;
-  company: Pick<CiCompany, "id" | "name" | "websiteUrl" | "status">;
+  company: Pick<CiCompany, "id" | "name" | "websiteUrl" | "status"> & Partial<Pick<CiCompany, "aliases" | "ownedDomains">>;
   existingCanonicalUrls: ReadonlySet<string>;
   /** The company's source at this address when it is already monitored. A directory found that way settles the lane without another confirmation. */
   existingSourceAt?: (url: string) => Promise<{ id: string; url: string; label: string } | null>;
@@ -50,23 +51,28 @@ export async function proposeCustomerCases(deps: CasesDeps, options: { origin: D
   try {
     const home = await deps.readHtml(company.websiteUrl).catch(() => null);
     const targets = directoryTargets(company.websiteUrl, home?.html ?? null, MAX_DIRECTORY_READS);
-    const domain = ownDomain(company.websiteUrl);
-    if (deps.search && domain) {
-      const hits = await deps.search({ query: caseStoryQueries(company.name)[0]!, domain }).catch(() => []);
-      for (const hit of hits) { const section = sectionOf(hit.url); if (section && !targets.includes(section)) targets.push(section); }
+    const owned = company.ownedDomains ?? [];
+    for (const url of ownedDomainTargets(owned, company.websiteUrl)) if (!targets.includes(url)) targets.push(url);
+    // One search on each domain the company owns: its website's and the others it declared.
+    const domains = companyIdentity(company).hosts.slice(0, 3);
+    if (deps.search) {
+      for (const domain of domains) {
+        const hits = await deps.search({ query: caseStoryQueries(company.name)[0]!, domain }).catch(() => []);
+        for (const hit of hits) { const section = sectionOf(hit.url); if (section && !targets.includes(section)) targets.push(section); }
+      }
     }
     const readings: Array<DirectoryCandidate | null> = [];
     const alreadyMonitored: DirectoryCandidate[] = [];
-    const toRead = targets.slice(0, MAX_DIRECTORY_READS);
+    const toRead = targets.slice(0, MAX_DIRECTORY_READS + owned.length * 2);
     for (let start = 0; start < toRead.length; start += READ_BATCH) {
       readings.push(...await Promise.all(toRead.slice(start, start + READ_BATCH).map(async (url) => {
         const page = await deps.readHtml(url).catch(() => null);
         if (!page) return null;
         const reading = readDirectory(page.html, page.finalUrl);
-        const fresh = scoreDirectory(reading, { companyName: company.name, websiteUrl: company.websiteUrl, existingUrls: deps.existingCanonicalUrls });
+        const fresh = scoreDirectory(reading, { companyName: company.name, websiteUrl: company.websiteUrl, ownedDomains: owned, existingUrls: deps.existingCanonicalUrls });
         if (!fresh) {
           // Not offered because it is already a source: remember it, since it may be the answer.
-          const known = scoreDirectory(reading, { companyName: company.name, websiteUrl: company.websiteUrl, existingUrls: new Set() });
+          const known = scoreDirectory(reading, { companyName: company.name, websiteUrl: company.websiteUrl, ownedDomains: owned, existingUrls: new Set() });
           if (known) alreadyMonitored.push(known);
         }
         return fresh;

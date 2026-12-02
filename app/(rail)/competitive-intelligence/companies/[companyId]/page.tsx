@@ -1,3 +1,6 @@
+import { CompanyIdentityCard } from "../../../../../components/rail/company-identity-card";
+import { loadMentions } from "../../../../../lib/competitive-intelligence/mentions-server";
+import { workspaceDb } from "../../../../../lib/workspace/server";
 import { DiscoveryCoverage } from "../../../../../components/rail/discovery-coverage";
 import { loadDiscoveryCoverage } from "../../../../../lib/competitive-intelligence/discovery/coverage-server";
 import { RemoveKnowledgeButton } from "../../../../../components/rail/remove-knowledge-button";
@@ -111,6 +114,7 @@ export default async function CompanyPage({
   const failedCount = latestScan?.evidence.filter((item) => item.collectionStatus === "failed").length ?? 0;
   const primaryEvidence = evidence.filter((item) => !item.duplicateOfId);
   const duplicateEvidence = evidence.filter((item) => item.duplicateOfId);
+  const mentions = tab === "profile" ? await loadMentions(workspaceDb(), company).catch(() => null) : [];
   return (
     <div className="page-stack ci-page">
       <DetailHeader
@@ -195,6 +199,24 @@ export default async function CompanyPage({
           <Link prefetch={false} className="text-link" href={`/context?tab=dossiers&scope=${encodeURIComponent(company.id)}#briefs`}>Inspect current outputs and saved history</Link>
         </div>
       </Section>
+      <div id="names-and-domains" className="scroll-mt-24"><Section title="Names and domains" description="Other names this company is known by and other domains it owns, for example a brand before a rename. They are treated as the company's own everywhere it is matched.">
+        <CompanyIdentityCard companyId={company.id} aliases={company.aliases} ownedDomains={company.ownedDomains} legalEntities={company.legalEntities} editable={company.status === "active"} />
+        {mentions === null ? <p className="mt-4 text-sm text-ink-muted">Mentions could not be loaded.</p> : (
+          <div className="mt-5" id="mentions">
+            <h3 className="text-sm font-medium text-ink">Mentioned in other companies&apos; evidence · {mentions.length}{mentions.length >= 40 ? "+" : ""}</h3>
+            {mentions.length ? (
+              <ul className="mt-2 grid gap-2 text-sm">
+                {mentions.map((mention) => (
+                  <li key={mention.evidenceId}>
+                    <Link prefetch={false} href={`/competitive-intelligence/evidence/${mention.evidenceId}`} className="text-link">{mention.title}</Link>
+                    <span className="text-ink-muted"> · {mention.companyName} · names it as “{mention.matched}”{mention.publishedAt ? ` · ${mention.publishedAt.slice(0, 10)}` : ""}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="mt-1 text-sm text-ink-muted">No other company&apos;s evidence names {company.name}{company.aliases.length ? ` or ${company.aliases.join(", ")}` : ""}.</p>}
+          </div>
+        )}
+      </Section></div>
       <div className="ci-two-column ci-two-column--wide">
         <Section
           title="Company profile"

@@ -204,6 +204,10 @@ export interface CiCompany {
   name: string;
   slug: string;
   legalEntities: string[];
+  /** Other names the company is known by (a brand it has since renamed, a product line). Attributed to it like its own name. */
+  aliases: string[];
+  /** Other domains it owns (the old brand's site). Pages on them count as its own, like pages on its website. */
+  ownedDomains: string[];
   websiteUrl: string | null;
   productUrls: string[];
   socialUrls: string[];

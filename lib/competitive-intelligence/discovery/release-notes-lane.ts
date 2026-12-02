@@ -42,9 +42,10 @@ const THIRD_PARTY_HOSTS = [
 const isThirdParty = (host: string) => THIRD_PARTY_HOSTS.some((blocked) => host === blocked || host.endsWith(`.${blocked}`));
 
 /** The release-notes queries for a company: the plain one a person would type, plus the changelog wording. */
-export function releaseNotesQueries(companyName: string): string[] {
+export function releaseNotesQueries(companyName: string, alsoKnownAs: readonly string[] = []): string[] {
   const name = companyName.trim();
-  return [`"${name}" release notes`, `"${name}" changelog what's new product updates`];
+  const others = alsoKnownAs.map((alias) => alias.trim()).filter((alias) => alias && alias.toLowerCase() !== name.toLowerCase()).slice(0, 1);
+  return [`"${name}" release notes`, `"${name}" changelog what's new product updates`, ...others.map((alias) => `"${alias}" release notes`)];
 }
 
 /**
@@ -68,6 +69,8 @@ interface Context {
   companyName: string;
   aliases?: string[];
   websiteUrl: string | null;
+  /** Other domains the company owns; a page on one counts as the company's own site. */
+  ownedDomains?: readonly string[];
   /** Canonical URLs the company already monitors. */
   existingUrls: ReadonlySet<string>;
 }
@@ -92,7 +95,7 @@ export function scoreHit(hit: RawHit, context: Context): ReleaseNotesCandidate |
   if (hit.title && MARKER.test(hit.title)) { score += 15; reasons.push("The page title says release notes or changelog"); }
   if (score === 0) return null; // Not release notes by any signal: a blog post or a product page that merely mentions them.
 
-  const tier = trustTier({ candidateUrl: section, websiteUrl: context.websiteUrl, linkedFromOfficial: false, reciprocal: false });
+  const tier = trustTier({ candidateUrl: section, websiteUrl: context.websiteUrl, linkedFromOfficial: false, reciprocal: false, ownedHosts: context.ownedDomains });
   if (tier === "A") { score += 25; reasons.push("On the company's own domain"); }
   else { score -= 15; reasons.push("Not on the company's own domain"); }
 

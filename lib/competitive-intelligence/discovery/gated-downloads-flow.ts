@@ -1,3 +1,4 @@
+import { registrableHost } from "../company-identity";
 import { CiValidationError, type CiCompany } from "../types";
 import type { D1DiscoveryRepository, DiscoveryWorkstream } from "./repository";
 import type { DiscoveryOrigin } from "./lifecycle";
@@ -14,7 +15,7 @@ import {
 
 export interface GatedDeps {
   repository: D1DiscoveryRepository;
-  company: Pick<CiCompany, "id" | "name" | "websiteUrl" | "status">;
+  company: Pick<CiCompany, "id" | "name" | "websiteUrl" | "status"> & Partial<Pick<CiCompany, "ownedDomains">>;
   /** Raw HTML of a public page; null when it cannot be read (missing, blocked, not HTML). */
   readHtml: (url: string) => Promise<{ html: string; finalUrl: string } | null>;
   /** Evidence per buying stage for this company, to favour what is missing. Optional. */
@@ -28,6 +29,8 @@ export interface GatedDeps {
 
 /** Landing pages read to learn which downloads ask for an email. Enough to count the targets on a typical site. */
 const MAX_LANDING_READS = 16;
+/** Other domains of the company read for downloads, besides its website. */
+const MAX_OTHER_SITES = 2;
 const READ_BATCH = 4;
 
 export interface GatedProposeResult {
@@ -52,9 +55,18 @@ export async function proposeGatedDownloads(deps: GatedDeps, options: { origin: 
   try {
     const home = await deps.readHtml(company.websiteUrl).catch(() => null);
     const targets = listingTargets(company.websiteUrl, home?.html ?? null);
+    // The company's other domains hold its content too (an old brand's resources): read each one's home page and usual directories.
+    const ownSite = registrableHost(company.websiteUrl);
+    const otherSites = (company.ownedDomains ?? []).filter((domain) => registrableHost(domain) !== ownSite).slice(0, MAX_OTHER_SITES);
+    const otherHomes = await Promise.all(otherSites.map(async (domain) => ({ domain, page: await deps.readHtml(`https://${domain}/`).catch(() => null) })));
+    for (const { domain, page } of otherHomes) for (const url of listingTargets(`https://${domain}/`, page?.html ?? null, 3)) if (!targets.includes(url)) targets.push(url);
     const pages = await Promise.all(targets.map((url) => deps.readHtml(url).catch(() => null)));
     const all = new Map<string, FoundAsset>();
-    const sources = [...(home ? [{ html: home.html, url: home.finalUrl }] : []), ...pages.flatMap((page) => (page ? [{ html: page.html, url: page.finalUrl }] : []))];
+    const sources = [
+      ...(home ? [{ html: home.html, url: home.finalUrl }] : []),
+      ...otherHomes.flatMap(({ page }) => (page ? [{ html: page.html, url: page.finalUrl }] : [])),
+      ...pages.flatMap((page) => (page ? [{ html: page.html, url: page.finalUrl }] : [])),
+    ];
     for (const source of sources) for (const asset of findAssets(source.html, source.url)) if (!all.has(asset.url)) all.set(asset.url, asset);
 
     // A monthly look only wants what is new: not the downloads already chosen, and not what is already stored.
