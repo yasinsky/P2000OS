@@ -110,13 +110,23 @@ function knownPattern(name: string, brands: readonly string[]): RegExp | null {
   return new RegExp(`(?<![A-Za-z0-9])${joined}(?![A-Za-z0-9])`, "g");
 }
 
-/** A single plain word ("Integrate") is a product only where it is written as a name: in a heading, or mid-sentence with a capital. */
-function isNameUse(text: string, index: number, matched: string, multiWord: boolean, headings: ReadonlySet<string>): boolean {
+const PRODUCT_NOUN = /^\s+(module|add-?in|app|tool|product|feature|plug-?in|software|platform|solution|release)\b/i;
+
+/**
+ * A single plain word ("Integrate", "Review") is a product only where it is written as a name: it is a whole heading (a brand or an
+ * announcement word may come first), follows a brand ("Vicosight Review"), or is followed by a product noun ("the Review module").
+ * A capital letter mid-sentence or a heading that merely contains the word ("Review the plan") is not enough.
+ */
+function isNameUse(text: string, index: number, matched: string, multiWord: boolean, headings: ReadonlySet<string>, brands: readonly string[]): boolean {
   if (/^[A-Z]/.test(matched) === false && !/[a-z][A-Z]/.test(matched)) return multiWord && matched.length >= 8;
   if (multiWord) return true;
-  for (const heading of headings) if (heading.includes(matched)) return true;
+  for (const heading of headings) {
+    const named = productInHeading(heading, brands);
+    if (named && named.name.toLowerCase() === matched.toLowerCase()) return true;
+  }
   const before = text.slice(Math.max(0, index - 40), index).replace(/\s+$/, "");
-  return before.length > 0 && !/[.!?:\n]$/.test(before) && /[A-Za-z,;'"”’)]$/.test(before) && !/(^|\n)\s*$/.test(text.slice(Math.max(0, index - 2), index));
+  const brandBefore = brands.some((brand) => brand.trim().length >= 3 && new RegExp(`${esc(brand.trim())}['’]?s?$`, "i").test(before));
+  return brandBefore || PRODUCT_NOUN.test(text.slice(index + matched.length, index + matched.length + 20));
 }
 
 export function findProductMentions(documents: readonly MentionDocument[], context: { brandNames: readonly string[]; known: ReadonlyArray<{ name: string }> }): MentionResult {
@@ -146,7 +156,7 @@ export function findProductMentions(documents: readonly MentionDocument[], conte
     for (const { key, name, pattern, multiWord } of patterns) {
       pattern.lastIndex = 0;
       for (const match of text.matchAll(pattern)) {
-        if (isNameUse(text, match.index ?? 0, match[0], multiWord, headingSet)) { note(known, key, name, doc); break; }
+        if (isNameUse(text, match.index ?? 0, match[0], multiWord, headingSet, brands)) { note(known, key, name, doc); break; }
       }
     }
     // A release-notes entry says which product it is about.
