@@ -154,3 +154,23 @@ export function parseAliases(values: readonly string[], limit = 10): string[] {
   }
   return aliases;
 }
+
+/** The values entries may arrive as: a list, or one text holding several. */
+const entries = (value: unknown, separators: RegExp): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : typeof value === "string" ? [value] : []).flatMap((item) => item.split(separators));
+
+/**
+ * What a save of the identity changes. A field the request leaves out keeps its current value, so one control can change
+ * one thing (the shared-name flag) without wiping the names and domains. Rejected holds what was not a domain.
+ */
+export function applyIdentityPatch(
+  current: { aliases: string[]; ownedDomains: string[]; nameShared: boolean },
+  body: Record<string, unknown>,
+): { aliases: string[]; ownedDomains: string[]; nameShared: boolean; rejected: string[] } {
+  const domains = "ownedDomains" in body ? parseOwnedDomains(entries(body.ownedDomains, /\r?\n|[,;]/)) : { domains: current.ownedDomains, rejected: [] as string[] };
+  return {
+    aliases: "aliases" in body ? parseAliases(entries(body.aliases, /\r?\n/)) : current.aliases,
+    ownedDomains: domains.domains,
+    nameShared: typeof body.nameShared === "boolean" ? body.nameShared : current.nameShared,
+    rejected: domains.rejected,
+  };
+}
