@@ -87,3 +87,21 @@ test("a single common word is a product only as a whole heading, after a brand, 
   assert.equal(count("Customers use Vicosight Review daily."), 1);
   assert.equal(count("The Review module shows changes."), 1);
 });
+
+test("a release-notes heading that opens with the product counts: 'Preflight enhancements', 'Preflight: ...'", () => {
+  const known = [{ name: "Preflight" }];
+  const count = (text: string) => findProductMentions([{ id: "x", title: "Notes", source: "release_notes", text }], { brandNames: BRANDS, known }).known.size;
+  assert.equal(count("## Preflight enhancements\n\nWe expanded checks."), 1);
+  assert.equal(count("## Preflight: Nonbreaking spaces detection\n\nScans for U+00A0."), 1);
+  assert.equal(count("## Preflight\n\nText."), 1);
+  assert.equal(count("## Preflight the plan\n\nText."), 0);
+});
+
+test("a product nobody lists is found when release notes keep headlining it, and generic headings are not", () => {
+  const note = (id: string, text: string): MentionDocument => ({ id, title: "Vicosight Release Notes", source: "release_notes", text });
+  const result = findProductMentions([
+    note("r1", "## Preflight enhancements\n\nChecks.\n\n## Bug fixes\n\nx\n\n## Security updates\n\ny\n\n## Note: read this\n\nz"),
+    note("r2", "## Preflight: Nonbreaking spaces detection\n\nScans.\n\n## Performance improvements\n\nq"),
+  ], { brandNames: BRANDS, known: [] });
+  assert.deepEqual(result.added.map((item) => item.name), ["Preflight"]);
+});

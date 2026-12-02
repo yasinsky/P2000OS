@@ -81,6 +81,9 @@ function headingsOf(doc: MentionDocument): string[] {
   return out.filter((text) => text.length >= 3 && text.length <= 80);
 }
 
+const RELEASE_SUFFIX = /^(.+?)\s+(enhancements?|improvements?|updates?|fixes|changes)$/i;
+const GENERIC_PREFIX = /^(bug|security|performance|general|other|minor|major|small|new|recent|product|platform|ui|ux|api|admin|accessibility|stability|various|misc(ellaneous)?|important|breaking|known|note|warning|tip|board|team|company|weekly|monthly|quarterly|annual|status|project|sales|marketing|product|progress|roadmap|budget|customer|monthly)(\s|$)/i;
+
 /** "Vicosight Preflight now supports X" → null; "CtrlPrint Preflight" → "Preflight"; "Introducing Preflight" → "Preflight". */
 function productInHeading(heading: string, brands: readonly string[]): { name: string; branded: boolean } | null {
   let text = heading;
@@ -92,6 +95,13 @@ function productInHeading(heading: string, brands: readonly string[]): { name: s
     if (cleaned.length < 3) continue;
     const match = new RegExp(`^${esc(cleaned)}['’]?s?\\s+`, "i").exec(text);
     if (match) { text = text.slice(match[0].length); branded = true; break; }
+  }
+  // "Preflight enhancements" and "Preflight: Nonbreaking spaces detection" open with a product. A name only seen this way needs two documents, like any other heading.
+  const suffixed = RELEASE_SUFFIX.exec(text);
+  if (suffixed && !NOT_A_PRODUCT.test(text) && !GENERIC_PREFIX.test(suffixed[1]!)) text = suffixed[1]!;
+  else {
+    const colon = /^([^:]{3,40}):\s+\S/.exec(text);
+    if (colon && !GENERIC_PREFIX.test(colon[1]!)) text = colon[1]!;
   }
   const words = text.replace(/[:.!?]+$/, "").split(/\s+/).filter(Boolean);
   if (!words.length || words.length > 3) return null;
@@ -110,6 +120,20 @@ function knownPattern(name: string, brands: readonly string[]): RegExp | null {
   return new RegExp(`(?<![A-Za-z0-9])${joined}(?![A-Za-z0-9])`, "g");
 }
 
+const RELEASE_WORD = /^\s*(?::|[–—-]\s)|^\s+(enhancements?|improvements?|updates?|fixes|changes|features?|release notes?|health|widgets?)\b/i;
+
+/** "Preflight enhancements" and "Preflight: Nonbreaking spaces detection" open with the product; "Review the plan" does not. */
+function startsWithName(heading: string, matched: string, brands: readonly string[]): boolean {
+  let text = heading.replace(LEAD_IN, "");
+  for (const brand of brands) {
+    const cleaned = brand.trim();
+    if (cleaned.length < 3) continue;
+    const brandMatch = new RegExp(`^${esc(cleaned)}['’]?s?\\s+`, "i").exec(text);
+    if (brandMatch) { text = text.slice(brandMatch[0].length); break; }
+  }
+  return text.toLowerCase().startsWith(matched.toLowerCase()) && RELEASE_WORD.test(text.slice(matched.length));
+}
+
 const PRODUCT_NOUN = /^\s+(module|add-?in|app|tool|product|feature|plug-?in|software|platform|solution|release)\b/i;
 
 /**
@@ -123,6 +147,7 @@ function isNameUse(text: string, index: number, matched: string, multiWord: bool
   for (const heading of headings) {
     const named = productInHeading(heading, brands);
     if (named && named.name.toLowerCase() === matched.toLowerCase()) return true;
+    if (startsWithName(heading, matched, brands)) return true;
   }
   const before = text.slice(Math.max(0, index - 40), index).replace(/\s+$/, "");
   const brandBefore = brands.some((brand) => brand.trim().length >= 3 && new RegExp(`${esc(brand.trim())}['’]?s?$`, "i").test(before));
