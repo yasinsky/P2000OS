@@ -99,6 +99,7 @@ function mapCompany(row: Row): CiCompany {
     legalEntities: json<string[]>(row.legalEntitiesJson, []),
     aliases: json<string[]>(row.aliasesJson, []),
     ownedDomains: json<string[]>(row.ownedDomainsJson, []),
+    nameShared: Number(row.nameShared) === 1,
     websiteUrl: text(row.websiteUrl),
     productUrls: json<string[]>(row.productUrlsJson, []),
     socialUrls: json<string[]>(row.socialUrlsJson, []),
@@ -669,7 +670,7 @@ export class D1CompetitiveIntelligenceRepository {
     }
     const result = await this.db.prepare(`
       SELECT id, name, slug, legal_entities_json AS legalEntitiesJson,
-        aliases_json AS aliasesJson, owned_domains_json AS ownedDomainsJson,
+        aliases_json AS aliasesJson, owned_domains_json AS ownedDomainsJson, name_shared AS nameShared,
         website_url AS websiteUrl, product_urls_json AS productUrlsJson,
         social_urls_json AS socialUrlsJson, data_sources_json AS dataSourcesJson, notes, status,
         category, website_validated_at AS websiteValidatedAt,
@@ -708,7 +709,7 @@ export class D1CompetitiveIntelligenceRepository {
   async getCompany(id: string) {
     const row = await this.db.prepare(`
       SELECT id, name, slug, legal_entities_json AS legalEntitiesJson,
-        aliases_json AS aliasesJson, owned_domains_json AS ownedDomainsJson,
+        aliases_json AS aliasesJson, owned_domains_json AS ownedDomainsJson, name_shared AS nameShared,
         website_url AS websiteUrl, product_urls_json AS productUrlsJson,
         social_urls_json AS socialUrlsJson, data_sources_json AS dataSourcesJson, notes, status,
         category, website_validated_at AS websiteValidatedAt,
@@ -1307,9 +1308,9 @@ export class D1CompetitiveIntelligenceRepository {
   }
 
   /** A company's other names and domains. A direct write, like the data sources: it is the person's own statement of who the company is. */
-  async updateCompanyIdentity(id: string, input: { aliases: string[]; ownedDomains: string[] }, now: string) {
-    await this.db.prepare("UPDATE ci_companies SET aliases_json = ?, owned_domains_json = ?, updated_at = ? WHERE id = ?")
-      .bind(JSON.stringify(input.aliases), JSON.stringify(input.ownedDomains), now, id).run();
+  async updateCompanyIdentity(id: string, input: { aliases: string[]; ownedDomains: string[]; nameShared: boolean }, now: string) {
+    await this.db.prepare("UPDATE ci_companies SET aliases_json = ?, owned_domains_json = ?, name_shared = ?, updated_at = ? WHERE id = ?")
+      .bind(JSON.stringify(input.aliases), JSON.stringify(input.ownedDomains), input.nameShared ? 1 : 0, now, id).run();
   }
 
   async updateCompanyScanState(id: string, scanState: CiCompany["scanState"]) {

@@ -208,6 +208,8 @@ export interface CiCompany {
   aliases: string[];
   /** Other domains it owns (the old brand's site). Pages on them count as its own, like pages on its website. */
   ownedDomains: string[];
+  /** Other organisations share this company's name, so a match by name alone is not enough to say something is about it. */
+  nameShared?: boolean;
   websiteUrl: string | null;
   productUrls: string[];
   socialUrls: string[];

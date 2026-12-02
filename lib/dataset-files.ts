@@ -1,4 +1,4 @@
-import { proseOf } from "./competitive-intelligence/company-identity";
+import { carriesOwnDomain, proseOf } from "./competitive-intelligence/company-identity";
 // Shared, dependency-free parts of the Dataset "files" pipeline: a file becomes
 // Markdown + Source + Metadata, then a person confirms company and labels.
 
@@ -55,13 +55,16 @@ export type CompanyCandidate = {
   aliases?: string[];
   /** Other domains it owns; a sender on one is the company's own sender. */
   ownedDomains?: string[];
+  /** Other organisations share the name: a file is matched to it by name only when it also carries one of the company's domains. */
+  nameShared?: boolean;
 };
 
 /** The candidate shape for matching a file or email to a company, with the company's other names and domains. */
-export function companyCandidateOf(company: { id: string; name: string; websiteUrl: string | null; aliases?: readonly string[]; legalEntities?: readonly string[]; ownedDomains?: readonly string[] }): CompanyCandidate {
+export function companyCandidateOf(company: { id: string; name: string; websiteUrl: string | null; aliases?: readonly string[]; legalEntities?: readonly string[]; ownedDomains?: readonly string[]; nameShared?: boolean }): CompanyCandidate {
   return {
     id: company.id, name: company.name, websiteUrl: company.websiteUrl,
     aliases: [...(company.aliases ?? []), ...(company.legalEntities ?? [])], ownedDomains: [...(company.ownedDomains ?? [])],
+    ...(company.nameShared ? { nameShared: true } : {}),
   };
 }
 
@@ -104,7 +107,10 @@ export function guessCompany(
       const inHeading = patterns.some((pattern) => pattern.test(`${input.fileName} ${input.subject}`));
       const prose = proseOf(input.text.slice(0, 6000));
       const bodyHits = patterns.reduce((sum, pattern) => sum + (prose.match(new RegExp(pattern.source, "giu")) ?? []).length, 0);
-      return { company, score: (inHeading ? 10 : 0) + Math.min(bodyHits, 5) };
+      const score = (inHeading ? 10 : 0) + Math.min(bodyHits, 5);
+      // A name other organisations also use is not enough: without one of the company's own domains in the file, it is left for a person.
+      if (company.nameShared && !carriesOwnDomain({ name: company.name, websiteUrl: company.websiteUrl, ownedDomains: company.ownedDomains }, `${input.fileName}\n${input.subject}\n${input.text.slice(0, 20_000)}`)) return { company, score: 0 };
+      return { company, score };
     })
     .filter((entry) => entry.score > 0)
     .sort((left, right) => right.score - left.score);

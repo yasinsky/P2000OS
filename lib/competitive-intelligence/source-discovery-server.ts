@@ -53,7 +53,7 @@ export interface SourceDiscoveryResult {
 }
 
 export interface SourceDiscoveryDeps {
-  company: Pick<CiCompany, "id" | "name" | "websiteUrl" | "legalEntities"> & Partial<Pick<CiCompany, "aliases" | "ownedDomains">>;
+  company: Pick<CiCompany, "id" | "name" | "websiteUrl" | "legalEntities"> & Partial<Pick<CiCompany, "aliases" | "ownedDomains" | "nameShared">>;
   aliases?: string[];
   existingCanonicalUrls: Set<string>;
   vocabulary?: readonly string[];
@@ -253,6 +253,7 @@ export async function runSourceDiscovery(deps: SourceDiscoveryDeps): Promise<Sou
       title: document.title,
       text: document.normalizedContent,
       vocabulary: deps.vocabulary,
+      nameShared: company.nameShared,
     });
     if (identity.aliasCandidate && !result.aliasCandidates.includes(identity.aliasCandidate)) {
       result.aliasCandidates.push(identity.aliasCandidate);

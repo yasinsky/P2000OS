@@ -18,7 +18,7 @@ import type { DiscoveryOrigin } from "./lifecycle";
 
 export interface ReleaseNotesDeps {
   repository: D1DiscoveryRepository;
-  company: Pick<CiCompany, "id" | "name" | "websiteUrl" | "status"> & Partial<Pick<CiCompany, "aliases" | "ownedDomains" | "legalEntities">>;
+  company: Pick<CiCompany, "id" | "name" | "websiteUrl" | "status"> & Partial<Pick<CiCompany, "aliases" | "ownedDomains" | "legalEntities" | "nameShared">>;
   aliases?: string[];
   existingCanonicalUrls: ReadonlySet<string>;
   /** Web search; absent when no search provider is configured. Returns hits, never throws on "no results". */
@@ -106,7 +106,7 @@ async function checkIdentity(candidates: ReleaseNotesCandidate[], deps: ReleaseN
     if (!page) { checked.push({ ...candidate, identity: "unread", reasons: [...candidate.reasons, "The page could not be read just now"] }); continue; }
     const assessment = assessSourceIdentity({
       companyName: deps.company.name, aliases: identityOf(deps).aliases, tier: candidate.tier,
-      linkedFromOfficial: false, reciprocal: false, title: page.title, text: page.text,
+      linkedFromOfficial: false, reciprocal: false, title: page.title, text: page.text, nameShared: deps.company.nameShared,
       ...(vocabulary ? { vocabulary } : {}),
     });
     if (assessment.verdict === "rejected") {

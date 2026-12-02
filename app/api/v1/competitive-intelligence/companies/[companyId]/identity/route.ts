@@ -21,8 +21,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ compa
     const { domains, rejected } = parseOwnedDomains(lines(body.ownedDomains));
     if (rejected.length) throw new CiValidationError(`These are not domains: ${rejected.slice(0, 3).join(", ")}. Enter a site such as example.com.`, "INVALID_DOMAIN", 400);
     const aliases = parseAliases(lines(body.aliases, /\r?\n/));
-    await repository.updateCompanyIdentity(companyId, { aliases, ownedDomains: domains }, new Date().toISOString());
-    return NextResponse.json({ companyId, aliases, ownedDomains: domains });
+    const nameShared = body.nameShared === true;
+    await repository.updateCompanyIdentity(companyId, { aliases, ownedDomains: domains, nameShared }, new Date().toISOString());
+    return NextResponse.json({ companyId, aliases, ownedDomains: domains, nameShared });
   } catch (error) {
     return ciErrorResponse(error);
   }

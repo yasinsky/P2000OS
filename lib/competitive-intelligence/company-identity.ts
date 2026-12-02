@@ -10,6 +10,8 @@ export interface CompanyIdentityInput {
   legalEntities?: readonly string[];
   aliases?: readonly string[];
   ownedDomains?: readonly string[];
+  /** Other organisations share the name: a name alone does not say a text is about this company. */
+  nameShared?: boolean;
 }
 
 export interface CompanyIdentity {
@@ -52,6 +54,16 @@ export function companyIdentity(company: CompanyIdentityInput): CompanyIdentity 
   }
   const hosts = [...new Set([company.websiteUrl, ...(company.ownedDomains ?? [])].map(registrableHost).filter((host): host is string => host !== null))];
   return { names, hosts };
+}
+
+/**
+ * Whether a text carries something beyond the name that ties it to this company: one of its own domains, written anywhere in it
+ * (a link, an address, a footer). A shared name is not enough on its own; its domain is. Read from the raw text, because the prose
+ * view drops domains.
+ */
+export function carriesOwnDomain(company: CompanyIdentityInput, text: string): boolean {
+  const lowered = text.toLowerCase();
+  return companyIdentity(company).hosts.some((host) => lowered.includes(host));
 }
 
 /** Whether a URL is on one of the company's own domains (or a subdomain of one). */
