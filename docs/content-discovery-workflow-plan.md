@@ -163,3 +163,7 @@ A company whose release notes were already monitored (found by the earlier scan,
 ## Consolidation, phase 2: Gap check in Dataset · Sources · Coverage
 
 The gap check (your own company against each tracked competitor, by source class, topic and period, from the last 18 months of stored evidence) is now computed in the Coverage view (`gap-check-server.ts`, using the coverage already loaded there) and shown under "Gaps compared with {your company}", above Content discovery. It respects the company scope filter, keeps the "Research" action (the existing gap search, approval-gated because it costs money), and says "Mark your own company in Dataset, Companies" when none is marked. The Exploration · Ask · Gap check view still exists for now: removing it, redirecting `/exploration?view=gaps`, and merging source-class gaps into the grid are phases 3 and 4.
+
+## Consolidation, phase 3: source-class gaps on the grid
+
+A source-class gap (you hold material in a class and a competitor has none) is now shown once, on the matching cell of "Coverage by source class": a "▲ Research" mark that opens the same approval-gated gap search as the list (a gap only you can answer shows the mark without the action and says so). The list below keeps what the grid cannot show (topics, periods, and classes the grid has no column for) and says how many class gaps are marked above. The grid and the list share one research drawer (`gap-research.tsx`); the Exploration view still works on its own until phase 4 removes it. A legend line explains the mark.

@@ -36,6 +36,9 @@ import { DiscoveryCoverage } from "../../../components/rail/discovery-coverage";
 import { loadDiscoveryCoverage } from "../../../lib/competitive-intelligence/discovery/coverage-server";
 import { coverageSummary } from "../../../lib/competitive-intelligence/discovery/maintenance";
 import { GapCheckPanel } from "../../../components/rail/gap-check-panel";
+import { GapResearchProvider } from "../../../components/rail/gap-research";
+import { splitGapsForGrid } from "../../../lib/competitive-intelligence/gap-check";
+import { CI_CHECKLIST_SOURCE_CLASSES } from "../../../lib/competitive-intelligence/onboarding-vocabulary";
 import { loadGapCheck } from "../../../lib/competitive-intelligence/gap-check-server";
 import { CI_SOURCE_CLASSES } from "../../../lib/competitive-intelligence/types";
 import { REGISTER_STATE_LABELS } from "../../../lib/competitive-intelligence/source-register";
@@ -267,28 +270,29 @@ async function CoverageView({ showArchived, scope, scopeCompanies }: { showArchi
   const coverage = await safe("coverage", () => getOnboardingService().coverage());
   const gapCheck = coverage ? await safe("gap check", () => loadGapCheck(coverage)) : null;
   const scopedGaps = gapCheck ? { ...gapCheck, companies: filterByScope(gapCheck.companies, (row) => row.companyId, scope, scopeCompanies) } : null;
+  const gapSplit = scopedGaps ? splitGapsForGrid(scopedGaps, CI_CHECKLIST_SOURCE_CLASSES) : null;
   const discovery = await safe("discovery coverage", () => loadDiscoveryCoverage());
   const discoveryRows = discovery ? filterByScope(discovery.rows, (row) => row.companyId, scope, scopeCompanies) : null;
   return (
-    <>
+    <GapResearchProvider>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SourcesViewToggle view="coverage" showArchived={showArchived} scope={scope} />
         <Link prefetch={false} href="/onboarding?step=4" className={buttonClass("text")}>Open setup</Link>
       </div>
       <Card title="Coverage by source class">
         <p className="mb-3 text-sm text-ink-muted">What each company&apos;s scan found per source class, and the decision in force. Open a company to change its decisions; gaps here become the dossier&apos;s open gaps.</p>
-        {coverage ? <CoverageGrid coverage={filterByScope(coverage, (row) => row.companyId, scope, scopeCompanies)} /> : <Unavailable what="Coverage" />}
+        {coverage ? <CoverageGrid coverage={filterByScope(coverage, (row) => row.companyId, scope, scopeCompanies)} gaps={gapSplit?.inGrid} /> : <Unavailable what="Coverage" />}
       </Card>
       <section aria-labelledby="gap-check-heading" className="grid gap-3">
-        <h2 id="gap-check-heading" className="text-base font-medium text-ink">{scopedGaps?.ownName ? `Gaps compared with ${scopedGaps.ownName}` : "Gaps compared with your company"}</h2>
-        {scopedGaps ? <GapCheckPanel check={scopedGaps} /> : <Unavailable what="The gap check" />}
+        <h2 id="gap-check-heading" className="text-base font-medium text-ink">{scopedGaps?.ownName ? `Other gaps compared with ${scopedGaps.ownName}` : "Gaps compared with your company"}</h2>
+        {gapSplit ? <GapCheckPanel shared check={gapSplit.rest} shownInGrid={gapSplit.inGrid.size} /> : <Unavailable what="The gap check" />}
       </section>
       <Card title="Content discovery">
         <p className="mb-3 text-sm text-ink-muted">Release notes and downloadable content per company: found by search, confirmed by you, and checked again on a schedule. Leave a lane out when a company does not publish it, and reopen it any time.</p>
         {discoveryRows ? <DiscoveryCoverage heading="Coverage" rows={discoveryRows} {...coverageSummary(discoveryRows)} /> : <p className="text-sm text-ink-muted">Content discovery needs a database update before it can show here.</p>}
         <p className="mt-3 text-sm"><Link prefetch={false} href="/competitive-intelligence/discovery" className="text-brand-ink underline">Open content discovery</Link></p>
       </Card>
-    </>
+    </GapResearchProvider>
   );
 }
 

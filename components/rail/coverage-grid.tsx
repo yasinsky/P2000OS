@@ -8,6 +8,8 @@ import {
   type CiCoverageState,
 } from "../../lib/competitive-intelligence/onboarding-vocabulary";
 import { companyColor } from "../../lib/scope";
+import { gapCellKey, type CompanyGap } from "../../lib/competitive-intelligence/gap-check";
+import { GapCellMark } from "./gap-research";
 
 const stateStyles: Record<CiCoverageState, string> = {
   found: "bg-success-tint text-success",
@@ -37,9 +39,11 @@ function cellTitle(company: CiCompanyCoverage, cell: CiCoverageCell) {
  * (found, not found, needs adapter, blocked) and the decision in force. The seed of
  * the dossier source register; read-only, decisions are made per company.
  */
-export function CoverageGrid({ coverage, emptyMessage = "No companies yet. Add your company and competitors to see coverage." }: {
+export function CoverageGrid({ coverage, emptyMessage = "No companies yet. Add your company and competitors to see coverage.", gaps }: {
   coverage: CiCompanyCoverage[];
   emptyMessage?: string;
+  /** Source-class gaps against your own company, by cell (`{companyId}:{sourceClass}`): marked ▲ where you hold material and they have none. */
+  gaps?: ReadonlyMap<string, CompanyGap>;
 }) {
   if (!coverage.length) return <p className="py-6 text-center text-sm text-ink-muted">{emptyMessage}</p>;
   return (
@@ -76,6 +80,7 @@ export function CoverageGrid({ coverage, emptyMessage = "No companies yet. Add y
                       {cell.decision && cell.state !== "not_found" ? (
                         <span className="block truncate text-[10px] leading-tight">{DECISION_LABELS[cell.decision]}</span>
                       ) : null}
+                      {gaps?.get(gapCellKey(company.companyId, cell.sourceClass)) ? <GapCellMark gap={gaps.get(gapCellKey(company.companyId, cell.sourceClass))!} /> : null}
                     </div>
                   </td>
                 ))}
@@ -88,6 +93,7 @@ export function CoverageGrid({ coverage, emptyMessage = "No companies yet. Add y
         {(Object.keys(stateMarks) as CiCoverageState[]).map((state) => (
           <span key={state}><span aria-hidden="true">{stateMarks[state]}</span> {CI_COVERAGE_STATE_LABELS[state]}</span>
         ))}
+        {gaps?.size ? <span><span aria-hidden="true">▲</span> You hold material in this class and this company has none</span> : null}
         <span>Decisions under each mark: what you chose, or the scanner&apos;s default until you choose.</span>
         <span>LinkedIn comes from up to 8 recent search snippets, so older posts need uploading by hand.</span>
       </p>
