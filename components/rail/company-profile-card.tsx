@@ -37,6 +37,28 @@ function PencilIcon() {
   );
 }
 
+/** Where a product was found, when that adds to what the tile says: the website and the support site both, or the support site alone. */
+function sourceLabel(product: CompanyProduct) {
+  const sources = product.sources ?? [];
+  if (sources.includes("website") && sources.includes("support")) return "Website and support site";
+  if (sources.length === 1 && sources[0] === "support") return "Support site only";
+  return null;
+}
+
+const isSupportOnly = (product: CompanyProduct) => product.sources?.length === 1 && product.sources[0] === "support";
+
+function ReadSupportSite({ companyId, hasSupport }: { companyId: string; hasSupport: boolean }) {
+  const { act, pending, message } = useApiAction();
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+      <button type="button" disabled={pending} className="text-brand-ink hover:underline" onClick={() => void act(`/api/v1/competitive-intelligence/companies/${companyId}/support-site`, {}, { success: hasSupport ? "Support site read again." : "Support site read." })}>
+        {pending ? "Reading the support site…" : hasSupport ? "Read the support site again" : "Read the support site for more products and features"}
+      </button>
+      {message ? <span role="status" className="text-ink-muted">{message}</span> : null}
+    </div>
+  );
+}
+
 function ProductTile({ product, companyId, editable }: { product: CompanyProduct; companyId: string; editable: boolean }) {
   const { act, pending, message } = useApiAction();
   const [mode, setMode] = useState<"view" | "edit" | "hide">("view");
@@ -67,6 +89,7 @@ function ProductTile({ product, companyId, editable }: { product: CompanyProduct
         <span className="block truncate text-sm font-medium text-ink">{product.name} <span aria-hidden="true" className="text-xs font-normal text-ink-muted">↗</span></span>
         {product.tagline ? <span className="mt-0.5 line-clamp-2 block text-xs text-ink-muted">{product.tagline}</span> : null}
       </a>
+      {sourceLabel(product) ? <span className="mt-1 block text-[11px] text-ink-muted">{sourceLabel(product)}</span> : null}
       {product.edited || product.manual ? <span className="mt-1 block text-[11px] text-ink-muted">{product.manual ? "Added manually" : "Edited manually"}</span> : null}
       {editable && mode === "hide" ? (
         <div className="mt-2 space-y-1 text-xs">
@@ -185,13 +208,24 @@ export function CompanyProfileCard({ company, products, excludedProducts = [], c
         ) : null}
         {products.length || excludedProducts.length || editable ? (
           <div className="min-w-0">
-            <dt className="mb-1.5 text-xs font-medium text-ink-muted">Products · from the website&apos;s product section; hide any that do not belong</dt>
+            <dt className="mb-1.5 text-xs font-medium text-ink-muted">Products and features · found in more places first; hide any that do not belong</dt>
             <dd>
               {products.length ? (
-                <div className="grid items-start gap-2 sm:grid-cols-2">
-                  {products.map((product) => <ProductTile key={product.url} product={product} companyId={companyId} editable={editable} />)}
-                </div>
+                <>
+                  <div className="grid items-start gap-2 sm:grid-cols-2">
+                    {products.filter((product) => !isSupportOnly(product)).map((product) => <ProductTile key={product.url} product={product} companyId={companyId} editable={editable} />)}
+                  </div>
+                  {products.some(isSupportOnly) ? (
+                    <>
+                      <p className="mb-1.5 mt-4 text-xs font-medium text-ink-muted">Only on the support site · {products.filter(isSupportOnly).length} · not on the website, so possibly retired or no longer marketed</p>
+                      <div className="grid items-start gap-2 sm:grid-cols-2">
+                        {products.filter(isSupportOnly).map((product) => <ProductTile key={product.url} product={product} companyId={companyId} editable={editable} />)}
+                      </div>
+                    </>
+                  ) : null}
+                </>
               ) : <p className="text-xs text-ink-muted">No products listed.</p>}
+              {editable ? <ReadSupportSite companyId={companyId} hasSupport={products.some((product) => product.sources?.includes("support"))} /> : null}
               {editable ? <AddProduct companyId={companyId} /> : null}
               <HiddenProducts items={excludedProducts} companyId={companyId} />
             </dd>
