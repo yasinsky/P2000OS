@@ -37,14 +37,24 @@ function PencilIcon() {
   );
 }
 
-/** Where a product was found, when that adds to what the tile says: the website and the support site both, or the support site alone. */
+const SOURCE_NAMES: Record<string, string> = { website: "website", support: "support site", upload: "uploaded files", release_notes: "release notes", email: "emails" };
+const SOURCE_ORDER = ["website", "support", "upload", "release_notes", "email"];
+
+function joinNames(names: string[]) {
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0] ?? "";
+}
+
+/** Where a product was found, when that adds to what the tile says: every place that names it, or the one place when it is not the website. */
 function sourceLabel(product: CompanyProduct) {
   const sources = product.sources ?? [];
-  if (sources.includes("website") && sources.includes("support")) return "Website and support site";
-  if (sources.includes("manual") && sources.includes("support")) return "Added manually · also on the support site";
-  if (sources.length === 1 && sources[0] === "support") return "Support site only";
+  const names = SOURCE_ORDER.filter((source) => sources.includes(source as never)).map((source) => SOURCE_NAMES[source]!);
+  if (sources.includes("manual")) return names.length ? `Added manually · also ${names.length === 1 && names[0] === "support site" ? "on the support site" : `in ${joinNames(names)}`}` : null;
+  if (names.length === 1) return sources[0] === "website" ? null : `${names[0]!.replace(/^./, (c) => c.toUpperCase())} only`;
+  if (names.length > 1) return joinNames(names).replace(/^./, (c) => c.toUpperCase());
   return null;
 }
+
+const hasPage = (product: CompanyProduct) => !product.sources?.length || product.sources.some((source) => source === "website" || source === "support" || source === "manual");
 
 const isSupportOnly = (product: CompanyProduct) => product.sources?.length === 1 && product.sources[0] === "support";
 
@@ -86,12 +96,19 @@ function ProductTile({ product, companyId, editable }: { product: CompanyProduct
   }
   return (
     <div className="min-w-0 rounded-2xl bg-subtle px-3 py-2 hover:ring-1 hover:ring-line-strong">
-      <a href={product.url} target="_blank" rel="noreferrer" title={product.url} className="block min-w-0">
-        <span className="block truncate text-sm font-medium text-ink">{product.name} <span aria-hidden="true" className="text-xs font-normal text-ink-muted">↗</span></span>
-        {product.tagline ? <span className="mt-0.5 line-clamp-2 block text-xs text-ink-muted">{product.tagline}</span> : null}
-      </a>
-      {sourceLabel(product) ? <span className="mt-1 block text-[11px] text-ink-muted">{sourceLabel(product)}</span> : null}
-      {(product.edited || product.manual) && !(product.manual && product.sources?.includes("support")) ? <span className="mt-1 block text-[11px] text-ink-muted">{product.manual ? "Added manually" : "Edited manually"}</span> : null}
+      {hasPage(product) ? (
+        <a href={product.url} target="_blank" rel="noreferrer" title={product.url} className="block min-w-0">
+          <span className="block truncate text-sm font-medium text-ink">{product.name} <span aria-hidden="true" className="text-xs font-normal text-ink-muted">↗</span></span>
+          {product.tagline ? <span className="mt-0.5 line-clamp-2 block text-xs text-ink-muted">{product.tagline}</span> : null}
+        </a>
+      ) : (
+        <div className="min-w-0">
+          <span className="block truncate text-sm font-medium text-ink">{product.name}</span>
+          {product.tagline ? <span className="mt-0.5 line-clamp-2 block text-xs text-ink-muted">{product.tagline}</span> : null}
+        </div>
+      )}
+      {sourceLabel(product) ? <span className="mt-1 block text-[11px] text-ink-muted" title={product.foundIn?.length ? `Named in ${product.foundIn.join(", ")}` : undefined}>{sourceLabel(product)}</span> : null}
+      {(product.edited || product.manual) && !(product.manual && sourceLabel(product)) ? <span className="mt-1 block text-[11px] text-ink-muted">{product.manual ? "Added manually" : "Edited manually"}</span> : null}
       {editable && mode === "hide" ? (
         <div className="mt-2 space-y-1 text-xs">
           <p className="text-ink-muted">Hide this product and keep it out of discovery:</p>

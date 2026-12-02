@@ -78,3 +78,42 @@ INSERT OR IGNORE INTO ci_company_field_suggestions (id, scan_id, company_id, fie
   ('fx-sug-1b', 'fx-scan-1', 'fx-self', 'legalEntities', 'add', '["Acme Reporting Ltd"]', 70, 'Footer legal name.', '[]', 'pending'),
   ('fx-sug-2a', 'fx-scan-2', 'fx-self', 'notes', 'replace', '"Cloud  reporting suite for finance teams."', 88, 'Stated on the about page.', '[]', 'pending'),
   ('fx-sug-2b', 'fx-scan-2', 'fx-self', 'socialUrls', 'add', '["https://social.example/acme"]', 65, 'Linked in the footer.', '[]', 'pending');
+
+-- Products named only in files: a slide deck, a release-notes entry and a forwarded email (Northwind profile, "Products and features").
+INSERT OR IGNORE INTO ci_evidence (id, company_id, source_id, version_number, title, retrieved_at, original_content, normalized_content, original_hash, normalized_hash, metadata_json, media_type) VALUES
+  ('fx-ev-deck', 'fx-north', NULL, 1, 'Northwind sales deck.pptx', '2026-11-06',
+   '# Northwind sales deck
+
+## Slide 1
+
+Northwind Cloud Reporting
+Close the books faster
+
+## Slide 2
+
+Agenda
+What we cover
+
+## Slide 3
+
+Northwind Board Packs
+Assemble the board pack in one place', '# Northwind sales deck
+
+## Slide 1
+
+Northwind Cloud Reporting
+Close the books faster
+
+## Slide 2
+
+Agenda
+What we cover
+
+## Slide 3
+
+Northwind Board Packs
+Assemble the board pack in one place', 'fxh5', 'fxn5', '{"acquisition":"user_submitted_text","file":{"name":"Northwind sales deck.pptx","type":"pptx","pages":3}}', 'text/plain'),
+  ('fx-ev-release', 'fx-north', NULL, 1, 'Northwind release 7.3', '2026-11-07', '- Fixed export of footnotes.', '- Fixed export of footnotes.', 'fxh6', 'fxn6',
+   '{"importKind":"release_notes_file","sourceClass":"release_notes","entryId":"fx-rel-73","product":"Consolidation Engine","vendor":"Northwind"}', 'text/markdown'),
+  ('fx-ev-mail', 'fx-north', NULL, 1, 'Fwd: Introducing Audit Trail', '2026-11-08', 'Hi team, details below.', 'Hi team, details below.', 'fxh7', 'fxn7',
+   '{"acquisition":"user_submitted_text","emailId":"fx-mail-1","file":{"name":"audit.eml","type":"eml","pages":1}}', 'text/plain');

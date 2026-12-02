@@ -123,3 +123,13 @@ export function offeringKey(name: string, brandNames: readonly string[] = []): s
   }
   return value.replace(STRIPPED_WORDS, " ").replace(/[^a-z0-9]+/g, "");
 }
+
+/** The words that identify a product once brand words and filler are removed ("Using WordExport" → ["WordExport"]). */
+export function offeringWords(name: string, brandNames: readonly string[] = []): string[] {
+  let value = name;
+  for (const brand of brandNames) {
+    const cleaned = brand.trim();
+    if (cleaned.length >= 3) value = value.replace(new RegExp(cleaned.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), " ");
+  }
+  return value.replace(new RegExp(STRIPPED_WORDS.source, "gi"), " ").split(/[\s\-_/]+/).filter(Boolean);
+}
