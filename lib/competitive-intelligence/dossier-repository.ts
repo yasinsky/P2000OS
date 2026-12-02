@@ -197,7 +197,7 @@ export class D1DossierRepository {
       bind(this.db.prepare(`SELECT k.source_id AS sourceId, MAX(k.checked_at) AS at FROM ci_source_checks k JOIN ci_sources s ON s.id = k.source_id
         WHERE k.status IN ('captured','unchanged') ${options.companyId ? "AND s.company_id = ?" : ""} GROUP BY k.source_id`)).all<Row>(),
       bind(this.db.prepare(`SELECT m.id, r.company_id AS companyId, c.name AS companyName, c.status AS companyStatus,
-          c.website_url AS websiteUrl, c.product_urls_json AS productUrlsJson, c.social_urls_json AS socialUrlsJson,
+          c.website_url AS websiteUrl, c.product_urls_json AS productUrlsJson, c.social_urls_json AS socialUrlsJson, c.owned_domains_json AS ownedDomainsJson,
           m.requested_url AS requestedUrl, m.final_url AS finalUrl, m.source_class AS sourceClass,
           m.access_mode AS accessMode, m.decision, m.evidence_id AS evidenceId, m.created_at AS createdAt
         FROM ci_scan_manifest m
@@ -217,7 +217,7 @@ export class D1DossierRepository {
         ? refinedSourceClass(row.sourceClass, text(row.finalUrl) ?? String(row.requestedUrl))
         : safeClass(text(row.finalUrl) ?? text(row.requestedUrl)),
       officialUrls: text(row.websiteUrl)
-        ? [text(row.websiteUrl), ...jsonUrls(row.productUrlsJson), ...jsonUrls(row.socialUrlsJson)]
+        ? [text(row.websiteUrl), ...jsonUrls(row.productUrlsJson), ...jsonUrls(row.socialUrlsJson), ...jsonUrls(row.ownedDomainsJson).map((domain) => `https://${domain}`)]
         : undefined,
       accessMode: String(row.accessMode) as RegisterCandidate["accessMode"],
       decision: String(row.decision) as RegisterCandidate["decision"],

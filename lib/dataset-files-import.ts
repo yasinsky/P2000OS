@@ -1,5 +1,5 @@
 import { convertFile } from "./dataset-files-convert";
-import { contentKey, findDuplicate, type CompanyCandidate, type FileDraft } from "./dataset-files";
+import { companyCandidateOf, contentKey, findDuplicate, type CompanyCandidate, type FileDraft } from "./dataset-files";
 import { getCiRepository } from "./competitive-intelligence/repository";
 import { getCompetitiveIntelligenceService } from "./competitive-intelligence/service";
 import { CiValidationError } from "./competitive-intelligence/types";
@@ -81,7 +81,7 @@ export async function importCapturedEmail(emailId: string): Promise<ImportResult
 
   const companies: CompanyCandidate[] = (await getCiRepository().listCompanies())
     .filter((company) => company.status === "active")
-    .map((company) => ({ id: company.id, name: company.name, websiteUrl: company.websiteUrl }));
+    .map(companyCandidateOf);
   const subject = email.subject?.trim() || "captured-email";
   const draft = await convertFile(
     { name: `${subject.slice(0, 80).replace(/[\\/:*?"<>|]+/g, " ").trim() || "captured-email"}.eml`, size: source.bytes.byteLength, arrayBuffer: async () => source.bytes },

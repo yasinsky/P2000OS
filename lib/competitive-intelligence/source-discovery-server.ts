@@ -53,7 +53,7 @@ export interface SourceDiscoveryResult {
 }
 
 export interface SourceDiscoveryDeps {
-  company: Pick<CiCompany, "id" | "name" | "websiteUrl" | "legalEntities">;
+  company: Pick<CiCompany, "id" | "name" | "websiteUrl" | "legalEntities"> & Partial<Pick<CiCompany, "aliases" | "ownedDomains">>;
   aliases?: string[];
   existingCanonicalUrls: Set<string>;
   vocabulary?: readonly string[];
@@ -91,7 +91,7 @@ export async function runSourceDiscovery(deps: SourceDiscoveryDeps): Promise<Sou
   const websiteHost = hostOf(website);
   const throttle = deps.throttle ?? createHostThrottle();
   const fetcher = deps.fetcher ?? fetch;
-  const aliases = [...(deps.aliases ?? []), ...company.legalEntities];
+  const aliases = [...(deps.aliases ?? []), ...company.legalEntities, ...(company.aliases ?? [])];
 
   const spend = async (url: string) => {
     if (result.requestsUsed >= DISCOVERY_LIMITS.maxRequestsPerRun) {
@@ -209,7 +209,7 @@ export async function runSourceDiscovery(deps: SourceDiscoveryDeps): Promise<Sou
 
   let autoEnabled = 0;
   for (const candidate of ordered) {
-    const tier = trustTier({ candidateUrl: candidate.url, websiteUrl: website, linkedFromOfficial: candidate.linked, reciprocal: false });
+    const tier = trustTier({ candidateUrl: candidate.url, websiteUrl: website, linkedFromOfficial: candidate.linked, reciprocal: false, ownedHosts: company.ownedDomains });
     const base = {
       url: candidate.url,
       label: new URL(candidate.url).hostname + (new URL(candidate.url).pathname === "/" ? "" : new URL(candidate.url).pathname.replace(/\/$/, "")),

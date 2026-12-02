@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
+import test from "node:test";
+import { Miniflare } from "miniflare";
+import { loadServerModule } from "./helpers/server-module";
+import { companyCandidateOf, guessCompany } from "../lib/dataset-files";
+import { companyIdentity, isOwnUrl, namesCompany, nameKey, parseAliases, parseOwnedDomains, registrableHost } from "../lib/competitive-intelligence/company-identity";
+import { trustTier } from "../lib/competitive-intelligence/source-discovery";
+import { rankReleaseNotes, releaseNotesQueries } from "../lib/competitive-intelligence/discovery/release-notes-lane";
+import { ownedDomainTargets, readDirectory, scoreDirectory } from "../lib/competitive-intelligence/discovery/customer-cases";
+import { proposeGatedDownloads, type GatedDeps } from "../lib/competitive-intelligence/discovery/gated-downloads-flow";
+import { D1DiscoveryRepository } from "../lib/competitive-intelligence/discovery/repository";
+import { loadMentions } from "../lib/competitive-intelligence/mentions-server";
+
+const vicosight = { name: "Vicosight", websiteUrl: "https://www.vicosight.com/", legalEntities: ["Vicosight AB"], aliases: ["CtrlPrint"], ownedDomains: ["ctrlprint.com"] };
+
+test("a company is its name and the other names it is known by, on its website and the other domains it owns", () => {
+  const identity = companyIdentity(vicosight);
+  assert.deepEqual(identity.names, ["Vicosight", "CtrlPrint", "Vicosight AB"]);
+  assert.deepEqual(identity.hosts, ["vicosight.com", "ctrlprint.com"]);
+  assert.equal(registrableHost("https://release-notes.ctrlprint.com/x?y=1"), "ctrlprint.com");
+  assert.equal(registrableHost("CtrlPrint.com"), "ctrlprint.com");
+  assert.equal(registrableHost("shop.example.co.uk"), "example.co.uk");
+  assert.equal(registrableHost("not a host"), null);
+  assert.equal(isOwnUrl(vicosight, "https://release-notes.ctrlprint.com/"), true);
+  assert.equal(isOwnUrl(vicosight, "https://ctrlprint.example.org/"), false);
+  assert.equal(isOwnUrl({ name: "X", websiteUrl: "https://x.com" }, "https://release-notes.ctrlprint.com/"), false, "not declared, not owned");
+});
+
+test("naming the company means any of its names, as a whole word, ignoring legal suffixes", () => {
+  assert.equal(namesCompany(vicosight, "We moved from CtrlPrint AB to a new setup"), true);
+  assert.equal(namesCompany(vicosight, "Print control for finance teams"), false);
+  assert.equal(namesCompany(vicosight, "ctrlprinting is a different word"), false);
+  assert.equal(nameKey("CtrlPrint AB"), nameKey("CtrlPrint"));
+});
+
+test("what a person types for names and domains is cleaned, and a non-domain is reported", () => {
+  assert.deepEqual(parseOwnedDomains(["https://www.CtrlPrint.com/en", "ctrlprint.com", "", "nope"]), { domains: ["ctrlprint.com"], rejected: ["nope"] });
+  assert.deepEqual(parseAliases(["CtrlPrint", " ctrlprint ", "  Print   Control  ", "x"]), ["CtrlPrint", "Print Control"]);
+});
+
+test("a page on an owned domain is the company's own (tier A); without the declaration it is another site", () => {
+  const input = { candidateUrl: "https://release-notes.ctrlprint.com/", websiteUrl: "https://vicosight.com/", linkedFromOfficial: false, reciprocal: false };
+  assert.equal(trustTier(input), "C");
+  assert.equal(trustTier({ ...input, ownedHosts: ["ctrlprint.com"] }), "A");
+  assert.equal(trustTier({ ...input, candidateUrl: "https://other.example/", ownedHosts: ["ctrlprint.com"] }), "C");
+});
+
+test("release-notes ranking treats the old brand's site as the company's own, and searches under the other name", () => {
+  const hit = { url: "https://release-notes.ctrlprint.com/", title: "CtrlPrint release notes", origin: "search" as const };
+  const context = { companyName: "Vicosight", aliases: ["CtrlPrint"], websiteUrl: "https://vicosight.com/", existingUrls: new Set<string>() };
+  assert.equal(rankReleaseNotes([hit], context)[0]!.tier, "C");
+  const owned = rankReleaseNotes([hit], { ...context, ownedDomains: ["ctrlprint.com"] })[0]!;
+  assert.equal(owned.tier, "A");
+  assert.match(owned.reasons.join(" "), /own domain/);
+  assert.ok(releaseNotesQueries("Vicosight", ["CtrlPrint"]).includes('"CtrlPrint" release notes'));
+  assert.equal(releaseNotesQueries("Vicosight", []).length, 2);
+});
+
+test("customer stories on the old brand's domain are looked for and counted as the company's own", () => {
+  assert.deepEqual(ownedDomainTargets(["ctrlprint.com", "vicosight.com"], "https://vicosight.com/").slice(0, 2), ["https://ctrlprint.com/customers", "https://ctrlprint.com/case-studies"]);
+  const html = `<a href="/customers/a">Acme Bank cuts its close</a><a href="/customers/b">Initech reports faster</a><a href="/customers/c">Globex standardises</a>`;
+  const reading = readDirectory(html, "https://ctrlprint.com/customers");
+  const context = { companyName: "Vicosight", websiteUrl: "https://vicosight.com/", existingUrls: new Set<string>() };
+  assert.equal(scoreDirectory(reading, context)!.tier, "C");
+  assert.equal(scoreDirectory(reading, { ...context, ownedDomains: ["ctrlprint.com"] })!.tier, "A");
+});
+
+test("a file, email or Slack message from or about the old brand is matched to the company", () => {
+  const companies = [companyCandidateOf({ id: "v", ...vicosight }), companyCandidateOf({ id: "w", name: "Workiva", websiteUrl: "https://workiva.com/" })];
+  assert.equal(guessCompany(companies, { senderEmail: "news@ctrlprint.com", fileName: "x.eml", subject: "Update", text: "" }).companyId, "v");
+  assert.equal(guessCompany(companies, { senderEmail: null, fileName: "CtrlPrint pricing.pdf", subject: "", text: "" }).companyId, "v");
+  assert.equal(guessCompany(companies, { senderEmail: null, fileName: "notes.md", subject: "", text: "CtrlPrint shipped a feature. CtrlPrint again." }).companyId, "v");
+  // Without the declaration nothing connects them.
+  const plain = [companyCandidateOf({ id: "v", name: "Vicosight", websiteUrl: "https://www.vicosight.com/" })];
+  assert.equal(guessCompany(plain, { senderEmail: "news@ctrlprint.com", fileName: "x.eml", subject: "", text: "" }).companyId, null);
+});
+
+test("downloads are looked for on the company's other domains too", async () => {
+  const mf = new Miniflare({ modules: true, script: "export default { fetch() { return new Response('ok'); } }", d1Databases: ["DB"] });
+  try {
+    const db = (await mf.getD1Database("DB")) as unknown as D1Database;
+    for (const file of (await readdir("drizzle")).filter((name) => name.endsWith(".sql")).sort()) {
+      if (file.startsWith("0019")) continue;
+      for (const sql of (await readFile(`drizzle/${file}`, "utf8")).split("--> statement-breakpoint")) if (sql.trim()) await db.prepare(sql).run();
+    }
+    await db.prepare(`INSERT INTO ci_companies (id, name, slug, category, status, website_url, product_urls_json, social_urls_json, created_at, updated_at)
+      VALUES ('v', 'Vicosight', 'v', 'competitor', 'active', 'https://vicosight.com/', '[]', '[]', 'x', 'x')`).run();
+    const pages: Record<string, string> = {
+      "https://vicosight.com/": "<html><body>Home</body></html>",
+      "https://ctrlprint.com/": `<html><body><a href="/resources">Resources</a></body></html>`,
+      "https://ctrlprint.com/resources": `<ul><li><a href="/resources/cfo-guide">Get the e-book: The CFO guide to automated close</a></li></ul>`,
+      "https://ctrlprint.com/resources/cfo-guide": `<html><head><title>The CFO guide</title></head><body><h1>The CFO guide</h1><form><input type="email" name="work_email"></form></body></html>`,
+    };
+    const deps: GatedDeps = {
+      repository: new D1DiscoveryRepository(db), now: () => "2026-12-02T10:00:00.000Z",
+      company: { id: "v", name: "Vicosight", websiteUrl: "https://vicosight.com/", status: "active", ownedDomains: ["ctrlprint.com"] },
+      readHtml: async (url) => (pages[url] ? { html: pages[url]!, finalUrl: url } : null),
+    };
+    const result = await proposeGatedDownloads(deps, { origin: "on_demand" });
+    assert.deepEqual(result.candidates.map((asset) => asset.url), ["https://ctrlprint.com/resources/cfo-guide"]);
+    assert.equal(result.candidates[0]!.gate, "form");
+  } finally { await mf.dispose(); }
+});
+
+test("mentions find other companies' evidence that names the company or another name it is known by, as whole words, and nothing else", async () => {
+  const mf = new Miniflare({ modules: true, script: "export default { fetch() { return new Response('ok'); } }", d1Databases: ["DB"] });
+  try {
+    const db = (await mf.getD1Database("DB")) as unknown as D1Database;
+    for (const file of (await readdir("drizzle")).filter((name) => name.endsWith(".sql")).sort()) {
+      if (file.startsWith("0019")) continue;
+      for (const sql of (await readFile(`drizzle/${file}`, "utf8")).split("--> statement-breakpoint")) if (sql.trim()) await db.prepare(sql).run();
+    }
+    for (const [id, name, site] of [["v", "Vicosight", "vicosight.com"], ["w", "Workiva", "workiva.com"], ["t", "Tangelo", "tangelo.example"]]) {
+      await db.prepare(`INSERT INTO ci_companies (id, name, slug, category, status, website_url, product_urls_json, social_urls_json, created_at, updated_at)
+        VALUES (?, ?, ?, 'competitor', 'active', ?, '[]', '[]', 'x', 'x')`).bind(id, name, id, `https://${site}/`).run();
+    }
+    const add = (id: string, companyId: string, title: string, url: string, text: string, extra = "NULL") =>
+      db.prepare(`INSERT INTO ci_evidence (id, company_id, version_number, original_url, canonical_url, title, media_type, published_at, retrieved_at, original_content, normalized_content, original_hash, normalized_hash, duplicate_of_id, metadata_json, created_at)
+        VALUES (?, ?, 1, ?, ?, ?, 'text/html', '2026-11-01T00:00:00Z', '2026-12-01T00:00:00Z', 'x', ?, ?, ?, ${extra}, '{}', 'x')`).bind(id, companyId, url, url, title, text, `o-${id}`, `n-${id}`).run();
+    await add("m1", "w", "Comparison", "https://workiva.com/compare", "Teams switching from CtrlPrint AB to us save time.");
+    await add("m2", "t", "Alternatives", "https://tangelo.example/alt", "Vicosight is a competitor in this space.");
+    await add("no1", "w", "Unrelated", "https://workiva.com/x", "Our ctrlprinting engine is not related.");
+    await add("no2", "w", "Own pages", "https://ctrlprint.com/blog", "CtrlPrint announces a feature.");
+    await add("no3", "w", "Duplicate", "https://workiva.com/dup", "CtrlPrint again.", "'m1'");
+    await add("no4", "v", "Own evidence", "https://vicosight.com/about", "CtrlPrint is part of Vicosight.");
+    await db.prepare("INSERT INTO ci_evidence (id, company_id, version_number, original_url, canonical_url, title, media_type, retrieved_at, original_content, normalized_content, original_hash, normalized_hash, metadata_json, created_at) VALUES ('no5','w',1,'u','https://workiva.com/arch','Archived','text/html','2026-12-01','x','CtrlPrint archived','o5','n5','{}','x')").run();
+    await db.prepare("INSERT INTO ci_evidence_archive (evidence_id, archived_at) VALUES ('no5', 'x')").run();
+
+    const mentions = await loadMentions(db, { id: "v", ...vicosight });
+    assert.deepEqual(mentions.map((mention) => mention.evidenceId).sort(), ["m1", "m2"]);
+    assert.equal(mentions.find((mention) => mention.evidenceId === "m1")!.matched, "CtrlPrint");
+    assert.equal(mentions.find((mention) => mention.evidenceId === "m2")!.companyName, "Tangelo");
+    // The old brand's own domain is the company's own page, not a mention by someone else.
+    assert.equal(mentions.some((mention) => mention.evidenceId === "no2"), false);
+    assert.deepEqual(await loadMentions(db, { id: "v", name: "Vicosight", websiteUrl: "https://vicosight.com/" }).then((rows) => rows.map((row) => row.evidenceId)), ["m2"], "without the other name only the company's own name is searched");
+  } finally { await mf.dispose(); }
+});
+
+test("a company's other names and domains are saved, read back, and default to none", async () => {
+  const mf = new Miniflare({ modules: true, script: "export default { fetch() { return new Response('ok'); } }", d1Databases: ["DB"] });
+  try {
+    const db = (await mf.getD1Database("DB")) as unknown as D1Database;
+    for (const file of (await readdir("drizzle")).filter((name) => name.endsWith(".sql")).sort()) {
+      if (file.startsWith("0019")) continue;
+      for (const sql of (await readFile(`drizzle/${file}`, "utf8")).split("--> statement-breakpoint")) if (sql.trim()) await db.prepare(sql).run();
+    }
+    await db.prepare(`INSERT INTO ci_companies (id, name, slug, category, status, website_url, product_urls_json, social_urls_json, created_at, updated_at)
+      VALUES ('v', 'Vicosight', 'v', 'competitor', 'active', 'https://vicosight.com/', '[]', '[]', 'x', 'x')`).run();
+    const { D1CompetitiveIntelligenceRepository } = loadServerModule<typeof import("../lib/competitive-intelligence/repository")>(
+      "lib/competitive-intelligence/repository.ts", { "cloudflare:workers": { env: {} } },
+    );
+    const repository = new D1CompetitiveIntelligenceRepository(db);
+    const before = (await repository.getCompany("v"))!;
+    assert.equal(JSON.stringify([before.aliases, before.ownedDomains]), "[[],[]]");
+    await repository.updateCompanyIdentity("v", { aliases: ["CtrlPrint"], ownedDomains: ["ctrlprint.com"] }, "2026-12-02T10:00:00.000Z");
+    const after = (await repository.getCompany("v"))!;
+    assert.equal(JSON.stringify([after.aliases, after.ownedDomains, after.updatedAt]), JSON.stringify([["CtrlPrint"], ["ctrlprint.com"], "2026-12-02T10:00:00.000Z"]));
+    assert.equal(JSON.stringify((await repository.listCompanies()).find((company) => company.id === "v")!.aliases), '["CtrlPrint"]');
+  } finally { await mf.dispose(); }
+});

@@ -326,6 +326,8 @@ export class CompetitiveIntelligenceService {
       id: this.id(),
       ...profile,
       slug: slugifyCompany(profile.name),
+      aliases: [],
+      ownedDomains: [],
       status: "active",
       ...recognisedDefaults,
       organisationType: boundedText(input.organisationType, "Organisation type", { max: 160 }) || null,

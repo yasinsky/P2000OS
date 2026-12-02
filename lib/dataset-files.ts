@@ -48,7 +48,21 @@ export type ReleaseDraft = {
   status: "new" | "new_version";
 };
 
-export type CompanyCandidate = { id: string; name: string; websiteUrl: string | null };
+export type CompanyCandidate = {
+  id: string; name: string; websiteUrl: string | null;
+  /** Other names the company is known by; a file that names one is about the company. */
+  aliases?: string[];
+  /** Other domains it owns; a sender on one is the company's own sender. */
+  ownedDomains?: string[];
+};
+
+/** The candidate shape for matching a file or email to a company, with the company's other names and domains. */
+export function companyCandidateOf(company: { id: string; name: string; websiteUrl: string | null; aliases?: readonly string[]; legalEntities?: readonly string[]; ownedDomains?: readonly string[] }): CompanyCandidate {
+  return {
+    id: company.id, name: company.name, websiteUrl: company.websiteUrl,
+    aliases: [...(company.aliases ?? []), ...(company.legalEntities ?? [])], ownedDomains: [...(company.ownedDomains ?? [])],
+  };
+}
 
 function hostOf(url: string | null): string | null {
   if (!url) return null;
@@ -76,16 +90,18 @@ export function guessCompany(
   const senderDomain = input.senderEmail?.includes("@") ? input.senderEmail.split("@").pop()!.toLowerCase() : null;
   if (senderDomain) {
     const byDomain = companies.filter((company) => {
-      const host = hostOf(company.websiteUrl);
-      return host !== null && (senderDomain === host || senderDomain.endsWith(`.${host}`));
+      const hosts = [hostOf(company.websiteUrl), ...(company.ownedDomains ?? []).map((domain) => hostOf(`https://${domain}`))].filter((host): host is string => host !== null);
+      return hosts.some((host) => senderDomain === host || senderDomain.endsWith(`.${host}`));
     });
     if (byDomain.length === 1) return { companyId: byDomain[0].id, confidence: 0.92 };
   }
   const scored = companies
     .map((company) => {
-      const pattern = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(company.name)}($|[^\\p{L}\\p{N}])`, "iu");
-      const inHeading = pattern.test(`${input.fileName} ${input.subject}`);
-      const bodyHits = (input.text.slice(0, 6000).match(new RegExp(pattern.source, "giu")) ?? []).length;
+      // The company's name and the other names it is known by: a file that says "CtrlPrint" is about Vicosight.
+      const patterns = [company.name, ...(company.aliases ?? [])].filter((name) => name.trim().length >= 2)
+        .map((name) => new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(name.trim())}($|[^\\p{L}\\p{N}])`, "iu"));
+      const inHeading = patterns.some((pattern) => pattern.test(`${input.fileName} ${input.subject}`));
+      const bodyHits = patterns.reduce((sum, pattern) => sum + (input.text.slice(0, 6000).match(new RegExp(pattern.source, "giu")) ?? []).length, 0);
       return { company, score: (inHeading ? 10 : 0) + Math.min(bodyHits, 5) };
     })
     .filter((entry) => entry.score > 0)
