@@ -25,7 +25,9 @@ export interface ReleaseNotesCandidate {
   reasons: string[];
   snippet?: string;
   /** Set by the server once the page was read: whether the page is about this company. */
-  identity?: "confirmed" | "alias" | "ambiguous" | "unread";
+  identity?: "confirmed" | "alias" | "ambiguous" | "unread" | "lookalike";
+  /** A look-alike that was decided against earlier (not just now): shown so the decision can be taken back. */
+  remembered?: boolean;
 }
 
 /** Names the pages people use for release notes. Matched on the path, the host and the title. */

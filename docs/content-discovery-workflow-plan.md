@@ -192,3 +192,11 @@ A company is no longer only its name and one website. Each company has "Also kno
 - **Mentions:** the company profile lists other companies' evidence that names the company or another name it is known by, as whole words. It is read from stored evidence when the page opens, so nothing is written and nothing goes stale. Evidence stays under the company it was collected for; this is a link to it.
 
 Not in this step (steps B and C): remembering look-alikes a person rejects, building the "is this the right company?" vocabulary from the company's own site instead of a fixed list, and the shared-name flag. Filling in Vicosight's alias and domain on production is a data change for you to approve.
+
+## Company identity, step B: look-alikes are remembered, and the field comes from the company's own site
+
+- **Look-alike memory** (migration `0069_company_lookalikes.sql`): a site found to be another organisation with a similar name is remembered for that company, by site. A later search neither offers nor reads it again. The identity check records its own rejections (automatic) and a person can say "This is another organisation" on any candidate (a person's decision is never replaced by an automatic one). Release-notes cards show them under a collapsed "Looks like another organisation" group, each with "This is ours after all", which forgets the decision. A site the company declared as its own is never filtered out.
+- **Field terms from the company's own site**: the "is this the right company?" check no longer judges every company by a fixed financial-reporting list. For release notes it reads the company's own home page and uses its most repeated distinctive words and pairs. If nothing can be learned, a name match off the company's domain is left for a person ("check this is the right company") rather than rejected.
+- **A page that could not be read is never the suggested answer**: its button reads "I checked it, use it" and is not the primary action.
+
+Not in this step (step C): the shared-name flag and stricter name-only matching and auto-trust. Look-alike memory covers release notes; customer stories and downloads do not use the identity check yet.

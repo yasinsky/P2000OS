@@ -53,6 +53,7 @@ export function DiscoveryWorkstreamCard({ item }: { item: CardWorkstream }) {
   const person = (action: string, reason?: string) => act(action, () => post(`/workstreams/${encodeURIComponent(item.id)}`, { action, reason }));
   const laneBase = item.lane === "customer_cases" ? "/customer-cases" : "/release-notes";
   const confirm = (url: string) => act(`confirm:${url}`, () => post(`${laneBase}/confirm`, { workstreamId: item.id, url }));
+  const lookalike = (url: string, action: "reject" | "restore") => act(`${action}:${url}`, () => post("/release-notes/lookalike", { workstreamId: item.id, url, action }));
   const search = () => act("search", () => post(laneBase, { companyId: item.companyId, refresh: true }));
   const searchDownloads = () => act("search", () => post("/gated-downloads", { companyId: item.companyId, refresh: true }));
   const choose = () => act("choose", () => post("/gated-downloads/choose", { workstreamId: item.id, urls: [...picked] }));
@@ -68,20 +69,38 @@ export function DiscoveryWorkstreamCard({ item }: { item: CardWorkstream }) {
 
       {waiting && (item.lane === "release_notes" || item.lane === "customer_cases") ? (
         <div className="mt-3 grid gap-3">
-          {item.candidates.length === 0 ? <p className="text-ink-muted">{item.lane === "customer_cases" ? "No page listing customer stories was found. Enter the address if you know it, or say this company does not publish customer stories." : "Nothing was found. Enter the address if you know it, or say this company does not publish release notes."}</p> : (
+          {item.candidates.every((candidate) => candidate.identity === "lookalike") ? <p className="text-ink-muted">{item.lane === "customer_cases" ? "No page listing customer stories was found. Enter the address if you know it, or say this company does not publish customer stories." : "Nothing was found. Enter the address if you know it, or say this company does not publish release notes."}</p> : (
             <ul className="grid gap-2">
-              {item.candidates.map((candidate) => (
+              {item.candidates.filter((candidate) => candidate.identity !== "lookalike").map((candidate) => (
                 <li key={candidate.url} className="rounded border border-line p-2">
                   <a href={candidate.url} target="_blank" rel="noreferrer" className="break-all text-brand-ink underline">{candidate.url}</a>
                   <p className="mt-1 text-xs text-ink-muted">{TIER_LABEL[candidate.tier] ?? candidate.tier}{candidate.identity === "ambiguous" ? " · check this is the right company" : ""}{candidate.identity === "unread" ? " · could not be opened just now" : ""}</p>
                   {candidate.snippet ? <p className="mt-1 text-xs">{candidate.snippet}</p> : null}
                   {candidate.stories ? <p className="mt-1 text-xs">{candidate.stories}{candidate.paginated ? "+" : ""} customer stories listed{candidate.samples?.length ? `, such as ${candidate.samples.join("; ")}` : ""}.</p> : null}
                   <p className="mt-1 text-xs text-ink-muted">{candidate.reasons.slice(0, 3).join(" · ")}</p>
-                  <div className="mt-2"><Button disabled={busy !== null} onClick={() => void confirm(candidate.url)}>{busy === `confirm:${candidate.url}` ? "Saving…" : item.lane === "customer_cases" ? "This is right, collect and check monthly" : "This is right, check it monthly"}</Button></div>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {/* A page that could not be read has not been checked: it is never the suggested answer, only a deliberate one. */}
+                    <Button variant={candidate.identity === "unread" ? "outlined" : "filled"} disabled={busy !== null} onClick={() => void confirm(candidate.url)}>{busy === `confirm:${candidate.url}` ? "Saving…" : candidate.identity === "unread" ? "I checked it, use it" : item.lane === "customer_cases" ? "This is right, collect and check monthly" : "This is right, check it monthly"}</Button>
+                    {item.lane === "release_notes" ? <Button variant="text" disabled={busy !== null} onClick={() => void lookalike(candidate.url, "reject")}>{busy === `reject:${candidate.url}` ? "Remembering…" : "This is another organisation"}</Button> : null}
+                  </div>
                 </li>
               ))}
             </ul>
           )}
+          {item.candidates.some((candidate) => candidate.identity === "lookalike") ? (
+            <details className="rounded border border-line p-2">
+              <summary className="cursor-pointer text-xs text-ink-muted">Looks like another organisation · {item.candidates.filter((candidate) => candidate.identity === "lookalike").length}</summary>
+              <ul className="mt-2 grid gap-2">
+                {item.candidates.filter((candidate) => candidate.identity === "lookalike").map((candidate) => (
+                  <li key={candidate.url} className="text-xs">
+                    <a href={candidate.url} target="_blank" rel="noreferrer" className="break-all text-brand-ink underline">{candidate.url}</a>
+                    <p className="mt-1 text-ink-muted">{candidate.reasons.slice(-1)[0] ?? "Looks like another organisation"}{candidate.remembered ? " · remembered, not offered again" : ""}</p>
+                    <Button variant="text" disabled={busy !== null} onClick={() => void lookalike(candidate.url, "restore")}>{busy === `restore:${candidate.url}` ? "Putting back…" : "This is ours after all"}</Button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
           <div className="flex flex-wrap items-end gap-2">
             <label className="grid min-w-64 flex-1 gap-1 text-xs">Or enter the address
               <input className="rounded border border-line bg-surface p-2 text-sm text-ink" value={manual} onChange={(event) => setManual(event.target.value)} placeholder="https://example.com/release-notes" />
