@@ -60,7 +60,7 @@ export function DiscoveryWorkstreamCard({ item }: { item: CardWorkstream }) {
 
   const waiting = item.state === "awaiting_confirm";
   return (
-    <li className="rounded border border-line bg-surface p-3 text-sm" data-workstream={item.id}>
+    <li id={`workstream-${item.id}`} className="scroll-mt-24 rounded border border-line bg-surface p-3 text-sm" data-workstream={item.id}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p><strong>{item.companyName}</strong> <span className="text-ink-muted">· {item.laneLabel}</span></p>
         <Pill tone={item.state === "monitoring" || item.state === "done" ? "success" : item.state === "failed" ? "danger" : item.state === "dismissed" || item.state === "snoozed" ? "neutral" : "warning"}>{item.stateLabel}</Pill>
