@@ -41,6 +41,7 @@ function PencilIcon() {
 function sourceLabel(product: CompanyProduct) {
   const sources = product.sources ?? [];
   if (sources.includes("website") && sources.includes("support")) return "Website and support site";
+  if (sources.includes("manual") && sources.includes("support")) return "Added manually · also on the support site";
   if (sources.length === 1 && sources[0] === "support") return "Support site only";
   return null;
 }
@@ -90,7 +91,7 @@ function ProductTile({ product, companyId, editable }: { product: CompanyProduct
         {product.tagline ? <span className="mt-0.5 line-clamp-2 block text-xs text-ink-muted">{product.tagline}</span> : null}
       </a>
       {sourceLabel(product) ? <span className="mt-1 block text-[11px] text-ink-muted">{sourceLabel(product)}</span> : null}
-      {product.edited || product.manual ? <span className="mt-1 block text-[11px] text-ink-muted">{product.manual ? "Added manually" : "Edited manually"}</span> : null}
+      {(product.edited || product.manual) && !(product.manual && product.sources?.includes("support")) ? <span className="mt-1 block text-[11px] text-ink-muted">{product.manual ? "Added manually" : "Edited manually"}</span> : null}
       {editable && mode === "hide" ? (
         <div className="mt-2 space-y-1 text-xs">
           <p className="text-ink-muted">Hide this product and keep it out of discovery:</p>
