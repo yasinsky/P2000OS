@@ -82,7 +82,7 @@ export function CompanyIdentityCard({ companyId, aliases, ownedDomains, legalEnt
         <input type="checkbox" className="mt-0.5" checked={shared} disabled={!editable || busy} onChange={(event) => setShared(event.target.checked)} />
         <span>
           Other organisations share this name
-          <span className="block text-xs text-ink-muted">A match by name alone is then not enough. A file, email or mention is tied to this company only when it also carries one of its domains, and a page on another site is never confirmed as this company's own without a person checking.</span>
+          <span className="block text-xs text-ink-muted">A match by name alone is then not enough. A file, email or mention is tied to this company only when it also carries one of its domains, and a page on another site is never confirmed as this company&apos;s own without a person checking.</span>
         </span>
       </label>
       <p className="text-xs text-ink-muted">
