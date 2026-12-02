@@ -75,3 +75,11 @@ test("hiding a support-site product keeps it out, and a person's rename sticks",
   assert.deepEqual(result.products.map((item) => item.name), ["Word export add-in"]);
   assert.deepEqual(result.excluded.map((item) => item.name), ["Preflight"]);
 });
+
+test("the home page that located the support site is not fetched again", async () => {
+  const home = `<a href="/other">Other</a>`;
+  const read: string[] = [];
+  const result = await readSupportSite(`${SUPPORT}/`, { readHtml: async (url) => { read.push(url); return url.endsWith("/other") ? { html: other, finalUrl: url } : null; } }, { html: home, finalUrl: `${SUPPORT}/` });
+  assert.deepEqual(read, [`${SUPPORT}/other`]);
+  assert.equal(result.offerings.length, 4);
+});

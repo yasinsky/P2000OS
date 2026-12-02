@@ -499,9 +499,31 @@ export function robotsAllowsPath(
   return applicable[0]?.allow ?? true;
 }
 
+/**
+ * What a site's robots.txt said, kept for a few minutes. Reading many pages of one site (a help center, a product section)
+ * would otherwise fetch robots.txt before every page, and each fetch waits out the per-host spacing. Only real network
+ * fetches use it; an unreadable or blocked robots.txt is never kept, so a retry asks the site again.
+ */
+const ROBOTS_CACHE_MS = 10 * 60_000;
+const ROBOTS_CACHE_MAX = 200;
+const robotsCache = new Map<string, { text: string; at: number }>();
+export function clearRobotsCache() { robotsCache.clear(); }
+function rememberRobots(origin: string, text: string) {
+  if (robotsCache.size >= ROBOTS_CACHE_MAX) robotsCache.delete(robotsCache.keys().next().value as string);
+  robotsCache.set(origin, { text, at: Date.now() });
+}
+
 const AUTH_REDIRECT_PATTERN = /(?:^|\/)(?:sign[-_]?in|log[-_]?in|oauth|auth|sso)(?:\/|$)/i;
 
 export async function assertRobotsAllowed(fetcher: FetchLike, target: URL, fallback?: RobotsFallback) {
+  const cacheable = fetcher === (fetch as FetchLike);
+  const cached = cacheable ? robotsCache.get(target.origin) : undefined;
+  if (cached && Date.now() - cached.at < ROBOTS_CACHE_MS) {
+    if (!robotsAllowsPath(cached.text, target.pathname)) {
+      throw new SourceAcquisitionError("The source is disallowed by the site’s robots policy.", "ROBOTS_BLOCKED", 200);
+    }
+    return true;
+  }
   let robotsUrl = new URL("/robots.txt", target.origin);
   for (
     let redirectCount = 0;
@@ -556,11 +578,14 @@ export async function assertRobotsAllowed(fetcher: FetchLike, target: URL, fallb
     }
     if (!response.ok) {
       // RFC 9309: any other 4xx means no robots file, so crawling is allowed.
-      return response.status >= 400 && response.status < 500;
+      const missing = response.status >= 400 && response.status < 500;
+      if (missing && cacheable) rememberRobots(target.origin, "");
+      return missing;
     }
     const text = await readBoundedText(response, CI_FETCH_LIMITS.maxRobotsBytes);
     const crawlDelay = robotsCrawlDelayMs(text, CI_FETCH_USER_AGENT);
     if (crawlDelay) hostThrottle.setInterval(target.hostname, crawlDelay);
+    if (cacheable) rememberRobots(target.origin, text);
     if (!robotsAllowsPath(text, target.pathname)) {
       throw new SourceAcquisitionError(
         "The source is disallowed by the site’s robots policy.",

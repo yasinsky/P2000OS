@@ -80,8 +80,9 @@ const MAX_OFFERINGS = 40;
  * A category page with no headings of its own and a real name counts as an offering itself. A heading that names a help
  * topic (Admin, Troubleshooting) is not an offering.
  */
-export async function readSupportSite(startUrl: string, deps: SupportSiteDeps): Promise<{ offerings: SupportOffering[]; pagesRead: number }> {
-  const start = await deps.readHtml(startUrl);
+export async function readSupportSite(startUrl: string, deps: SupportSiteDeps, startPage?: { html: string; finalUrl: string } | null): Promise<{ offerings: SupportOffering[]; pagesRead: number }> {
+  // The page that located the site is passed in, so the home page is not fetched a second time.
+  const start = startPage ?? await deps.readHtml(startUrl);
   if (!start) return { offerings: [], pagesRead: 0 };
   const found = new Map<string, SupportOffering>();
   const add = (offering: SupportOffering) => { if (!found.has(offering.url.toLowerCase())) found.set(offering.url.toLowerCase(), offering); };

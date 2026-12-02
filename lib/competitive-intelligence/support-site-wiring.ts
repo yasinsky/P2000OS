@@ -8,7 +8,7 @@ import { normalizePublicUrl } from "./validation";
 
 /** Production wiring for reading a company's help center: the shared page reader and the offerings table. */
 
-async function findSupportSite(company: { websiteUrl: string | null; ownedDomains: string[] }, db: D1Database, companyId: string): Promise<string | null> {
+async function findSupportSite(company: { websiteUrl: string | null; ownedDomains: string[] }, db: D1Database, companyId: string): Promise<{ url: string; page: { html: string; finalUrl: string } } | null> {
   // A support site the scan already found on the company's own domain comes first, then the usual subdomains.
   const known = await db.prepare(`
     SELECT DISTINCT COALESCE(m.final_url, m.requested_url) AS url
@@ -21,7 +21,8 @@ async function findSupportSite(company: { websiteUrl: string | null; ownedDomain
   }));
   const onOwnDomain = known.results.map((row) => row.url).filter((url) => { const host = hostOf(url); return host && roots.has(registrableDomain(host)); });
   for (const url of [...new Set(onOwnDomain.map((value) => `${new URL(value).origin}/`)), ...supportSiteCandidates(company.websiteUrl, company.ownedDomains)]) {
-    if (await readHtml(url)) return url;
+    const page = await readHtml(url);
+    if (page) return { url, page };
   }
   return null;
 }
@@ -33,9 +34,10 @@ export async function readSupportSiteFor(companyId: string, url?: string | null)
   if (!company) throw new CiValidationError("The company could not be found.", "COMPANY_NOT_FOUND", 404);
   if (company.status !== "active") throw new CiValidationError("Archived companies are read-only. Restore the company first.", "COMPANY_ARCHIVED", 409);
   const db = repository.db;
-  const start = url ? normalizePublicUrl(url) : await findSupportSite(company, db, companyId);
+  const found = url ? null : await findSupportSite(company, db, companyId);
+  const start = url ? normalizePublicUrl(url) : found?.url;
   if (!start) throw new CiValidationError("No support site was found on this company's domains. Paste its address.", "SUPPORT_SITE_NOT_FOUND", 404);
-  const { offerings, pagesRead } = await readSupportSite(start, { readHtml });
+  const { offerings, pagesRead } = await readSupportSite(start, { readHtml }, found?.page);
   if (!offerings.length) throw new CiValidationError("The support site was read but no products or features could be told apart on it.", "SUPPORT_SITE_EMPTY", 422);
   await saveSupportOfferings(db, companyId, start, offerings);
   return { siteUrl: start, pagesRead, found: offerings.length };
