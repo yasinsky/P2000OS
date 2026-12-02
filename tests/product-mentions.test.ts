@@ -77,3 +77,13 @@ test("a header repeated on every slide of one deck is not a product, but a headi
   const third: MentionDocument = { id: "d11", title: "Kickoff.pptx", source: "upload", text: "## Slide 1\nSupply Chain Radar\nBody." };
   assert.deepEqual(findProductMentions([second, third], { brandNames: BRANDS, known: [] }).added.map((item) => item.name), ["Supply Chain Radar"]);
 });
+
+test("a single common word is a product only as a whole heading, after a brand, or before a product noun", () => {
+  const known = [{ name: "Review" }];
+  const count = (text: string) => findProductMentions([{ id: "x", title: "Note", source: "upload", text }], { brandNames: BRANDS, known }).known.size;
+  assert.equal(count("## Slide 1\n\nReview the plan\nWe Review every change"), 0);
+  assert.equal(count("Please Review before Friday."), 0);
+  assert.equal(count("## Slide 1\n\nReview\nCompare versions"), 1);
+  assert.equal(count("Customers use Vicosight Review daily."), 1);
+  assert.equal(count("The Review module shows changes."), 1);
+});
