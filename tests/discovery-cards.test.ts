@@ -56,3 +56,15 @@ test("a company filter narrows the cards, and nothing is returned before the tab
     assert.equal(await loadDiscoveryCards({ repository: { ready: async () => false } as unknown as D1DiscoveryRepository }), null);
   } finally { await mf.dispose(); }
 });
+
+test("cards know which companies marked their name as shared, so a card does not suggest it twice", async () => {
+  const { mf, db, repository } = await open();
+  try {
+    assert.deepEqual([...(await repository.sharedNameCompanyIds())], []);
+    await db.prepare("UPDATE ci_companies SET name_shared = 1 WHERE id = 'a'").run();
+    assert.deepEqual([...(await repository.sharedNameCompanyIds())], ["a"]);
+    await repository.ensure({ companyId: "a", lane: "release_notes", origin: "on_demand", now: at });
+    const cards = (await loadDiscoveryCards({ repository }))!;
+    assert.equal(cards.find((card) => card.companyId === "a")!.nameShared, true);
+  } finally { await mf.dispose(); }
+});
