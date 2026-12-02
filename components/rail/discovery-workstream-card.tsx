@@ -11,6 +11,8 @@ const BASE = "/api/v1/competitive-intelligence/discovery";
 
 export interface CardCandidate {
   url: string; label: string; tier: string; score: number; reasons: string[]; snippet?: string; identity?: string;
+  /** A look-alike decided against earlier: shown so the decision can be taken back. */
+  remembered?: boolean;
   /** Customer cases: stories listed in the directory, and a few of their titles. */
   stories?: number; paginated?: boolean; samples?: string[]; firstCollected?: number;
   /** Gated downloads. */
