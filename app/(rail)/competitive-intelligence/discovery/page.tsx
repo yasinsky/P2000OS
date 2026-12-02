@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
+import { WorkingContextLink } from "../../../../components/rail/working-context-link";
 import { DiscoveryBatchButton } from "../../../../components/rail/discovery-batch-button";
-import { DiscoveryWorkstreamCard, type CardWorkstream } from "../../../../components/rail/discovery-workstream-card";
+import { DiscoveryWorkstreamCard } from "../../../../components/rail/discovery-workstream-card";
 import { PageHeader } from "../../../../components/rail/primitives";
 import { Section } from "../../../../components/ui";
-import { DISCOVERY_LANES, DISCOVERY_LANE_LABELS, DISCOVERY_STATE_LABELS, isWaiting } from "../../../../lib/competitive-intelligence/discovery/lifecycle";
-import { ASSET_TYPE_LABELS, type AssetType } from "../../../../lib/competitive-intelligence/discovery/gated-downloads";
+import { DISCOVERY_LANES, DISCOVERY_LANE_LABELS, isWaiting } from "../../../../lib/competitive-intelligence/discovery/lifecycle";
+import { loadDiscoveryCards } from "../../../../lib/competitive-intelligence/discovery/cards-server";
 import { getCiRepository } from "../../../../lib/competitive-intelligence/repository";
 import { DiscoveryCoverage } from "../../../../components/rail/discovery-coverage";
 import { loadDiscoveryCoverage } from "../../../../lib/competitive-intelligence/discovery/coverage-server";
@@ -18,41 +19,17 @@ export default async function ContentDiscoveryPage({ searchParams }: { searchPar
   const { company } = await searchParams;
   const repository = getDiscoveryRepository();
   const ready = await repository.ready();
-  const everything = ready ? await repository.list({}) : [];
-  const all = company ? everything.filter((item) => item.companyId === company) : everything;
+  const cards = (ready ? await loadDiscoveryCards({ companyId: company }) : null) ?? [];
   const companies = (await getCiRepository().listCompanies())
     .filter((item) => item.status === "active" && item.category !== "industry_governance")
     .map((item) => ({ id: item.id, name: item.name, hasWebsite: Boolean(item.websiteUrl) }));
-  const staleReasons = new Map<string, string>();
-  for (const item of all.filter((entry) => entry.state === "stale")) {
-    const reason = (await repository.latestDetail(item.id, "mark_stale"))?.reason;
-    staleReasons.set(item.id, typeof reason === "string" ? reason : "It has been waiting too long.");
-  }
   const coverage = ready && !company ? await loadDiscoveryCoverage() : null;
-  const surveys = new Map<string, CardWorkstream["survey"]>();
-  for (const item of all.filter((entry) => entry.lane === "gated_downloads" && entry.state === "awaiting_confirm")) {
-    const survey = (await repository.latestDetail(item.id, "propose"))?.survey as (Record<string, unknown> & { byType?: Record<string, number> }) | undefined;
-    if (!survey) continue;
-    surveys.set(item.id, {
-      gated: Number(survey.gated) || 0, unclear: Number(survey.unclear) || 0, open: Number(survey.open) || 0,
-      byTypeLabels: Object.entries(survey.byType ?? {}).sort((a, b) => b[1] - a[1]).map(([type, count]) => `${count} ${(ASSET_TYPE_LABELS[type as AssetType] ?? type).toLowerCase()}`).join(", "),
-      pagesRead: Number(survey.pagesRead) || 0, capped: survey.capped === true,
-    });
-  }
-  const cards: CardWorkstream[] = all.map((item) => ({
-    id: item.id, companyId: item.companyId, companyName: item.companyName ?? "Company", lane: item.lane,
-    laneLabel: DISCOVERY_LANE_LABELS[item.lane], state: item.state, stateLabel: DISCOVERY_STATE_LABELS[item.state],
-    candidates: (item.proposal as CardWorkstream["candidates"]).map((candidate) => ({ ...candidate, assetTypeLabel: candidate.assetType ? ASSET_TYPE_LABELS[candidate.assetType as AssetType] ?? candidate.assetType : undefined })),
-    chosen: item.chosen as CardWorkstream["candidates"], dismissedReason: item.dismissedReason,
-    survey: surveys.get(item.id) ?? null,
-    staleReason: staleReasons.get(item.id) ?? null,
-    monitoredUrl: (item.chosen[0] as { url?: string } | undefined)?.url ?? null,
-  }));
   const waiting = cards.filter((card) => isWaiting(card.state));
   const decided = cards.filter((card) => !isWaiting(card.state));
 
   return (
     <div className="page-stack ci-page">
+      <WorkingContextLink back href="/dataset?tab=sources&view=coverage" className="text-sm text-brand-ink underline">← Back to Dataset · Sources · Coverage</WorkingContextLink>
       <PageHeader
         title="Content discovery"
         description="Sources found for each company, waiting for your confirmation. Nothing is monitored until you confirm it, and anything you leave out stays out until you reopen it."

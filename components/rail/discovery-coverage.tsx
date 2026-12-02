@@ -33,7 +33,11 @@ const date = (value: string | null) => (value ? value.slice(0, 10) : "");
  * or left out on purpose (the company does not publish it, or you do not want it); a lane left out counts as
  * decided and stays out until you reopen it. Starting a search costs requests, so it is always a click.
  */
-export function DiscoveryCoverage({ rows, covered, total, heading = "Content discovery" }: { rows: CoverageCompany[]; covered: number; total: number; heading?: string }) {
+export function DiscoveryCoverage({ rows, covered, total, heading = "Content discovery", inlineDecisions = false }: {
+  rows: CoverageCompany[]; covered: number; total: number; heading?: string;
+  /** The waiting cards are on this page: "Open" jumps to the card instead of leaving for the discovery page. */
+  inlineDecisions?: boolean;
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -80,7 +84,9 @@ export function DiscoveryCoverage({ rows, covered, total, heading = "Content dis
                           <Button variant="text" disabled={busy !== null} onClick={() => void leaveOut(row.companyId, cell.lane, "excluded_by_user")}>Leave out</Button>
                         </>
                       ) : null}
-                      {cell.state && WAITING.has(cell.state) ? <Link prefetch={false} href={`/competitive-intelligence/discovery?company=${encodeURIComponent(row.companyId)}`} className="text-brand-ink underline">Open</Link> : null}
+                      {cell.state && WAITING.has(cell.state) ? (inlineDecisions && cell.workstreamId
+                        ? <a href={`#workstream-${cell.workstreamId}`} className="text-brand-ink underline">Decide below</a>
+                        : <Link prefetch={false} href={`/competitive-intelligence/discovery?company=${encodeURIComponent(row.companyId)}`} className="text-brand-ink underline">Open</Link>) : null}
                       {cell.lane === "customer_cases" && cell.state && (cell.state === "monitoring" || cell.state === "stale" || cell.state === "done") ? <Link prefetch={false} href={`/competitive-intelligence/customer-stories?company=${encodeURIComponent(row.companyId)}`} className="text-brand-ink underline">View stories</Link> : null}
                       {cell.derived ? <Link prefetch={false} href={`/competitive-intelligence/companies/${encodeURIComponent(row.companyId)}?tab=sources`} className="text-brand-ink underline">In your sources</Link> : null}
                       {!cell.derived && cell.state && COVERED.has(cell.state) && cell.state !== "dismissed" ? <Link prefetch={false} href={`/competitive-intelligence/discovery?company=${encodeURIComponent(row.companyId)}`} className="text-brand-ink underline">Details</Link> : null}

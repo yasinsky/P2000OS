@@ -123,9 +123,9 @@ export default async function CompetitiveIntelligenceIssuesPage({
               <li key={group.kind} id={group.kind === "partners" ? "pending-partners" : group.kind === "discovery" ? "discovery" : undefined}>
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <span className="font-medium">{group.label} · {group.count === null ? "unavailable" : group.count === undefined ? "not counted here" : countWithUnit(group.count, group.unit)}</span>
-                  <Link prefetch={false} className="text-link" href={group.href}>{group.count ? "Open" : "Open place"}</Link>
+                  <WorkingContextLink className="text-link" href={group.href}>{group.count ? "Open" : "Open place"}</WorkingContextLink>
                 </div>
-                {group.kind !== "company_review" && group.items.length ? <ul className="mt-1 list-disc pl-5 text-ink-muted">{group.items.map((item) => <li key={item.href}><Link prefetch={false} className="text-link" href={item.href}>{item.label}</Link> · {item.count} {group.unit}</li>)}</ul> : null}
+                {group.kind !== "company_review" && group.items.length ? <ul className="mt-1 list-disc pl-5 text-ink-muted">{group.items.map((item) => <li key={item.href}><WorkingContextLink className="text-link" href={item.href}>{item.label}</WorkingContextLink> · {item.count} {group.unit}</li>)}</ul> : null}
               </li>
             ))}
           </ul>

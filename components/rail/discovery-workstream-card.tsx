@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button, Pill } from "./primitives";
 import { DiscoveryKitPanel } from "./discovery-kit-panel";
+import { WorkingContextLink } from "./working-context-link";
 import type { DiscoveryState } from "../../lib/competitive-intelligence/discovery/lifecycle";
 
 const BASE = "/api/v1/competitive-intelligence/discovery";
@@ -59,7 +60,7 @@ export function DiscoveryWorkstreamCard({ item }: { item: CardWorkstream }) {
 
   const waiting = item.state === "awaiting_confirm";
   return (
-    <li className="rounded border border-line bg-surface p-3 text-sm" data-workstream={item.id}>
+    <li id={`workstream-${item.id}`} className="scroll-mt-24 rounded border border-line bg-surface p-3 text-sm" data-workstream={item.id}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p><strong>{item.companyName}</strong> <span className="text-ink-muted">· {item.laneLabel}</span></p>
         <Pill tone={item.state === "monitoring" || item.state === "done" ? "success" : item.state === "failed" ? "danger" : item.state === "dismissed" || item.state === "snoozed" ? "neutral" : "warning"}>{item.stateLabel}</Pill>
@@ -150,7 +151,7 @@ export function DiscoveryWorkstreamCard({ item }: { item: CardWorkstream }) {
       ) : null}
 
       {item.state === "monitoring" && item.monitoredUrl ? <p className="mt-2 break-all text-ink-muted">Checked monthly: {item.monitoredUrl}</p> : null}
-      {item.state === "monitoring" && item.lane === "customer_cases" && typeof item.chosen[0]?.firstCollected === "number" ? <p className="mt-1 text-xs text-ink-muted">{item.chosen[0].firstCollected > 0 ? `${item.chosen[0].firstCollected} stories were collected. The next ones are collected monthly.` : "No stories could be collected yet. It will be tried again monthly."} <a href={`/competitive-intelligence/customer-stories?company=${encodeURIComponent(item.companyId)}`} className="text-brand-ink underline">View stories</a></p> : null}
+      {item.state === "monitoring" && item.lane === "customer_cases" && typeof item.chosen[0]?.firstCollected === "number" ? <p className="mt-1 text-xs text-ink-muted">{item.chosen[0].firstCollected > 0 ? `${item.chosen[0].firstCollected} stories were collected. The next ones are collected monthly.` : "No stories could be collected yet. It will be tried again monthly."} <WorkingContextLink href={`/competitive-intelligence/customer-stories?company=${encodeURIComponent(item.companyId)}`} className="text-brand-ink underline">View stories</WorkingContextLink></p> : null}
       {item.state === "dismissed" ? <p className="mt-2 text-ink-muted">{item.dismissedReason === "not_published" ? "This company does not publish this." : "Left out by you."} It no longer counts as a gap.</p> : null}
       {item.state === "stale" ? <p className="mt-2 text-warning">{item.staleReason} Reopen it to decide again, or leave it out.</p> : null}
       {item.state === "stale" ? <div className="mt-2"><Button variant="text" disabled={busy !== null} onClick={() => void person("dismiss", "excluded_by_user")}>Leave this out</Button></div> : null}

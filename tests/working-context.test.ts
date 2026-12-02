@@ -106,3 +106,30 @@ test("a detail link can remember the list row it came from, and Back returns to 
   const back = workingContextHref("/exploration?tab=signals", detail, true);
   assert.equal(back, "/exploration?tab=signals&claimType=2#signal-s9");
 });
+
+test("content discovery and customer stories are return destinations, and the way back is remembered through both", () => {
+  const coverage = "/dataset?tab=sources&view=coverage&scope=b";
+  const discovery = workingContextHref("/competitive-intelligence/discovery?company=c1", coverage);
+  assert.equal(new URL(discovery, "https://test").searchParams.get("returnTo"), coverage);
+  assert.equal(new URL(discovery, "https://test").searchParams.get("scope"), "b");
+  // Back from discovery returns to the Coverage view the person came from.
+  assert.equal(workingContextHref("/dataset?tab=sources&view=coverage", discovery, true), coverage);
+
+  // From discovery on to the stories page and back: stories return to discovery, and discovery still returns to Coverage.
+  const stories = workingContextHref("/competitive-intelligence/customer-stories?company=c1", discovery);
+  assert.equal(workingContextHref("/competitive-intelligence/discovery", stories, true), discovery);
+  assert.equal(workingContextHref("/dataset?tab=sources&view=coverage", workingContextHref("/competitive-intelligence/discovery", stories, true), true), coverage);
+
+  // From the Issue Center, back goes to the Issue Center.
+  const issues = "/competitive-intelligence/issues?category=review";
+  const fromIssues = workingContextHref("/competitive-intelligence/discovery", issues);
+  assert.equal(workingContextHref("/dataset?tab=sources&view=coverage", fromIssues, true), issues);
+});
+
+test("back labels name Content discovery, Customer stories and the Coverage view", () => {
+  assert.equal(returnLabel("/competitive-intelligence/discovery?company=c1"), "Content discovery");
+  assert.equal(returnLabel("/competitive-intelligence/customer-stories"), "Customer stories");
+  assert.equal(returnLabel("/dataset?tab=sources&view=coverage&scope=b"), "Dataset · Sources · Coverage");
+  assert.equal(returnLabel("/dataset?tab=sources"), "Dataset · Sources");
+  assert.equal(returnLabel("/dataset?tab=files&view=coverage"), "Dataset · Files", "a view is named only for the tab that has it");
+});

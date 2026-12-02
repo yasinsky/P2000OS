@@ -33,6 +33,9 @@ import { ResultPagination } from "../../../components/rail/result-pagination";
 import { stalledWorkHint } from "../../../lib/problem-hints";
 import { RegulatorsTab } from "./regulators-tab";
 import { DiscoveryCoverage } from "../../../components/rail/discovery-coverage";
+import { DiscoveryWorkstreamCard } from "../../../components/rail/discovery-workstream-card";
+import { loadDiscoveryCards } from "../../../lib/competitive-intelligence/discovery/cards-server";
+import { isWaiting } from "../../../lib/competitive-intelligence/discovery/lifecycle";
 import { loadDiscoveryCoverage } from "../../../lib/competitive-intelligence/discovery/coverage-server";
 import { coverageSummary } from "../../../lib/competitive-intelligence/discovery/maintenance";
 import { GapCheckPanel } from "../../../components/rail/gap-check-panel";
@@ -273,6 +276,8 @@ async function CoverageView({ showArchived, scope, scopeCompanies }: { showArchi
   const gapSplit = scopedGaps ? splitGapsForGrid(scopedGaps, CI_CHECKLIST_SOURCE_CLASSES) : null;
   const discovery = await safe("discovery coverage", () => loadDiscoveryCoverage());
   const discoveryRows = discovery ? filterByScope(discovery.rows, (row) => row.companyId, scope, scopeCompanies) : null;
+  const discoveryCards = discovery ? await safe("discovery cards", () => loadDiscoveryCards()) : null;
+  const waitingCards = discoveryCards ? filterByScope(discoveryCards.filter((card) => isWaiting(card.state)), (card) => card.companyId, scope, scopeCompanies) : [];
   return (
     <GapResearchProvider>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -289,8 +294,14 @@ async function CoverageView({ showArchived, scope, scopeCompanies }: { showArchi
       </section>
       <Card title="Content discovery">
         <p className="mb-3 text-sm text-ink-muted">Release notes and downloadable content per company: found by search, confirmed by you, and checked again on a schedule. Leave a lane out when a company does not publish it, and reopen it any time.</p>
-        {discoveryRows ? <DiscoveryCoverage heading="Coverage" rows={discoveryRows} {...coverageSummary(discoveryRows)} /> : <p className="text-sm text-ink-muted">Content discovery needs a database update before it can show here.</p>}
-        <p className="mt-3 text-sm"><Link prefetch={false} href="/competitive-intelligence/discovery" className="text-brand-ink underline">Open content discovery</Link></p>
+        {discoveryRows ? <DiscoveryCoverage heading="Coverage" rows={discoveryRows} {...coverageSummary(discoveryRows)} inlineDecisions={Boolean(discoveryCards)} /> : <p className="text-sm text-ink-muted">Content discovery needs a database update before it can show here.</p>}
+        {waitingCards.length ? (
+          <div id="discovery-decisions" className="mt-4 grid gap-3 scroll-mt-24">
+            <h3 className="text-sm font-medium text-ink">Waiting for your decision · {waitingCards.length}</h3>
+            <ul className="grid gap-3">{waitingCards.map((card) => <DiscoveryWorkstreamCard key={card.id} item={card} />)}</ul>
+          </div>
+        ) : discoveryRows ? <p className="mt-3 text-sm text-ink-muted">Nothing is waiting for your decision.</p> : null}
+        <p className="mt-3 text-sm"><Link prefetch={false} href="/competitive-intelligence/discovery" className="text-brand-ink underline">Open content discovery</Link> for searches across all companies and the lanes already decided.</p>
       </Card>
     </GapResearchProvider>
   );

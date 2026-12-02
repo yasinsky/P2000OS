@@ -1,5 +1,5 @@
-const UI_PATH = /^\/(?:dataset|exploration|context|dashboards|settings|competitive-intelligence\/issues|personas(?:\/[\w-]+)*|competitive-intelligence\/(?:companies|evidence|insights|briefs)\/[\w-]+(?:\/briefing)?)\/?$/;
-const DETAIL_PATH = /^\/(?:personas\/[\w-]+|competitive-intelligence\/(?:companies|evidence|insights|briefs)\/[\w-]+(?:\/briefing)?)\/?$/;
+const UI_PATH = /^\/(?:dataset|exploration|context|dashboards|settings|competitive-intelligence\/(?:issues|discovery|customer-stories)|personas(?:\/[\w-]+)*|competitive-intelligence\/(?:companies|evidence|insights|briefs)\/[\w-]+(?:\/briefing)?)\/?$/;
+const DETAIL_PATH = /^\/(?:personas\/[\w-]+|competitive-intelligence\/(?:discovery|customer-stories)|competitive-intelligence\/(?:companies|evidence|insights|briefs)\/[\w-]+(?:\/briefing)?)\/?$/;
 
 export function localViewHref(value: string | null): string | null {
   if (!value || value.length > 6000 || !value.startsWith("/") || /[\\\u0000-\u001f]/.test(value)) return null;
@@ -35,14 +35,18 @@ const RETURN_LABELS: Array<[RegExp, string]> = [
   [/^\/dashboards$/, "Dashboards"],
   [/^\/settings$/, "Settings"],
   [/^\/competitive-intelligence\/issues$/, "Issue Center"],
+  [/^\/competitive-intelligence\/discovery$/, "Content discovery"],
+  [/^\/competitive-intelligence\/customer-stories$/, "Customer stories"],
   [/^\/competitive-intelligence\/companies\/[\w-]+$/, "Company"],
   [/^\/competitive-intelligence\/evidence\/[\w-]+$/, "Evidence"],
   [/^\/personas(?:\/[\w-]+)*$/, "Personas"],
 ];
 const TAB_LABELS: Record<string, string> = {
   files: "Files", companies: "Companies", regulators: "Regulators", signals: "Signals", evidence: "Evidence",
-  timeline: "Timeline", overview: "Overview", assistant: "Ask",
+  timeline: "Timeline", overview: "Overview", assistant: "Ask", sources: "Sources", personas: "Personas",
 };
+/** A view inside a tab, named only for the tab that has it. */
+const VIEW_LABELS: Record<string, Record<string, string>> = { sources: { coverage: "Coverage" } };
 
 /** A human label for a resolved return destination, e.g. "Dataset · Files". */
 export function returnLabel(href: string): string | null {
@@ -52,5 +56,6 @@ export function returnLabel(href: string): string | null {
   const base = RETURN_LABELS.find(([pattern]) => pattern.test(url.pathname.replace(/\/$/, "")))?.[1];
   if (!base) return null;
   const tab = TAB_LABELS[url.searchParams.get("tab") ?? ""];
-  return tab ? `${base} · ${tab}` : base;
+  const view = VIEW_LABELS[url.searchParams.get("tab") ?? ""]?.[url.searchParams.get("view") ?? ""];
+  return tab ? `${base} · ${tab}${view ? ` · ${view}` : ""}` : base;
 }
