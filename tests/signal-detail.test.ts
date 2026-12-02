@@ -27,3 +27,10 @@ test("a legal suffix, a spelled-out date or a country adjective is not new detai
   assert.deepEqual(addedDetail("Workiva has customers in Europe.", "Workiva has customers in Europe.", [{ relationType: "geography", value: "Germany" }]), ["germany"], "a country the accepted text lacks is still detail");
   assert.deepEqual(addedDetail("Xplir noted the vote on May 29, 2024.", "Xplir noted the vote.", [{ relationType: "time_context", value: "2025-05-29" }]), ["2025-05-29"], "a different year is still detail");
 });
+
+test("a section label and a quoted sentence opener are not new names", () => {
+  const accepted = "The Lucanet documentation states that some content was generated using AI and reviewed by Lucanet subject matter experts before publication.";
+  const reworded = "The Lucanet Knowledge Base pages include the notice: 'This content was generated using AI and reviewed by Lucanet subject matter experts before publication.'";
+  assert.deepEqual(addedDetail(accepted, reworded), []);
+  assert.deepEqual(addedDetail(accepted, reworded.replace("Lucanet Knowledge", "Lucanet Premium Knowledge")), ["premium"], "a real name is still detail");
+});

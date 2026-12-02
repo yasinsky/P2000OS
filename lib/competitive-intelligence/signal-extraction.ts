@@ -1,5 +1,6 @@
 import type { AiReasoningRouter } from "../ai-routing/router";
 import { CI_PROFILE_SCAN_QUOTA_SCOPE } from "../ai-routing/quota-advisor";
+import { boilerplateEnabled, pageLineKeys, withoutRepeatedLines } from "./boilerplate";
 import { addedDetail, RESTATEMENT_MIN_SHARE, sharedShare } from "./signal-detail";
 import { recordDecision, type FeedbackSink } from "./feedback";
 import { markProcessed, type EvidenceProductStore } from "./evidence-products";
@@ -49,7 +50,7 @@ import { LISTING_READ_MODE, type PageType } from "./page-type";
 
 export { CI_SIGNAL_EXTRACTION_VERSION, CI_SIGNAL_INSTRUCTION_VERSION, CI_SIGNAL_SCHEMA_VERSION };
 
-export const CI_SIGNAL_LIMITS = { maxCandidates: 12, maxReferences: 8, maxRelations: 8, maxMatchContext: 40 } as const;
+export const CI_SIGNAL_LIMITS = { maxCandidates: 12, maxReferences: 8, maxRelations: 8, maxMatchContext: 200 } as const;
 
 // --- Storage rows --------------------------------------------------------------
 
@@ -144,6 +145,8 @@ export interface SignalStore extends FeedbackSink, EvidenceProductStore {
   /** Writes a fuller wording into an accepted signal (the old wording is kept) and adds relations it did not have. */
   enrichSignal(signalId: string, input: { statement: string; normalizedStatement: string; relations: SignalRelationRow[]; reviewedAt: string }): Promise<void>;
   /** Hash of the text read in each window of each page; absent in test doubles, which means nothing was read. */
+  /** Pages of the same company captured earlier than this evidence, for dropping site-wide repeats. */
+  listEarlierPages?(evidenceId: string): Promise<string[]>;
   listSignalCoverage?(evidenceIds: string[]): Promise<Map<string, Map<number, string>>>;
   /** Items of the pages that are listings of articles; absent in test doubles, which means every page is read as prose. */
   listListingItems?(evidenceIds: string[]): Promise<Map<string, { pageType: string; items: Array<{ title: string; dateIso: string | null; teaser: string }> }>>;
@@ -768,7 +771,15 @@ export async function runSignalExtraction(
 
     const context = await loadSignalContext(store, companyId);
     const workflowId = `ci-signals-${operationId}`;
-    const result = await router.execute<Record<string, unknown>, { signalCandidates: unknown[] }>({
+    // A line an earlier page of the company already carried (a footer, a notice) is not shown again:
+    // the model words it differently each time and every wording would look like a new signal.
+    const promptEvidence = await Promise.all(documents.map(async (item) => {
+      const spans = buildCompanyProfileEvidenceSpans([item]);
+      const earlier = boilerplateEnabled() && store.listEarlierPages ? await store.listEarlierPages(item.id).catch(() => []) : [];
+      return { item, spans: withoutRepeatedLines(spans, pageLineKeys(earlier)) };
+    }));
+    const readable = promptEvidence.filter((entry) => entry.spans.length > 0);
+    const result = !readable.length ? null : await router.execute<Record<string, unknown>, { signalCandidates: unknown[] }>({
       taskId: id(),
       projectId: "pmm-os",
       moduleId: CI_MODULE_ID,
@@ -779,12 +790,12 @@ export async function runSignalExtraction(
       input: {
         company: { name: company.name },
         ...signalPromptInput(context, now()),
-        evidence: documents.map((item) => ({
+        evidence: readable.map(({ item, spans }) => ({
           evidenceId: item.id,
           sourceUrl: item.canonicalUrl,
           permittedSourceUrls: item.sourceUrls ?? [item.canonicalUrl],
           title: item.title,
-          spans: buildCompanyProfileEvidenceSpans([item]).map(({ evidenceSpanId, text, published }) => ({ evidenceSpanId, text, ...(published ? { published } : {}) })),
+          spans: spans.map(({ evidenceSpanId, text, published }) => ({ evidenceSpanId, text, ...(published ? { published } : {}) })),
         })),
       },
       instructions: ["Extract signals from the supplied evidence for a product marketing team.", CI_SIGNAL_INSTRUCTIONS, "Provide concise rationale only, never chain-of-thought."].join(" "),
@@ -821,7 +832,7 @@ export async function runSignalExtraction(
         extraction_version: CI_SIGNAL_EXTRACTION_VERSION,
       },
     });
-    if (result.status !== "completed" && result.status !== "completed_with_warnings") {
+    if (result && result.status !== "completed" && result.status !== "completed_with_warnings") {
       return await unresolved(result.failureCode ?? "SIGNAL_EXTRACTION_UNRESOLVED", result.unresolvedReason ?? "No eligible AI model could complete the signal extraction.");
     }
     const settled = await settleSignalExtraction(store, {
@@ -829,8 +840,8 @@ export async function runSignalExtraction(
       company,
       evidence: documents,
       context,
-      rawSignals: result.output?.signalCandidates ?? [],
-      provider: { providerId: result.selectedProviderId ?? null, modelId: result.selectedModelId ?? null },
+      rawSignals: result?.output?.signalCandidates ?? [],
+      provider: { providerId: result?.selectedProviderId ?? null, modelId: result?.selectedModelId ?? null },
       now,
       id,
     });
