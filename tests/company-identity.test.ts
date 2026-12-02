@@ -35,6 +35,16 @@ test("only a person's own words name a company: addresses, links and mail header
   assert.equal(excerptNaming(forwarded, ["CtrlPrint"]), null);
 });
 
+test("a sender's signature is not a mention, but a long text after a dash line is kept", () => {
+  const signed = "# Fwd: Pulse\n\nHi, welcome to Pulse.\n\n--\n\nAileen Zhou\nBusiness Development\n\nCtrlPrint Australia\nLevel 27, Sydney\nctrlprint.net";
+  assert.equal(namesCompany(vicosight, signed), false);
+  assert.equal(excerptNaming(signed, ["CtrlPrint"]), null);
+  assert.equal(namesCompany(vicosight, "Intro\n\n--\n\nUnlike CtrlPrint, we ship monthly."), false);
+  const article = `Intro\n\n--\n\n${"A long section about reporting software. ".repeat(60)}\nUnlike CtrlPrint, we ship monthly.`;
+  assert.equal(namesCompany(vicosight, article), true);
+  assert.equal(namesCompany(vicosight, "Unlike CtrlPrint, we ship.\n\n--\n\nAileen Zhou"), true);
+});
+
 test("naming the company means any of its names, as a whole word, ignoring legal suffixes", () => {
   assert.equal(namesCompany(vicosight, "We moved from CtrlPrint AB to a new setup"), true);
   assert.equal(namesCompany(vicosight, "Print control for finance teams"), false);

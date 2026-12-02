@@ -72,9 +72,22 @@ export function nameKey(value: string): string {
  */
 const HEADER_LINE = /^[\s>*_#-]*(from|to|cc|bcc|reply-to|sender|date|sent|subject|received|return-path|delivered-to|message-id)\s*:?\**\s*:/i;
 const FOOTER_LINE = /\b(sent to|you are receiving|you received this|unsubscribe|manage (your )?(email )?preferences|view (this )?(email )?in (your )?browser|forwarded message|this email was sent)\b/i;
+/**
+ * A sender's signature: everything after a lone "--" line, when what follows is short enough to be a signature (a name, a
+ * title, an office address) and not the rest of an article. It is the forwarder's own words, so a company named there is not a mention.
+ */
+const SIGNATURE_DELIMITER = /^\s*--\s*$/;
+const SIGNATURE_MAX_LINES = 25;
+const SIGNATURE_MAX_CHARS = 1200;
+function withoutSignature(lines: string[]): string[] {
+  const at = lines.findIndex((line, index) => SIGNATURE_DELIMITER.test(line) && index > 0);
+  if (at < 0) return lines;
+  const tail = lines.slice(at + 1);
+  return tail.length <= SIGNATURE_MAX_LINES && tail.join("\n").length <= SIGNATURE_MAX_CHARS ? lines.slice(0, at) : lines;
+}
+
 export function proseOf(text: string): string {
-  return text
-    .split(/\r?\n/)
+  return withoutSignature(text.split(/\r?\n/))
     .filter((line) => !HEADER_LINE.test(line) && !FOOTER_LINE.test(line))
     .join("\n")
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, " ")
