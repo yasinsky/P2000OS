@@ -200,7 +200,7 @@ export default async function CompanyPage({
         </div>
       </Section>
       <div id="names-and-domains" className="scroll-mt-24"><Section title="Names and domains" description="Other names this company is known by and other domains it owns, for example a brand before a rename. They are treated as the company's own everywhere it is matched.">
-        <CompanyIdentityCard companyId={company.id} aliases={company.aliases} ownedDomains={company.ownedDomains} legalEntities={company.legalEntities} editable={company.status === "active"} />
+        <CompanyIdentityCard companyId={company.id} aliases={company.aliases} ownedDomains={company.ownedDomains} legalEntities={company.legalEntities} nameShared={company.nameShared === true} editable={company.status === "active"} />
         {mentions === null ? <p className="mt-4 text-sm text-ink-muted">Mentions could not be loaded.</p> : (
           <div className="mt-5" id="mentions">
             <h3 className="text-sm font-medium text-ink">Mentioned in other companies&apos; evidence · {mentions.length}{mentions.length >= 40 ? "+" : ""}</h3>

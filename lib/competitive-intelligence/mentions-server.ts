@@ -1,4 +1,4 @@
-import { companyIdentity, excerptNaming, isOwnUrl, nameKey, type CompanyIdentityInput } from "./company-identity";
+import { carriesOwnDomain, companyIdentity, excerptNaming, isOwnUrl, nameKey, type CompanyIdentityInput } from "./company-identity";
 
 /**
  * Where other companies' evidence names this company: by its name or by another name it is known by. A competitor's page that
@@ -55,6 +55,8 @@ export async function loadMentions(db: D1Database, company: CompanyIdentityInput
       const hit = excerptNaming(`${row.title}\n${row.text}`, [name]);
       if (!hit) continue;
       if (row.url && isOwnUrl(company, row.url)) continue;
+      // A shared name proves nothing by itself: the page must also carry one of the company's own domains.
+      if (company.nameShared && !carriesOwnDomain(company, `${row.title}\n${row.text}`)) continue;
       found.set(row.id, { evidenceId: row.id, title: row.title, url: row.url, companyId: row.company_id, companyName: row.company_name, matched: name, excerpt: hit.excerpt, publishedAt: row.published_at });
     }
   }

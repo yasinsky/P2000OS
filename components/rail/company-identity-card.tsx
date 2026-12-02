@@ -47,26 +47,27 @@ function ChipList({ label, items, onChange, placeholder, splitOnSpaces, disabled
  * elsewhere. A page on one of these domains counts as the company's own, and a file or email that names one is matched to the company.
  * Entered once, so they show as a short list with a way to add and remove, not as open text boxes.
  */
-export function CompanyIdentityCard({ companyId, aliases, ownedDomains, legalEntities, editable }: { companyId: string; aliases: string[]; ownedDomains: string[]; legalEntities: string[]; editable: boolean }) {
+export function CompanyIdentityCard({ companyId, aliases, ownedDomains, legalEntities, nameShared = false, editable }: { companyId: string; aliases: string[]; ownedDomains: string[]; legalEntities: string[]; nameShared?: boolean; editable: boolean }) {
   const router = useRouter();
   const [names, setNames] = useState(aliases);
   const [domains, setDomains] = useState(ownedDomains);
-  const [saved, setSaved] = useState({ names: aliases, domains: ownedDomains });
+  const [shared, setShared] = useState(nameShared);
+  const [saved, setSaved] = useState({ names: aliases, domains: ownedDomains, shared: nameShared });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
-  const changed = JSON.stringify([names, domains]) !== JSON.stringify([saved.names, saved.domains]);
+  const changed = JSON.stringify([names, domains, shared]) !== JSON.stringify([saved.names, saved.domains, saved.shared]);
 
   async function save() {
     setBusy(true); setMessage(null);
     try {
       const response = await fetch(`/api/v1/competitive-intelligence/companies/${encodeURIComponent(companyId)}/identity`, {
-        method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ aliases: names, ownedDomains: domains }),
+        method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ aliases: names, ownedDomains: domains, nameShared: shared }),
       });
-      const data = await response.json().catch(() => ({})) as { error?: string; aliases?: string[]; ownedDomains?: string[] };
+      const data = await response.json().catch(() => ({})) as { error?: string; aliases?: string[]; ownedDomains?: string[]; nameShared?: boolean };
       if (!response.ok) throw new Error(data.error ?? "The names and domains could not be saved.");
       // Show what was kept: a pasted address becomes its domain, repeats and blanks are dropped.
-      const kept = { names: data.aliases ?? names, domains: data.ownedDomains ?? domains };
-      setNames(kept.names); setDomains(kept.domains); setSaved(kept);
+      const kept = { names: data.aliases ?? names, domains: data.ownedDomains ?? domains, shared: data.nameShared ?? shared };
+      setNames(kept.names); setDomains(kept.domains); setShared(kept.shared); setSaved(kept);
       setMessage({ tone: "ok", text: "Saved." });
       router.refresh();
     } catch (error) { setMessage({ tone: "error", text: error instanceof Error ? error.message : "The names and domains could not be saved." }); }
@@ -77,6 +78,13 @@ export function CompanyIdentityCard({ companyId, aliases, ownedDomains, legalEnt
     <div className="grid gap-3 text-sm">
       <ChipList label="Also known as" items={names} onChange={setNames} placeholder="Add a name, for example the brand before a rename" splitOnSpaces={false} disabled={!editable || busy} />
       <ChipList label="Other domains it owns" items={domains} onChange={setDomains} placeholder="Add domains, for example ctrlprint.com" splitOnSpaces disabled={!editable || busy} />
+      <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-0.5" checked={shared} disabled={!editable || busy} onChange={(event) => setShared(event.target.checked)} />
+        <span>
+          Other organisations share this name
+          <span className="block text-xs text-ink-muted">A match by name alone is then not enough. A file, email or mention is tied to this company only when it also carries one of its domains, and a page on another site is never confirmed as this company's own without a person checking.</span>
+        </span>
+      </label>
       <p className="text-xs text-ink-muted">
         Pages on these domains count as this company&apos;s own, like its website. A file, email or Slack message that names one of these is matched to this company, and searches use them too.
         {legalEntities.length ? ` Legal entities already counted as names: ${legalEntities.join(", ")}.` : ""}

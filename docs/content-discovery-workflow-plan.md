@@ -200,3 +200,14 @@ Not in this step (steps B and C): remembering look-alikes a person rejects, buil
 - **A page that could not be read is never the suggested answer**: its button reads "I checked it, use it" and is not the primary action.
 
 Not in this step (step C): the shared-name flag and stricter name-only matching and auto-trust. Look-alike memory covers release notes; customer stories and downloads do not use the identity check yet.
+
+## Company identity, step C: a shared name needs more than the name
+
+A company can be marked "Other organisations share this name" under Names and domains (migration `0071_company_name_shared.sql`, column `name_shared`). A name is then not enough:
+
+- **Files, emails and Slack:** a file or email is matched to the company by name only when it also carries one of the company's domains anywhere in it (a link, an address, a footer). Otherwise it is left for a person. A sender on the company's own domain still matches.
+- **Mentions:** another company's evidence counts as naming it only when that evidence also carries one of its domains.
+- **Source identity:** off the company's own domain, a page is never "confirmed" by name, terms and a link back; it stays "ambiguous" for a person to check. The company's own domain is still trusted.
+- **Already in place and unchanged:** only a page on the company's own domain (tier A) is ever added automatically.
+
+Not in this step: suggesting the flag when a look-alike is rejected, and look-alike memory for customer stories and downloads.

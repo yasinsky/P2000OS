@@ -4,8 +4,8 @@ import test from "node:test";
 import { Miniflare } from "miniflare";
 import { loadServerModule } from "./helpers/server-module";
 import { companyCandidateOf, guessCompany } from "../lib/dataset-files";
-import { companyIdentity, excerptNaming, isOwnUrl, namesCompany, nameKey, parseAliases, parseOwnedDomains, registrableHost } from "../lib/competitive-intelligence/company-identity";
-import { trustTier } from "../lib/competitive-intelligence/source-discovery";
+import { carriesOwnDomain, companyIdentity, excerptNaming, isOwnUrl, namesCompany, nameKey, parseAliases, parseOwnedDomains, registrableHost } from "../lib/competitive-intelligence/company-identity";
+import { assessSourceIdentity, trustTier } from "../lib/competitive-intelligence/source-discovery";
 import { rankReleaseNotes, releaseNotesQueries } from "../lib/competitive-intelligence/discovery/release-notes-lane";
 import { ownedDomainTargets, readDirectory, scoreDirectory } from "../lib/competitive-intelligence/discovery/customer-cases";
 import { proposeGatedDownloads, type GatedDeps } from "../lib/competitive-intelligence/discovery/gated-downloads-flow";
@@ -157,6 +157,10 @@ test("mentions find other companies' evidence that names the company or another 
     // The old brand's own domain is the company's own page, not a mention by someone else.
     assert.equal(mentions.some((mention) => mention.evidenceId === "no2"), false);
     assert.deepEqual(await loadMentions(db, { id: "v", name: "Vicosight", websiteUrl: "https://vicosight.com/" }).then((rows) => rows.map((row) => row.evidenceId)), ["m2"], "without the other name only the company's own name is searched");
+    // A shared name: the page must also carry one of the company's domains. m2 names Vicosight with no domain; sh1 has one.
+    await add("sh1", "w", "Rated", "https://workiva.com/rated", "Vicosight is well rated. More at vicosight.com/reviews for details.");
+    assert.deepEqual(await loadMentions(db, { id: "v", name: "Vicosight", websiteUrl: "https://vicosight.com/", nameShared: true }).then((rows) => rows.map((row) => row.evidenceId)), ["sh1"]);
+    await db.prepare("INSERT INTO ci_evidence_archive (evidence_id, archived_at) VALUES ('sh1', 'x')").run();
     // A legal entity named with its suffix finds pages that use the plain name: this is how production's Vicosight is set up.
     const legalOnly = await loadMentions(db, { id: "v", name: "Vicosight", websiteUrl: "https://vicosight.com/", legalEntities: ["CtrlPrint AB", "Vicosight AB"] });
     // (no2 sits on ctrlprint.com, which is only the company's own once that domain is declared.)
@@ -181,9 +185,31 @@ test("a company's other names and domains are saved, read back, and default to n
     const repository = new D1CompetitiveIntelligenceRepository(db);
     const before = (await repository.getCompany("v"))!;
     assert.equal(JSON.stringify([before.aliases, before.ownedDomains]), "[[],[]]");
-    await repository.updateCompanyIdentity("v", { aliases: ["CtrlPrint"], ownedDomains: ["ctrlprint.com"] }, "2026-12-02T10:00:00.000Z");
+    await repository.updateCompanyIdentity("v", { nameShared: false, aliases: ["CtrlPrint"], ownedDomains: ["ctrlprint.com"] }, "2026-12-02T10:00:00.000Z");
     const after = (await repository.getCompany("v"))!;
     assert.equal(JSON.stringify([after.aliases, after.ownedDomains, after.updatedAt]), JSON.stringify([["CtrlPrint"], ["ctrlprint.com"], "2026-12-02T10:00:00.000Z"]));
     assert.equal(JSON.stringify((await repository.listCompanies()).find((company) => company.id === "v")!.aliases), '["CtrlPrint"]');
   } finally { await mf.dispose(); }
+});
+
+test("a shared name is not enough: a file is matched to the company only when it also carries one of its domains", () => {
+  const tangelo = { id: "t", name: "Tangelo", websiteUrl: "https://www.tangelo-software.com/", aliases: [] as string[], ownedDomains: [] as string[] };
+  const other = { id: "o", name: "Zeta", websiteUrl: "https://zeta.example/", aliases: [] as string[], ownedDomains: [] as string[] };
+  const bare = { fileName: "notes.md", subject: "Tangelo quantum library", text: "Tangelo ships a new release of its quantum library." };
+  assert.equal(guessCompany([tangelo, other], bare).companyId, "t", "an ordinary company is matched by name");
+  assert.equal(guessCompany([{ ...tangelo, nameShared: true }, other], bare).companyId, null, "a shared name alone is left for a person");
+  const withSite = { ...bare, text: `${bare.text}\nRead more at https://info.tangelo-software.com/pulse` };
+  assert.equal(guessCompany([{ ...tangelo, nameShared: true }, other], withSite).companyId, "t");
+  assert.equal(guessCompany([{ ...tangelo, nameShared: true }, other], { ...bare, senderEmail: "hello@tangelo-software.com" }).companyId, "t", "its own sender domain still counts");
+  assert.equal(carriesOwnDomain({ name: "Tangelo", websiteUrl: "https://www.tangelo-software.com/" }, "see TANGELO-SOFTWARE.com"), true);
+  assert.equal(carriesOwnDomain({ name: "Tangelo", websiteUrl: "https://www.tangelo-software.com/" }, "tangelo.org"), false);
+});
+
+test("off its own domain a page about a shared name is never confirmed, however well it matches", () => {
+  const page = { companyName: "Tangelo", aliases: [], tier: "C" as const, linkedFromOfficial: false, reciprocal: true, title: "Tangelo release notes", text: "Tangelo food banks, donors and reporting for charities", vocabulary: ["food banks", "donors"] };
+  assert.equal(assessSourceIdentity(page).verdict, "confirmed");
+  const shared = assessSourceIdentity({ ...page, nameShared: true });
+  assert.equal(shared.verdict, "ambiguous");
+  assert.match(shared.reasons.at(-1)!, /share this name/);
+  assert.equal(assessSourceIdentity({ ...page, tier: "A", nameShared: true }).verdict, "confirmed", "the company's own domain is still trusted");
 });

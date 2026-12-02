@@ -21,7 +21,7 @@ export function isIdentityConfirmed(source: Pick<CiSource, "registerNote">): boo
 
 /** A short reason when the captured page does not look like this company, otherwise null. */
 export function sourceIdentityMismatch(input: {
-  company: Pick<CiCompany, "name" | "websiteUrl" | "legalEntities"> & Partial<Pick<CiCompany, "aliases" | "ownedDomains">>;
+  company: Pick<CiCompany, "name" | "websiteUrl" | "legalEntities"> & Partial<Pick<CiCompany, "aliases" | "ownedDomains" | "nameShared">>;
   source: Pick<CiSource, "canonicalUrl" | "registerNote">;
   title: string;
   text: string;
@@ -39,6 +39,7 @@ export function sourceIdentityMismatch(input: {
     title: input.title,
     text: input.text,
     vocabulary: input.vocabulary,
+    nameShared: input.company.nameShared,
   });
   if (identity.verdict !== "rejected") return null;
   return `${IDENTITY_MISMATCH_PREFIX} this source may belong to a different organisation than ${input.company.name}. ${identity.reasons.at(-1) ?? ""}`.trim().slice(0, 480);

@@ -195,6 +195,8 @@ export interface IdentityInput {
   text: string;
   /** Terms that say a page is about this company's field. Omitted: the built-in financial-reporting list. Empty: nothing is known, so the page cannot be judged by terms. */
   vocabulary?: readonly string[];
+  /** Other organisations share the company's name: off its own domain a page is never confirmed by name and terms alone. */
+  nameShared?: boolean;
 }
 
 export interface IdentityAssessment {
@@ -242,6 +244,10 @@ export function assessSourceIdentity(input: IdentityInput): IdentityAssessment {
   if (!nameMatch || vocabularyHits === 0) {
     reasons.push(nameMatch ? "Name matches but no category terms: possibly a different company" : "No company name on the page");
     return { score, verdict: "rejected", reasons, aliasCandidate: null };
+  }
+  if (input.nameShared) {
+    reasons.push("Other organisations share this name: check the page is about the right one");
+    return { score, verdict: "ambiguous", reasons, aliasCandidate: null };
   }
   return input.reciprocal
     ? { score, verdict: "confirmed", reasons, aliasCandidate: null }
