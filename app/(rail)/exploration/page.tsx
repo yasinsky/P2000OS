@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
 import { AddEvidenceForm } from "../../../components/competitive-intelligence-actions";
 import { formatCiDate } from "../../../components/competitive-intelligence-ui";
@@ -21,7 +22,7 @@ import { CI_SIGNAL_CLAIM_TYPES, CI_SIGNAL_RELATION_LABELS, CI_SIGNAL_RELATION_TY
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
 import { CI_EVIDENCE_LIBRARY_TAXONOMY } from "../../../lib/competitive-intelligence/types";
 import { resolveView } from "../../../lib/dashboard-format";
-import { ASSISTANT_VIEWS, EXPLORATION_TABS, explorationHref, exactRelationOption, groupByCompany, parseSignalFilters, signalFilterChips, signalsEmptyKind, SIGNALS_PAGE_SIZE, SIGNALS_REFINE_CAP, type ExplorationTab } from "../../../lib/exploration-view";
+import { ASSISTANT_VIEWS, EXPLORATION_TABS, retiredViewRedirect, explorationHref, exactRelationOption, groupByCompany, parseSignalFilters, signalFilterChips, signalsEmptyKind, SIGNALS_PAGE_SIZE, SIGNALS_REFINE_CAP, type ExplorationTab } from "../../../lib/exploration-view";
 import { logFailure } from "../../../lib/monitoring";
 import { personaTerms } from "../../../lib/personas/lens";
 import { getPersonaRepository } from "../../../lib/personas/server";
@@ -33,7 +34,6 @@ import { ResultPagination } from "../../../components/rail/result-pagination";
 import { AssistantPanel } from "../../../components/rail/assistant-panel";
 import { AssistantQuestionsPanel } from "../../../components/rail/assistant-questions-panel";
 import { FrameworksPanel } from "../../../components/rail/frameworks-panel";
-import { GapCheckPanel } from "../../../components/rail/gap-check-panel";
 import { RegulatorsChat } from "../../../components/rail/regulators-chat";
 import { buildQuestions } from "../../../lib/competitive-intelligence/assistant-questions";
 import { GAP_WINDOW_MONTHS, runGapCheck } from "../../../lib/competitive-intelligence/gap-check";
@@ -65,6 +65,8 @@ const processingTone = (status: string): PillTone => (status === "completed" ? "
 
 export default async function ExplorationPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
+  const moved = retiredViewRedirect({ view: single(params.view), scope: single(params.scope) });
+  if (moved) redirect(moved);
   const tab = resolveView(EXPLORATION_TABS, params.tab);
   const scope = single(params.scope);
   const personas = tab === "statements"
@@ -126,8 +128,6 @@ async function StatementsTab({ params, scope, lens }: { params: Record<string, s
   const active = companies.filter((company) => company.status === "active");
   const tracked = active.filter((company) => company.category === "competitor");
   const check = coverage && gapRows ? runGapCheck({ companies: tracked, coverage, rows: gapRows, now }) : null;
-  const inScope = new Set(knowledgeCompanyIds(scope, scopeCompanies, true));
-  const scopedCheck = check ? { ...check, companies: check.companies.filter((company) => inScope.has(company.companyId)) } : null;
   const questions = buildQuestions({ unsure: unsure ?? [], gaps: check?.companies.flatMap((company) => company.gaps) ?? [], answered: answered ?? new Set() });
   const regulators = active.filter((company) => company.category === "industry_governance");
   const chat = (
@@ -157,7 +157,6 @@ async function StatementsTab({ params, scope, lens }: { params: Record<string, s
       views={{
         chat,
         regulators: regulators.length ? <RegulatorsChat regulators={regulators.map((regulator) => ({ id: regulator.id, name: regulator.name }))} /> : <Card><p className="text-sm text-ink-muted">No regulators are tracked yet.</p></Card>,
-        gaps: scopedCheck ? <GapCheckPanel check={scopedCheck} /> : <Unavailable what="The gap check" />,
         questions: <AssistantQuestionsPanel questions={questions} />,
         frameworks: <FrameworksPanel companies={tracked.map((company) => ({ id: company.id, name: company.name, isSelf: company.isSelf }))} />,
       }}

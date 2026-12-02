@@ -5,8 +5,8 @@ import { ASSISTANT_VIEWS, type AssistantView } from "../../lib/exploration-view"
 import { setUrlParam } from "../../lib/url-state";
 import { Tabs } from "./interactive";
 
-// One assistant panel: the evidence and regulator chats plus the gap check, questions and
-// frameworks. Views stay mounted so switching doesn't lose a conversation.
+// One assistant panel: the evidence and regulator chats plus the questions and frameworks.
+// (The gap check lives in Dataset, Sources, Coverage.) Views stay mounted so switching doesn't lose a conversation.
 export function AssistantPanel({ initialView, questionCount, views }: {
   initialView: AssistantView;
   questionCount: number;
@@ -16,7 +16,6 @@ export function AssistantPanel({ initialView, questionCount, views }: {
   const labels: Record<AssistantView, string> = {
     chat: "Ask evidence",
     regulators: "Regulators",
-    gaps: "Gap check",
     questions: questionCount ? `Questions for you (${questionCount})` : "Questions for you",
     frameworks: "Frameworks",
   };

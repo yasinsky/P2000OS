@@ -159,3 +159,15 @@ Not done: correcting a customer or industry by hand, an AI reading for stories t
 ## Fix: existing sources count as covered
 
 A company whose release notes were already monitored (found by the earlier scan, before discovery) showed "Not started", and Find reported "nothing found" because it correctly skips an address that is already a source. Now a monitored release-notes source counts as the lane being covered on the coverage panel (shown as "Monitored", "In your sources"; a person's own decision on the lane still wins), and Find settles the lane with that existing source instead of searching: no search is spent, and a lane stuck on "nothing found" is settled by "Search again". Customer stories does the same when the directory it finds is already a source.
+
+## Consolidation, phase 2: Gap check in Dataset · Sources · Coverage
+
+The gap check (your own company against each tracked competitor, by source class, topic and period, from the last 18 months of stored evidence) is now computed in the Coverage view (`gap-check-server.ts`, using the coverage already loaded there) and shown under "Gaps compared with {your company}", above Content discovery. It respects the company scope filter, keeps the "Research" action (the existing gap search, approval-gated because it costs money), and says "Mark your own company in Dataset, Companies" when none is marked. The Exploration · Ask · Gap check view still exists for now: removing it, redirecting `/exploration?view=gaps`, and merging source-class gaps into the grid are phases 3 and 4.
+
+## Consolidation, phase 3: source-class gaps on the grid
+
+A source-class gap (you hold material in a class and a competitor has none) is now shown once, on the matching cell of "Coverage by source class": a "▲ Research" mark that opens the same approval-gated gap search as the list (a gap only you can answer shows the mark without the action and says so). The list below keeps what the grid cannot show (topics, periods, and classes the grid has no column for) and says how many class gaps are marked above. The grid and the list share one research drawer (`gap-research.tsx`); the Exploration view still works on its own until phase 4 removes it. A legend line explains the mark.
+
+## Consolidation, phase 4: Gap check retired from Exploration
+
+Exploration · Ask now has Ask evidence, Regulators, Questions for you and Frameworks. The Gap check view is gone: its source-class gaps are marks on the Coverage grid and its topic and period gaps are listed beneath it, in Dataset · Sources · Coverage. An old link or bookmark to `/exploration?view=gaps` redirects there and keeps the company scope. "Questions for you" still holds the gaps a search cannot fill, built the same way as before; it links to Coverage for the ones a search can, and Coverage links back to Questions for the ones only you can answer. Deciding discovery items inline in Coverage (phase 5) is not started.
