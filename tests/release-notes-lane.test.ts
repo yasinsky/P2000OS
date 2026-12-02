@@ -188,3 +188,39 @@ test("with nothing known, the search runs as before", async () => {
     assert.deepEqual(result.candidates.map((candidate) => candidate.url), ["https://vicosight.com/changelog"]);
   } finally { await mf.dispose(); }
 });
+
+import { isSinglePost } from "../lib/competitive-intelligence/discovery/release-notes-lane";
+
+test("a single post is not a release-notes section, but sections, listings and versioned release pages are", () => {
+  // Help-center articles and dated slugs are one post each.
+  assert.equal(isSinglePost("https://support.workiva.com/hc/en-us/articles/38012551576084-Release-Notes-May-24-May-30-2025"), true);
+  assert.equal(isSinglePost("https://vicosight.com/blog/release-notes-march-2026"), true);
+  assert.equal(isSinglePost("https://vicosight.com/updates/2026-05"), true);
+  assert.equal(isSinglePost("https://vicosight.com/help/articles/how-to-read-the-changelog"), true);
+  // Sections and listings are what to monitor.
+  assert.equal(isSinglePost("https://support.workiva.com/hc/en-us/sections/360012345678-Release-Notes"), false);
+  assert.equal(isSinglePost("https://www.workiva.com/platform/whats-new"), false);
+  assert.equal(isSinglePost("https://vicosight.com/release-notes"), false);
+  assert.equal(isSinglePost("https://vicosight.com/changelog"), false);
+  // A release page named for a version is not mistaken for a dated post.
+  assert.equal(isSinglePost("https://lucanet.com/en/insights/company-news/lucanet-23-lts-new-features"), false);
+});
+
+test("ranking offers the section and drops the single article that sits beside it", () => {
+  const ranked = rankReleaseNotes([
+    hit("https://support.workiva.com/hc/en-us/sections/360012345678-Release-Notes", "Release Notes – Workiva Support Center", "Workiva release notes"),
+    hit("https://support.workiva.com/hc/en-us/articles/38012551576084-Release-Notes-May-24-May-30-2025", "Release Notes May 24 - May 30, 2025", "Workiva platform release"),
+    hit("https://vicosight.com/release-notes/2026-05", "Vicosight Release Notes May", "Vicosight"),
+  ], { companyName: "Workiva", websiteUrl: "https://www.workiva.com/", existingUrls: new Set<string>() });
+  assert.deepEqual(ranked.map((candidate) => candidate.url), ["https://support.workiva.com/hc/en-us/sections/360012345678-Release-Notes"]);
+});
+
+test("press and news releases are announcements, not release notes, even when they name the company", () => {
+  const tangelo = { companyName: "Tangelo", websiteUrl: "https://tangelo.example/", existingUrls: new Set<string>() };
+  const ranked = rankReleaseNotes([
+    hit("https://www.prnewswire.com/news-releases/healthify-and-tangelo-establish-partnership-to-increase-access", "Healthify and Tangelo establish partnership", "Tangelo"),
+    hit("https://investors.example.com/press-releases/detail/641/first-quarter-results", "Tangelo reports first quarter results", "Tangelo"),
+    hit("https://tangelo.example/releases", "Tangelo releases", "Tangelo"),
+  ], tangelo);
+  assert.deepEqual(ranked.map((candidate) => candidate.url), ["https://tangelo.example/releases"]);
+});

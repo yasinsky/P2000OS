@@ -29,7 +29,8 @@ export interface ReleaseNotesCandidate {
 }
 
 /** Names the pages people use for release notes. Matched on the path, the host and the title. */
-const MARKER = /(release[-_ ]?notes?|change[-_ ]?logs?|what'?s[-_ ]?new|product[-_ ]?updates?|new[-_ ]?features?|releases)/i;
+// "releases" alone names a release list, but "press-releases" and "news-releases" are announcements, not release notes.
+const MARKER = /(release[-_ ]?notes?|change[-_ ]?logs?|what'?s[-_ ]?new|product[-_ ]?updates?|new[-_ ]?features?|(?<!press[-_ ])(?<!news[-_ ])(?<!media[-_ ])releases)/i;
 const MARKER_SEGMENT = /^(release[-_]?notes?|change[-_]?logs?|what'?s[-_]?new|whats[-_]?new|product[-_]?updates?|releases)$/i;
 
 /** Hosts that describe or discuss a vendor rather than publish its own notes. */
@@ -63,6 +64,19 @@ export function sectionUrl(url: string): string {
   return parsed.toString().replace(/\/$/, "");
 }
 
+/**
+ * One post, not a section: a help-center article ("/articles/38012-Release-Notes-May-24-May-30-2025") or a page whose name
+ * ends in a date ("release-notes-march-2026"). Monitoring a post watches nothing new, so it is never offered as the place
+ * release notes live. A hit under a release-notes segment is already collapsed to that section before this is asked.
+ */
+export function isSinglePost(url: string): boolean {
+  const path = new URL(url).pathname.replace(/\/+$/, "");
+  const last = decodeURIComponent(path.split("/").pop() ?? "");
+  if (/\/articles?\/[^/]+$/i.test(path)) return true;
+  if (/(release[-_]?notes?|change[-_]?log|what'?s[-_]?new|product[-_]?updates?)[-_].*(?:19|20)\d{2}\b/i.test(last)) return true;
+  return /(?:^|[-_])(?:19|20)\d{2}[-_](?:0?[1-9]|1[0-2])(?:[-_]\d{1,2})?$/.test(last);
+}
+
 const keyOf = (url: string) => sectionUrl(url).toLowerCase().replace(/^https?:\/\/(www\.)?/, "");
 
 interface Context {
@@ -86,6 +100,7 @@ export function scoreHit(hit: RawHit, context: Context): ReleaseNotesCandidate |
   const parsed = new URL(section);
   const host = hostOf(section) ?? "";
   if (isThirdParty(host)) return null;
+  if (isSinglePost(section)) return null;
 
   const reasons: string[] = [];
   let score = 0;
