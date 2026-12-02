@@ -1,4 +1,5 @@
 import { CompanyIdentityCard } from "../../../../../components/rail/company-identity-card";
+import { MentionDismissButton } from "../../../../../components/rail/mention-dismiss-button";
 import { loadMentions } from "../../../../../lib/competitive-intelligence/mentions-server";
 import { workspaceDb } from "../../../../../lib/workspace/server";
 import { DiscoveryCoverage } from "../../../../../components/rail/discovery-coverage";
@@ -203,18 +204,30 @@ export default async function CompanyPage({
         <CompanyIdentityCard companyId={company.id} aliases={company.aliases} ownedDomains={company.ownedDomains} legalEntities={company.legalEntities} nameShared={company.nameShared === true} editable={company.status === "active"} />
         {mentions === null ? <p className="mt-4 text-sm text-ink-muted">Mentions could not be loaded.</p> : (
           <div className="mt-5" id="mentions">
-            <h3 className="text-sm font-medium text-ink">Mentioned in other companies&apos; evidence · {mentions.length}{mentions.length >= 40 ? "+" : ""}</h3>
-            {mentions.length ? (
-              <ul className="mt-2 grid gap-2 text-sm">
-                {mentions.map((mention) => (
-                  <li key={mention.evidenceId}>
-                    <Link prefetch={false} href={`/competitive-intelligence/evidence/${mention.evidenceId}`} className="text-link">{mention.title}</Link>
-                    <span className="text-ink-muted"> · {mention.companyName} · names it as “{mention.matched}”{mention.publishedAt ? ` · ${mention.publishedAt.slice(0, 10)}` : ""}</span>
-                    <p className="mt-0.5 text-ink-muted">“{mention.excerpt}”</p>
-                  </li>
-                ))}
-              </ul>
-            ) : <p className="mt-1 text-sm text-ink-muted">No other company&apos;s evidence names {company.name}{company.aliases.length ? ` or ${company.aliases.join(", ")}` : ""}.</p>}
+            {(() => {
+              const shown = mentions.filter((mention) => !mention.dismissed);
+              const setAside = mentions.filter((mention) => mention.dismissed);
+              const row = (mention: (typeof mentions)[number]) => (
+                <li key={mention.evidenceId}>
+                  <Link prefetch={false} href={`/competitive-intelligence/evidence/${mention.evidenceId}`} className="text-link">{mention.title}</Link>
+                  <span className="text-ink-muted"> · {mention.companyName} · names it as “{mention.matched}”{mention.publishedAt ? ` · ${mention.publishedAt.slice(0, 10)}` : ""}</span>
+                  <p className="mt-0.5 text-ink-muted">“{mention.excerpt}”</p>
+                  {company.status === "active" ? <MentionDismissButton companyId={company.id} evidenceId={mention.evidenceId} dismissed={Boolean(mention.dismissed)} /> : null}
+                </li>
+              );
+              return (
+                <>
+                  <h3 className="text-sm font-medium text-ink">Mentioned in other companies&apos; evidence · {shown.length}{shown.length >= 40 ? "+" : ""}</h3>
+                  {shown.length ? <ul className="mt-2 grid gap-2 text-sm">{shown.map(row)}</ul> : <p className="mt-1 text-sm text-ink-muted">No other company&apos;s evidence names {company.name}{company.aliases.length ? ` or ${company.aliases.join(", ")}` : ""}.</p>}
+                  {setAside.length ? (
+                    <details className="mt-3 text-sm">
+                      <summary className="cursor-pointer text-xs text-ink-muted">Set aside as not about this company · {setAside.length}</summary>
+                      <ul className="mt-2 grid gap-2">{setAside.map(row)}</ul>
+                    </details>
+                  ) : null}
+                </>
+              );
+            })()}
           </div>
         )}
       </Section></div>

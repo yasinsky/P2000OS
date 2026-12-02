@@ -17,10 +17,26 @@ export interface Mention {
   /** The sentence that names the company, from the page's own prose. */
   excerpt: string;
   publishedAt: string | null;
+  /** A person set this page aside as not about the company. It stays out of the list until put back. */
+  dismissed?: boolean;
+}
+
+/** Pages a person set aside for this company. Empty before the migration is applied. */
+async function dismissedIds(db: D1Database, companyId: string): Promise<Set<string>> {
+  try {
+    const { results } = await db.prepare("SELECT evidence_id AS id FROM ci_company_mention_dismissals WHERE company_id = ?").bind(companyId).all<{ id: string }>();
+    return new Set(results.map((row) => row.id));
+  } catch { return new Set(); }
+}
+
+export async function setMentionDismissed(db: D1Database, companyId: string, evidenceId: string, dismissed: boolean, now = new Date().toISOString()): Promise<void> {
+  if (dismissed) await db.prepare("INSERT OR IGNORE INTO ci_company_mention_dismissals (company_id, evidence_id, created_at) VALUES (?, ?, ?)").bind(companyId, evidenceId, now).run();
+  else await db.prepare("DELETE FROM ci_company_mention_dismissals WHERE company_id = ? AND evidence_id = ?").bind(companyId, evidenceId).run();
 }
 
 const MAX_NAMES = 6;
 const SCAN_ROWS = 400;
+const MAX_DISMISSED = 20;
 
 type Row = { id: string; title: string; url: string | null; company_id: string; company_name: string; published_at: string | null; text: string };
 
@@ -36,6 +52,7 @@ export async function loadMentions(db: D1Database, company: CompanyIdentityInput
   names.splice(MAX_NAMES);
   if (!names.length) return [];
   const found = new Map<string, Mention>();
+  const dismissed = await dismissedIds(db, company.id);
   for (const name of names) {
     // The database narrows by the name's first word (plain substring, any case); the whole name is checked below as whole words.
     const word = (nameKey(name).split(" ")[0] ?? "").replace(/[%_]/g, "");
@@ -57,8 +74,10 @@ export async function loadMentions(db: D1Database, company: CompanyIdentityInput
       if (row.url && isOwnUrl(company, row.url)) continue;
       // A shared name proves nothing by itself: the page must also carry one of the company's own domains.
       if (company.nameShared && !carriesOwnDomain(company, `${row.title}\n${row.text}`)) continue;
-      found.set(row.id, { evidenceId: row.id, title: row.title, url: row.url, companyId: row.company_id, companyName: row.company_name, matched: name, excerpt: hit.excerpt, publishedAt: row.published_at });
+      found.set(row.id, { evidenceId: row.id, title: row.title, url: row.url, companyId: row.company_id, companyName: row.company_name, matched: name, excerpt: hit.excerpt, publishedAt: row.published_at, ...(dismissed.has(row.id) ? { dismissed: true } : {}) });
     }
   }
-  return [...found.values()].sort((a, b) => (b.publishedAt ?? "").localeCompare(a.publishedAt ?? "")).slice(0, limit);
+  const all = [...found.values()].sort((a, b) => (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""));
+  // Set-aside pages do not take a place in the list; they follow it, so a person can put one back.
+  return [...all.filter((mention) => !mention.dismissed).slice(0, limit), ...all.filter((mention) => mention.dismissed).slice(0, MAX_DISMISSED)];
 }

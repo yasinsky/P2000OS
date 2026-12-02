@@ -76,6 +76,7 @@ const files = [
   resolve(root, "drizzle/0069_company_lookalikes.sql"),
   resolve(root, "drizzle/0070_company_support_offerings.sql"),
   resolve(root, "drizzle/0071_company_name_shared.sql"),
+  resolve(root, "drizzle/0072_mention_dismissals.sql"),
 ];
 
 // Column-adding migrations cannot be re-run; skip each once its column exists.
@@ -107,6 +108,7 @@ const columnProbes = {
   "0069_company_lookalikes.sql": ["ci_company_lookalikes", "host"],
   "0070_company_support_offerings.sql": ["ci_company_support_offerings", "url_key"],
   "0071_company_name_shared.sql": ["ci_companies", "name_shared"],
+  "0072_mention_dismissals.sql": ["ci_company_mention_dismissals", "evidence_id"],
 };
 
 for (const file of files) {
