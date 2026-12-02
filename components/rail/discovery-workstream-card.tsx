@@ -24,6 +24,8 @@ export interface CardWorkstream {
   candidates: CardCandidate[]; chosen: CardCandidate[]; dismissedReason: string | null; monitoredUrl: string | null;
   survey: CardSurvey | null;
   staleReason: string | null;
+  /** The company's name is already marked as shared with other organisations. */
+  nameShared?: boolean;
 }
 export interface CardSurvey { gated: number; unclear: number; open: number; byTypeLabels: string; pagesRead: number; capped: boolean }
 const SHOWN_FIRST = 3;
@@ -56,6 +58,10 @@ export function DiscoveryWorkstreamCard({ item }: { item: CardWorkstream }) {
   const laneBase = item.lane === "customer_cases" ? "/customer-cases" : "/release-notes";
   const confirm = (url: string) => act(`confirm:${url}`, () => post(`${laneBase}/confirm`, { workstreamId: item.id, url }));
   const lookalike = (url: string, action: "reject" | "restore") => act(`${action}:${url}`, () => post("/release-notes/lookalike", { workstreamId: item.id, url, action }));
+  const markShared = () => act("shared", async () => {
+    const response = await fetch(`/api/v1/competitive-intelligence/companies/${encodeURIComponent(item.companyId)}/identity`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ nameShared: true }) });
+    if (!response.ok) throw new Error(((await response.json().catch(() => ({}))) as { error?: string }).error ?? "The name could not be marked as shared.");
+  });
   const search = () => act("search", () => post(laneBase, { companyId: item.companyId, refresh: true }));
   const searchDownloads = () => act("search", () => post("/gated-downloads", { companyId: item.companyId, refresh: true }));
   const choose = () => act("choose", () => post("/gated-downloads/choose", { workstreamId: item.id, urls: [...picked] }));
@@ -91,7 +97,7 @@ export function DiscoveryWorkstreamCard({ item }: { item: CardWorkstream }) {
           )}
           {item.candidates.some((candidate) => candidate.identity === "lookalike") ? (
             <details className="rounded border border-line p-2">
-              <summary className="cursor-pointer text-xs text-ink-muted">Looks like another organisation · {item.candidates.filter((candidate) => candidate.identity === "lookalike").length}</summary>
+              <summary className="cursor-pointer text-xs text-ink-muted">Looks like another organisation · {item.candidates.filter((candidate) => candidate.identity === "lookalike").length}{item.lane === "release_notes" && !item.nameShared ? " · the name may be shared" : ""}</summary>
               <ul className="mt-2 grid gap-2">
                 {item.candidates.filter((candidate) => candidate.identity === "lookalike").map((candidate) => (
                   <li key={candidate.url} className="text-xs">
@@ -101,6 +107,12 @@ export function DiscoveryWorkstreamCard({ item }: { item: CardWorkstream }) {
                   </li>
                 ))}
               </ul>
+              {item.lane === "release_notes" && !item.nameShared ? (
+                <div className="mt-2 border-t border-line pt-2 text-xs">
+                  <p className="text-ink-muted">Another organisation uses the name {item.companyName}. Marking the name as shared means a match by name alone is no longer enough: files, emails and mentions then also need one of its domains, and a page elsewhere is never confirmed without you.</p>
+                  <Button variant="text" disabled={busy !== null} onClick={() => void markShared()}>{busy === "shared" ? "Saving…" : "Mark the name as shared"}</Button>
+                </div>
+              ) : null}
             </details>
           ) : null}
           <div className="flex flex-wrap items-end gap-2">

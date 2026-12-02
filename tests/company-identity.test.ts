@@ -4,7 +4,7 @@ import test from "node:test";
 import { Miniflare } from "miniflare";
 import { loadServerModule } from "./helpers/server-module";
 import { companyCandidateOf, guessCompany } from "../lib/dataset-files";
-import { carriesOwnDomain, companyIdentity, excerptNaming, isOwnUrl, namesCompany, nameKey, parseAliases, parseOwnedDomains, registrableHost } from "../lib/competitive-intelligence/company-identity";
+import { applyIdentityPatch, carriesOwnDomain, companyIdentity, excerptNaming, isOwnUrl, namesCompany, nameKey, parseAliases, parseOwnedDomains, registrableHost } from "../lib/competitive-intelligence/company-identity";
 import { assessSourceIdentity, trustTier } from "../lib/competitive-intelligence/source-discovery";
 import { rankReleaseNotes, releaseNotesQueries } from "../lib/competitive-intelligence/discovery/release-notes-lane";
 import { ownedDomainTargets, readDirectory, scoreDirectory } from "../lib/competitive-intelligence/discovery/customer-cases";
@@ -212,4 +212,14 @@ test("off its own domain a page about a shared name is never confirmed, however 
   assert.equal(shared.verdict, "ambiguous");
   assert.match(shared.reasons.at(-1)!, /share this name/);
   assert.equal(assessSourceIdentity({ ...page, tier: "A", nameShared: true }).verdict, "confirmed", "the company's own domain is still trusted");
+});
+
+test("a save that names one field changes only that field; the shared-name flag can be set on its own", () => {
+  const current = { aliases: ["CtrlPrint"], ownedDomains: ["ctrlprint.com"], nameShared: false };
+  assert.deepEqual(applyIdentityPatch(current, { nameShared: true }), { aliases: ["CtrlPrint"], ownedDomains: ["ctrlprint.com"], nameShared: true, rejected: [] });
+  assert.deepEqual(applyIdentityPatch({ ...current, nameShared: true }, { aliases: ["Print Control"] }), { aliases: ["Print Control"], ownedDomains: ["ctrlprint.com"], nameShared: true, rejected: [] });
+  assert.deepEqual(applyIdentityPatch(current, { ownedDomains: ["ctrlprint.net, ctrlprint.se", "nope"] }).ownedDomains, ["ctrlprint.net", "ctrlprint.se"]);
+  assert.deepEqual(applyIdentityPatch(current, { ownedDomains: ["nope"] }).rejected, ["nope"]);
+  assert.equal(applyIdentityPatch(current, { aliases: [] }).aliases.length, 0, "an empty list clears, a missing field keeps");
+  assert.equal(applyIdentityPatch(current, { nameShared: "yes" }).nameShared, false, "only a real boolean changes the flag");
 });
