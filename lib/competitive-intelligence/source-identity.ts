@@ -21,18 +21,18 @@ export function isIdentityConfirmed(source: Pick<CiSource, "registerNote">): boo
 
 /** A short reason when the captured page does not look like this company, otherwise null. */
 export function sourceIdentityMismatch(input: {
-  company: Pick<CiCompany, "name" | "websiteUrl" | "legalEntities">;
+  company: Pick<CiCompany, "name" | "websiteUrl" | "legalEntities"> & Partial<Pick<CiCompany, "aliases" | "ownedDomains">>;
   source: Pick<CiSource, "canonicalUrl" | "registerNote">;
   title: string;
   text: string;
   vocabulary?: readonly string[];
 }): string | null {
   if (isIdentityConfirmed(input.source) || !input.text.trim()) return null;
-  const tier = trustTier({ candidateUrl: input.source.canonicalUrl, websiteUrl: input.company.websiteUrl, linkedFromOfficial: false, reciprocal: false });
+  const tier = trustTier({ candidateUrl: input.source.canonicalUrl, websiteUrl: input.company.websiteUrl, linkedFromOfficial: false, reciprocal: false, ownedHosts: input.company.ownedDomains });
   if (tier === "A") return null;
   const identity = assessSourceIdentity({
     companyName: input.company.name,
-    aliases: input.company.legalEntities,
+    aliases: [...input.company.legalEntities, ...(input.company.aliases ?? [])],
     tier,
     linkedFromOfficial: false,
     reciprocal: false,

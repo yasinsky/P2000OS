@@ -1,10 +1,11 @@
 import { assessSourceIdentity } from "../source-discovery";
 import { conventionalSourceUrls } from "../site-structure";
+import { companyIdentity } from "../company-identity";
 import { CiValidationError, type CiCompany } from "../types";
 import { normalizePublicUrl } from "../validation";
 import type { D1DiscoveryRepository, DiscoveryWorkstream } from "./repository";
 import {
-  RELEASE_NOTES_CADENCE_HOURS, needsProbing, rankReleaseNotes, releaseNotesQueries, ownDomain,
+  RELEASE_NOTES_CADENCE_HOURS, needsProbing, rankReleaseNotes, releaseNotesQueries,
   type RawHit, type ReleaseNotesCandidate,
 } from "./release-notes-lane";
 import type { DiscoveryOrigin } from "./lifecycle";
@@ -16,7 +17,7 @@ import type { DiscoveryOrigin } from "./lifecycle";
 
 export interface ReleaseNotesDeps {
   repository: D1DiscoveryRepository;
-  company: Pick<CiCompany, "id" | "name" | "websiteUrl" | "status">;
+  company: Pick<CiCompany, "id" | "name" | "websiteUrl" | "status"> & Partial<Pick<CiCompany, "aliases" | "ownedDomains" | "legalEntities">>;
   aliases?: string[];
   existingCanonicalUrls: ReadonlySet<string>;
   /** Web search; absent when no search provider is configured. Returns hits, never throws on "no results". */
@@ -33,19 +34,29 @@ export interface ReleaseNotesDeps {
 const MAX_IDENTITY_READS = 4;
 const MAX_PROBES = 3;
 
+/** The company's names and domains: the name and website, plus the other names and domains it declared. */
+function identityOf(deps: ReleaseNotesDeps) {
+  const identity = companyIdentity({ ...deps.company, aliases: [...(deps.company.aliases ?? []), ...(deps.aliases ?? [])] });
+  return { names: identity.names, aliases: identity.names.slice(1), hosts: identity.hosts, ownedDomains: deps.company.ownedDomains ?? [] };
+}
+
+const MAX_SEARCHED_DOMAINS = 3;
+
 async function gatherHits(deps: ReleaseNotesDeps, options: { refresh?: boolean }): Promise<{ hits: RawHit[]; searched: boolean }> {
   const hits: RawHit[] = [];
+  const me = identityOf(deps);
   let searched = false;
   const known = (await deps.knownHits?.().catch(() => [])) ?? [];
   for (const hit of known) hits.push({ ...hit, origin: "known" });
   // A release-notes page on the company's own domain that the scan already found settles what to offer: no search is spent unless asked for.
-  const ownKnown = rankReleaseNotes(hits, { companyName: deps.company.name, aliases: deps.aliases, websiteUrl: deps.company.websiteUrl, existingUrls: deps.existingCanonicalUrls }).some((candidate) => candidate.tier === "A");
+  const ownKnown = rankReleaseNotes(hits, { companyName: deps.company.name, aliases: me.aliases, websiteUrl: deps.company.websiteUrl, ownedDomains: me.ownedDomains, existingUrls: deps.existingCanonicalUrls }).some((candidate) => candidate.tier === "A");
   if (deps.search && (!ownKnown || options.refresh)) {
-    const domain = ownDomain(deps.company.websiteUrl);
-    const queries = releaseNotesQueries(deps.company.name);
+    const queries = releaseNotesQueries(deps.company.name, me.aliases);
+    // The plain search, one under another name the company is known by, and one on each domain it owns.
     const settled = await Promise.allSettled([
       deps.search({ query: queries[0]!, domain: null }),
-      ...(domain ? [deps.search({ query: queries[1]!, domain })] : []),
+      ...(queries[2] ? [deps.search({ query: queries[2], domain: null })] : []),
+      ...me.hosts.slice(0, MAX_SEARCHED_DOMAINS).map((domain) => deps.search!({ query: queries[1]!, domain })),
     ]);
     for (const result of settled) {
       if (result.status !== "fulfilled") continue;
@@ -75,7 +86,7 @@ async function checkIdentity(candidates: ReleaseNotesCandidate[], deps: ReleaseN
     const page = await deps.readPage(candidate.url).catch(() => null);
     if (!page) { checked.push({ ...candidate, identity: "unread", reasons: [...candidate.reasons, "The page could not be read just now"] }); continue; }
     const assessment = assessSourceIdentity({
-      companyName: deps.company.name, aliases: deps.aliases ?? [], tier: candidate.tier,
+      companyName: deps.company.name, aliases: identityOf(deps).aliases, tier: candidate.tier,
       linkedFromOfficial: false, reciprocal: false, title: page.title, text: page.text,
     });
     if (assessment.verdict === "rejected") continue;
@@ -116,7 +127,8 @@ export async function proposeReleaseNotes(deps: ReleaseNotesDeps, options: { ori
     return { workstream: started, candidates: started.proposal as ReleaseNotesCandidate[], reused: true };
   }
   try {
-    const context = { companyName: deps.company.name, aliases: deps.aliases, websiteUrl: deps.company.websiteUrl, existingUrls: deps.existingCanonicalUrls };
+    const me = identityOf(deps);
+    const context = { companyName: deps.company.name, aliases: me.aliases, websiteUrl: deps.company.websiteUrl, ownedDomains: me.ownedDomains, existingUrls: deps.existingCanonicalUrls };
     const { hits } = await gatherHits(deps, options);
     let ranked = rankReleaseNotes(hits, context);
     if (needsProbing(ranked)) ranked = rankReleaseNotes([...hits, ...(await probeConventional(deps))], context);

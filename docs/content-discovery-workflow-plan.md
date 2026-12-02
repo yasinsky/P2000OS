@@ -182,3 +182,13 @@ The workstream cards that wait for a person (confirm what was found, leave out, 
 ## Fix: release-notes candidates are sections, not posts or announcements
 
 Found walking through the production cards: Workiva's single help-center article ("Release Notes May 24 - May 30, 2025") was offered as a candidate, and the scan's press releases (a news-releases address that names the company) could pass as release notes. The finder now drops a single post (a help-center `/articles/…` page, or an address ending in a date) because monitoring a post watches nothing new, and it no longer treats "press-releases" or "news-releases" as release notes. Sections, listings and versioned release pages are still offered.
+## Company identity, step A: other names and other domains
+
+A company is no longer only its name and one website. Each company has "Also known as" names and "Other domains it owns" (migration `0068_company_identity.sql`, edited under "Names and domains" on the company profile). One helper (`company-identity.ts`) gives the names and domains, and everything that attributed things by name or website now uses it:
+
+- **Discovery:** a page on an owned domain is tier A (the company's own), like its website. Release notes, customer stories and downloads search and read those domains too, and release-notes search also runs under another name.
+- **Files, emails, Slack:** a sender on an owned domain, or a file/subject/body naming another name, is matched to the company (the same tie rules apply, so an ambiguous match still asks).
+- **Source register and hand-added source checks:** owned domains are official, and other names count as aliases.
+- **Mentions:** the company profile lists other companies' evidence that names the company or another name it is known by, as whole words. It is read from stored evidence when the page opens, so nothing is written and nothing goes stale. Evidence stays under the company it was collected for; this is a link to it.
+
+Not in this step (steps B and C): remembering look-alikes a person rejects, building the "is this the right company?" vocabulary from the company's own site instead of a fixed list, and the shared-name flag. Filling in Vicosight's alias and domain on production is a data change for you to approve.

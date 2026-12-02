@@ -1,5 +1,5 @@
 import {
-  MAX_FILE_BYTES, contentKey, findDuplicate,
+  MAX_FILE_BYTES, companyCandidateOf, contentKey, findDuplicate,
   type CompanyCandidate, type DuplicateKey, type FileDraft, type ReleaseDraft,
 } from "../dataset-files";
 import { FileConvertError, convertFile } from "../dataset-files-convert";
@@ -57,7 +57,7 @@ export function datasetDeps(): IntakeDeps {
       const { getCiRepository } = await import("../competitive-intelligence/repository");
       return (await getCiRepository().listCompanies())
         .filter((company) => company.status === "active")
-        .map((company) => ({ id: company.id, name: company.name, websiteUrl: company.websiteUrl }));
+        .map(companyCandidateOf);
     },
     async duplicateKeys() {
       const { getCiRepository } = await import("../competitive-intelligence/repository");

@@ -97,7 +97,7 @@ export function directoryTargets(websiteUrl: string, homeHtml: string | null, li
  * (capped, so a huge archive does not drown a tidy one), then how plainly the address names customer stories,
  * then whether the page is on the company's own domain.
  */
-export function scoreDirectory(reading: DirectoryReading, context: { companyName: string; websiteUrl: string | null; existingUrls: ReadonlySet<string> }): DirectoryCandidate | null {
+export function scoreDirectory(reading: DirectoryReading, context: { companyName: string; websiteUrl: string | null; ownedDomains?: readonly string[]; existingUrls: ReadonlySet<string> }): DirectoryCandidate | null {
   if (reading.stories.length < MIN_STORIES) return null;
   if ([...context.existingUrls].some((existing) => sameAddress(existing, reading.url))) return null;
   const last = new URL(reading.url).pathname.split("/").filter(Boolean).pop() ?? "";
@@ -105,7 +105,7 @@ export function scoreDirectory(reading: DirectoryReading, context: { companyName
   let score = Math.min(40, reading.stories.length * 3);
   const weight = SECTION_WEIGHT[last.toLowerCase()] ?? 0;
   if (weight) { score += weight; reasons.push("The address names customer stories"); }
-  const tier = trustTier({ candidateUrl: reading.url, websiteUrl: context.websiteUrl, linkedFromOfficial: false, reciprocal: false });
+  const tier = trustTier({ candidateUrl: reading.url, websiteUrl: context.websiteUrl, linkedFromOfficial: false, reciprocal: false, ownedHosts: context.ownedDomains });
   if (tier === "A") { score += 20; reasons.push("On the company's own domain"); }
   else { score -= 20; reasons.push("Not on the company's own domain"); }
   if (reading.paginated) { score += 4; reasons.push("The list continues on more pages"); }
@@ -125,6 +125,14 @@ export function rankDirectories(candidates: readonly DirectoryCandidate[]): Dire
     if (picked.length >= MAX_CASE_DIRECTORIES) break;
   }
   return picked;
+}
+
+/** The usual customer-story addresses on each other domain the company owns: where an old brand's stories may still live. */
+export function ownedDomainTargets(ownedDomains: readonly string[], websiteUrl: string | null): string[] {
+  const own = websiteUrl ? hostOf(websiteUrl) : null;
+  return ownedDomains
+    .filter((domain) => domain && registrableDomain(domain) !== (own ? registrableDomain(own) : null))
+    .flatMap((domain) => ["/customers", "/case-studies", "/customer-stories"].map((path) => `https://${domain}${path}`));
 }
 
 /** The domain to search within for the company's own stories, or null. */

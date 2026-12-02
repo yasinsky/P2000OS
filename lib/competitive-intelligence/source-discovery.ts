@@ -60,6 +60,8 @@ export function trustTier(input: {
   websiteUrl: string | null;
   linkedFromOfficial: boolean;
   reciprocal: boolean;
+  /** Other domains the company owns (an old brand's site). A page on one is as much its own as a page on its website. */
+  ownedHosts?: readonly string[];
 }): SourceTrustTier {
   const candidate = hostOf(input.candidateUrl);
   const website = input.websiteUrl ? hostOf(input.websiteUrl) : null;
@@ -67,6 +69,7 @@ export function trustTier(input: {
     const root = registrableDomain(website);
     if (candidate === website || candidate === root || candidate.endsWith(`.${root}`)) return "A";
   }
+  if (candidate && input.ownedHosts?.some((owned) => { const root = registrableDomain(owned.toLowerCase().replace(/^www\./, "")); return candidate === root || candidate.endsWith(`.${root}`); })) return "A";
   return input.linkedFromOfficial && input.reciprocal ? "B" : "C";
 }
 

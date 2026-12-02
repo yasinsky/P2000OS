@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { ciErrorResponse } from "@/lib/competitive-intelligence/http";
 import { getCiRepository } from "@/lib/competitive-intelligence/repository";
 import { CiValidationError } from "@/lib/competitive-intelligence/types";
-import { contentKey, findDuplicate } from "@/lib/dataset-files";
+import { companyCandidateOf, contentKey, findDuplicate } from "@/lib/dataset-files";
 import { FileConvertError, convertFile } from "@/lib/dataset-files-convert";
 import { classifyRelease, readManifest } from "@/lib/dataset-files-release";
 import { storeOriginal } from "@/lib/file-assets";
@@ -20,7 +20,7 @@ export async function POST(request: Request) {
     if (!(file instanceof File)) throw new CiValidationError("Choose a file to convert.", "FILE_REQUIRED", 400);
     const companies = (await getCiRepository().listCompanies())
       .filter((company) => company.status === "active")
-      .map((company) => ({ id: company.id, name: company.name, websiteUrl: company.websiteUrl }));
+      .map(companyCandidateOf);
     try {
       const draft = await convertFile(file, companies);
       if (draft.release) {

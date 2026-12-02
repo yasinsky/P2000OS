@@ -1277,6 +1277,8 @@ function companyFixture(): CiCompany {
     name: "Acme",
     slug: "acme",
     legalEntities: ["Acme AB"],
+    aliases: [],
+    ownedDomains: [],
     websiteUrl: "https://example.com/",
     productUrls: ["https://example.com/product"],
     socialUrls: [],
