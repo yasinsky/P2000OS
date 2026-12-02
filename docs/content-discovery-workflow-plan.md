@@ -159,3 +159,7 @@ Not done: correcting a customer or industry by hand, an AI reading for stories t
 ## Fix: existing sources count as covered
 
 A company whose release notes were already monitored (found by the earlier scan, before discovery) showed "Not started", and Find reported "nothing found" because it correctly skips an address that is already a source. Now a monitored release-notes source counts as the lane being covered on the coverage panel (shown as "Monitored", "In your sources"; a person's own decision on the lane still wins), and Find settles the lane with that existing source instead of searching: no search is spent, and a lane stuck on "nothing found" is settled by "Search again". Customer stories does the same when the directory it finds is already a source.
+
+## Consolidation, phase 2: Gap check in Dataset · Sources · Coverage
+
+The gap check (your own company against each tracked competitor, by source class, topic and period, from the last 18 months of stored evidence) is now computed in the Coverage view (`gap-check-server.ts`, using the coverage already loaded there) and shown under "Gaps compared with {your company}", above Content discovery. It respects the company scope filter, keeps the "Research" action (the existing gap search, approval-gated because it costs money), and says "Mark your own company in Dataset, Companies" when none is marked. The Exploration · Ask · Gap check view still exists for now: removing it, redirecting `/exploration?view=gaps`, and merging source-class gaps into the grid are phases 3 and 4.

@@ -11,7 +11,7 @@ const KIND_LABELS: Record<GapKind, string> = { source_class: "Source", content_t
 export function GapCheckPanel({ check }: { check: GapCheck }) {
   const router = useRouter();
   const [research, setResearch] = useState<CompanyGap | null>(null);
-  if (!check.ownName) return <Card><p className="text-sm text-ink-muted">Mark your own company in the Library to compare against it.</p></Card>;
+  if (!check.ownName) return <Card><p className="text-sm text-ink-muted">Mark your own company in Dataset, Companies to compare against it.</p></Card>;
   if (!check.companies.length) return <Card><p className="text-sm text-ink-muted">Add a competitor to compare against {check.ownName}.</p></Card>;
   return (
     <>
