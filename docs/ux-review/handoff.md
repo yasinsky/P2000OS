@@ -17,7 +17,7 @@ Snapshot: 3 December 2026 (Europe/Stockholm). This is the entry point for the ne
    gh pr checks 288
    ```
 
-4. If #288 is still open, review/fix that slice before starting unrelated work on its branch. If it has merged, fetch main, preserve local work, and start the next focused branch from current main. Do not replay the pre-squash navigation commits onto main.
+4. Update, 3 December: #288 has merged (main `779d25c`) and its deploy is green. Start from current main; do not replay pre-squash commits. A populated candidate-recovery walkthrough is recorded in [action feedback](implementation-action-feedback.md#populated-browser-walkthrough-3-december-2026); the fixture is `db/dev-fixture-ux-candidates.sql`.
 
 ## Ownership and exact state
 

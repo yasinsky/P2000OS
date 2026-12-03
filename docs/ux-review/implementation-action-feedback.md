@@ -28,6 +28,15 @@ Candidate review renders the stored Proposed, Accepted or Rejected state after r
 - Final serial verification under Node 22: 58 tests passed, zero failures (`ask-session`, `chat-event-session`, `context-timeline`, `company-dossier`). Changed-file ESLint, migration lint and `git diff --check` passed. Repository-wide TypeScript checking still reports existing diagnostics; the checked output contained no diagnostics in the changed implementation or test files. No production-build claim is made.
 - Full-suite attempts with the default runtime, bounded concurrency and CI's Node 22 runtime encountered Miniflare `fetch failed` errors while applying migrations in fixture setup, before application code ran. The same dossier tests passed in isolation. Those failing/stalled attempts were stopped; no passing full-suite result is claimed for this slice.
 
+## Populated browser walkthrough (3 December 2026)
+
+Local app from the `ux-review-handoff-context` worktree on `http://localhost:3000`, local D1 loaded with `db/dev-fixture.sql` and the new `db/dev-fixture-ux-candidates.sql` (Northwind: one proposed, one accepted, one rejected candidate for request `11111111-1111-4111-8111-111111111111`; Tangelo: a failed run; Reg Authority: no saved run). The request reference was written into tab `sessionStorage` under the panel's `…:events:` key, then the page reloaded. No AI call or external write.
+
+- Recovery rendered each outcome from the database: counts line (1 awaiting review, 1 accepted, 1 rejected, 2 unfinished organisations), Proposed / Accepted / Rejected states, the Tangelo failure message and the "No saved run found" message.
+- Accept via Add to Timeline → Confirm: status changed to Accepted, survived a reload, and its link opened the exact event modal on Context → Timeline (scope retained). Browser Back restored the panel with the updated counts.
+- Findings fixed in this slice: undecided candidates sorted last (now first); decided candidates repeated "Verify occurrence … before acceptance" (now shown only while proposed).
+- Open: the Timeline destination has no in-page "Back to Ask" link (only browser Back); `returnTo` applies to detail routes, so adding it for a top-level section is a navigation-contract decision. Keyboard focus/status announcement, narrow layout, partial-retry in the browser and the Reject path were not exercised.
+
 ## Remaining UX-02 work
 
 Extend this feedback contract to Capture, dossier recomposition and persona proposal save. Broaden browser coverage to populated candidate recovery and review round-trips, mobile layouts and assistive technology. UX-03 still covers review language across the other surfaces. This slice does not close either backlog item in full.
