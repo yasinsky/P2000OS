@@ -43,7 +43,7 @@ const RETURN_LABELS: Array<[RegExp, string]> = [
 ];
 const TAB_LABELS: Record<string, string> = {
   files: "Files", companies: "Companies", regulators: "Regulators", signals: "Signals", evidence: "Evidence",
-  timeline: "Timeline", overview: "Overview", assistant: "Ask", sources: "Sources", personas: "Personas",
+  dossier: "Dossier", dossiers: "Dossiers", documentation: "Documentation", timeline: "Timeline", overview: "Overview", assistant: "Ask", sources: "Sources", personas: "Personas",
 };
 /** A view inside a tab, named only for the tab that has it. */
 const VIEW_LABELS: Record<string, Record<string, string>> = { sources: { coverage: "Coverage" } };

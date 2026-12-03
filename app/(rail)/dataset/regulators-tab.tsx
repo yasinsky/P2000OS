@@ -221,7 +221,7 @@ export async function RegulatorsTab({ params }: { params: Record<string, string 
           </div>
           <div className="space-y-6 lg:col-span-2">
             <UpdateDetail item={selected} connections={connections} scope={single(params.scope)} />
-            {regulators.length ? <ButtonLink href="/exploration?tab=statements&view=regulators">Ask about regulators</ButtonLink> : null}
+            {regulators.length ? <ButtonLink href="/exploration?tab=statements&view=regulators">Ask about regulators in Exploration</ButtonLink> : null}
           </div>
         </div>
         {filters.update && !selected ? <p role="status" className="text-sm text-warning">The selected update is unavailable or hidden by these filters.{canRevealUpdate ? <> <Link prefetch={false} href={regulatorsHref({ update: filters.update, showArchived: true })} className="underline">Show it without update filters</Link>.</> : null}</p> : null}
@@ -291,7 +291,7 @@ function UpdateDetail({ item, connections, scope }: { item: CiGovernanceUpdate |
         <UpdateReviewControls key={`${item.evidenceId}:${item.reviewStatus}:${item.impact}`} evidenceId={item.evidenceId} status={item.reviewStatus} impact={item.impact} />
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
-        <ButtonLink href={`/competitive-intelligence/evidence/${item.evidenceId}`} variant="outlined">Open evidence</ButtonLink>
+        <ButtonLink href={`/competitive-intelligence/evidence/${item.evidenceId}`} variant="outlined">Open evidence in Exploration</ButtonLink>
         {item.insightId ? <ButtonLink href={`/competitive-intelligence/insights/${item.insightId}`} variant="outlined">Open insight</ButtonLink> : null}
         {item.originalUrl ? <a href={item.originalUrl} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center rounded-full px-4 text-sm font-medium text-brand-ink hover:bg-brand-tint">View on source site</a> : null}
       </div>

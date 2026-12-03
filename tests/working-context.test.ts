@@ -133,3 +133,14 @@ test("back labels name Content discovery, Customer stories and the Coverage view
   assert.equal(returnLabel("/dataset?tab=sources"), "Dataset · Sources");
   assert.equal(returnLabel("/dataset?tab=files&view=coverage"), "Dataset · Files", "a view is named only for the tab that has it");
 });
+
+test("dossier versions retain the originating list through an evidence detour", () => {
+  const list = "/context?tab=dossiers&scope=c1&market=0#company-c1";
+  const dossier = workingContextHref("/competitive-intelligence/companies/c1?tab=dossier", list);
+  const version = workingContextHref("/competitive-intelligence/companies/c1?tab=dossier&version=2", dossier);
+  const evidence = workingContextHref("/competitive-intelligence/evidence/e1", version);
+  assert.equal(workingContextHref("/exploration?tab=evidence", evidence, true), version);
+  assert.equal(workingContextHref("/context?tab=dossiers", version, true), list);
+  assert.equal(returnLabel(version), "Company · Dossier");
+  assert.equal(returnLabel(list), "Context · Dossiers");
+});

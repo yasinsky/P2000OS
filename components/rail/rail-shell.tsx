@@ -23,7 +23,11 @@ const sections: { href: string; label: string; match: RegExp }[] = [
   { href: "/settings", label: "Settings", match: /^\/(settings|email-intake|competitive-intelligence\/release-notes)(\/|$)/ },
 ];
 
-export function railSectionFor(pathname: string) {
+export function railSectionFor(pathname: string, params?: Pick<URLSearchParams, "get">) {
+  // Ownership belongs to the view, independently of its return destination.
+  if (/^\/competitive-intelligence\/companies\/[^/]+\/?$/.test(pathname) && params?.get("tab") === "dossier") {
+    return sections.find((section) => section.href === "/context");
+  }
   return sections.find((section) => section.match.test(pathname));
 }
 
@@ -126,7 +130,7 @@ function RailNav() {
   const scopeParam = serializeScope(parseScope(searchParams.get(SCOPE_PARAM)));
   const market = searchParams.get("market");
   const [moreOpen, setMoreOpen] = useState(false);
-  const moreActive = ["/dashboards", "/settings"].includes(railSectionFor(pathname)?.href ?? "");
+  const moreActive = ["/dashboards", "/settings"].includes(railSectionFor(pathname, searchParams)?.href ?? "");
   return (
     <>
     <nav
@@ -135,22 +139,22 @@ function RailNav() {
     >
       <Link prefetch={false} href="/" aria-label="PMM OS home" className="mb-4 hidden size-10 items-center justify-center rounded-xl bg-brand font-medium text-on-brand md:flex">D</Link>
       {navigation.map((item) => (
-        <RailLink key={item.href} {...item} active={railSectionFor(pathname)?.href === item.href} scopeParam={scopeParam} />
+        <RailLink key={item.href} {...item} active={railSectionFor(pathname, searchParams)?.href === item.href} scopeParam={scopeParam} />
       ))}
       <button type="button" aria-haspopup="dialog" aria-expanded={moreOpen} onClick={() => setMoreOpen(true)} className="flex h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[11px] focus-visible:outline-2 focus-visible:outline-brand md:hidden">
         <span aria-hidden="true" className={`flex h-8 w-14 items-center justify-center rounded-full text-lg ${moreActive ? "bg-brand-tint text-brand-ink" : "text-ink-muted"}`}>...</span>
         <span className={moreActive ? "font-medium text-ink" : "text-ink-muted"}>More</span>
       </button>
       <div className="hidden md:mt-auto md:flex md:flex-col md:items-center md:pb-4">
-        <RailLink href="/dashboards" label="Dashboards" icon={icons.dashboards} active={railSectionFor(pathname)?.href === "/dashboards"} scopeParam={scopeParam} />
+        <RailLink href="/dashboards" label="Dashboards" icon={icons.dashboards} active={railSectionFor(pathname, searchParams)?.href === "/dashboards"} scopeParam={scopeParam} />
         <ThemeToggle />
-        <RailLink href="/settings" label="Settings" icon={icons.settings} active={railSectionFor(pathname)?.href === "/settings"} scopeParam={scopeParam} />
+        <RailLink href="/settings" label="Settings" icon={icons.settings} active={railSectionFor(pathname, searchParams)?.href === "/settings"} scopeParam={scopeParam} />
       </div>
     </nav>
     <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title="More navigation">
       <nav aria-label="More destinations" className="flex flex-col gap-2">
-        <Link prefetch={false} href={withScope("/dashboards", scopeParam, market)} onClick={() => setMoreOpen(false)} aria-current={railSectionFor(pathname)?.href === "/dashboards" ? "page" : undefined} className="rounded-lg p-3 text-brand-ink hover:bg-subtle">Dashboards</Link>
-        <Link prefetch={false} href={withScope("/settings", scopeParam, market)} onClick={() => setMoreOpen(false)} aria-current={railSectionFor(pathname)?.href === "/settings" ? "page" : undefined} className="rounded-lg p-3 text-brand-ink hover:bg-subtle">Settings</Link>
+        <Link prefetch={false} href={withScope("/dashboards", scopeParam, market)} onClick={() => setMoreOpen(false)} aria-current={railSectionFor(pathname, searchParams)?.href === "/dashboards" ? "page" : undefined} className="rounded-lg p-3 text-brand-ink hover:bg-subtle">Dashboards</Link>
+        <Link prefetch={false} href={withScope("/settings", scopeParam, market)} onClick={() => setMoreOpen(false)} aria-current={railSectionFor(pathname, searchParams)?.href === "/settings" ? "page" : undefined} className="rounded-lg p-3 text-brand-ink hover:bg-subtle">Settings</Link>
       </nav>
       <ThemeToggle />
     </Modal>
@@ -158,15 +162,19 @@ function RailNav() {
   );
 }
 
-export function RailShell({ companies, scopeAvailable = true, children }: { companies: ScopeCompany[]; scopeAvailable?: boolean; children: ReactNode }) {
+function SectionHeading() {
   const pathname = usePathname();
-  const current = railSectionFor(pathname);
+  const params = useSearchParams();
+  return <>{railSectionFor(pathname, params)?.label ?? "PMM OS"}</>;
+}
+
+export function RailShell({ companies, scopeAvailable = true, children }: { companies: ScopeCompany[]; scopeAvailable?: boolean; children: ReactNode }) {
   return (
     <ToastProvider>
     <div className="rail-app min-h-screen pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0 md:pl-20">
       <Suspense fallback={null}><RailNav /></Suspense>
       <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface/90 px-4 py-3 backdrop-blur md:px-6">
-        <p className="text-lg font-medium text-ink">{current?.label ?? "PMM OS"}</p>
+        <p className="text-lg font-medium text-ink"><Suspense fallback="PMM OS"><SectionHeading /></Suspense></p>
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
           <ActivityIndicator />
           <Suspense fallback={null}><ScopeControl companies={companies} available={scopeAvailable} /></Suspense>

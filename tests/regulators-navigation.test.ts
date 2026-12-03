@@ -190,3 +190,33 @@ test("preview selectors use native pressed buttons, while cadence uses a roving 
   assert.ok(buttons.every((button) => typeof button.props.onKeyDown === "function"));
   assert.deepEqual(changes, []);
 });
+
+test("dossier ownership follows its tab, not its URL prefix or return destination", () => {
+  let pathname = "/competitive-intelligence/companies/c1";
+  let query = "tab=dossier&returnTo=%2Fdataset%3Ftab%3Dcompanies";
+  const { RailShell, railSectionFor } = loadServerModule<typeof import("../components/rail/rail-shell")>(
+    "components/rail/rail-shell.tsx", {
+      "next/link": ({ children, ...props }: { children: ReactNode; href: string }) => createElement("a", props, children),
+      "next/navigation": {
+        usePathname: () => pathname,
+        useSearchParams: () => new URLSearchParams(query),
+        useRouter: () => ({ replace: none }),
+      },
+      "./activity-indicator": { ActivityIndicator: none },
+      "./theme-toggle": { ThemeToggle: none },
+    },
+  );
+  const props: ComponentProps<typeof RailShell> = { companies: [], children: "Dossier content" };
+  const render = () => renderToStaticMarkup(createElement(RailShell, props));
+  for (const q of [query, "tab=dossier", "tab=dossier&version=2"]) {
+    query = q;
+    const html = render();
+    assert.match(html, /href="\/context[^"]*" aria-current="page"/);
+    assert.match(html, /text-lg font-medium text-ink">(?:<!--.*?-->)*Context/);
+  }
+  query = "tab=profile&returnTo=%2Fcontext";
+  assert.match(render(), /href="\/dataset[^"]*" aria-current="page"/);
+  assert.equal(railSectionFor(pathname, new URLSearchParams(query))?.href, "/dataset");
+  pathname += "/briefing";
+  assert.equal(railSectionFor(pathname)?.href, "/context");
+});

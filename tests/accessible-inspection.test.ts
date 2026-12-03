@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ColumnChart } from "../components/rail/charts";
 import { formatUsd } from "../lib/dashboard-format";
 import { loadServerModule } from "./helpers/server-module";
+import { workingContextHref } from "../lib/working-context";
 import type { DatasetFileRow } from "../lib/dataset-files";
 
 const longName = `${"VeryLongUnbrokenFilename".repeat(12)}.pdf`;
@@ -20,7 +21,8 @@ const primitives = loadServerModule<typeof import("../components/rail/primitives
 );
 const files = loadServerModule<typeof import("../components/rail/files-workbench")>(
   "components/rail/files-workbench.tsx", {
-    "next/navigation": { useRouter: () => ({ refresh() {} }) },
+    "next/navigation": { useRouter: () => ({ refresh() {} }), usePathname: () => "/dataset", useSearchParams: () => new URLSearchParams("tab=files&scope=fixture-company") },
+    "./working-context-link": { WorkingContextLink: ({ children, href, currentHref }: { children: ReactNode; href: string; currentHref?: string }) => createElement("a", { href: workingContextHref(href, currentHref ?? "/dataset") }, children) },
     "./primitives": primitives,
   },
 );
@@ -121,4 +123,26 @@ test("column chart scrolls sideways, is keyboard reachable, and prints every val
   assert.match(html, /role="region"[^>]*tabindex="0"[^>]*class="overflow-x-auto/);
   assert.match(html, /min-width:2880px/);
   for (const point of points) assert.ok(html.includes(`>${formatUsd(point.value)}</span>`), `label for ${point.label}`);
+});
+
+
+test("returning Files view restores type, selected preview and its evidence return URL", () => {
+  const html = renderToStaticMarkup(createElement(files.FilesWorkbench, {
+    rows: [...rows, { ...rows[0], id: "other", name: "Other web page", type: "web" }],
+    companies: [], attentionOnly: false, initialType: "pdf", initialFile: "fixture-file", initialPreview: "Metadata",
+  }));
+  assert.match(html, /id="file-fixture-file"/);
+  assert.doesNotMatch(html, /Preview Other web page/);
+  assert.match(html, /value="pdf" selected=""/);
+  assert.match(html, /aria-pressed="true"[^>]*>Metadata/);
+  const href = html.match(/href="([^"]+)"[^>]*>Open evidence and processing details/)?.[1].replaceAll("&amp;", "&");
+  assert.ok(href);
+  const origin = new URL(href, "https://test").searchParams.get("returnTo");
+  assert.ok(origin);
+  const restored = new URL(origin, "https://test");
+  assert.equal(restored.searchParams.get("fileType"), "pdf");
+  assert.equal(restored.searchParams.get("file"), "fixture-file");
+  assert.equal(restored.searchParams.get("preview"), "Metadata");
+  assert.equal(restored.searchParams.get("scope"), "fixture-company");
+  assert.equal(restored.hash, "#file-fixture-file");
 });
