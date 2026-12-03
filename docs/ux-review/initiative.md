@@ -124,4 +124,6 @@ The [validation protocol](research-and-validation.md) defines fixtures, accessib
 
 ## Handoff
 
+Start with the [current implementation handoff](handoff.md) for the committed boundary, validation limits, decision rules and next actions.
+
 Read this brief, the backlog and relevant session moments before implementation. Check the current commit again; historical plans are not proof that an issue is still open. Keep `graph.yaml` and its generated `graph.md` as observed evidence; record any future target graph separately with proposed status. Follow [multi-model collaboration](../multi-model-collaboration.md) for branch ownership, review and CI. Update the backlog with commit, validation and remaining limitations at each completed slice.

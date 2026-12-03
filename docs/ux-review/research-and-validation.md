@@ -6,7 +6,7 @@ This plan distinguishes recorded behavior, inspected implementation, general UX 
 
 Baseline commit: `cc641a5`, 3 December 2026. Three session notes and their timestamped findings underpin [graph.yaml](graph.yaml). All three sessions belong to S1; other graph scenarios have no observed steps. The dossier frame at [16:13 in part 3](sessions/2026-12-03-S1-competitor-move-3/frames/at-1613.jpg) visually corroborates long, full-width rows of text and small inline citations. Live behavior has not been re-tested during this initiative kickoff.
 
-Current code checks narrow the diagnosis:
+The following code checks are the historical kickoff diagnosis at `cc641a5`, not the current implementation state. Navigation and candidate recovery have since changed; consult the [current handoff](handoff.md) and delivery records before treating a row as an open defect.
 
 | Inspected implementation | What it establishes | What still needs validation |
 | --- | --- | --- |

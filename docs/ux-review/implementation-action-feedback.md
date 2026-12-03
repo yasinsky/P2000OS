@@ -1,6 +1,6 @@
 # Timeline candidate action feedback and recovery
 
-3 December 2026. Owner: Codex. Branch: `initiative/ux-action-feedback`, based on main `05321ee`, which merged navigation commit `f5a0b47` through [PR #287](https://github.com/yasinsky/P2000OS/pull/287). Status: first UX-02 implementation slice, not deployed. Find its commit by subject `fix: recover Timeline candidate requests and review outcomes`.
+3 December 2026. Owner: Codex. Branch: `initiative/ux-action-feedback`, based on main `05321ee`, which merged navigation commit `f5a0b47` through [PR #287](https://github.com/yasinsky/P2000OS/pull/287). Status: first UX-02 implementation slice, not deployed. Implementation commit: `d32e96d032a37e921de42fb305ce0eb6dc3a9593`, [PR #288](https://github.com/yasinsky/P2000OS/pull/288). See the [handoff](handoff.md) for current verification and next decisions.
 
 ## Behavior changed
 

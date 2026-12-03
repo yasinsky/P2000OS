@@ -12,7 +12,7 @@ Session shorthand: [part 1](sessions/2026-12-03-S1-competitor-move/session.md), 
 
 Evidence: [silent switch](sessions/2026-12-03-S1-competitor-move/session.md#say-t-1305), [unnoticed link](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-1042), [dossier rail](sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-1816).
 
-Code inspection: `components/rail/rail-shell.tsx` derives ownership from pathname only; company routes match Dataset, including dossier query tabs. `lib/working-context.ts` already validates local return URLs and restores scope, market context and named return labels. Reuse it.
+Kickoff diagnosis (superseded by #287): `components/rail/rail-shell.tsx` derived ownership from pathname only, so dossier query tabs matched Dataset. The merged slice now uses pathname and tab together. `lib/working-context.ts` already validates local return URLs and restores scope, market context and named return labels. Reuse it.
 
 Acceptance: dossier is Context on direct load, refresh and in-app navigation; company profile is Dataset. Cross-section links have descriptive destination labels. Evidence round-trips preserve tab, company, filters, selected record and available scroll anchor. Browser Back/Forward works. Invalid return URLs fall back locally. Cover Dataset Files → evidence → Back and Context dossier → evidence → Back. Include all six expected-missing graph edges in the navigation audit.
 
@@ -22,11 +22,13 @@ Acceptance: dossier is Context on direct load, refresh and in-app navigation; co
 
 Evidence: [candidate start](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-0727), [result uncertainty](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-1206).
 
-Code: `components/rail/chat-timeline-candidates.tsx` already has busy/error state, partial retry and accepted-result handling. Inspect its entry points and persistence before changing it; these controls did not make the observed journey clear.
+Kickoff diagnosis: `components/rail/chat-timeline-candidates.tsx` already had busy/error state, partial retry and transient accepted-result handling, but these did not make the observed journey clear. Commit `d32e96d` in PR #288 adds operation recovery and persisted review outcomes; inspect the delivery record before changing it.
 
 Acceptance: immediate visible start; refresh resumes or retrieves status; success shows counts with units and an exact destination; no results has a distinct explanation. Partial failure identifies saved and unresolved items. Repeated activation/retry creates no duplicate events. Reject and Accept produce different persisted outcomes. Show the authoritative server result, not inferred success from a button becoming enabled. Use accessible status announcements. Extend the contract to Capture, Recompose and persona proposal save.
 
 ### UX-03 Make review language unambiguous — P0 — T3, T6
+
+**Partial overlap with UX-02:** PR #288 labels Proposed and the rejection control in the candidate panel. The cross-surface vocabulary audit and the rest of this item remain open.
 
 Evidence: [Irrelevant looks like a default verdict](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-0926).
 
