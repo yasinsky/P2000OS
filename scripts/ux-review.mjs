@@ -22,6 +22,7 @@ const require = createRequire(import.meta.url);
 const TAGS = ["friction", "lost", "expected", "insight", "noise", "wish"];
 const SCENE_THRESHOLD = Number(process.env.UX_SCENE_THRESHOLD ?? 0.08);
 const MIN_FRAME_GAP_S = 2.5;
+const MAX_FRAME_GAP_S = Number(process.env.UX_MAX_FRAME_GAP ?? 30);
 
 function loadGraph() {
   const yaml = require("js-yaml");
@@ -65,6 +66,20 @@ function sceneFrames(input, framesDir) {
     frames.push({ t, file, kind: "screen" });
   });
   return frames;
+}
+
+// Scene detection misses small UI changes (same layout, new tab), so fill any long gap.
+function fillGaps(input, framesDir, frames, length) {
+  const filled = [...frames];
+  const edges = [...frames.map((f) => f.t), length].sort((a, b) => a - b);
+  let prev = 0;
+  for (const next of edges) {
+    for (let t = prev + MAX_FRAME_GAP_S; t < next - MIN_FRAME_GAP_S; t += MAX_FRAME_GAP_S) {
+      filled.push({ t, file: frameAt(input, framesDir, t, `at-${ts(t).replace(":", "")}.jpg`), kind: "screen" });
+    }
+    prev = next;
+  }
+  return filled.sort((a, b) => a.t - b.t);
 }
 
 function frameAt(input, framesDir, t, name) {
@@ -118,7 +133,7 @@ function ingest(input, scenarioId = "untitled") {
 
   const length = duration(input);
   console.log(`Extracting screen changes from ${basename(input)} (${ts(length)})…`);
-  const frames = sceneFrames(input, framesDir);
+  const frames = fillGaps(input, framesDir, sceneFrames(input, framesDir), length);
   const segments = transcribe(input, workDir);
 
   const tagged = [];
@@ -163,7 +178,7 @@ function ingest(input, scenarioId = "untitled") {
       const m = tagged.find((x) => x.t === s.t);
       const md = m
         ? `<a id="say-${anchor(s.t)}"></a>\n**${ts(s.t)} ${m.tag.toUpperCase()}:** ${s.text}\n\n![${m.tag}](frames/${m.file})\n`
-        : `\`${ts(s.t)}\` ${s.text}\n`;
+        : `<a id="say-${anchor(s.t)}"></a>\n\`${ts(s.t)}\` ${s.text}\n`;
       return { t: s.t, order: 1, md };
     }),
   ].sort((a, b) => a.t - b.t || a.order - b.order);
@@ -235,8 +250,8 @@ function renderGraph() {
     md.push("```mermaid", ...flow, "```", "");
     const frictions = steps.filter((s) => s.friction);
     if (frictions.length) {
-      md.push("| Step | Friction | Clip |", "|---|---|---|");
-      for (const s of frictions) md.push(`| ${s.screen} | ${s.friction} | ${s.clip ? `[clip](${s.clip})` : ""} |`);
+      md.push("| Step | Friction | Wish | Clip |", "|---|---|---|---|");
+      for (const s of frictions) md.push(`| ${s.screen} | ${s.friction} | ${s.wish ?? ""} | ${s.clip ? `[clip](${s.clip})` : ""} |`);
       md.push("");
     }
   }
