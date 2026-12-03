@@ -1,5 +1,6 @@
 import type { AiReasoningRouter } from "../ai-routing/router";
 import type { Statement } from "../statements";
+import type { ChatEventResult } from "../chat-event-session";
 import { normalizeEvidenceText } from "./content";
 import {
   CI_EVENT_CANDIDATES_SCHEMA_VERSION,
@@ -74,13 +75,13 @@ export class CiEventService {
     return company;
   }
 
-  private async operation(input: { operationType: string; companyId: string; stage: string; message: string; resultRoute: string }) {
+  private async operation(input: { id?: string; correlationKey?: string; operationType: string; companyId: string; stage: string; message: string; resultRoute: string }) {
     const createdAt = this.now().toISOString();
     return this.deps.repository.createOperation({
-      id: this.id(),
+      id: input.id ?? this.id(),
       operationType: input.operationType,
       parentOperationId: null,
-      correlationKey: null,
+      correlationKey: input.correlationKey ?? null,
       retryOfId: null,
       companyId: input.companyId,
       sourceId: null,
@@ -396,17 +397,39 @@ export class CiEventService {
     }
   }
 
+  /** Read durable outcomes without invoking AI or changing review decisions. */
+  async chatEventResult(companyId: string, requestId: string): Promise<ChatEventResult> {
+    const operation = await this.deps.repository.getOperationByCorrelationKey(`chat-events:${requestId}:${companyId}`);
+    if (!operation || operation.companyId !== companyId || operation.operationType !== "event_extraction") {
+      return { companyId, operationId: "", status: "not_started", candidates: [], rejections: [] };
+    }
+    const candidates = await this.deps.events.listEvents({ companyIds: [companyId], operationId: operation.id, includeArchived: true });
+    const working = operation.state === "running" || operation.state === "queued";
+    const stale = working && this.now().getTime() - Date.parse(operation.heartbeatAt ?? operation.createdAt) >= 15 * 60_000;
+    const unresolved = stale || ["unresolved", "failed", "stale", "blocked"].includes(operation.state);
+    return {
+      companyId, operationId: operation.id,
+      status: unresolved ? "unresolved" : working ? "running" : candidates.some((event) => event.state === "proposed") ? "proposed" : candidates.length ? "reviewed" : "none",
+      candidates, rejections: [],
+      reason: stale ? "This extraction stopped reporting progress. Saved candidates remain available; retry only the unfinished work." : operation.message,
+    };
+  }
+
   /** A chat run reads only its server-reconstructed excerpts, not whole documents or page metadata dates. */
-  async extractChatEvents(companyId: string, statements: Statement[], question: string) {
+  async extractChatEvents(companyId: string, statements: Statement[], question: string, requestId?: string): Promise<ChatEventResult> {
     const company = await this.activeCompany(companyId);
     if (!statements.length || statements.some((statement) => statement.companyId !== companyId)) {
       throw new CiValidationError("Choose stored excerpts from this organisation.", "EVENT_CHAT_SELECTION_INVALID", 400);
     }
+    const operationId = this.id();
     const operation = await this.operation({
+      id: operationId, correlationKey: requestId ? `chat-events:${requestId}:${companyId}` : undefined,
       operationType: "event_extraction", companyId, stage: "chat_event_extraction",
       message: "Finding Timeline candidates in the selected chat excerpts.",
       resultRoute: `/competitive-intelligence/companies/${companyId}#profile-review`,
     });
+    // The unique correlation key makes simultaneous/replayed requests share one run.
+    if (requestId && operation.id !== operationId) return this.chatEventResult(companyId, requestId);
     try {
       const evidenceIds = [...new Set(statements.map((statement) => statement.evidenceId))];
       const evidence = evidenceIds.map((id) => ({

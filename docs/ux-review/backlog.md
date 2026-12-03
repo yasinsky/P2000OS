@@ -18,6 +18,8 @@ Acceptance: dossier is Context on direct load, refresh and in-app navigation; co
 
 ### UX-02 Show action progress and durable results — P0 — T3
 
+**In progress:** the Timeline candidate slice adds request recovery, replay protection, persisted review outcomes and explicit destinations. See the [implementation and validation record](implementation-action-feedback.md). Capture, recomposition, persona proposals and broader browser/a11y verification remain open.
+
 Evidence: [candidate start](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-0727), [result uncertainty](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-1206).
 
 Code: `components/rail/chat-timeline-candidates.tsx` already has busy/error state, partial retry and accepted-result handling. Inspect its entry points and persistence before changing it; these controls did not make the observed journey clear.

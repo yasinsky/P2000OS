@@ -45,3 +45,5 @@ These are workflow gaps, not all navigation bugs. The observed graph remains unc
 UX-01 remains in progress for a broader audit of cross-section links, browser history across all route variants, narrow-screen and keyboard/screen-reader checks, and exact reading-position restoration in long dossiers. This slice restores dossier version and list context, not arbitrary paragraph scroll position. Bulk checkbox selection in Files remains transient; the persisted selection is the file being previewed.
 
 Next: UX-02 durable action feedback and destination links, then UX-03 review language and UX-04 trust verification before the What changed view. Keep the six positive T7 patterns intact. Update the Notion root's interface notes with the undeployed status; do not rewrite its historical production snapshot.
+
+Follow-up: this slice merged through [PR #287](https://github.com/yasinsky/P2000OS/pull/287) as `05321ee`; CI and the Cloudflare build check passed. The next [Timeline candidate recovery slice](implementation-action-feedback.md) is tracked separately. Live deployment behavior has not been independently verified here.

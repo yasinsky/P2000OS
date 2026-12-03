@@ -1,3 +1,5 @@
+import type { TimelineInput } from "./chat-event-session";
+
 /**
  * Ask keeps the current conversation for this browser tab only (sessionStorage), so a reload or a
  * trip to an evidence page and back resumes it. Nothing is sent to a server. The key carries the
@@ -10,6 +12,7 @@ export interface AskSnapshot<M> {
   messages: M[];
   input: string;
   readingIds: string[] | null;
+  timelineInput?: TimelineInput | null;
 }
 
 export function askSessionKey(workspaceId: string, scope: string | undefined, evidence: string | undefined) {
@@ -21,7 +24,7 @@ type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export function saveAskSession<M>(store: Store | null, key: string, snapshot: AskSnapshot<M>, isIntroOnly: boolean) {
   if (!store) return;
   try {
-    if (isIntroOnly && !snapshot.input) { store.removeItem(key); return; }
+    if (isIntroOnly && !snapshot.input && !snapshot.timelineInput) { store.removeItem(key); return; }
     const trimmed = { ...snapshot, messages: snapshot.messages.slice(-MAX_MESSAGES) };
     const json = JSON.stringify(trimmed);
     if (json.length > MAX_BYTES) return;
@@ -37,6 +40,7 @@ export function loadAskSession<M>(store: Store | null, key: string): AskSnapshot
     const value = JSON.parse(raw) as Partial<AskSnapshot<M>>;
     if (!Array.isArray(value.messages) || !value.messages.length) return null;
     return {
+      ...(value.timelineInput && typeof value.timelineInput.question === "string" && Array.isArray(value.timelineInput.statements) ? { timelineInput: value.timelineInput } : {}),
       messages: value.messages,
       input: typeof value.input === "string" ? value.input : "",
       readingIds: Array.isArray(value.readingIds) ? value.readingIds.filter((id): id is string => typeof id === "string") : null,
