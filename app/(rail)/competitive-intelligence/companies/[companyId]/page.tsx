@@ -119,7 +119,7 @@ export default async function CompanyPage({
   return (
     <div className="page-stack ci-page">
       <DetailHeader
-        back={{ href: `/dataset?tab=companies${company.category === "industry_governance" ? "&category=industry_governance" : ""}`, label: "Companies" }}
+        back={tab === "dossier" ? { href: "/context?tab=dossiers", label: "Dossiers in Context" } : { href: `/dataset?tab=companies${company.category === "industry_governance" ? "&category=industry_governance" : ""}`, label: "Companies" }}
         badges={<Pill tone={company.status === "active" ? "success" : "neutral"}>{company.status === "active" ? "Active" : "Archived"}</Pill>}
         title={company.name}
         description={company.notes || (isRegulator ? "Official updates from this regulator. Every statement stays traceable to its source." : "Evidence-backed competitor profile. Facts and interpretations remain traceable to immutable sources.")}

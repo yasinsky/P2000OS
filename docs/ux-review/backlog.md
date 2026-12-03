@@ -8,6 +8,8 @@ Session shorthand: [part 1](sessions/2026-12-03-S1-competitor-move/session.md), 
 
 ### UX-01 Orient and return — P0 — T5
 
+**In progress:** the first slice implements dossier section ownership, dossier version/citation return paths, Files filter/preview restoration and named regulator destinations. Populated desktop walkthroughs passed. See the [implementation and validation record](implementation-navigation.md) for remaining coverage; UX-01 is not yet closed across every route and viewport.
+
 Evidence: [silent switch](sessions/2026-12-03-S1-competitor-move/session.md#say-t-1305), [unnoticed link](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-1042), [dossier rail](sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-1816).
 
 Code inspection: `components/rail/rail-shell.tsx` derives ownership from pathname only; company routes match Dataset, including dossier query tabs. `lib/working-context.ts` already validates local return URLs and restores scope, market context and named return labels. Reuse it.

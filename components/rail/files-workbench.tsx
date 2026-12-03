@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { SUGGESTED_LABELS, findDuplicate, contentKey, type DatasetFileRow, type FileDraft } from "../../lib/dataset-files";
 import type { ImportableEmail, ImportResult } from "../../lib/dataset-files-import";
@@ -482,20 +482,22 @@ function FormatChip({ emoji, tone = "brand", children }: { emoji: string; tone?:
   );
 }
 
-export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOnly, emailCapture = true, initialFile = null }: { rows: DatasetFileRow[]; archivedRows?: DatasetFileRow[]; companies: Company[]; attentionOnly: boolean; emailCapture?: boolean; initialFile?: string | null }) {
+export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOnly, emailCapture = true, initialFile = null, initialType = "All", initialPreview = null }: { rows: DatasetFileRow[]; archivedRows?: DatasetFileRow[]; companies: Company[]; attentionOnly: boolean; emailCapture?: boolean; initialFile?: string | null; initialType?: string; initialPreview?: PreviewTab | null }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
   const input = useRef<HTMLInputElement>(null);
   const previewId = useId();
   const previewRegion = useRef<HTMLDivElement>(null);
   const filesRegion = useRef<HTMLDivElement>(null);
   const previewTrigger = useRef<HTMLButtonElement | null>(null);
   const focusPreview = useRef(false);
-  const [type, setType] = useState("All");
-  const [attention, setAttention] = useState(attentionOnly);
+  const [type, setType] = useState(typeOptions.some((option) => option.value === initialType) ? initialType : "All");
+  const attention = attentionOnly;
   const [selected, setSelected] = useState<string[]>([]);
   const [active, setActive] = useState<string | null>(initialFile && rows.some((row) => row.id === initialFile) ? initialFile : null);
   // null = the default: Source when the original is stored (or linked), otherwise the Markdown.
-  const [chosenTab, setTab] = useState<PreviewTab | null>(null);
+  const [chosenTab, setTab] = useState<PreviewTab | null>(initialPreview);
   const [previews, setPreviews] = useState<Record<string, Preview | "loading" | "error">>({});
   const [labelOverrides, setLabelOverrides] = useState<Record<string, string[]>>({});
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -540,6 +542,12 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const preview = active ? previews[active] : undefined;
   const hasSource = typeof preview === "object" && Boolean(preview.sourceHtml || preview.originalUrl || preview.asset);
   const tab: PreviewTab = chosenTab ?? (hasSource ? "Source" : "Markdown");
+  const returnParams = new URLSearchParams(params.toString());
+  returnParams.set("tab", "files");
+  if (active) returnParams.set("file", active);
+  if (type !== "All") returnParams.set("fileType", type); else returnParams.delete("fileType");
+  returnParams.set("preview", tab);
+  const fileReturnHref = `${pathname}?${returnParams}${active ? `#file-${active}` : ""}`;
 
   useEffect(() => {
     if (focusPreview.current) {
@@ -758,7 +766,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
     }
     setActive(id);
     setUrlParam("file", id);
-    setTab(null);
+    if (id !== active) { setTab(null); setUrlParam("preview", null); }
     if (previews[id] && previews[id] !== "error") return;
     setPreviews((all) => ({ ...all, [id]: "loading" }));
     try {
@@ -845,12 +853,18 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
                 type="button"
                 aria-pressed={attention}
                 disabled={!attentionCount && !attention}
-                onClick={() => setAttention(!attention)}
+                onClick={() => {
+                  const next = new URL(fileReturnHref, "https://workspace.invalid").searchParams;
+                  next.set("tab", "files");
+                  if (attention) next.delete("attention"); else next.set("attention", "1");
+                  next.delete("page");
+                  router.push(`${pathname}?${next}`);
+                }}
                 className={`mb-0.5 rounded-full px-3 py-1 text-xs font-medium ${attention ? "bg-warning-tint text-warning" : "bg-subtle text-ink-muted hover:text-ink disabled:opacity-50"}`}
               >
                 Files needing attention · {attentionCount}
               </button>
-              <Select label="Type" value={type} onChange={setType} options={typeOptions} />
+              <Select label="Type" value={type} onChange={(value) => { setType(value); setUrlParam("fileType", value === "All" ? null : value); }} options={typeOptions} />
             </div>
           }
         >
@@ -875,7 +889,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
                     const labels = labelsOf(row);
                     const company = companyOf(row.companyId);
                     return (
-                      <tr key={row.id} onClick={(event) => void open(row.id, event.currentTarget.querySelector<HTMLButtonElement>("button[aria-controls]") ?? undefined)} className={`cursor-pointer border-t border-line ${active === row.id ? "bg-brand-tint/60" : "hover:bg-subtle"}`}>
+                      <tr key={row.id} id={`file-${row.id}`} onClick={(event) => void open(row.id, event.currentTarget.querySelector<HTMLButtonElement>("button[aria-controls]") ?? undefined)} className={`cursor-pointer border-t border-line ${active === row.id ? "bg-brand-tint/60" : "hover:bg-subtle"}`}>
                         <td onClick={(event) => event.stopPropagation()}>
                           <input
                             type="checkbox"
@@ -923,9 +937,17 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
             </div>
           ) : (
             <p className="py-8 text-center text-sm text-ink-muted">
-              {rows.length ? "No files match these filters." : "No files yet. Drop an .eml, .pdf, .pptx or .md (release notes with their manifest.json) in Add files below to start the dataset."}
-              {rows.length && (attention || type !== "All") ? (
-                <> <button type="button" onClick={() => { setAttention(false); setType("All"); }} className="text-brand-ink hover:underline">Clear filters</button></>
+              {rows.length || attention || type !== "All" ? "No files match these filters." : "No files yet. Drop an .eml, .pdf, .pptx or .md (release notes with their manifest.json) in Add files below to start the dataset."}
+              {attention || type !== "All" ? (
+                <> <button type="button" onClick={() => {
+                  setType("All");
+                  setUrlParam("fileType", null);
+                  if (attention) {
+                    const next = new URL(fileReturnHref, "https://workspace.invalid").searchParams;
+                    next.delete("attention"); next.delete("fileType"); next.delete("page");
+                    router.push(`${pathname}?${next}`);
+                  }
+                }} className="text-brand-ink hover:underline">Clear filters</button></>
               ) : null}
             </p>
           )}
@@ -942,9 +964,9 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
               }}>Back to file list</Button>
               <h3 className="font-medium [overflow-wrap:anywhere]">{current.name}</h3>
               {current.status === "Unresolved" || current.status === "Failed" ? <div className="space-y-2 rounded border border-warning p-2"><StalledHint kind="analysis" /><RetryAnalysis id={current.id} primary /></div> : null}
-              <WorkingContextLink href={`/competitive-intelligence/evidence/${encodeURIComponent(current.id)}`} className="text-sm text-brand-ink underline">Open evidence and processing details</WorkingContextLink>
+              <WorkingContextLink href={`/competitive-intelligence/evidence/${encodeURIComponent(current.id)}`} currentHref={fileReturnHref} className="text-sm text-brand-ink underline">Open evidence and processing details</WorkingContextLink>
               <FileTile id={current.id} name={current.originalName ?? current.name} type={String(preview && typeof preview === "object" ? preview.metadata.type ?? current.type : current.type)} pages={Number(preview && typeof preview === "object" ? preview.metadata.pages ?? 1 : 1)} asset={preview && typeof preview === "object" ? preview.asset : null} />
-              <Tabs label="Preview" tabs={(["Source", "Markdown", "Metadata"] as const).map((id) => ({ id, label: id }))} value={tab} onChange={setTab} />
+              <Tabs label="Preview" tabs={(["Source", "Markdown", "Metadata"] as const).map((id) => ({ id, label: id }))} value={tab} onChange={(value) => { setTab(value); setUrlParam("preview", value); }} />
               {preview === "loading" || !preview ? <p role="status" className="text-sm text-ink-muted">Loading preview…</p> : null}
               {preview === "error" ? <div><p role="alert" className="text-sm text-danger">The preview could not be loaded.</p><Button variant="outlined" onClick={() => { previewRegion.current?.focus(); void open(current.id); }}>Retry preview</Button></div> : null}
               {preview && typeof preview === "object" ? (

@@ -1,6 +1,6 @@
 # User Experience initiative
 
-Started 3 December 2026. Status: discovery synthesized; implementation planned. Baseline: `cc641a5` on main. Working branch: `initiative/user-experience`. Product owner: Dimmi. Delivery owner: current implementing agent, handed over using the repository collaboration guide.
+Started 3 December 2026. Status: approved; implementation underway. Baseline: `cc641a5` on main. Working branch: `initiative/user-experience`. Product owner: Dimmi. Delivery owner: current implementing agent, handed over using the repository collaboration guide.
 
 PMM OS should help a product marketer see what changed, judge why it matters, and act with evidence. Every screen should make its purpose, current scope, main action and resulting state understandable. The first release must complete the competitor-move job: a concise, cited “so what” ready to copy to Slack.
 
@@ -120,7 +120,7 @@ The observed 21 steps include exploratory detours; they are not a measured optim
 
 For the first release, each scripted S1 run must produce a correct cited summary, locate the accepted event after refresh, identify the active section and return to the same filtered context. No critical dead end, silent failure, lost correction or cross-workspace access is acceptable. Track completion, time to usable summary, unplanned navigation, action-outcome comprehension, correction success and citation correctness. Report counts and sample size, not unjustified percentages from one participant.
 
-The [validation protocol](research-and-validation.md) defines fixtures, accessibility checks, research questions and release evidence. No application behavior has been changed by this initiative kickoff. Implementation, live-browser verification and broader participant research remain delivery work.
+The [validation protocol](research-and-validation.md) defines fixtures, accessibility checks, research questions and release evidence. The first navigation slice is implemented locally; see the [delivery record](implementation-navigation.md). The remaining milestones and broader participant research remain delivery work. Production deployment is not part of this record.
 
 ## Handoff
 
