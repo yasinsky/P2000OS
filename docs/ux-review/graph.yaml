@@ -1,0 +1,98 @@
+# UX flow graph — the single source of truth for the cleanup.
+#
+# screens   = nodes (a route, or a route + tab that behaves like its own screen)
+# edges     = how a user gets from one screen to another, and why
+# scenarios = jobs a PMM does, as an ordered path through screens, ending in an insight
+#
+# status: as-is (seeded from code 2026-12-03) | observed (seen in a session) | to-be (proposed)
+# Friction lives on the scenario step it happened at, with a link to the session clip.
+# Run `node scripts/ux-review.mjs graph` to re-render docs/ux-review/graph.md.
+
+screens:
+  # Rail: Dataset
+  dataset:            { route: /dataset, section: Dataset, purpose: "Tracked companies, sources and their scan state" }
+  dataset.sources:    { route: /dataset?tab=sources, section: Dataset, purpose: "Source register and coverage" }
+  dataset.files:      { route: /dataset?tab=files, section: Dataset, purpose: "Uploaded files workbench" }
+  dataset.regulators: { route: /dataset?tab=regulators, section: Dataset, purpose: "Regulators and regulatory updates" }
+  company:            { route: "/competitive-intelligence/companies/[id]", section: Dataset, purpose: "One company: profile, dossier, partners" }
+  personas:           { route: /personas, section: Dataset, purpose: "Persona library, validation and decision queues" }
+  persona:            { route: "/personas/[id]", section: Dataset, purpose: "One persona" }
+  persona.new:        { route: /personas/new, section: Dataset, purpose: "Persona wizard" }
+  persona.sources:    { route: /personas/sources, section: Dataset, purpose: "Sources feeding personas" }
+  discovery:          { route: /competitive-intelligence/discovery, section: Dataset, purpose: "Start / run discovery for a company" }
+
+  # Rail: Exploration
+  exploration.evidence:   { route: /exploration?tab=evidence, section: Exploration, purpose: "Raw evidence list" }
+  exploration.signals:    { route: /exploration?tab=signals, section: Exploration, purpose: "Market signals" }
+  exploration.statements: { route: /exploration?tab=statements, section: Exploration, purpose: "Claims/statements, incl. regulators view" }
+  evidence:               { route: "/competitive-intelligence/evidence/[id]", section: Exploration, purpose: "One piece of evidence" }
+
+  # Rail: Context
+  context.timeline: { route: /context?tab=timeline, section: Context, purpose: "Context evolution timeline" }
+  context.dossiers: { route: /context?tab=dossiers, section: Context, purpose: "Company / market dossiers" }
+  insight:          { route: "/competitive-intelligence/insights/[id]", section: Context, purpose: "One insight" }
+  brief:            { route: "/competitive-intelligence/briefs/[id]", section: Context, purpose: "One brief" }
+  briefing:         { route: "/competitive-intelligence/companies/[id]/briefing", section: Context, purpose: "Company briefing" }
+  ci.personas:      { route: /competitive-intelligence/personas, section: Context, purpose: "Persona lens on CI" }
+  customer-journey: { route: /customer-journey, section: Context, purpose: "Journey by persona and stage" }
+  customer-stories: { route: /competitive-intelligence/customer-stories, section: Context, purpose: "Customer stories per company" }
+
+  # More: Dashboards / Settings
+  dashboards:   { route: /dashboards, section: Dashboards, purpose: "Usage and operations dashboards" }
+  issues:       { route: /competitive-intelligence/issues, section: Dashboards, purpose: "Review / issue queues" }
+  settings:     { route: /settings, section: Settings, purpose: "Keys, intake, Slack, models" }
+  release-notes: { route: /competitive-intelligence/release-notes, section: Settings, purpose: "Monitored release-notes pages" }
+  onboarding:   { route: /onboarding, section: Onboarding, purpose: "Own-company-first setup, steps 1-5" }
+
+# Edges seeded from hrefs in app/ and components/ (count = how many links in code).
+# Add `observed: true` when you actually used it in a session; `dead_end: true` when you expected a link and found none.
+edges:
+  - { from: rail, to: dataset }
+  - { from: rail, to: exploration.evidence }
+  - { from: rail, to: context.timeline }
+  - { from: rail, to: dashboards }
+  - { from: rail, to: settings }
+  - { from: dataset, to: company, count: 24 }
+  - { from: company, to: discovery, count: 4 }
+  - { from: company, to: customer-stories, count: 2 }
+  - { from: company, to: briefing }
+  - { from: exploration.evidence, to: evidence, count: 28 }
+  - { from: evidence, to: exploration.signals }
+  - { from: evidence, to: exploration.statements }
+  - { from: evidence, to: ci.personas }
+  - { from: insight, to: evidence }
+  - { from: context.timeline, to: insight, count: 5 }
+  - { from: context.dossiers, to: brief, count: 3 }
+  - { from: personas, to: persona, count: 13 }
+  - { from: personas, to: persona.new, count: 3 }
+  - { from: personas, to: persona.sources, count: 3 }
+  - { from: persona, to: customer-journey }
+  - { from: dataset.regulators, to: exploration.statements }
+  - { from: dashboards, to: issues, count: 4 }
+  - { from: issues, to: company }
+  - { from: onboarding, to: dataset }
+  - { from: settings, to: release-notes }
+
+# Scenarios: the jobs you do with your PMM hat on. Each ends in an insight you could act on.
+# Fill `steps` from what you actually did in a session, not what the app intends.
+scenarios:
+  - id: S1-competitor-move
+    job: "A competitor shipped something. What changed and does it matter to us?"
+    insight: "One-paragraph 'so what' I can paste to Slack"
+    steps: []        # e.g. - { screen: dataset, did: "searched for company", friction: "...", clip: "sessions/2026-12-04-S1/session.md#t=00:42" }
+  - id: S2-weekly-scan
+    job: "Monday: what's new across my market since last week?"
+    insight: "Top 3 signals worth a look, with evidence"
+    steps: []
+  - id: S3-battlecard
+    job: "Sales asks for a battlecard against company X"
+    insight: "Brief / briefing I can share"
+    steps: []
+  - id: S4-persona-check
+    job: "Is our persona still right, given new evidence?"
+    insight: "Persona validated or changed, with the evidence that moved it"
+    steps: []
+  - id: S5-first-run
+    job: "New workspace: set up my company and first competitors"
+    insight: "First useful signal within the first session"
+    steps: []

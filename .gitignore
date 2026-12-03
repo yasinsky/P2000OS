@@ -54,3 +54,6 @@ next-env.d.ts
 # Local agent handoff prompts
 docs/email-intake-next-steps-codex-handoff-prompt.md
 .env
+
+# UX review recordings (large, local only)
+/docs/ux-review/inbox/
