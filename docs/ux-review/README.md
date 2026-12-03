@@ -6,7 +6,7 @@ You do the jobs and talk. The tooling turns that into a flow graph plus timed no
 
 1. **Pick a job** from `graph.yaml → scenarios` (or add one). Say it out loud at the start: *"I'm doing S1: a competitor shipped something."*
 2. **Record** — `Cmd+Shift+5` → *Record Entire Screen* → **Options**: Microphone = your mic, Save to = `docs/ux-review/inbox/`. Click Record.
-3. **Do the job like a user.** Don't fix, don't explain the code. Narrate what you're looking for and what you expect. When something happens, say one of these words first, so it gets tagged:
+3. **Do the job like a user.** Don't fix, don't explain the code. Narrate what you're looking for and what you expect. Keep browser DevTools open on the Network tab if you like: failed requests show up in the screenshots (session 1 caught a 400 on Capture that way). Talking naturally is enough, because Claude tags moments from the transcript. If you want a moment flagged for sure, say one of these words:
 
    | Say | Means |
    |---|---|
