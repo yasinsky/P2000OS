@@ -17,7 +17,7 @@ import { WorkingContextLink } from "../working-context-link";
  * evidence it rests on (exact excerpts), its provenance, and the supersession chain.
  * A cluster opens as a short list to pick from.
  */
-export function EventModal({ ids, events, readOnlyCompanyIds, onClose, onPick, onBack, unavailable }: {
+export function EventModal({ ids, events, readOnlyCompanyIds, onClose, onPick, onBack, unavailable, returnTo }: {
   ids: string[] | null;
   events: Map<string, CiEvent>;
   readOnlyCompanyIds: string[];
@@ -27,11 +27,14 @@ export function EventModal({ ids, events, readOnlyCompanyIds, onClose, onPick, o
   onBack?: () => void;
   /** Linked events that could not be opened (missing or not accessible). */
   unavailable?: Set<string>;
+  /** Where the user came from (e.g. the Ask candidate panel); shown only when no event trail is active. */
+  returnTo?: { href: string; label: string };
 }) {
   const single = ids?.length === 1 ? events.get(ids[0]) ?? null : null;
   const title = !ids ? "Event" : single ? single.description : `${ids.length} events`;
   return (
     <Modal open={Boolean(ids)} onClose={onClose} title={title} wide>
+      {!onBack && returnTo ? <a className="mb-3 inline-block text-sm text-brand-ink hover:underline" href={returnTo.href}>← Back to {returnTo.label}</a> : null}
       {onBack ? <button type="button" className="mb-3 text-sm text-brand-ink hover:underline" onClick={onBack}>← Back to the previous event</button> : null}
       {ids && !single ? (
         <ul className="divide-y divide-line">

@@ -144,3 +144,11 @@ test("dossier versions retain the originating list through an evidence detour", 
   assert.equal(returnLabel(version), "Company · Dossier");
   assert.equal(returnLabel(list), "Context · Dossiers");
 });
+
+test("Timeline return destination from Ask is a validated local view with a named label", () => {
+  const back = localViewHref("/exploration?scope=a%2Cb");
+  assert.equal(back, "/exploration?scope=a%2Cb");
+  assert.equal(returnLabel(back as string), "Exploration");
+  assert.equal(localViewHref("https://evil.example/exploration"), null);
+  assert.equal(localViewHref("//evil.example"), null);
+});

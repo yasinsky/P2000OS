@@ -35,7 +35,8 @@ Local app from the `ux-review-handoff-context` worktree on `http://localhost:300
 - Recovery rendered each outcome from the database: counts line (1 awaiting review, 1 accepted, 1 rejected, 2 unfinished organisations), Proposed / Accepted / Rejected states, the Tangelo failure message and the "No saved run found" message.
 - Accept via Add to Timeline → Confirm: status changed to Accepted, survived a reload, and its link opened the exact event modal on Context → Timeline (scope retained). Browser Back restored the panel with the updated counts.
 - Findings fixed in this slice: undecided candidates sorted last (now first); decided candidates repeated "Verify occurrence … before acceptance" (now shown only while proposed).
-- Open: the Timeline destination has no in-page "Back to Ask" link (only browser Back); `returnTo` applies to detail routes, so adding it for a top-level section is a navigation-contract decision. Keyboard focus/status announcement, narrow layout, partial-retry in the browser and the Reject path were not exercised.
+- Decision (product owner, 3 December): add an in-app return. The accepted-event link now carries `returnTo` (Exploration, with the Ask scope); the Timeline tab validates it with `localViewHref`, and the event modal shows "← Back to Exploration" when no event trail is active. Verified in the browser: the link renders, and following it restores the panel with the same counts. `returnTo` is still only honoured for validated local views.
+- Not exercised: keyboard focus/status announcement, narrow layout, partial retry in the browser, and the Reject path.
 
 ## Remaining UX-02 work
 
