@@ -25,7 +25,7 @@ import { CompanyLogo } from "../../../../../components/company-logo";
 import { CompanyProfileCard } from "../../../../../components/rail/company-profile-card";
 import { listCompanyProducts } from "../../../../../lib/competitive-intelligence/company-products";
 import { impactLabel, sourceImpact } from "../../../../../lib/competitive-intelligence/source-impact";
-import { IDENTITY_CONFIRMED_NOTE, isIdentityHeld } from "../../../../../lib/competitive-intelligence/source-identity";
+import { IDENTITY_CONFIRMED_NOTE, isIdentityHeld, sourceRowAction } from "../../../../../lib/competitive-intelligence/source-identity";
 import { companyProfileReviewQueue, reviewCountLabel } from "../../../../../lib/competitive-intelligence/profile-review-queue";
 import {
   EvidenceCard,
@@ -575,7 +575,7 @@ async function SourcesTab({ companyId, active, category }: { companyId: string; 
             editable={active}
             action={(row) => row.kind !== "source"
               ? null
-              : active && isIdentityHeld({ monitoringState: row.monitoringState, registerNote: row.note })
+              : active && sourceRowAction(row) === "held"
                 ? <div className="flex flex-col items-start gap-1">
                     <Badge tone="warning">Held: may be another organisation</Badge>
                     {impacts.get(row.id) ? <span className="text-xs text-ink-muted">{impacts.get(row.id)}</span> : null}
