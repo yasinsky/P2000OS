@@ -28,7 +28,7 @@ Acceptance: immediate visible start; refresh resumes or retrieves status; succes
 
 ### UX-03 Make review language unambiguous — P0 — T3, T6
 
-**Partial overlap with UX-02:** PR #288 labels Proposed and the rejection control in the candidate panel. The cross-surface vocabulary audit and the rest of this item remain open.
+**Partial overlap with UX-02:** PR #288 labels Proposed and the rejection control in the candidate panel. `reviewStatus` now gives one name and a Timeline-presence hint per state (AI, unreviewed / Proposed / Accepted / Rejected); queues in the review queue and Issue Center, trends and thinking points remain to align.
 
 Evidence: [Irrelevant looks like a default verdict](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-0926).
 

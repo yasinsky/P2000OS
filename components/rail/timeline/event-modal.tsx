@@ -72,7 +72,7 @@ function EventDetail({ event, events, onPick, readOnly, unavailable }: { event: 
         <Attribute label="Organisation">{event.companyName}{event.companyIsSelf ? " (you)" : ""}{event.companyArchived ? " · archived" : ""}</Attribute>
         <Attribute label="Type">{CI_EVENT_TYPE_LABELS[event.eventType]}{event.appearanceRole ? ` · ${event.appearanceRole}` : ""}</Attribute>
         <Attribute label="Date">{formatEventDate(event)} <span className="text-ink-muted">({event.datePrecision === "month" ? "month precision" : "exact day"})</span></Attribute>
-        <Attribute label="Review state"><Pill tone={reviewStatus(event).tone}>{reviewStatus(event).label}</Pill>{event.rejectionReason ? <span className="ml-2 text-ink-muted">{event.rejectionReason}</span> : null}</Attribute>
+        <Attribute label="Review state"><Pill tone={reviewStatus(event).tone}>{reviewStatus(event).label}</Pill>{!isAutoFiled(event) && reviewStatus(event).hint ? <span className="ml-2 text-xs text-ink-muted">{reviewStatus(event).hint}</span> : null}{event.rejectionReason ? <span className="ml-2 text-ink-muted">{event.rejectionReason}</span> : null}</Attribute>
         <Attribute label="Origin">{event.origin === "manual" ? "Entered by hand" : "Extracted from evidence"}</Attribute>
         {event.confidence != null ? <Attribute label="Confidence">{event.confidence}/100</Attribute> : null}
       </dl>
