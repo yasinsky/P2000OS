@@ -2,6 +2,10 @@
 
 You do the jobs and talk. The tooling turns that into a flow graph plus timed notes that a coding LLM can build from.
 
+## User Experience initiative
+
+The [User Experience initiative](initiative.md) carries the three S1 sessions into a delivery brief: purpose, proposed journey, priorities and completion criteria. Its [delivery backlog](backlog.md) maps work to evidence and existing code; [research and validation](research-and-validation.md) records supporting guidance, open decisions and the test protocol. The observed graph and session notes remain the evidence baseline; proposed behavior is separate from observed behavior.
+
 ## The loop (one scenario at a time, 10–15 min)
 
 1. **Pick a job** from `graph.yaml → scenarios` (or add one). Say it out loud at the start: *"I'm doing S1: a competitor shipped something."*
