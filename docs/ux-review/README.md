@@ -4,6 +4,8 @@ You do the jobs and talk. The tooling turns that into a flow graph plus timed no
 
 ## User Experience initiative
 
+**Taking over implementation? Start with the [current AI handoff](handoff.md)** for progress, branch/PR state, code contracts, DoD, validation commands and next decisions.
+
 The [User Experience initiative](initiative.md) carries the three S1 sessions into a delivery brief: purpose, proposed journey, priorities and completion criteria. Its [delivery backlog](backlog.md) maps work to evidence and existing code; [research and validation](research-and-validation.md) records supporting guidance, open decisions and the test protocol. The observed graph and session notes remain the evidence baseline; proposed behavior is separate from observed behavior.
 
 ## The loop (one scenario at a time, 10–15 min)

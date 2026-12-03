@@ -6,13 +6,13 @@ import ts from "typescript";
 
 // Execute the actual server module while substituting its runtime I/O boundary.
 // Unstubbed imports load normally, so unexpected dependencies fail the test.
-export function loadServerModule<T>(path: string, stubs: Record<string, unknown> = {}): T {
+export function loadServerModule<T>(path: string, stubs: Record<string, unknown> = {}, globals: Record<string, unknown> = {}): T {
   const exports = {};
   const require = createRequire(resolve(path));
   runInNewContext(ts.transpileModule(readFileSync(path, "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   }).outputText, {
-    exports, console, URL, URLSearchParams, Date, Error, Request, Response, crypto, TextEncoder,
+    exports, console, URL, URLSearchParams, Date, Error, Request, Response, crypto, TextEncoder, ...globals,
     require: (id: string) => {
       if (Object.hasOwn(stubs, id)) return stubs[id];
       // Modules read their database through the workspace layer; a test that stubs

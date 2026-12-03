@@ -3270,6 +3270,12 @@ export class D1CompetitiveIntelligenceRepository {
     return row ? mapOperation(row) : null;
   }
 
+  async getOperationByCorrelationKey(correlationKey: string) {
+    const row = await this.db.prepare(`${operationSelect} WHERE o.correlation_key = ? LIMIT 1`)
+      .bind(correlationKey).first<Row>();
+    return row ? mapOperation(row) : null;
+  }
+
   async getLatestOperationForScan(scanId: string) {
     const row = await this.db.prepare(`
       ${operationSelect}

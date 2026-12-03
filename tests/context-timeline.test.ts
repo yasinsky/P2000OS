@@ -548,7 +548,12 @@ test("chat-selected excerpts persist confidential cited proposals, partial revie
     ] };
     const requests: Record<string, unknown>[] = [];
     const service = make({ execute: async (request: Record<string, unknown> & { taskId: string }) => { requests.push(request); return completed(output).execute(request); } });
-    const run = await service.extractChatEvents("acme", resolved.statements, "What dates matter?");
+    const requestId = "12345678-1234-1234-1234-123456789012";
+    const run = await service.extractChatEvents("acme", resolved.statements, "What dates matter?", requestId);
+    const replay = await service.extractChatEvents("acme", resolved.statements, "What dates matter?", requestId);
+    assert.equal(replay.operationId, run.operationId);
+    assert.equal(requests.length, 1, "replayed requests do not spend another model call");
+    assert.equal((await service.chatEventResult("us", requestId)).status, "not_started", "another organisation cannot read this result");
     assert.equal(requests[0].dataSensitivity, "confidential");
     assert.equal(requests[0].maxCostUsd, 0.08);
     assert.equal((requests[0].input as { evidence: unknown[] }).evidence.length, 8, "chat does not silently truncate to the profile scan's six-document limit");
@@ -577,6 +582,13 @@ test("chat-selected excerpts persist confidential cited proposals, partial revie
     await service.reviewEventCandidates("acme", run.operationId, { itemIds: [effective.id, publication.id], decisions: [{ itemId: effective.id, decision: "accept" }, { itemId: publication.id, decision: "accept" }] });
     assert.equal((await repository.getOperation(run.operationId))?.state, "succeeded");
     await assert.rejects(service.reviewEventCandidates("acme", run.operationId, { itemIds: [effective.id], decisions: [{ itemId: effective.id, decision: "accept" }] }), /pending events/);
+    const recovered = await service.chatEventResult("acme", requestId);
+    assert.equal(recovered.status, "reviewed");
+    assert.equal(recovered.candidates.filter((event) => event.state === "accepted").length, 3);
+    assert.equal(recovered.candidates.find((event) => event.id === release.id)?.state, "rejected");
+    assert.equal(recovered.candidates.find((event) => event.id === edited.edited[0])?.description, "New enterprise pricing");
+    assert.equal(recovered.candidates.some((event) => event.id === month.id), false, "recover the correction, not its superseded proposal");
+    assert.equal(requests.length, 1, "status recovery never invokes AI");
     const stored = await events.listEvents({ states: ["accepted"] });
     assert.equal(stored.length, 3);
     const layout = buildTimelineLayout({ now, companies, events: stored, filters: filters() });
@@ -603,13 +615,21 @@ test("chat event API revalidates scope, statement dismissal, approval and provid
       "@/lib/competitive-intelligence/types": { CiValidationError },
     });
     const post = (patch: Record<string, unknown> = {}) => endpoint.POST(new Request("https://test/chat/events", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: "Find dates", statementIds: ["api-chat#0"], scope: "acme", approved: true, ...patch }) }));
+    assert.equal((await post({ requestId: "invalid" })).status, 400);
+    assert.equal((await endpoint.GET(new Request("https://test/chat/events?requestId=invalid&companyId=acme"))).status, 400);
     assert.equal((await post({ approved: false })).status, 400);
     assert.equal((await post({ scope: "us" })).status, 409);
     assert.equal((await post({ statementIds: ["forged#0"] })).status, 409);
     assert.equal((await post({ statementIds: Array(121).fill("api-chat#0") })).status, 400);
     assert.equal(calls, 0);
-    const response = await post();
+    const requestId = "12345678-1234-1234-1234-123456789012";
+    const response = await post({ requestId });
     assert.equal(response.status, 200);
+    const recovery = await endpoint.GET(new Request(`https://test/chat/events?requestId=${requestId}&companyId=acme&companyId=us`));
+    assert.equal(recovery.headers.get("Cache-Control"), "no-store");
+    same((await recovery.json() as { sets: { status: string }[] }).sets.map((set) => set.status), ["unresolved", "not_started"]);
+    assert.equal((await post({ requestId })).status, 200);
+    assert.equal(calls, 1, "a failed request also requires an explicit new attempt identity to run AI again");
     const body = await response.json() as { sets: { status: string; reason: string }[] };
     assert.equal(body.sets[0].status, "unresolved");
     assert.match(body.sets[0].reason, /Provider unavailable/);
@@ -826,3 +846,37 @@ test("Timeline deep links focus accepted/proposed events beyond Now, widen confl
       assert.equal((await loadContextData({ marketContext: false })).insights.length, 0);
     } finally { await mf.dispose(); }
   });
+
+
+test("concurrent chat requests share one extraction and stale progress can be retrieved without restarting it", async () => {
+  const { mf, repository, make } = await openWorkspace();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let reportStarted!: () => void;
+  const started = new Promise<void>((resolve) => { reportStarted = resolve; });
+  let pending: Promise<unknown> | undefined;
+  try {
+    let calls = 0;
+    const service = make({ execute: async (request: { taskId: string }) => {
+      calls++; reportStarted(); await gate; return completed({ events: [] }).execute(request);
+    } });
+    const selected = deriveStatements([{ id: "ev-1", companyId: "acme", companyName: "Acme", title: "News", content: docs[0].normalizedContent }]);
+    const requestId = "aaaaaaaa-1234-1234-1234-123456789012";
+    const first = service.extractChatEvents("acme", selected, "Find dates", requestId);
+    pending = first;
+    await started;
+    const duplicate = await service.extractChatEvents("acme", selected, "Find dates", requestId);
+    assert.equal(duplicate.status, "running");
+    assert.equal(calls, 1);
+    await repository.updateOperation(duplicate.operationId, { heartbeatAt: "2026-10-19T11:00:00.000Z" });
+    const stale = await service.chatEventResult("acme", requestId);
+    assert.equal(stale.status, "unresolved");
+    assert.match(stale.reason ?? "", /stopped reporting progress/);
+    assert.equal(calls, 1);
+    release();
+    assert.equal((await first).status, "none");
+    assert.equal((await service.chatEventResult("acme", requestId)).status, "none");
+    assert.equal((await service.extractChatEvents("acme", selected, "Find dates", requestId)).status, "none");
+    assert.equal(calls, 1);
+  } finally { release(); await pending; await mf.dispose(); }
+});

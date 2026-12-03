@@ -2,6 +2,7 @@
 
 import { WorkingContextLink as Link } from "./working-context-link";
 import { useEffect, useRef, useState } from "react";
+import type { TimelineInput } from "../../lib/chat-event-session";
 import { browserSessionStore, loadAskSession, saveAskSession } from "../../lib/ask-session";
 import { CI_TAXONOMY } from "../../lib/competitive-intelligence/types";
 import { lensMatches } from "../../lib/personas/lens";
@@ -47,7 +48,7 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
   const [readingIds, setReadingIds] = useState<string[] | null>(null);
   const [task, setTask] = useState<ReadingTask>("question");
   const [suggestTimeline, setSuggestTimeline] = useState(false);
-  const [findTimeline, setFindTimeline] = useState<{ statements: Statement[]; scope?: string; question: string; marketContext: boolean } | null>(null);
+  const [findTimeline, setFindTimeline] = useState<TimelineInput | null>(null);
   const [searchQuestion, setSearchQuestion] = useState<string | null>(null);
   const [rejected, setRejected] = useState<string[]>([]);
   const searchPanel = useRef<HTMLDivElement>(null);
@@ -70,13 +71,13 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
   useEffect(() => {
     if (!sessionKey) return;
     const snapshot = loadAskSession<Message>(browserSessionStore(), sessionKey);
-    if (snapshot) { setMessages(snapshot.messages); setInput(snapshot.input); setReadingIds(snapshot.readingIds); }
+    if (snapshot) { setMessages(snapshot.messages); setInput(snapshot.input); setReadingIds(snapshot.readingIds); setFindTimeline(snapshot.timelineInput ?? null); }
     restored.current = true;
   }, [sessionKey]);
   useEffect(() => {
     if (!sessionKey || !restored.current) return;
-    saveAskSession(browserSessionStore(), sessionKey, { messages, input, readingIds }, messages.length <= 1);
-  }, [sessionKey, messages, input, readingIds]);
+    saveAskSession(browserSessionStore(), sessionKey, { messages, input, readingIds, timelineInput: findTimeline }, messages.length <= 1);
+  }, [sessionKey, messages, input, readingIds, findTimeline]);
   const currentHref = statementReturnHref(returnHref, { q, theme, sentiment: "All", sources: selection });
 
   const companyOf = (id: string) => companies.find((company) => company.id === id);
@@ -233,7 +234,7 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
                     <div className="mt-1 flex flex-wrap gap-1"><Button variant="outlined" onClick={() => { selectForReading(statement.id); setNarrow(false); }}>Use excerpt for reading</Button><Button variant="text" onClick={() => { setRejected((current) => [...current, `${index}:${statement.id}`]); setReadingIds((current) => current === null ? null : current.filter((id) => id !== statement.id)); }}>Reject candidate</Button></div>
                   </div>)}
                 </div> : null}
-                {message.timelineInput ? <ChatTimelineCandidates statements={message.timelineInput.statements} scope={message.timelineInput.scope} marketContext={message.timelineInput.marketContext} question={message.question} autoStart={message.timelineInput.autoStart} /> : null}
+                {message.timelineInput ? <ChatTimelineCandidates sessionKey={sessionKey} statements={message.timelineInput.statements} scope={message.timelineInput.scope} marketContext={message.timelineInput.marketContext} question={message.question} autoStart={message.timelineInput.autoStart} /> : null}
               </div> : null}
             </div>
           ))}
@@ -296,7 +297,7 @@ export function StatementsWorkbench({ sources: initialSources, statements: initi
         </details>
         <div className="mt-3 flex flex-wrap gap-2"><Button variant="outlined" disabled={busy} onClick={() => setSearchQuestion(input)}>Fill a gap with public search</Button><Button variant="outlined" disabled={busy || !plan.statements.length} onClick={() => setFindTimeline({ statements: plan.statements, scope, marketContext, question: input.trim() || "Find dated occurrences, deadlines and effective dates in these selected excerpts." })}>Find timeline candidates</Button></div>
       </Card>
-      {findTimeline ? <Card className="lg:col-span-12"><ChatTimelineCandidates key={JSON.stringify([findTimeline.question, findTimeline.scope, findTimeline.marketContext, findTimeline.statements.map((statement) => statement.id)])} {...findTimeline} /></Card> : null}
+      {findTimeline ? <Card className="lg:col-span-12"><ChatTimelineCandidates sessionKey={sessionKey} key={JSON.stringify([findTimeline.question, findTimeline.scope, findTimeline.marketContext, findTimeline.statements.map((statement) => statement.id)])} {...findTimeline} /></Card> : null}
       {searchQuestion !== null ? <div ref={searchPanel} className="lg:col-span-12"><EvidenceGapSearch key={`${scope}:${marketContext}:${searchQuestion}`} companies={companies.filter((company) => company.status !== "archived" && inScope(company.id))} scope={scope} marketContext={marketContext} initialQuestion={searchQuestion} onCaptured={captured} onClose={() => setSearchQuestion(null)} /></div> : null}
     </div>
   );
