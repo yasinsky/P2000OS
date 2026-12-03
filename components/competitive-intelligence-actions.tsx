@@ -1108,3 +1108,108 @@ export function CopyBriefButton({ markdown }: { markdown: string }) {
     </button>
   );
 }
+
+type CaptureOutcome = { status: "not_started" | "running" | "stale" | "failed" | "blocked" | "unchanged" | "captured"; message?: string; evidenceId?: string | null; error?: string; code?: string };
+const captureKey = (sourceId: string) => `capture-source:v1:${sourceId}`;
+function captureStore() { try { return typeof window === "undefined" ? null : window.sessionStorage; } catch { return null; } }
+const readCaptureId = (sourceId: string) => { try { return captureStore()?.getItem(captureKey(sourceId)) ?? null; } catch { return null; } };
+const saveCaptureId = (sourceId: string, id: string) => { try { captureStore()?.setItem(captureKey(sourceId), id); } catch { /* the server outcome is still authoritative */ } };
+const clearCaptureId = (sourceId: string) => { try { captureStore()?.removeItem(captureKey(sourceId)); } catch { /* nothing to clear */ } };
+
+/**
+ * Capture a source now. The request reference is saved before the POST, so a lost response, a
+ * refresh or a repeated click reads the saved outcome instead of scanning twice. The message
+ * says what actually happened (new evidence, unchanged, still running, blocked, failed) and
+ * links the exact evidence.
+ */
+export function CaptureSourceButton({ sourceId, label = "Capture", className = "button secondary" }: { sourceId: string; label?: string; className?: string }) {
+  const router = useRouter();
+  const toast = useToast();
+  const base = `/api/v1/competitive-intelligence/sources/${encodeURIComponent(sourceId)}/scan`;
+  const [pending, setPending] = useState(false);
+  const [outcome, setOutcome] = useState<CaptureOutcome | null>(null);
+  const [fix, setFix] = useState<ProblemFix | undefined>(undefined);
+  const [watch, setWatch] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  async function status(id: string): Promise<CaptureOutcome | null> {
+    try {
+      const response = await fetch(`${base}?requestId=${encodeURIComponent(id)}`, { cache: "no-store" });
+      return response.ok ? await response.json() as CaptureOutcome : null;
+    } catch { return null; }
+  }
+
+  useEffect(() => {
+    const id = watch ?? readCaptureId(sourceId);
+    if (!id) return;
+    let live = true;
+    const tick = async () => {
+      const result = await status(id);
+      if (!live) return;
+      if (!result) { setOutcome({ status: "failed", message: "The saved capture status could not be read. Earlier evidence is unchanged." }); return; }
+      if (result.status === "not_started") { setOutcome(null); return; }
+      setOutcome(result);
+      if (result.status === "running") timer.current = setTimeout(() => void tick(), 5000);
+      else router.refresh();
+    };
+    void tick();
+    return () => { live = false; if (timer.current) clearTimeout(timer.current); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- status only closes over the stable endpoint
+  }, [watch, sourceId, router]);
+
+  async function capture() {
+    setPending(true); setOutcome(null); setFix(undefined);
+    try {
+      let id = readCaptureId(sourceId);
+      const prior = id ? await status(id) : null;
+      if (id && prior?.status === "running") { setOutcome(prior); setWatch(id); return; }
+      // Reuse the reference only when the server never saw it (a lost request); otherwise this is a new capture.
+      if (!id || prior?.status !== "not_started") id = crypto.randomUUID();
+      saveCaptureId(sourceId, id);
+      window.dispatchEvent(new Event("ci-operations-refresh"));
+      let result: CaptureOutcome;
+      try {
+        const response = await fetch(base, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ requestId: id }) });
+        const body = await response.json() as CaptureOutcome & ActionResult;
+        if (!response.ok) {
+          setFix(failureFix(body));
+          setOutcome({ status: "failed", message: actionFailureMessage(body) });
+          return;
+        }
+        result = body;
+      } catch {
+        // The response was lost: ask the server what happened instead of guessing.
+        const recovered = await status(id);
+        if (!recovered || recovered.status === "not_started") { setOutcome({ status: "failed", message: "The request did not complete and nothing was saved. Try again." }); return; }
+        result = recovered;
+      }
+      if (result.status === "running") { setOutcome(result); setWatch(id); return; }
+      setOutcome(result);
+      if (result.status === "captured" || result.status === "unchanged") {
+        clearCaptureId(sourceId); // the evidence itself is now the durable result
+        toast?.show({ message: result.status === "captured" ? "New evidence collected." : "Source checked; nothing changed.", tone: "success" });
+      }
+      router.refresh();
+    } finally {
+      setPending(false);
+      window.dispatchEvent(new Event("ci-operations-refresh"));
+    }
+  }
+
+  const failed = outcome && (outcome.status === "failed" || outcome.status === "blocked" || outcome.status === "stale");
+  const evidence = outcome?.evidenceId ? <> <WorkingContextLink prefetch={false} className="text-link" href={`/competitive-intelligence/evidence/${encodeURIComponent(outcome.evidenceId)}`}>Open evidence →</WorkingContextLink></> : null;
+  return (
+    <div className="ci-inline-action">
+      <button type="button" className={className} disabled={pending || outcome?.status === "running"} onClick={() => void capture()}>
+        {pending ? "Capturing…" : outcome?.status === "running" ? "Capturing, checking status…" : failed ? "Capture again" : label}
+      </button>
+      <p role="status" aria-live="polite" className={outcome ? `ci-form-message ci-form-message--${failed ? "error" : "success"}` : undefined}>
+        {outcome?.status === "captured" ? <>New evidence collected.{evidence}</>
+          : outcome?.status === "unchanged" ? <>Checked: the source is unchanged since its last capture, so no new evidence was added.{evidence}</>
+          : outcome?.status === "running" ? "Capture is running. This page checks every five seconds."
+          : outcome ? <>{outcome.message ?? outcome.error ?? "The capture did not finish."}{fix ? <>{" "}<WorkingContextLink prefetch={false} href={fix.href} className="text-link">{fix.label} →</WorkingContextLink></> : null}</>
+          : null}
+      </p>
+    </div>
+  );
+}

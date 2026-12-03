@@ -12,6 +12,7 @@ import { notFound } from "next/navigation";
 import {
   AddSourceForm,
   ApiActionButton,
+  CaptureSourceButton,
   CompanyEditGate,
   CompanyProfileForm,
   CompanyLogoForm,
@@ -584,7 +585,7 @@ async function SourcesTab({ companyId, active, category }: { companyId: string; 
                     <ApiActionButton endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/register`} method="PATCH" body={{ monitoringState: "monitor", registerNote: IDENTITY_CONFIRMED_NOTE }} pendingLabel="Saving…" success="Source confirmed; capture resumes.">This is the right organisation</ApiActionButton>
                   </div>
                 : active
-                ? <ApiActionButton endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/scan`} pendingLabel="Capturing…" success="Source check completed.">Capture now</ApiActionButton>
+                ? <CaptureSourceButton sourceId={row.id} label="Capture now" />
                 : <Badge tone="neutral">Suspended</Badge>}
           />
         ) : <Unavailable what="The source register" />}

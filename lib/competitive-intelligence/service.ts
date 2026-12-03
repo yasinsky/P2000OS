@@ -141,6 +141,11 @@ function safeHost(url: string) {
 const NEW_PAGES_PER_SCAN = 5;
 const NEW_PAGE_IMPORT_ROUTE = "/competitive-intelligence/evidence#capture";
 
+export type SourceScanOutcome = {
+  status: "not_started" | "running" | "stale" | "failed" | "blocked" | "unchanged" | "captured";
+  operationId: string | null; evidenceId: string | null; message: string; code?: string;
+};
+
 export class CompetitiveIntelligenceService {
   private readonly repository: D1CompetitiveIntelligenceRepository;
   private readonly fetcher?: FetchLike;
@@ -163,6 +168,7 @@ export class CompetitiveIntelligenceService {
   }
 
   private async beginOperation(input: {
+    id?: string;
     operationType: string;
     companyId?: string | null;
     sourceId?: string | null;
@@ -176,7 +182,7 @@ export class CompetitiveIntelligenceService {
   }) {
     const createdAt = this.now().toISOString();
     return this.repository.createOperation({
-      id: this.id(),
+      id: input.id ?? this.id(),
       operationType: input.operationType,
       parentOperationId: null,
       correlationKey: input.correlationKey ?? null,
@@ -1859,7 +1865,24 @@ export class CompetitiveIntelligenceService {
     return { recorded: true, terminal };
   }
 
-  async scanSource(sourceId: string, options: { userInitiated?: boolean } = {}) {
+  /** Read the durable outcome of one Capture request without scanning or calling any provider. */
+  async sourceScanResult(sourceId: string, requestId: string): Promise<SourceScanOutcome> {
+    const operation = await this.repository.getOperationByCorrelationKey(`source-scan:${requestId}:${sourceId}`);
+    if (!operation || operation.sourceId !== sourceId || operation.operationType !== "source_collection") {
+      return { status: "not_started", operationId: null, evidenceId: null, message: "No saved capture was found for this request." };
+    }
+    const base = { operationId: operation.id, evidenceId: operation.evidenceId ?? null, message: operation.message, code: operation.safeErrorCode ?? undefined };
+    if (operation.state === "queued" || operation.state === "running") {
+      const stale = this.now().getTime() - Date.parse(operation.heartbeatAt ?? operation.createdAt) >= 15 * 60_000;
+      return stale
+        ? { ...base, status: "stale", message: "This capture stopped reporting progress. Earlier evidence is unchanged; capture again to retry." }
+        : { ...base, status: "running" };
+    }
+    if (operation.state === "succeeded") return { ...base, status: operation.stage === "unchanged" ? "unchanged" : "captured" };
+    return { ...base, status: operation.state === "blocked" ? "blocked" : "failed" };
+  }
+
+  async scanSource(sourceId: string, options: { userInitiated?: boolean; requestId?: string } = {}): Promise<SourceScanOutcome | { status: "unchanged" | "captured"; evidenceId: string | null; operationId: string }> {
     const source = await this.repository.getSource(sourceId);
     if (!source) {
       throw new CiValidationError("Source not found.", "SOURCE_NOT_FOUND", 404);
@@ -1871,14 +1894,19 @@ export class CompetitiveIntelligenceService {
         409,
       );
     }
+    const operationId = this.id();
     const operation = await this.beginOperation({
+      id: operationId,
       operationType: "source_collection",
       companyId: source.companyId,
       sourceId,
+      correlationKey: options.requestId ? `source-scan:${options.requestId}:${sourceId}` : null,
       stage: "queued",
       message: "Source collection is queued in this request.",
       resultRoute: `/competitive-intelligence/companies/${source.companyId}`,
     });
+    // The unique correlation key makes a replayed or simultaneous Capture share one run.
+    if (options.requestId && operation.id !== operationId) return this.sourceScanResult(sourceId, options.requestId);
     const startedAt = this.now().toISOString();
     await this.repository.updateOperation(operation.id, {
       state: "running",

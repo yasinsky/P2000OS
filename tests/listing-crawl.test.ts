@@ -167,3 +167,30 @@ test("a new post is read right after the scan that finds it; an unreadable one b
     await f.mf.dispose();
   }
 });
+
+const SCAN_REQUEST = "55555555-5555-4555-8555-555555555555";
+
+test("a replayed Capture request shares one run and reports the saved outcome without fetching", async () => {
+  const f = await open(html(`<h1>Blog</h1>${[1, 2].map(card).join("")}`));
+  try {
+    assert.equal((await f.service.sourceScanResult(f.source.id, SCAN_REQUEST)).status, "not_started");
+    const first = await f.service.scanSource(f.source.id, { requestId: SCAN_REQUEST });
+    assert.equal(first.status, "captured");
+    const fetched = f.requested.length;
+    const replay = await f.service.scanSource(f.source.id, { requestId: SCAN_REQUEST });
+    assert.equal(replay.status, "captured");
+    assert.equal(replay.operationId, first.operationId);
+    assert.equal(replay.evidenceId, first.evidenceId);
+    assert.equal(f.requested.length, fetched, "a replay never fetches again");
+    const read = await f.service.sourceScanResult(f.source.id, SCAN_REQUEST);
+    assert.deepEqual([read.status, read.evidenceId], ["captured", first.evidenceId]);
+    assert.equal((await f.db.prepare("SELECT COUNT(*) AS n FROM ci_evidence WHERE company_id = 'acme'").first<{ n: number }>())?.n, 1);
+    // A new request on an unchanged page is a different, honest outcome.
+    const again = await f.service.scanSource(f.source.id, { requestId: "66666666-6666-4666-8666-666666666666" });
+    assert.equal(again.status, "unchanged");
+    assert.equal((await f.service.sourceScanResult(f.source.id, "66666666-6666-4666-8666-666666666666")).status, "unchanged");
+    assert.equal((await f.service.sourceScanResult("other-source", SCAN_REQUEST)).status, "not_started", "a request belongs to one source");
+  } finally {
+    await f.mf.dispose();
+  }
+});

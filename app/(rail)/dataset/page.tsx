@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { reviewCountLabel } from "../../../lib/competitive-intelligence/profile-review-queue";
 import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
-import { ApiActionButton, CompanyProfileScanAction } from "../../../components/competitive-intelligence-actions";
+import { ApiActionButton, CaptureSourceButton, CompanyProfileScanAction } from "../../../components/competitive-intelligence-actions";
 import { CompanyLogo } from "../../../components/company-logo";
 import { LocalDateTime } from "../../../components/local-datetime";
 import { ArchiveSection, DismissButton } from "../../../components/rail/archive-controls";
@@ -362,7 +362,7 @@ async function SourcesTab({ showArchived, scope, scopeCompanies, view, params }:
                 <ApiActionButton className={buttonClass("outlined")} endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/register`} method="PATCH" body={{ monitoringState: "monitor", registerNote: IDENTITY_CONFIRMED_NOTE }} pendingLabel="Saving…" success="Source confirmed; Capture is available again.">This is the right organisation</ApiActionButton>
               </div>
             );
-            return <><ApiActionButton className={buttonClass("outlined")} endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/scan`} pendingLabel="Capturing…" success="Source check completed.">Capture</ApiActionButton><BackfillButton sourceId={row.id} /></>;
+            return <><CaptureSourceButton sourceId={row.id} className={buttonClass("outlined")} /><BackfillButton sourceId={row.id} /></>;
           }}
         />
       </Card>
