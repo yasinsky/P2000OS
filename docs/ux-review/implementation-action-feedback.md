@@ -46,6 +46,14 @@ The Compose/Recompose button saves its request reference in tab storage before t
 
 Verified: `tests/company-dossier.test.ts` (23 passing; replay shares one operation and version, status reads never compose, failed and stale operations recover). Browser, local D1: a POST whose response was dropped produced exactly one new version (2 → 3), showed "Version 3 is ready. Open version 3", and the status survived a reload; a normal Recompose produced version 4 marked no material change and cleared the reference. Not exercised: a real provider failure in the browser, keyboard/announcement checks and narrow layouts. After a direct success the address bar showed `?tab=dossier` without `&version=`; this matches the previous push target and was not investigated.
 
+## Persona evidence save (third UX-02 surface)
+
+Traced to `components/persona-detail.tsx` → `POST /api/v1/personas/:id` (`addProposal`, optimistic `revision`). Findings: after "Save for review" the success notice was set and then lost, because the page key includes the revision and queue, so the router update remounted the component; and a lost response followed by a retry hit a revision conflict whose only advice was a reload that discards the draft.
+
+Changes, no migration and no API change: `save` reads the server copy back after a failure; `findSavedProposal` / `proposalOutcome` (in `lib/personas/knowledge.ts`) decide whether the change already landed, in which case it counts as saved; otherwise the persona refreshes in place and the draft is kept. The saved proposal's ID travels in `?saved=`, so the notice "Saved for review: … waiting in Human review · proposal decisions (N pending decisions)" is derived from the server copy and survives the remount and a reload. Accept and reject notices name the proposal and its actual outcome.
+
+Verified: `tests/personas.test.ts` (17 passing across persona tests, including recognising a lost save). Browser, local D1: a save whose response was dropped showed the pending decision and the persistent notice; a reload kept it; Accept then showed "Accepted: … is now shared knowledge". Not done: the prefilled "Suggest persona update" action from a signal (UX-12), keyboard/announcement checks, narrow layouts, and a stale-revision conflict in the browser.
+
 ## Remaining UX-02 work
 
-Extend this feedback contract to Capture and persona proposal save (dossier recomposition now follows it). Broaden browser coverage to populated candidate recovery and review round-trips, mobile layouts and assistive technology. UX-03 still covers review language across the other surfaces. This slice does not close either backlog item in full.
+Extend this feedback contract to Capture (dossier recomposition and persona evidence save now follow it). Broaden browser coverage to populated candidate recovery and review round-trips, mobile layouts and assistive technology. UX-03 still covers review language across the other surfaces. This slice does not close either backlog item in full.
