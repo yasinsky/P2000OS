@@ -15,6 +15,22 @@ export function isIdentityHeld(source: Pick<CiSource, "monitoringState" | "regis
   return source.monitoringState === "blocked" && (source.registerNote ?? "").startsWith(IDENTITY_MISMATCH_PREFIX);
 }
 
+/**
+ * What a source-register row offers. A held source is never offered Capture: the scan route
+ * refuses it (400 SOURCE_IDENTITY_MISMATCH) until someone confirms the organisation, so the row
+ * offers that confirmation instead.
+ */
+export function sourceRowAction(row: {
+  kind: "source" | "candidate";
+  companyStatus: "active" | "archived";
+  monitoringState: string;
+  note: string | null;
+}): "none" | "read_only" | "held" | "capture" {
+  if (row.kind !== "source") return "none";
+  if (row.companyStatus === "archived") return "read_only";
+  return isIdentityHeld({ monitoringState: row.monitoringState as CiSource["monitoringState"], registerNote: row.note }) ? "held" : "capture";
+}
+
 export function isIdentityConfirmed(source: Pick<CiSource, "registerNote">): boolean {
   return (source.registerNote ?? "").startsWith(IDENTITY_CONFIRMED_NOTE);
 }

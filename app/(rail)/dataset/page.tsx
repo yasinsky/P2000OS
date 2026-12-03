@@ -11,6 +11,7 @@ import { FilesWorkbench } from "../../../components/rail/files-workbench";
 import { CaptureToolControl } from "../../../components/rail/capture-tool-control";
 import { BackfillButton } from "../../../components/rail/backfill-button";
 import { SourceRegisterTable } from "../../../components/rail/source-register-table";
+import { IDENTITY_CONFIRMED_NOTE, sourceRowAction } from "../../../lib/competitive-intelligence/source-identity";
 import { ScanFrequencyCard } from "../../../components/rail/scan-frequency-card";
 import { loadScanRecommendations } from "../../../lib/competitive-intelligence/scan-recommendation-server";
 import { CoverageGrid } from "../../../components/rail/coverage-grid";
@@ -349,11 +350,20 @@ async function SourcesTab({ showArchived, scope, scopeCompanies, view, params }:
           rows={rows}
           showCompany
           empty="No sources match these filters. Clear filters or add a source from a company profile."
-          action={(row) => row.kind !== "source"
-            ? null
-            : row.companyStatus === "archived"
-              ? <Pill>Read-only</Pill>
-              : <><ApiActionButton className={buttonClass("outlined")} endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/scan`} pendingLabel="Capturing…" success="Source check completed.">Capture</ApiActionButton><BackfillButton sourceId={row.id} /></>}
+          action={(row) => {
+            const action = sourceRowAction(row);
+            if (action === "none") return null;
+            if (action === "read_only") return <Pill>Read-only</Pill>;
+            // Capture is refused until someone confirms the organisation, so offer that instead.
+            if (action === "held") return (
+              <div className="flex max-w-56 flex-col items-start gap-1">
+                <Pill tone="warning">Held: may be another organisation</Pill>
+                <span className="text-xs text-ink-muted">Capture is paused until you confirm this page belongs to {row.companyName ?? "this organisation"}.</span>
+                <ApiActionButton className={buttonClass("outlined")} endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/register`} method="PATCH" body={{ monitoringState: "monitor", registerNote: IDENTITY_CONFIRMED_NOTE }} pendingLabel="Saving…" success="Source confirmed; Capture is available again.">This is the right organisation</ApiActionButton>
+              </div>
+            );
+            return <><ApiActionButton className={buttonClass("outlined")} endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/scan`} pendingLabel="Capturing…" success="Source check completed.">Capture</ApiActionButton><BackfillButton sourceId={row.id} /></>;
+          }}
         />
       </Card>
       <p className="text-xs text-ink-muted">Capture runs when you trigger it. The one exception is regulators with a Background scan set in <Link prefetch={false} href={datasetHref({ tab: "regulators", scope })} className="text-brand-ink hover:underline">Dataset → Regulators</Link>: a daily job (05:00 UTC) checks those that are due. Nothing else is checked on its own.</p>
