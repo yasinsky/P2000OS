@@ -38,6 +38,14 @@ Local app from the `ux-review-handoff-context` worktree on `http://localhost:300
 - Decision (product owner, 3 December): add an in-app return. The accepted-event link now carries `returnTo` (Exploration, with the Ask scope); the Timeline tab validates it with `localViewHref`, and the event modal shows "← Back to Exploration" when no event trail is active. Verified in the browser: the link renders, and following it restores the panel with the same counts. `returnTo` is still only honoured for validated local views.
 - Not exercised: keyboard focus/status announcement, narrow layout, partial retry in the browser, and the Reject path.
 
+## Dossier recomposition (second UX-02 surface)
+
+Applied the same contract where it fits, without a migration. `POST /api/v1/competitive-intelligence/companies/:id/dossiers` accepts an optional `requestId`; the `dossier_composition` operation uses the unique correlation key `dossier-compose:<requestId>:<companyId>`, so a replayed or simultaneous request joins one composition. `GET …/dossiers?requestId=` reads the saved outcome (not started, running, stale after 15 minutes, failed, or succeeded with version and no-material-change flag) without composing or calling AI. Requests without an ID behave as before.
+
+The Compose/Recompose button saves its request reference in tab storage before the POST. After a lost response or refresh it reads the status instead of composing again, shows a persistent polite status with a link to the exact version (and "no material change" when true), polls every five seconds while running, and offers "Compose again" after a failure. A successful direct response clears the reference; the new version is then the durable result. Execution is still request-owned, not background.
+
+Verified: `tests/company-dossier.test.ts` (23 passing; replay shares one operation and version, status reads never compose, failed and stale operations recover). Browser, local D1: a POST whose response was dropped produced exactly one new version (2 → 3), showed "Version 3 is ready. Open version 3", and the status survived a reload; a normal Recompose produced version 4 marked no material change and cleared the reference. Not exercised: a real provider failure in the browser, keyboard/announcement checks and narrow layouts. After a direct success the address bar showed `?tab=dossier` without `&version=`; this matches the previous push target and was not investigated.
+
 ## Remaining UX-02 work
 
-Extend this feedback contract to Capture, dossier recomposition and persona proposal save. Broaden browser coverage to populated candidate recovery and review round-trips, mobile layouts and assistive technology. UX-03 still covers review language across the other surfaces. This slice does not close either backlog item in full.
+Extend this feedback contract to Capture and persona proposal save (dossier recomposition now follows it). Broaden browser coverage to populated candidate recovery and review round-trips, mobile layouts and assistive technology. UX-03 still covers review language across the other surfaces. This slice does not close either backlog item in full.

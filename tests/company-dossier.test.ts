@@ -344,6 +344,57 @@ test("no eligible model gives a deterministic dossier labelled as such", async (
   }
 });
 
+const REQUEST = "22222222-2222-4222-8222-222222222222";
+
+test("a replayed composition request shares one operation and one version, and status is read without composing", async () => {
+  const f = await open();
+  try {
+    await seedSnapshot(f);
+    same(await f.service.composeResult("acme", REQUEST), { status: "not_started", operationId: null, message: "No saved composition was found for this request." });
+    const first = await f.service.composeRequest("acme", REQUEST);
+    const replay = await f.service.composeRequest("acme", REQUEST);
+    assert.equal(first.status, "succeeded");
+    assert.equal(first.version, 1);
+    assert.equal(replay.status, "succeeded");
+    assert.equal(replay.version, 1);
+    assert.equal(replay.operationId, first.operationId);
+    assert.equal((await f.dossiers.listDossiers("acme")).length, 1, "a replay never adds a second version");
+    const read = await f.service.composeResult("acme", REQUEST);
+    assert.equal(read.status, "succeeded");
+    assert.equal(read.noMaterialChange, false);
+    // The same reference for another company is a different request.
+    same((await f.service.composeResult("other", REQUEST)).status, "not_started");
+    // An explicit new request composes again and records no material change.
+    const next = await f.service.composeRequest("acme", "33333333-3333-4333-8333-333333333333");
+    assert.equal(next.version, 2);
+    assert.equal(next.noMaterialChange, true);
+  } finally {
+    await f.mf.dispose();
+  }
+});
+
+test("a failed or stalled composition is recoverable by request ID", async () => {
+  const f = await open();
+  try {
+    await seedSnapshot(f);
+    await f.run(`INSERT INTO ci_operations (id, operation_type, correlation_key, state, stage, message, initiator, company_id, created_at, heartbeat_at)
+      VALUES ('op-failed', 'dossier_composition', ?, 'failed', 'failed', 'Dossier composition failed without changing evidence or earlier versions.', 'user', 'acme', ?, ?)`,
+    `dossier-compose:${REQUEST}:acme`, now.toISOString(), now.toISOString());
+    const failed = await f.service.composeResult("acme", REQUEST);
+    assert.equal(failed.status, "failed");
+    assert.match(failed.message, /without changing evidence or earlier versions/);
+    const stale = "44444444-4444-4444-8444-444444444444";
+    const old = new Date(now.getTime() - 20 * 60_000).toISOString();
+    await f.run(`INSERT INTO ci_operations (id, operation_type, correlation_key, state, stage, message, initiator, company_id, created_at, heartbeat_at)
+      VALUES ('op-stale', 'dossier_composition', ?, 'running', 'prose_synthesis', 'Composing.', 'user', 'acme', ?, ?)`,
+    `dossier-compose:${stale}:acme`, old, old);
+    assert.equal((await f.service.composeResult("acme", stale)).status, "stale");
+    assert.equal((await f.dossiers.listDossiers("acme")).length, 0, "status reads never compose");
+  } finally {
+    await f.mf.dispose();
+  }
+});
+
 test("recomposing without new accepted material adds a version marked no material change", async () => {
   const { router, calls } = fakeRouter(({ material }) => ({ groups: [{ text: "Acme builds invoice automation.", citations: [material[0].id] }] }));
   const f = await open({ router });
