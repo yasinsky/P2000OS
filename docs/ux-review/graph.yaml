@@ -15,24 +15,29 @@ screens:
   dataset.files:      { route: /dataset?tab=files, section: Dataset, purpose: "Captured pages and files: list, labels, preview (Source / Markdown / Metadata)", status: observed }
   dataset.companies:  { route: /dataset?tab=companies, section: Dataset, purpose: "Tracked competitors and industry-governance bodies; mark as you, dismiss, archived list", status: observed }
   dataset.regulators: { route: /dataset?tab=regulators, section: Dataset, purpose: "Regulators, mentions triage, filtered updates list + detail", status: observed }
-  company:            { route: "/competitive-intelligence/companies/[id]", section: Dataset, purpose: "One company: profile, dossier, partners" }
+  company:            { route: "/competitive-intelligence/companies/[id]", section: Dataset, purpose: "One company: names, mentions, profile, governance, events on the timeline, regulator highlights", status: observed }
+  company.dossier:    { route: "/competitive-intelligence/companies/[id]?tab=dossier", section: Context, purpose: "Composed dossier: numbered sections incl. '6. What is changing now', source register; Recompose", status: observed, issue: "rail shows Dataset even when opened from Context" }
   personas:           { route: /personas, section: Dataset, purpose: "Persona library, validation and decision queues" }
-  persona:            { route: "/personas/[id]", section: Dataset, purpose: "One persona" }
+  persona:            { route: "/personas/[id]", section: Dataset, purpose: "One persona; evidence form (insight, topic, proposed knowledge, relationship, confidence, source)", status: observed }
   persona.new:        { route: /personas/new, section: Dataset, purpose: "Persona wizard" }
   persona.sources:    { route: /personas/sources, section: Dataset, purpose: "Sources feeding personas" }
   discovery:          { route: /competitive-intelligence/discovery, section: Dataset, purpose: "Start / run discovery for a company" }
 
   # Rail: Exploration
-  exploration.evidence:   { route: /exploration?tab=evidence, section: Exploration, purpose: "Raw evidence list" }
-  exploration.signals:    { route: /exploration?tab=signals, section: Exploration, purpose: "Market signals" }
-  exploration.statements: { route: /exploration?tab=statements, section: Exploration, purpose: "Ask tab: ask evidence / regulators / questions for you / frameworks" }
+  exploration.ask.evidence: { route: /exploration, section: Exploration, purpose: "Ask > Ask evidence: pick sources and excerpts (1,855) by hand, then ask", status: observed }
+  exploration.evidence:   { route: /exploration?tab=evidence, section: Exploration, purpose: "Evidence list by organisation with search and topic chips; Dismiss per row", status: observed }
+  exploration.signals:    { route: /exploration?tab=signals, section: Exploration, purpose: "466 signals with claim type, geography, topic tags and evidence spans", status: observed }
+  exploration.statements: { route: /exploration?tab=statements, section: Exploration, purpose: "Statements for one evidence item: select for reading, timeline candidates (add / relevance / reject)", status: observed }
   exploration.ask.regulators: { route: /exploration?tab=statements&view=regulators, section: Exploration, purpose: "Ask about one regulator (chat with suggested questions)", status: observed }
-  evidence:               { route: "/competitive-intelligence/evidence/[id]", section: Exploration, purpose: "One piece of evidence" }
+  evidence:               { route: "/competitive-intelligence/evidence/[id]", section: Exploration, purpose: "One evidence item: stage, already produced, processing history, annotations, update persona, propose profile update", status: observed }
 
   # Rail: Context
-  context.timeline: { route: /context?tab=timeline, section: Context, purpose: "Context evolution timeline" }
+  context.overview: { route: /context, section: Context, purpose: "Thinking points, recent insights, cross-competitor matrix, stage coverage, campaign hooks", status: observed }
+  context.timeline: { route: /context?tab=timeline, section: Context, purpose: "Per-company event lanes + market context, filters, Trends panel (summarise, accept / reject)", status: observed }
+  regulation-summary: { route: "(missing)", section: Context, purpose: "Summary of a referenced directive / regulation", status: to-be }
+  thinking-point-done: { route: "(missing)", section: Context, purpose: "Thinking point resolved / acted on / archived", status: to-be }
   context.dossiers: { route: /context?tab=dossiers, section: Context, purpose: "Company / market dossiers" }
-  insight:          { route: "/competitive-intelligence/insights/[id]", section: Context, purpose: "One insight" }
+  insight:          { route: "/competitive-intelligence/insights/[id]", section: Context, purpose: "Why this matters, score, supporting evidence, facts / observations / assumptions, risks", status: observed }
   brief:            { route: "/competitive-intelligence/briefs/[id]", section: Context, purpose: "One brief" }
   briefing:         { route: "/competitive-intelligence/companies/[id]/briefing", section: Context, purpose: "Company briefing" }
   ci.personas:      { route: /competitive-intelligence/personas, section: Context, purpose: "Persona lens on CI" }
@@ -75,9 +80,29 @@ edges:
   - { from: dataset.files, to: dataset.companies, observed: true }
   - { from: dataset.companies, to: dataset.sources, observed: true }
   - { from: dataset.sources, to: dataset.regulators, observed: true }
+  # Observed in S1 part 2 (Exploration) and part 3 (Context), 2026-12-03
+  - { from: rail, to: exploration.ask.evidence, observed: true }
+  - { from: exploration.ask.evidence, to: exploration.ask.regulators, observed: true }
+  - { from: exploration.ask.evidence, to: exploration.evidence, observed: true }
+  - { from: exploration.evidence, to: dataset.regulators, observed: true, label: "regulator evidence opens the update in Dataset" }
+  - { from: dataset.regulators, to: exploration.statements, observed: true, label: "Find timeline candidates" }
+  - { from: exploration.statements, to: company, observed: true, label: "unnoticed link" }
+  - { from: company, to: context.timeline, observed: true }
+  - { from: context.timeline, to: exploration.signals, observed: true }
+  - { from: exploration.signals, to: evidence, observed: true }
+  - { from: evidence, to: persona, observed: true, label: "Update a persona" }
+  - { from: rail, to: context.overview, observed: true }
+  - { from: context.overview, to: insight, observed: true }
+  - { from: insight, to: evidence, observed: true }
+  - { from: context.overview, to: context.timeline, observed: true }
+  - { from: context.dossiers, to: company.dossier, observed: true }
   # Expected but missing
   - { from: dataset.files, to: discovery, dead_end: true, label: "'Download case study' should start a capture" }
   - { from: dataset.companies, to: exploration.signals, dead_end: true, label: "what changed per competitor" }
+  - { from: exploration.signals, to: persona, dead_end: true, label: "act on a persona hint" }
+  - { from: insight, to: regulation-summary, dead_end: true, label: "linked directive + summary" }
+  - { from: context.overview, to: thinking-point-done, dead_end: true, label: "thinking point life cycle" }
+  - { from: exploration.statements, to: context.timeline, dead_end: true, label: "confirm candidates landed" }
   - { from: dashboards, to: issues, count: 4 }
   - { from: issues, to: company }
   - { from: onboarding, to: dataset }
@@ -90,7 +115,10 @@ scenarios:
     job: "A competitor shipped something. What changed and does it matter to us?"
     insight: "One-paragraph 'so what' I can paste to Slack"
     reached_insight: false
-    sessions: [sessions/2026-12-03-S1-competitor-move/session.md]
+    sessions:
+      - sessions/2026-12-03-S1-competitor-move/session.md     # part 1: Dataset
+      - sessions/2026-12-03-S1-competitor-move-2/session.md   # part 2: Exploration
+      - sessions/2026-12-03-S1-competitor-move-3/session.md   # part 3: Context
     steps:
       - screen: dataset.files
         did: "Looked around: previewed captured files"
@@ -131,6 +159,63 @@ scenarios:
         did: "Clicked 'Ask about regulators'"
         friction: "Landed in Exploration without noticing the section change"
         clip: "sessions/2026-12-03-S1-competitor-move/session.md#say-t-1305"
+      # Part 2: Exploration
+      - screen: exploration.ask.evidence
+        did: "Tried Ask evidence"
+        friction: "Double tab row with a banner between; 1,855 excerpts to pick by hand; unclear what toggles do"
+        wish: "One chat over all evidence, filtered by free-text criteria, also in Slack"
+        clip: "sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-0156"
+      - screen: exploration.evidence
+        did: "Opened the ESMA CSRD deadlines evidence"
+        friction: "Archive / Dismiss on every row"
+        clip: "sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-0549"
+      - screen: dataset.regulators
+        did: "Clicked Find timeline candidates"
+        friction: "No feedback that anything started; two places for one step"
+        clip: "sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-0727"
+      - screen: exploration.statements
+        did: "Reviewed timeline candidates"
+        friction: "Proposals default to Irrelevant; matching snippet and AI rationale by hand"
+        wish: "A single entry point for this sort of chat"
+        clip: "sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-0926"
+      - screen: company
+        did: "Landed on the ESMA company page by an unnoticed link"
+        friction: "Still unsure whether candidates were added; process log noise; 'completely lost'"
+        note: "Positive: events on the timeline are 'very good', should be higher up"
+        clip: "sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-1229"
+      - screen: exploration.signals
+        did: "Browsed signals"
+        friction: "'Possibly Finland' after confirming; wrong geography from the Dutch page with no manual fix; stock-market noise"
+        wish: "Group tags by company area and deprioritise noise"
+        clip: "sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-1458"
+      - screen: evidence
+        did: "Opened a signal's evidence"
+        friction: "'Untitled source'; produced-signal IDs mean nothing; annotation doesn't feed anything; full-width button"
+        clip: "sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-1717"
+      - screen: persona
+        did: "Tried to update CFO persona from the signal"
+        friction: "A lot of manual work and guessing before Save for review"
+        clip: "sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-2025"
+      # Part 3: Context
+      - screen: context.overview
+        did: "Read thinking points"
+        friction: "Long list, hard to grasp; no life cycle (done / where it goes); matrix hard to read"
+        note: "Positive: campaign hooks, persona highlight"
+        clip: "sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-0509"
+      - screen: insight
+        did: "Opened the 'stop the clock' thinking point"
+        wish: "Link and summarise the directive it refers to"
+        note: "Positive: supporting evidence is the right drill-down"
+        clip: "sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-0147"
+      - screen: context.timeline
+        did: "Filtered the timeline, reviewed Trends"
+        friction: "Crowded, unclear what filters remove; 'Summarise for' unclear; left without accept / reject"
+        clip: "sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-0947"
+      - screen: company.dossier
+        did: "Opened and recomposed the Workiva dossier"
+        friction: "'What is changing now' empty; wall of text without sticky headers; rail says Dataset"
+        wish: "Follow the profile grid and highlight what changed and its essence"
+        clip: "sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-1421"
   - id: S2-weekly-scan
     job: "Monday: what's new across my market since last week?"
     insight: "Top 3 signals worth a look, with evidence"
@@ -147,3 +232,34 @@ scenarios:
     job: "New workspace: set up my company and first competitors"
     insight: "First useful signal within the first session"
     steps: []
+
+# Cross-cutting themes across sessions: the build brief starts here.
+themes:
+  - id: T1-what-changed
+    problem: "No answer to 'what changed across competitors'. The dossier has the section ('6. What is changing now') but it's empty; Sources only offers blind Capture."
+    direction: "A per-competitor 'what changed since you last looked' view fed by accepted events and signals, linked from Companies and the dossier."
+    evidence: [S1 p1 11:38, S1 p3 14:21, S1 p3 17:25]
+  - id: T2-one-ask
+    problem: "Ask is split into Ask evidence / Regulators / Questions / Frameworks, with manual source and excerpt picking."
+    direction: "One chat over all evidence with free-text scoping, the same in Slack."
+    evidence: [S1 p2 04:46, S1 p2 09:08, S1 p1 13:05]
+  - id: T3-life-cycle
+    problem: "Thinking points, timeline candidates and trends have no visible life cycle: after clicking, the user can't tell whether something was added, where it went or when it's done."
+    direction: "Every reviewable item shows its state and where it lands (e.g. 'Added to timeline ->'), and lists shrink as items are handled."
+    evidence: [S1 p2 07:27, S1 p2 12:06, S1 p3 05:09, S1 p3 13:09]
+  - id: T4-noise
+    problem: "Per-row secondary actions (Mark as you, Dismiss, Archive, Restore, Delete permanently), processing logs, full-width buttons and long small copy."
+    direction: "One edit affordance per row, archived items collapsed, logs behind a disclosure, summary-first text with sticky headers."
+    evidence: [S1 p1 06:52, S1 p1 07:40, S1 p2 13:10, S1 p2 16:32, S1 p3 16:13]
+  - id: T5-section-identity
+    problem: "Links switch sections silently (Ask about regulators -> Exploration; regulator evidence -> Dataset), and the rail highlights the wrong section (dossier under Dataset)."
+    direction: "Every screen belongs to exactly one section; cross-section links say where they go; returning goes back where you came from."
+    evidence: [S1 p1 13:05, S1 p2 10:42, S1 p3 18:16]
+  - id: T6-guesswork
+    problem: "Labels, geography, persona links and titles ('Untitled source') are left for the user to guess or fix, with no manual override where the machine is wrong."
+    direction: "Machine suggests (labels from detected themes, persona from signal), one click to accept or remove, manual override on any wrong attribute."
+    evidence: [S1 p1 01:08, S1 p2 15:47, S1 p2 20:25]
+  - id: T7-keep
+    problem: "What works and should be kept or promoted."
+    direction: "Detected themes, regulator updates overview, events on the company page (move up), insight page structure, campaign hooks, persona highlight on thinking points."
+    evidence: [S1 p1 04:18, S1 p1 12:46, S1 p2 12:29, S1 p3 02:46, S1 p3 07:21, S1 p3 09:30]

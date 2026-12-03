@@ -209,7 +209,7 @@ function renderGraph() {
   (graph.edges ?? []).forEach((e, i) => {
     const label = [e.count ? `${e.count}×` : "", e.label ?? ""].filter(Boolean).join(" ");
     const arrow = e.dead_end ? "-.->" : e.observed ? "==>" : "-->";
-    out.push(`  ${id(e.from)} ${arrow}${label ? `|${label}|` : ""} ${id(e.to)}`);
+    out.push(`  ${id(e.from)} ${arrow}${label ? `|"${label.replace(/"/g, "'")}"|` : ""} ${id(e.to)}`);
     if (e.dead_end) styles.push(`  linkStyle ${i} stroke:#d33`);
   });
   out.push(...styles);
@@ -254,6 +254,11 @@ function renderGraph() {
       for (const s of frictions) md.push(`| ${s.screen} | ${s.friction} | ${s.wish ?? ""} | ${s.clip ? `[clip](${s.clip})` : ""} |`);
       md.push("");
     }
+  }
+  if (graph.themes?.length) {
+    md.push("## Themes", "", "| Theme | Problem | Direction | Evidence |", "|---|---|---|---|");
+    for (const t of graph.themes) md.push(`| ${t.id} | ${t.problem} | ${t.direction} | ${(t.evidence ?? []).join(", ")} |`);
+    md.push("");
   }
   writeFileSync(join(reviewDir, "graph.md"), md.join("\n"));
   console.log(`Wrote ${relative(root, join(reviewDir, "graph.md"))}`);
