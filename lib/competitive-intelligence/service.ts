@@ -146,6 +146,11 @@ export type SourceScanOutcome = {
   operationId: string | null; evidenceId: string | null; message: string; code?: string;
 };
 
+export type BackfillOutcome = {
+  status: "not_started" | "running" | "stale" | "failed" | "succeeded" | "partial";
+  operationId: string | null; captured: number; failed: number; message: string;
+};
+
 export class CompetitiveIntelligenceService {
   private readonly repository: D1CompetitiveIntelligenceRepository;
   private readonly fetcher?: FetchLike;
@@ -2325,10 +2330,51 @@ export class CompetitiveIntelligenceService {
     return { total, batch: pages.length };
   }
 
+  /** Read the saved outcome of one Backfill request without fetching or spending a capture credit. */
+  async backfillResult(sourceId: string, requestId: string): Promise<BackfillOutcome> {
+    const operation = await this.repository.getOperationByCorrelationKey(`source-backfill:${requestId}:${sourceId}`);
+    if (!operation || operation.sourceId !== sourceId || operation.operationType !== "source_backfill") {
+      return { status: "not_started", operationId: null, captured: 0, failed: 0, message: "No saved backfill was found for this request." };
+    }
+    const captured = operation.completedUnits;
+    const failed = Math.max(0, (operation.totalUnits ?? captured) - captured);
+    const base = { operationId: operation.id, captured, failed, message: operation.message };
+    if (operation.state === "queued" || operation.state === "running") {
+      const stale = this.now().getTime() - Date.parse(operation.heartbeatAt ?? operation.createdAt) >= 15 * 60_000;
+      return stale ? { ...base, status: "stale", message: "This backfill stopped reporting progress. Pages already added are kept; check the file list before running it again." } : { ...base, status: "running" };
+    }
+    if (operation.state === "succeeded") return { ...base, status: "succeeded" };
+    if (operation.state === "partially_succeeded") return { ...base, status: "partial" };
+    return { ...base, status: "failed" };
+  }
+
   /** Publication dates come from the feed or sitemap; a page's retrieval date never stands in for one. */
-  async runBackfill(sourceId: string) {
+  async runBackfill(sourceId: string, options: { requestId?: string } = {}): Promise<{ total: number; captured: number; failed: number; operationId?: string } | BackfillOutcome> {
     const source = await this.backfillSourceOf(sourceId);
-    const { total, pages } = await this.backfillEntries(source);
+    let operationId: string | undefined;
+    if (options.requestId) {
+      operationId = this.id();
+      const operation = await this.beginOperation({
+        id: operationId, operationType: "source_backfill", companyId: source.companyId, sourceId,
+        correlationKey: `source-backfill:${options.requestId}:${sourceId}`, stage: "backfill",
+        message: "Backfill is capturing dated pages from the feed or sitemap.", resultRoute: "/dataset?tab=files",
+      });
+      // The unique correlation key makes a replayed or simultaneous request share one run.
+      if (operation.id !== operationId) return this.backfillResult(sourceId, options.requestId);
+      const startedAt = this.now().toISOString();
+      await this.repository.updateOperation(operationId, { state: "running", stage: "backfill", startedAt, heartbeatAt: startedAt });
+    }
+    let total = 0;
+    let pages: Awaited<ReturnType<CompetitiveIntelligenceService["backfillEntries"]>>["pages"] = [];
+    try {
+      ({ total, pages } = await this.backfillEntries(source));
+    } catch (error) {
+      if (operationId) {
+        const completedAt = this.now().toISOString();
+        await this.repository.updateOperation(operationId, { state: "failed", stage: "failed", message: "The feed or sitemap could not be read. Nothing was added.", safeErrorCode: error instanceof CiValidationError ? error.code : "BACKFILL_FAILED", retryable: true, completedAt, heartbeatAt: completedAt }).catch(() => undefined);
+      }
+      throw error;
+    }
     let captured = 0;
     let failed = 0;
     for (const entry of pages) {
@@ -2361,7 +2407,15 @@ export class CompetitiveIntelligenceService {
         failed += 1;
       }
     }
-    return { total, captured, failed };
+    if (operationId) {
+      const completedAt = this.now().toISOString();
+      await this.repository.updateOperation(operationId, {
+        state: failed ? "partially_succeeded" : "succeeded", stage: "completed", completedUnits: captured, totalUnits: captured + failed,
+        message: `${captured} ${captured === 1 ? "page" : "pages"} added${failed ? `, ${failed} could not be read` : ""}.`,
+        completedAt, heartbeatAt: completedAt,
+      });
+    }
+    return { total, captured, failed, ...(operationId ? { operationId } : {}) };
   }
 
   /** Fetches one page found on a listing and stores it as its own evidence page. Throws when it cannot be read. */

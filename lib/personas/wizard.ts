@@ -75,7 +75,11 @@ const stageIds = JOURNEY_STAGES.map(([id]) => id) as [string, ...string[]];
 export const frameSchema = z.object({
   kind: z.enum(["buyer", "user"]), title: text(140), roleGroup: text(100), segment: text(1000),
   region: optional(120), vertical: optional(120),
+  /** Chosen by the browser before it asks, so a repeated request finds the draft instead of starting a second one. */
+  draftId: z.string().uuid().optional(),
 });
+/** The persona a draft publishes as: the same every time, so a retried publish finds it instead of creating a duplicate. */
+export const publishedPersonaId = (draftId: string) => `p-${draftId}`;
 const revision = z.number().int().positive();
 export const wizardActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("frame"), revision }).extend(frameSchema.shape),
@@ -97,7 +101,8 @@ export const wizardActionSchema = z.discriminatedUnion("action", [
 ]);
 export type WizardAction = z.infer<typeof wizardActionSchema>;
 
-export function newDraft(frame: z.infer<typeof frameSchema>, id: string, now: string): WizardDraft {
+export function newDraft({ draftId: _draftId, ...frame }: z.infer<typeof frameSchema>, id: string, now: string): WizardDraft {
+  void _draftId;
   return {
     id, revision: 1, createdAt: now, updatedAt: now, step: "plan", frame, sources: [], ai: null,
     profile: { summary: "", primaryPainPoint: "", primaryValueAngle: "", roles: frame.kind === "user" ? ["end user"] : [], stakeholders: [], companyCharacteristics: {}, purchaseCycle: [] },

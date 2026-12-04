@@ -46,7 +46,7 @@ Acceptance: held source explains why and offers the appropriate resolution; 400/
 
 ### UX-05 Expose what changed — P0 — T1
 
-**In progress:** first slice shipped in PR #289 as Context › Changes: per-company accepted changes for an explicit period, coverage-aware empty states, and links from Dataset and the dossier. Diagnosis found uncited accepted events silently excluded from the dossier. See the [delivery record](implementation-what-changed.md); duplicate grouping, insights and since-last-viewed remain.
+**In progress:** first slice shipped in PR #289 as Context › Changes: per-company accepted changes for an explicit period, coverage-aware empty states, and links from Dataset and the dossier. Diagnosis found uncited accepted events silently excluded from the dossier. Second pass: repeated mentions fold into one change with all sources, implications are shown only as recorded and labelled, ranked insights are listed, and the dossier discloses uncited events it leaves out. See the [delivery record](implementation-what-changed.md). Since-last-viewed is built per person (migration 0073, explicit Mark as seen; see the delivery record). Keyboard/screen-reader checks remain.
 
 Evidence: [missing competitor overview](sessions/2026-12-03-S1-competitor-move/session.md#say-t-1138), [empty dossier](sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-1421).
 
@@ -100,6 +100,8 @@ Acceptance: deterministic title fallback uses known source/company/date where av
 
 ### UX-12 Turn hints and annotations into explicit actions — P1 — T6
 
+**In progress:** first slice built: Suggest persona update from a signal opens a prefilled, editable proposal for a suggested persona; save names its review destination; the evidence page shows proposal status and effect; notes are labelled as notes. See the [delivery record](implementation-persona-action.md). Topic mapping, signal back-link and a separate reason field remain.
+
 Evidence: [annotation expectation](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-1702), [persona guesswork](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-2025).
 
 Acceptance: “Suggest persona update” opens a prefilled, editable proposal with evidence reference, quote, proposed relation and reason; save leads to a named review destination. Distinguish note-only annotation from proposed knowledge correction. Display saved/pending/applied status and downstream effects. No silent overwrite of accepted persona knowledge. Depends on UX-02/10; test the wider persona job in UX-20.
@@ -110,7 +112,7 @@ Acceptance: “Suggest persona update” opens a prefilled, editable proposal wi
 
 Evidence: [company actions](sessions/2026-12-03-S1-competitor-move/session.md#say-t-0652), [archive](sessions/2026-12-03-S1-competitor-move/session.md#say-t-0740), [processing logs](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-1310).
 
-Acceptance: company identity/archive actions are grouped behind a labeled edit/overflow control; archived items are collapsed or separate. Main lists prioritize active relevant content and expose sort order; ignored sources do not unexpectedly lead the default list. Logs and provider selection are in details/settings, while actionable errors stay visible. Controls size to purpose and remain keyboard/touch accessible. Promote company events, keep useful regulator updates and detected themes. Do not hide frequently used review actions just to reduce button count. **Added 4 December (product owner):** on Dataset › Files, a Dismiss link on every row duplicates the row checkboxes; make Dismiss/Archive a bulk action that appears when one or more rows are selected, and apply the same rule to other lists that have both checkboxes and per-row dismissal.
+Acceptance: company identity/archive actions are grouped behind a labeled edit/overflow control; archived items are collapsed or separate. Main lists prioritize active relevant content and expose sort order; ignored sources do not unexpectedly lead the default list. Logs and provider selection are in details/settings, while actionable errors stay visible. Controls size to purpose and remain keyboard/touch accessible. Promote company events, keep useful regulator updates and detected themes. Do not hide frequently used review actions just to reduce button count. **Added 4 December (product owner); Files done in PR #289:** on Dataset › Files, a Dismiss link on every row duplicates the row checkboxes; make Dismiss/Archive a bulk action that appears when one or more rows are selected, and apply the same rule to other lists that have both checkboxes and per-row dismissal.
 
 ### UX-14 Make dossiers scannable — P1 — T1, T4
 
@@ -122,7 +124,7 @@ Acceptance: summary and changes first, profile-aligned groups, repeated report c
 
 Evidence: [matrix](sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-0541), [timeline filters](sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-0947), [tags and noise](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-2153).
 
-**Added 4 December (product owner):** pagination belongs inside the card that holds the paginated rows (not above it as loose text), and its links must look like links and say what they do, e.g. "Next 25" rather than "Next files". Acceptance: visible active filters, result counts, clear/reset and precise no-match state; filtered-out and missing data differ. Informational tags do not unexpectedly filter. Group technical tags into PMM-relevant areas while retaining detail; demotion of stock-price noise is reversible and scope-aware. Matrix has readable headings, usable narrow-screen scrolling and Unknown cells rather than misleading blanks. “Summarise for” names company, period and output. Persona highlighting stays intact.
+**Added 4 December (product owner); Files and Archive done in PR #289, other lists remain:** pagination belongs inside the card that holds the paginated rows (not above it as loose text), and its links must look like links and say what they do, e.g. "Next 25" rather than "Next files". Acceptance: visible active filters, result counts, clear/reset and precise no-match state; filtered-out and missing data differ. Informational tags do not unexpectedly filter. Group technical tags into PMM-relevant areas while retaining detail; demotion of stock-price noise is reversible and scope-aware. Matrix has readable headings, usable narrow-screen scrolling and Unknown cells rather than misleading blanks. “Summarise for” names company, period and output. Persona highlighting stays intact.
 
 ### UX-16 Explain linked regulation — P2 — T1, T7
 
@@ -131,6 +133,8 @@ Evidence: [directive summary](sessions/2026-12-03-S1-competitor-move-3/session.m
 Acceptance: referenced regulation opens a concise source-linked summary with jurisdiction, publication/effective dates, amendment relationships and relevance to the current insight; unresolved facts remain explicit. Connect supported timeline milestones and return to the insight. Refresh from authoritative sources when needed; no invented legal interpretation. Choose inline panel versus new screen after prototype testing, not solely because the graph has a proposed node.
 
 ### UX-17 Capture a discovered document — P2 — T3, T6
+
+**In progress:** first slice built (PDF links on a stored page: Capture document with saved status, duplicate pointer, restricted-access next steps, provenance). See the [delivery record](implementation-document-capture.md). Non-PDF files, landing-page following and multi-select remain.
 
 Evidence: [download case study](sessions/2026-12-03-S1-competitor-move/session.md#say-t-0259).
 

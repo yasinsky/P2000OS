@@ -1,5 +1,6 @@
 "use client";
 
+import { ensureOk, failureMessage, requestJson } from "../../lib/action-recovery";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type DragEvent } from "react";
 import { Pill } from "./primitives";
@@ -26,12 +27,10 @@ export function DiscoveryDropZone({ workstreamId }: { workstreamId: string }) {
       const form = new FormData();
       form.set("file", file);
       try {
-        const response = await fetch(`/api/v1/competitive-intelligence/discovery/workstreams/${encodeURIComponent(workstreamId)}/kit/drop`, { method: "POST", body: form });
-        const data = await response.json().catch(() => ({})) as Report & { error?: string };
-        if (!response.ok) throw new Error(data.error ?? "The file could not be added.");
+        const data = ensureOk(await requestJson<Report>(`/api/v1/competitive-intelligence/discovery/workstreams/${encodeURIComponent(workstreamId)}/kit/drop`, { method: "POST", body: form }), "The file could not be added.") as Report;
         setRows((current) => current.map((row) => (row.name === file.name && row.status === "uploading" ? { name: file.name, status: "done", report: data } : row)));
       } catch (error) {
-        setRows((current) => current.map((row) => (row.name === file.name && row.status === "uploading" ? { name: file.name, status: "error", error: error instanceof Error ? error.message : "The file could not be added." } : row)));
+        setRows((current) => current.map((row) => (row.name === file.name && row.status === "uploading" ? { name: file.name, status: "error", error: failureMessage(error, "The file could not be added.") } : row)));
       }
     }
     router.refresh();

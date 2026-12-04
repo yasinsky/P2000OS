@@ -6,6 +6,7 @@ import { Button, Pill } from "./primitives";
 import { DiscoveryKitPanel } from "./discovery-kit-panel";
 import { WorkingContextLink } from "./working-context-link";
 import type { DiscoveryState } from "../../lib/competitive-intelligence/discovery/lifecycle";
+import { ensureOk, failureMessage, needsRefresh, requestJson } from "../../lib/action-recovery";
 
 const BASE = "/api/v1/competitive-intelligence/discovery";
 
@@ -31,10 +32,7 @@ export interface CardSurvey { gated: number; unclear: number; open: number; byTy
 const SHOWN_FIRST = 3;
 
 async function post(path: string, body: unknown) {
-  const response = await fetch(`${BASE}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  const data = await response.json().catch(() => ({})) as { error?: string };
-  if (!response.ok) throw new Error(data.error ?? "The request could not be completed.");
-  return data;
+  return ensureOk(await requestJson(`${BASE}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), "The request could not be completed.");
 }
 
 const TIER_LABEL: Record<string, string> = { A: "Company's own site", B: "Linked from the company site", C: "Another site" };
@@ -51,7 +49,11 @@ export function DiscoveryWorkstreamCard({ item }: { item: CardWorkstream }) {
   async function act(label: string, work: () => Promise<unknown>) {
     setBusy(label); setError(null);
     try { await work(); router.refresh(); }
-    catch (e) { setError(e instanceof Error ? e.message : "The request could not be completed."); }
+    catch (e) {
+      setError(failureMessage(e, "The request could not be completed."));
+      // A decision whose answer was lost, or one already made elsewhere, shows the saved state.
+      if (needsRefresh(e)) router.refresh();
+    }
     finally { setBusy(null); }
   }
   const person = (action: string, reason?: string) => act(action, () => post(`/workstreams/${encodeURIComponent(item.id)}`, { action, reason }));
@@ -59,8 +61,7 @@ export function DiscoveryWorkstreamCard({ item }: { item: CardWorkstream }) {
   const confirm = (url: string) => act(`confirm:${url}`, () => post(`${laneBase}/confirm`, { workstreamId: item.id, url }));
   const lookalike = (url: string, action: "reject" | "restore") => act(`${action}:${url}`, () => post("/release-notes/lookalike", { workstreamId: item.id, url, action }));
   const markShared = () => act("shared", async () => {
-    const response = await fetch(`/api/v1/competitive-intelligence/companies/${encodeURIComponent(item.companyId)}/identity`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ nameShared: true }) });
-    if (!response.ok) throw new Error(((await response.json().catch(() => ({}))) as { error?: string }).error ?? "The name could not be marked as shared.");
+    ensureOk(await requestJson(`/api/v1/competitive-intelligence/companies/${encodeURIComponent(item.companyId)}/identity`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ nameShared: true }) }), "The name could not be marked as shared.");
   });
   const search = () => act("search", () => post(laneBase, { companyId: item.companyId, refresh: true }));
   const searchDownloads = () => act("search", () => post("/gated-downloads", { companyId: item.companyId, refresh: true }));

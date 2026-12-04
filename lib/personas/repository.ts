@@ -17,6 +17,11 @@ export class PersonaRepository {
     const rows = await this.db.prepare("SELECT profile_json FROM persona_profiles ORDER BY created_at, id").all<{ profile_json: string }>();
     return rows.results.map((r) => JSON.parse(r.profile_json) as Persona).filter((persona) => includeArchived || !persona.archivedAt);
   }
+  /** Only the personas whose stored profile contains this text, so a page that needs one source's proposals does not read every profile. */
+  async listMentioning(text: string): Promise<Persona[]> {
+    const rows = await this.db.prepare("SELECT profile_json FROM persona_profiles WHERE instr(profile_json, ?) > 0 ORDER BY created_at, id").bind(text).all<{ profile_json: string }>();
+    return rows.results.map((r) => JSON.parse(r.profile_json) as Persona);
+  }
   async get(id: string): Promise<Persona | null> {
     const row = await this.db.prepare("SELECT profile_json FROM persona_profiles WHERE id = ?").bind(id).first<{ profile_json: string }>();
     return row ? JSON.parse(row.profile_json) as Persona : null;

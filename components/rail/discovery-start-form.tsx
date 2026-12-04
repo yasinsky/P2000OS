@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "./primitives";
+import { ensureOk, failureMessage, needsRefresh, requestJson } from "../../lib/action-recovery";
 
 const BASE = "/api/v1/competitive-intelligence/discovery";
 
@@ -17,13 +18,16 @@ export function DiscoveryStartForm({ companies, selected }: { companies: Array<{
   async function run(path: string, label: string) {
     setBusy(label); setMessage(null);
     try {
-      const response = await fetch(`${BASE}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ companyId, origin: "on_demand" }) });
-      const data = await response.json() as { error?: string; candidates?: unknown[]; reused?: boolean };
-      if (!response.ok) throw new Error(data.error ?? "The search could not be completed.");
+      const result = await requestJson<{ candidates?: unknown[]; reused?: boolean }>(`${BASE}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ companyId, origin: "on_demand" }) });
+      const data = ensureOk(result, "The search could not be completed.");
       const count = data.candidates?.length ?? 0;
       setMessage(data.reused ? "Already waiting for your decision below." : count ? `Found ${count}. Confirm below.` : "Nothing found. You can decide below.");
       router.refresh();
-    } catch (error) { setMessage(error instanceof Error ? error.message : "The search could not be completed."); }
+    } catch (error) {
+      setMessage(failureMessage(error, "The search could not be completed."));
+      // A lost answer or a conflict: the search may have saved a workstream, so show what the page holds.
+      if (needsRefresh(error)) router.refresh();
+    }
     finally { setBusy(null); }
   }
 

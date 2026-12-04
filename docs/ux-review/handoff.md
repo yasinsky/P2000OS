@@ -66,6 +66,21 @@ Keep `graph.yaml`, generated `graph.md`, recordings, transcripts and timestamp a
 | UX-13–18 | Planned; T4/T7 are continuous constraints | Noise reduction, scannable dossiers, comparisons, regulation explanations, document capture and preservation checks. |
 | UX-19–20 | Planned | Slack Ask parity and observation of wider jobs; Slack intake is not Slack Ask. |
 
+## Verified remaining work, 4 December 2026 (after PR #289)
+
+Checked against each item's acceptance text in the [backlog](backlog.md), not against memory.
+
+| Item | Done | Left |
+| --- | --- | --- |
+| UX-02 | Request ID, saved outcome and exact destination for Timeline candidates, dossier recomposition, persona evidence save, source Capture and Backfill; the shared action helper now handles lost responses and conflicts for every surface that uses it | Persona wizard saves and discovery runs are covered; document capture is UX-17 below; per-surface messages that say what the server did (only the profile scan has one); browser verification of Backfill with a real feed, the Reject path, real provider failures, keyboard/status announcements and narrow layouts. Original extraction rejection detail is not persisted. |
+| UX-03 | One name and a Timeline hint per review state (`reviewStatus`) | Review queue and Issue Center queue names ("Awaiting review", "Needs review"), trends and thinking points (UX-07), AI-filed events in the shared queue, count/unit wording in every queue |
+| UX-04 | Held source verified in the populated fixture | Error/login/challenge pages as evidence, supported override recording, and the confirm action were not re-verified |
+| UX-05 | Per-company Changes for an explicit period, coverage-aware empty states, repeated mentions folded, recorded implications labelled, ranked insights, dossier discloses uncited events, per-person since-last-viewed (migration 0073) | Keyboard and screen-reader passes; a way to stop tracking. Per-change implications exist only when extraction recorded one, by design. Apply migration 0073 to the admin and every member database before deploy. |
+| UX-06 | Select, own interpretation, cited copy with success/failure, draft survives an evidence round trip | AI-assisted drafting, direct editing of the text, cross-company summary, stored history |
+| UX-17 | Documents a stored page links to: Capture document for direct PDFs with saved status, duplicate pointer, restricted-access next steps and provenance | Non-PDF files, following landing links behind forms, capturing several at once, keyboard/narrow checks; success path verified by tests only |
+| UX-12 | Persona save recovery; Suggest persona update from a signal with a suggested persona, a prefilled editable proposal, a named review destination, proposal status on the evidence page, notes labelled as notes | Topic mapping from signal to persona topic; a link from the proposal back to its signal; prefill from Timeline events and from the evidence page without a signal; a separate reason field; keyboard/narrow checks |
+| UX-13/15 | Files: no per-row Dismiss, bulk dismiss, pagination in-card | Bulk-dismiss rule on the other lists that mix checkboxes and row Dismiss; capped lists with no next page (company-page evidence 20 and insights 12 brief inputs, Issue Center and Dataset review operations 200, Dashboards history 50 and issues 50) must say so or page |
+
 ## Code map and contracts to preserve
 
 | Concern | Entry points |

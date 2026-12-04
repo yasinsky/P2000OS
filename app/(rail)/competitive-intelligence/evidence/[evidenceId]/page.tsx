@@ -23,6 +23,9 @@ import { looksLikeErrorPage } from "../../../../../lib/competitive-intelligence/
 import { readArrival } from "../../../../../lib/competitive-intelligence/evidence-link";
 import { workspaceDb } from "../../../../../lib/workspace/server";
 import { PageCardPanel } from "../../../../../components/rail/page-card-panel";
+import { LinkedDocumentsPanel } from "../../../../../components/rail/linked-documents-panel";
+import { getPersonaRepository } from "../../../../../lib/personas/server";
+import { proposalsFromEvidence } from "../../../../../lib/personas/signal-prefill";
 import { D1PageCardRepository } from "../../../../../lib/competitive-intelligence/page-card-repository";
 
 export const metadata: Metadata = { title: "Evidence detail · Market dossier" };
@@ -36,6 +39,8 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
   const evidence = await repository.getEvidence(evidenceId);
   if (!evidence) notFound();
   const annotations = await repository.listAnnotations("evidence", evidenceId);
+  // Where persona proposals made from this evidence stand; a missing persona store only hides the list.
+  const personaProposals = proposalsFromEvidence(await getPersonaRepository().listMentioning(JSON.stringify(`market:${evidenceId}`)).catch(() => []), evidenceId);
   const unresolvedReason = evidence.processingStatus === "unresolved"
     ? await repository.getLatestUnresolvedReason(evidenceId).catch(() => null)
     : null;
@@ -176,6 +181,7 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
         <div><span>Language</span><strong>{evidence.language ?? "Unknown"}</strong></div>
       </div>
       {pageCard?.card ? <PageCardPanel saved={pageCard} /> : null}
+      <div className="mb-4"><LinkedDocumentsPanel evidenceId={evidence.id} /></div>
       {isGovernance ? <RegulatoryKnowledgeLinks evidenceId={evidence.id} companyId={evidence.companyId} connections={connections} scope={scope} /> : null}
       <div className="ci-two-column ci-two-column--wide">
         <div id="read" className="scroll-mt-20">
@@ -295,7 +301,7 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
             )) : <div className="empty-state"><strong>Not processed</strong></div>}
           </div>
         </Section>
-        <Section title="Annotations" description="Human context is stored separately from the source.">
+        <Section title="Notes" description="A note stays on this evidence as your own context. It does not change any persona, signal or profile, and it is not used to train the model. To change what a persona knows, propose an update below.">
           <div className="ci-annotation-list">
             {annotations.map((annotation) => <div key={annotation.id}><p>{annotation.body}</p><time>{formatCiDate(annotation.createdAt)}</time></div>)}
           </div>
@@ -307,6 +313,17 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
         <div>
           <p className="text-base font-medium text-ink">3 · Use it: update a buyer persona</p>
           <p className="mt-1 text-sm text-ink-muted">Propose a source-backed addition to a persona (what the buyer cares about, objections, vocabulary). You review the proposal before any persona changes.</p>
+          {personaProposals.length ? (
+            <ul aria-label="Persona updates proposed from this evidence" className="mt-3 space-y-2 text-sm">
+              {personaProposals.map((item) => (
+                <li key={item.proposalId}>
+                  <Pill tone={item.status === "pending" ? "warning" : item.status === "accepted" ? "success" : "neutral"}>{item.status === "pending" ? "Waiting for review" : item.status === "accepted" ? "Accepted" : "Rejected"}</Pill>{" "}
+                  “{item.title}” for <Link prefetch={false} className="text-brand-ink underline" href={`/personas/${encodeURIComponent(item.personaId)}${item.status === "pending" ? "?queue=decisions#persona-decisions" : ""}`}>{item.personaTitle}</Link>
+                  <span className="block text-xs text-ink-muted">{item.effect}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </div>
         <ButtonLink href={`/competitive-intelligence/personas?evidence=${encodeURIComponent(evidence.id)}`}>Update a persona ↗</ButtonLink>
       </Card>

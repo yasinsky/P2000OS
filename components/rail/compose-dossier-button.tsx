@@ -2,16 +2,15 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { browserSessionStore } from "../../lib/ask-session";
+import { chooseRequestId, savedRequestStore } from "../../lib/saved-request";
 import { Button, type ButtonVariant } from "./primitives";
+import { useRequestWatch } from "./use-request-watch";
 
 type Outcome = { status: "not_started" | "running" | "stale" | "failed" | "succeeded"; message: string; version?: number; noMaterialChange?: boolean };
 
-const storageKey = (companyId: string) => `compose-dossier:v1:${companyId}`;
-const readId = (companyId: string) => { try { return browserSessionStore()?.getItem(storageKey(companyId)) ?? null; } catch { return null; } };
-const clearId = (companyId: string) => { try { browserSessionStore()?.removeItem(storageKey(companyId)); } catch { /* nothing to clear */ } };
-const saveId = (companyId: string, id: string) => { try { browserSessionStore()?.setItem(storageKey(companyId), id); } catch { /* recovery is best-effort and disclosed by the server result */ } };
+const saved = savedRequestStore("compose-dossier:v1:", browserSessionStore);
 
 // Composes a new dossier version (a dossier_composition operation) and opens it.
 // The request reference is saved before the POST, so a lost response or a refresh
@@ -21,7 +20,6 @@ export function ComposeDossierButton({ companyId, label = "Compose dossier", var
   const base = `/api/v1/competitive-intelligence/companies/${encodeURIComponent(companyId)}/dossiers`;
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const status = useCallback(async (id: string): Promise<Outcome | null> => {
     try {
@@ -30,41 +28,28 @@ export function ComposeDossierButton({ companyId, label = "Compose dossier", var
     } catch { return null; }
   }, [base]);
 
-  // Watching a saved request: read its status now, and again every five seconds while it runs.
-  const [watch, setWatch] = useState<string | null>(null);
-  useEffect(() => {
-    const id = watch ?? readId(companyId);
-    if (!id) return;
-    let live = true;
-    const tick = async () => {
-      const result = await status(id);
-      if (!live) return;
-      if (!result) { setOutcome({ status: "failed", message: "The saved composition status could not be read. Earlier versions are unchanged." }); return; }
-      if (result.status === "not_started") { setOutcome(null); return; }
-      setOutcome(result);
-      if (result.status === "running") timer.current = setTimeout(() => void tick(), 5000);
-      else router.refresh();
-    };
-    void tick();
-    return () => { live = false; if (timer.current) clearTimeout(timer.current); };
-  }, [watch, companyId, status, router]);
+  // Watching a saved request: its status is read now (so a refresh recovers it) and while it runs.
+  const watch = useRequestWatch<Outcome>({
+    key: companyId, readStored: () => saved.read(companyId), fetchStatus: status,
+    onStatus: (result) => setOutcome(!result ? { status: "failed", message: "The saved composition status could not be read. Earlier versions are unchanged." } : result.status === "not_started" ? null : result),
+    onSettled: () => router.refresh(),
+  });
 
   async function compose() {
     setPending(true);
     setOutcome(null);
     try {
-      let id = readId(companyId);
-      const prior = id ? await status(id) : null;
-      if (id && prior?.status === "running") { setOutcome(prior); setWatch(id); return; }
-      // Reuse the reference only when the server never saw it (a lost request); otherwise this is a new composition.
-      if (!id || prior?.status !== "not_started") id = crypto.randomUUID();
-      saveId(companyId, id);
+      const previous = saved.read(companyId);
+      const prior = previous ? await status(previous) : null;
+      if (previous && prior?.status === "running") { setOutcome(prior); watch(previous); return; }
+      const id = chooseRequestId(previous, prior?.status, () => crypto.randomUUID());
+      saved.save(companyId, id);
       let result: Outcome | null = null;
       try {
         const response = await fetch(base, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ requestId: id }) });
         const body = await response.json() as Partial<Outcome> & { error?: string };
         if (!response.ok) { setOutcome({ status: "failed", message: body.error ?? "The dossier could not be composed." }); return; }
-        if (body.status === "running") { setOutcome({ status: "running", message: body.message ?? "" }); setWatch(id); return; }
+        if (body.status === "running") { setOutcome({ status: "running", message: body.message ?? "" }); watch(id); return; }
         if (body.status !== "succeeded") { setOutcome({ status: body.status ?? "failed", message: body.message ?? "The dossier could not be composed." }); return; }
         result = { status: "succeeded", message: "", version: body.version, noMaterialChange: body.noMaterialChange };
       } catch {
@@ -72,11 +57,11 @@ export function ComposeDossierButton({ companyId, label = "Compose dossier", var
         const recovered = await status(id);
         if (!recovered || recovered.status === "not_started") { setOutcome({ status: "failed", message: "The request did not complete and nothing was saved. Try again." }); return; }
         setOutcome(recovered);
-        if (recovered.status === "running") setWatch(id);
+        if (recovered.status === "running") watch(id);
         return;
       }
       if (!result.version) { setOutcome({ status: "failed", message: "The dossier could not be composed." }); return; }
-      clearId(companyId); // the version itself is now the durable result
+      saved.clear(companyId); // the version itself is now the durable result
       router.push(`/competitive-intelligence/companies/${encodeURIComponent(companyId)}?tab=dossier&version=${result.version}`);
       router.refresh();
     } finally {

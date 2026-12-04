@@ -395,6 +395,23 @@ test("a failed or stalled composition is recoverable by request ID", async () =>
   }
 });
 
+test("an accepted event with no stored evidence is disclosed in What is changing now, not silently dropped", async () => {
+  const f = await open();
+  try {
+    await addEvidence(f, { id: "home", content: "Acme builds invoice automation for finance teams." });
+    await addEvent(f, { id: "cited", type: "release", date: day(10).slice(0, 10), evidenceId: "home", excerpt: "invoice automation" });
+    await f.run("INSERT INTO ci_events (id, company_id, event_date, date_precision, event_type, description, state, origin, manual_note, created_at) VALUES ('manual', 'acme', ?, 'day', 'release', 'Acme releases Reporting 2.0', 'accepted', 'manual', 'from release notes', ?)", day(5).slice(0, 10), day(1));
+    await f.run("INSERT INTO ci_events (id, company_id, event_date, date_precision, event_type, description, state, origin, manual_note, created_at) VALUES ('old-manual', 'acme', '2020-01-01', 'day', 'release', 'Acme releases Reporting 1.0', 'accepted', 'manual', 'from release notes', ?)", day(1));
+    const changing = section(await compose(f), "what_is_changing");
+    assert.equal(changing.items.length, 1, "only cited events are stated");
+    assert.match(changing.note ?? "", /1 accepted event in this window is on the Timeline but left out here because it cites no stored evidence: Acme releases Reporting 2\.0\./);
+    assert.doesNotMatch(changing.note ?? "", /1\.0/, "events outside the window are not mentioned");
+    assert.match(changing.note ?? "", /Context › Changes lists them/);
+  } finally {
+    await f.mf.dispose();
+  }
+});
+
 test("recomposing without new accepted material adds a version marked no material change", async () => {
   const { router, calls } = fakeRouter(({ material }) => ({ groups: [{ text: "Acme builds invoice automation.", citations: [material[0].id] }] }));
   const f = await open({ router });

@@ -1,5 +1,6 @@
 "use client";
 
+import { LOAD_FAILED_MESSAGE, LostResponseError, ensureOk, failureMessage, needsRefresh, requestJson } from "../../lib/action-recovery";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Button, Pill } from "./primitives";
@@ -21,10 +22,12 @@ const OUTCOME: Record<string, { label: string; tone: "success" | "warning" | "ne
 };
 
 async function call(workstreamId: string, method: "GET" | "POST", body?: unknown) {
-  const response = await fetch(`${BASE}/${encodeURIComponent(workstreamId)}/kit`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
-  const data = await response.json().catch(() => ({})) as Record<string, unknown> & { error?: string; code?: string };
-  if (!response.ok) throw Object.assign(new Error(data.error ?? "The request could not be completed."), { code: data.code });
-  return data;
+  try {
+    return ensureOk(await requestJson<Record<string, unknown>>(`${BASE}/${encodeURIComponent(workstreamId)}/kit`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }), "The request could not be completed.");
+  } catch (error) {
+    if (method === "GET" && error instanceof LostResponseError) throw new Error(LOAD_FAILED_MESSAGE);
+    throw error;
+  }
 }
 
 /** The sign-up kit for one workstream: a tagged capture address, the pages to sign up on, and what has arrived. */
@@ -49,7 +52,10 @@ export function DiscoveryKitPanel({ workstreamId, pages }: { workstreamId: strin
   async function act(label: string, action: "start" | "sync") {
     setBusy(label); setError(null);
     try { await call(workstreamId, "POST", { action }); await load(); router.refresh(); }
-    catch (e) { setError({ message: e instanceof Error ? e.message : "The request could not be completed.", code: (e as { code?: string }).code }); }
+    catch (e) {
+      setError({ message: failureMessage(e, "The request could not be completed."), code: (e as { code?: string }).code });
+      if (needsRefresh(e)) { void load(); router.refresh(); }
+    }
     finally { setBusy(null); }
   }
   async function copy(address: string) {

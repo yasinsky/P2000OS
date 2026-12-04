@@ -315,3 +315,14 @@ test("a lost save is recognised from the server copy instead of being repeated",
   assert.equal(findSavedProposal(accepted, draft), null, "a decided proposal is no longer pending");
   assert.equal(proposalOutcome(accepted, "nope"), "missing");
 });
+
+test("only the personas that mention a source are read for its proposals", async () => {
+  const f = fixture();
+  try {
+    const persona = (await f.repository.get("cfo-martha"))!;
+    await f.repository.save(addProposal(persona, { ...input(), blockId: null, evidenceId: "ev-listed" } as never, "p-listed", now), persona.revision);
+    const hits = await f.repository.listMentioning(JSON.stringify("market:ev-listed"));
+    assert.deepEqual(hits.map((item) => item.id), ["cfo-martha"]);
+    assert.equal((await f.repository.listMentioning(JSON.stringify("market:ev-other"))).length, 0);
+  } finally { f.sqlite.close(); }
+});

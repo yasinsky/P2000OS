@@ -224,3 +224,37 @@ test("wizard: end users carry no buying roles; retagging to CV redacts; discardi
     assert.equal(count(f.sqlite, "persona_sources"), 0); assert.equal(count(f.sqlite, "persona_wizard_drafts"), 0);
   } finally { f.sqlite.close(); }
 });
+
+test("wizard: starting a draft and publishing it are safe to repeat after a lost response", async () => {
+  const f = fixture({ baseline: false });
+  try {
+    const DRAFT_ID = "5d1e2f3a-aaaa-4bbb-8ccc-1234567890ab";
+    const first = await createWizardDraft(f.repository, { ...frame, kind: "user", title: "Analyst", draftId: DRAFT_ID }, clock);
+    const again = await createWizardDraft(f.repository, { ...frame, kind: "user", title: "Analyst", draftId: DRAFT_ID }, clock);
+    assert.equal(first.id, DRAFT_ID);
+    assert.deepEqual([again.id, again.revision], [DRAFT_ID, 1]);
+    assert.equal(count(f.sqlite, "persona_wizard_drafts"), 1, "a repeated start never creates a second draft");
+    assert.ok(!("draftId" in again.frame), "the request ID is not part of the stored frame");
+    const { draft: profiled } = await applyWizardAction(f.repository, DRAFT_ID, { action: "profile", revision: 1, summary: "Prepares the monthly close.", roles: [], stakeholders: [], purchaseCycle: [] }, clock) as { draft: WizardDraft };
+
+    const published = await applyWizardAction(f.repository, DRAFT_ID, { action: "publish", revision: profiled.revision }, clock) as { persona: { id: string } };
+    assert.equal(published.persona.id, `p-${DRAFT_ID}`, "the same draft always publishes as the same persona");
+    assert.equal(await f.repository.draft(DRAFT_ID), null);
+    // The response was lost: the browser asks again and is shown the persona, not an error and not a second persona.
+    const retried = await applyWizardAction(f.repository, DRAFT_ID, { action: "publish", revision: profiled.revision }, clock) as { persona: { id: string } };
+    assert.equal(retried.persona.id, published.persona.id);
+    assert.equal(count(f.sqlite, "persona_profiles"), 1);
+    await assert.rejects(applyWizardAction(f.repository, "5d1e2f3a-bbbb-4bbb-8ccc-1234567890ab", { action: "publish", revision: 1 }, clock), /no longer exists/, "a draft that never existed is still not found");
+
+    // An attempt cut off after creating the persona but before removing the draft is finished by the retry.
+    const SECOND = "5d1e2f3a-cccc-4bbb-8ccc-1234567890ab";
+    await createWizardDraft(f.repository, { ...frame, kind: "user", title: "Planner", draftId: SECOND }, clock);
+    const { draft: second } = await applyWizardAction(f.repository, SECOND, { action: "profile", revision: 1, summary: "Plans the quarter.", roles: [], stakeholders: [], purchaseCycle: [] }, clock) as { draft: WizardDraft };
+    const { publishPersona, publishedPersonaId } = await import("../lib/personas/wizard");
+    await f.repository.create(publishPersona(second, [], publishedPersonaId(SECOND), clock.now()));
+    const finished = await applyWizardAction(f.repository, SECOND, { action: "publish", revision: second.revision }, clock) as { persona: { id: string } };
+    assert.equal(finished.persona.id, `p-${SECOND}`);
+    assert.equal(await f.repository.draft(SECOND), null, "the draft is removed by the retry");
+    assert.equal(count(f.sqlite, "persona_profiles"), 2);
+  } finally { f.sqlite.close(); }
+});

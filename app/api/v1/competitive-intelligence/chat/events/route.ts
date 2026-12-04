@@ -1,17 +1,13 @@
 import { NextResponse } from "next/server";
-import { ciErrorResponse, readRequestObject } from "@/lib/competitive-intelligence/http";
+import { ciErrorResponse, readRequestObject, validRequestId as sharedRequestId } from "@/lib/competitive-intelligence/http";
 import { resolveChatSelection } from "@/lib/competitive-intelligence/chat-selection";
 import { getCiRepository } from "@/lib/competitive-intelligence/repository";
 import { getEventService } from "@/lib/competitive-intelligence/event-service-server";
 import { CiValidationError } from "@/lib/competitive-intelligence/types";
 import { MAX_QUESTION_CHARS, MAX_CHAT_STATEMENTS } from "@/lib/chat-coverage";
 
-const REQUEST_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
-function requestId(value: unknown): string {
-  if (typeof value !== "string" || !REQUEST_ID.test(value)) throw new CiValidationError("Use a valid candidate request ID.", "EVENT_REQUEST_ID_INVALID", 400);
-  return value;
-}
+const requestId = (value: unknown) => sharedRequestId(value, "EVENT_REQUEST_ID_INVALID", "Use a valid candidate request ID.");
 
 /** Retrieve only; a refresh never starts another AI extraction. */
 export async function GET(request: Request) {
