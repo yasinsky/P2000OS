@@ -19,10 +19,11 @@ export function isAutoFiled(item: { state: string; reviewedAt: string | null; or
 
 /** One review status for display, so "accepted" and "AI, unreviewed" never appear side by side. */
 export function reviewStatus(item: { state: string; reviewedAt: string | null; origin?: string }): { label: string; tone: "success" | "warning" | "neutral"; hint?: string } {
-  if (isAutoFiled(item)) return { label: "Filed by AI, awaiting your check", tone: "warning", hint: "Included in the Timeline until you reject it." };
-  if (item.state === "accepted") return { label: item.origin === "manual" ? "Accepted (entered by hand)" : "Accepted and reviewed", tone: "success" };
-  if (item.state === "proposed") return { label: "Proposed, awaiting review", tone: "warning" };
-  if (item.state === "rejected") return { label: "Rejected", tone: "neutral" };
+  // The same four words everywhere, each saying whether the item is on the Timeline now.
+  if (isAutoFiled(item)) return { label: AUTO_FILED_LABEL, tone: "warning", hint: "On the Timeline now. Confirm it or reject it." };
+  if (item.state === "accepted") return { label: item.origin === "manual" ? "Accepted (entered by hand)" : "Accepted and reviewed", tone: "success", hint: "On the Timeline." };
+  if (item.state === "proposed") return { label: "Proposed", tone: "warning", hint: "Not on the Timeline until you accept it." };
+  if (item.state === "rejected") return { label: "Rejected", tone: "neutral", hint: "Not on the Timeline. The decision is kept in history." };
   return { label: item.state, tone: "neutral" };
 }
 

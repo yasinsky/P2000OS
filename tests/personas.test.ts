@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { addProposal, changePersonaLifecycle, createPersonaSchema, decideProposal, editPersona, editPersonaSchema, makePersona, matchesPersona, needsPersonaValidation, pendingDecisionLabel, personaWork, proposalSchema, sharedKnowledge, validationClaimLabel } from "../lib/personas/knowledge";
+import { findSavedProposal, proposalOutcome, addProposal, changePersonaLifecycle, createPersonaSchema, decideProposal, editPersona, editPersonaSchema, makePersona, matchesPersona, needsPersonaValidation, pendingDecisionLabel, personaWork, proposalSchema, sharedKnowledge, validationClaimLabel } from "../lib/personas/knowledge";
 import { PersonaRepository } from "../lib/personas/repository";
 import { readPersonaRequest } from "../lib/personas/http";
 import { JOURNEY_STAGES } from "../lib/personas/types";
@@ -296,4 +296,22 @@ test("stage crosswalk covers every committee stage, leaves non-equivalent work u
   }
   for (const id of ["alignment", "business-case", "decision"] as const) assert.deepEqual(JOURNEY_CONTENT_CROSSWALK[id].stages, []);
   assert.deepEqual(JOURNEY_CONTENT_CROSSWALK.implementation.stages, ["purchase_onboarding", "adoption_use"]);
+});
+
+test("a lost save is recognised from the server copy instead of being repeated", async () => {
+  const f = fixture();
+  const persona = (await f.repository.get("cfo-martha"))!;
+  const draft = { ...input(), blockId: null };
+  assert.equal(findSavedProposal(persona, draft), null, "nothing saved yet");
+  const saved = await f.repository.save(addProposal(persona, draft, "proposal-lost", now), persona.revision);
+  // The browser never saw this response; its copy is stale. The fresh copy shows the save landed.
+  const found = findSavedProposal(saved, draft);
+  assert.equal(found?.id, "proposal-lost");
+  assert.equal(findSavedProposal(saved, { ...draft, after: "Different wording" }), null, "a different claim is not a match");
+  assert.equal(findSavedProposal(saved, { ...draft, blockId: "block-x" }), null, "a different target is not a match");
+  assert.equal(proposalOutcome(saved, "proposal-lost"), "pending");
+  const accepted = decideProposal(saved, { revision: saved.revision, proposalId: "proposal-lost", decision: "accepted" }, now);
+  assert.equal(proposalOutcome(accepted, "proposal-lost"), "accepted");
+  assert.equal(findSavedProposal(accepted, draft), null, "a decided proposal is no longer pending");
+  assert.equal(proposalOutcome(accepted, "nope"), "missing");
 });

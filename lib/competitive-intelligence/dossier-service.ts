@@ -30,11 +30,19 @@ import { CI_MODULE_ID, CiValidationError, type CiOperation } from "./types";
  */
 
 export interface DossierOperationStore {
-  createOperation(input: Omit<CiOperation, "companyName">): Promise<unknown>;
+  createOperation(input: Omit<CiOperation, "companyName">): Promise<CiOperation>;
+  getOperationByCorrelationKey(correlationKey: string): Promise<CiOperation | null>;
   updateOperation(operationId: string, update: Partial<Pick<CiOperation,
     "state" | "stage" | "completedUnits" | "totalUnits" | "message" | "safeErrorCode" | "retryable" | "startedAt" | "heartbeatAt" | "completedAt" | "resultRoute">>): Promise<unknown>;
   markEvidenceProcessed(evidenceIds: string[], product: CiEvidenceProduct, now: string): Promise<unknown>;
 }
+
+type FreshCompose = { operationId: string; dossierId: string; version: number; compositionMode: string; noMaterialChange: boolean; proseReport: DossierProseReport };
+
+export type DossierComposeResult = {
+  status: "not_started" | "running" | "stale" | "failed" | "succeeded";
+  operationId: string | null; message: string; version?: number; noMaterialChange?: boolean;
+};
 
 export type SectionProseReport = {
   status: "ai" | "unresolved" | "skipped" | "reused";
@@ -77,7 +85,36 @@ export class DossierService {
     this.id = options.id ?? (() => crypto.randomUUID());
   }
 
+  /** Read the durable outcome of one request without composing or calling AI. */
+  async composeResult(companyId: string, requestId: string): Promise<DossierComposeResult> {
+    const operation = await this.ci.getOperationByCorrelationKey(`dossier-compose:${requestId}:${companyId}`);
+    if (!operation || operation.companyId !== companyId || operation.operationType !== "dossier_composition") {
+      return { status: "not_started", operationId: null, message: "No saved composition was found for this request." };
+    }
+    const working = operation.state === "running" || operation.state === "queued";
+    if (working && this.now().getTime() - Date.parse(operation.heartbeatAt ?? operation.createdAt) >= 15 * 60_000) {
+      return { status: "stale", operationId: operation.id, message: "Composition stopped reporting progress. Earlier versions are unchanged; compose again to retry." };
+    }
+    if (working) return { status: "running", operationId: operation.id, message: operation.message };
+    if (operation.state !== "succeeded") return { status: "failed", operationId: operation.id, message: operation.message };
+    const version = Number(/[?&]version=(\d+)/.exec(operation.resultRoute ?? "")?.[1]);
+    const summary = Number.isInteger(version) ? (await this.dossiers.listDossiers(companyId)).find((item) => item.version === version) : undefined;
+    return { status: "succeeded", operationId: operation.id, message: operation.message, version: summary?.version, noMaterialChange: summary?.noMaterialChange };
+  }
+
+  /** Compose, or join the composition already saved under this request ID; always answers with the durable outcome. */
+  async composeRequest(companyId: string, requestId: string): Promise<DossierComposeResult> {
+    const outcome = await this.run(companyId, { requestId });
+    return outcome.replay ?? this.composeResult(companyId, requestId);
+  }
+
   async compose(companyId: string, options: { initiator?: string } = {}) {
+    const outcome = await this.run(companyId, options);
+    if (!outcome.fresh) throw new Error("A composition without a request ID cannot be a replay.");
+    return outcome.fresh;
+  }
+
+  private async run(companyId: string, options: { initiator?: string; requestId?: string }): Promise<{ fresh?: FreshCompose; replay?: DossierComposeResult }> {
     const company = await this.ci.getCompany(companyId);
     if (!company) throw new CiValidationError("Company not found.", "COMPANY_NOT_FOUND", 404);
     if (company.status === "archived") {
@@ -89,11 +126,11 @@ export class DossierService {
     }
     const operationId = this.id();
     const createdAt = this.now().toISOString();
-    await this.ci.createOperation({
+    const created = await this.ci.createOperation({
       id: operationId,
       operationType: "dossier_composition",
       parentOperationId: null,
-      correlationKey: null,
+      correlationKey: options.requestId ? `dossier-compose:${options.requestId}:${companyId}` : null,
       retryOfId: null,
       companyId,
       sourceId: null,
@@ -118,6 +155,8 @@ export class DossierService {
       resultRoute: `/competitive-intelligence/companies/${companyId}?tab=dossier`,
       resolvedByOperationId: null,
     });
+    // The unique correlation key makes a replayed or simultaneous request share one composition.
+    if (options.requestId && created.id !== operationId) return { replay: await this.composeResult(companyId, options.requestId) };
     try {
       const result = await this.performCompose(company.id, operationId);
       const completedAt = this.now().toISOString();
@@ -134,7 +173,7 @@ export class DossierService {
         heartbeatAt: completedAt,
         resultRoute: `/competitive-intelligence/companies/${companyId}?tab=dossier&version=${result.version}`,
       });
-      return { ...result, operationId };
+      return { fresh: { ...result, operationId } };
     } catch (error) {
       const completedAt = this.now().toISOString();
       await this.ci.updateOperation(operationId, {

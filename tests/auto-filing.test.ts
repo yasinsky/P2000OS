@@ -79,7 +79,12 @@ test("an event set with nothing left to review is completed, not left awaiting r
 import { reviewStatus } from "../lib/competitive-intelligence/auto-filing";
 
 test("review status is one coherent label, never accepted plus unreviewed", () => {
-  assert.equal(reviewStatus({ state: "accepted", reviewedAt: null }).label, "Filed by AI, awaiting your check");
+  assert.equal(reviewStatus({ state: "accepted", reviewedAt: null }).label, "AI, unreviewed");
+  // Every state says whether the item is on the Timeline now.
+  assert.match(reviewStatus({ state: "accepted", reviewedAt: null }).hint ?? "", /^On the Timeline now/);
+  assert.match(reviewStatus({ state: "accepted", reviewedAt: "2026-11-01" }).hint ?? "", /^On the Timeline\./);
+  assert.match(reviewStatus({ state: "proposed", reviewedAt: null }).hint ?? "", /^Not on the Timeline until/);
+  assert.match(reviewStatus({ state: "rejected", reviewedAt: "2026-11-01" }).hint ?? "", /^Not on the Timeline\./);
   assert.equal(reviewStatus({ state: "accepted", reviewedAt: "2026-11-01" }).label, "Accepted and reviewed");
   assert.equal(reviewStatus({ state: "accepted", reviewedAt: null, origin: "manual" }).label, "Accepted (entered by hand)");
   assert.equal(reviewStatus({ state: "proposed", reviewedAt: null }).tone, "warning");

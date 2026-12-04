@@ -18,7 +18,7 @@ Acceptance: dossier is Context on direct load, refresh and in-app navigation; co
 
 ### UX-02 Show action progress and durable results — P0 — T3
 
-**In progress:** the Timeline candidate slice adds request recovery, replay protection, persisted review outcomes and explicit destinations. See the [implementation and validation record](implementation-action-feedback.md). Capture, recomposition, persona proposals and broader browser/a11y verification remain open.
+**In progress:** the Timeline candidate slice adds request recovery, replay protection, persisted review outcomes and explicit destinations. See the [implementation and validation record](implementation-action-feedback.md). Dossier recomposition now follows the contract (request ID, status retrieval, persistent outcome with exact version link; see the delivery record). Persona evidence save also follows it (server read-back, persistent notice). Source Capture also follows it (request ID, saved outcome, honest result message with an evidence link). Document capture/Backfill and broader browser/a11y verification remain open.
 
 Evidence: [candidate start](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-0727), [result uncertainty](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-1206).
 
@@ -28,7 +28,7 @@ Acceptance: immediate visible start; refresh resumes or retrieves status; succes
 
 ### UX-03 Make review language unambiguous — P0 — T3, T6
 
-**Partial overlap with UX-02:** PR #288 labels Proposed and the rejection control in the candidate panel. The cross-surface vocabulary audit and the rest of this item remain open.
+**Partial overlap with UX-02:** PR #288 labels Proposed and the rejection control in the candidate panel. `reviewStatus` now gives one name and a Timeline-presence hint per state (AI, unreviewed / Proposed / Accepted / Rejected); queues in the review queue and Issue Center, trends and thinking points remain to align.
 
 Evidence: [Irrelevant looks like a default verdict](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-0926).
 
@@ -46,6 +46,8 @@ Acceptance: held source explains why and offers the appropriate resolution; 400/
 
 ### UX-05 Expose what changed — P0 — T1
 
+**In progress:** first slice shipped in PR #289 as Context › Changes: per-company accepted changes for an explicit period, coverage-aware empty states, and links from Dataset and the dossier. Diagnosis found uncited accepted events silently excluded from the dossier. See the [delivery record](implementation-what-changed.md); duplicate grouping, insights and since-last-viewed remain.
+
 Evidence: [missing competitor overview](sessions/2026-12-03-S1-competitor-move/session.md#say-t-1138), [empty dossier](sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-1421).
 
 Code: `lib/competitive-intelligence/dossier-composition.ts` already builds `what_is_changing` from events in a time window and recent insights. Trace retrieval, acceptance, date handling and readiness gates with a fixture; the section is not merely an unimplemented UI placeholder.
@@ -53,6 +55,8 @@ Code: `lib/competitive-intelligence/dossier-composition.ts` already builds `what
 Acceptance: Context shows per-company changes for an explicit period; Companies and dossier link to it. Each change includes date precision, review status, supporting evidence and a concise implication with uncertainty. Distinguish no changes from stale/failed/no-data/filtered results. Duplicate mentions group under one change while retaining sources. Dossier and overview agree on included facts; recomposition cannot manufacture missing evidence. Dependencies: UX-01, UX-03, UX-04; durable result behavior from UX-02.
 
 ### UX-06 Finish with a cited summary — P0 — T1, T7
+
+**In progress:** first slice shipped in PR #289 (Context › Changes: select changes, write the interpretation, copy with source links and visible success/failure; draft survives an evidence round trip). See the [delivery record](implementation-what-changed.md). AI drafting, direct editing and cross-company summaries remain.
 
 Evidence: S1's unmet outcome and [useful insight structure](sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-0246).
 
@@ -106,7 +110,7 @@ Acceptance: “Suggest persona update” opens a prefilled, editable proposal wi
 
 Evidence: [company actions](sessions/2026-12-03-S1-competitor-move/session.md#say-t-0652), [archive](sessions/2026-12-03-S1-competitor-move/session.md#say-t-0740), [processing logs](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-1310).
 
-Acceptance: company identity/archive actions are grouped behind a labeled edit/overflow control; archived items are collapsed or separate. Main lists prioritize active relevant content and expose sort order; ignored sources do not unexpectedly lead the default list. Logs and provider selection are in details/settings, while actionable errors stay visible. Controls size to purpose and remain keyboard/touch accessible. Promote company events, keep useful regulator updates and detected themes. Do not hide frequently used review actions just to reduce button count.
+Acceptance: company identity/archive actions are grouped behind a labeled edit/overflow control; archived items are collapsed or separate. Main lists prioritize active relevant content and expose sort order; ignored sources do not unexpectedly lead the default list. Logs and provider selection are in details/settings, while actionable errors stay visible. Controls size to purpose and remain keyboard/touch accessible. Promote company events, keep useful regulator updates and detected themes. Do not hide frequently used review actions just to reduce button count. **Added 4 December (product owner):** on Dataset › Files, a Dismiss link on every row duplicates the row checkboxes; make Dismiss/Archive a bulk action that appears when one or more rows are selected, and apply the same rule to other lists that have both checkboxes and per-row dismissal.
 
 ### UX-14 Make dossiers scannable — P1 — T1, T4
 
@@ -118,7 +122,7 @@ Acceptance: summary and changes first, profile-aligned groups, repeated report c
 
 Evidence: [matrix](sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-0541), [timeline filters](sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-0947), [tags and noise](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-2153).
 
-Acceptance: visible active filters, result counts, clear/reset and precise no-match state; filtered-out and missing data differ. Informational tags do not unexpectedly filter. Group technical tags into PMM-relevant areas while retaining detail; demotion of stock-price noise is reversible and scope-aware. Matrix has readable headings, usable narrow-screen scrolling and Unknown cells rather than misleading blanks. “Summarise for” names company, period and output. Persona highlighting stays intact.
+**Added 4 December (product owner):** pagination belongs inside the card that holds the paginated rows (not above it as loose text), and its links must look like links and say what they do, e.g. "Next 25" rather than "Next files". Acceptance: visible active filters, result counts, clear/reset and precise no-match state; filtered-out and missing data differ. Informational tags do not unexpectedly filter. Group technical tags into PMM-relevant areas while retaining detail; demotion of stock-price noise is reversible and scope-aware. Matrix has readable headings, usable narrow-screen scrolling and Unknown cells rather than misleading blanks. “Summarise for” names company, period and output. Persona highlighting stays intact.
 
 ### UX-16 Explain linked regulation — P2 — T1, T7
 

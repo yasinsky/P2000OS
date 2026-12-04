@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { reviewCountLabel } from "../../../lib/competitive-intelligence/profile-review-queue";
 import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
-import { ApiActionButton, CompanyProfileScanAction } from "../../../components/competitive-intelligence-actions";
+import { ApiActionButton, CaptureSourceButton, CompanyProfileScanAction } from "../../../components/competitive-intelligence-actions";
 import { CompanyLogo } from "../../../components/company-logo";
 import { LocalDateTime } from "../../../components/local-datetime";
 import { ArchiveSection, DismissButton } from "../../../components/rail/archive-controls";
@@ -229,6 +229,9 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
                     </div>
                     <Pill tone={status.tone}>{status.label}</Pill>
                   </Link>
+                  {company.status === "active" && category === "competitor" ? (
+                    <Link prefetch={false} href={`/context?tab=changes&scope=${encodeURIComponent(company.id)}`} title="What changed for this organisation, over a period you choose, in Context" className="whitespace-nowrap text-xs font-medium text-brand-ink hover:underline">View changes in Context</Link>
+                  ) : null}
                   {company.status === "active" && waiting.get(company.id) ? (
                     <Link prefetch={false} href={`/competitive-intelligence/companies/${company.id}#profile-review`} title="Candidate sets waiting for your accept, edit or reject. Open the company to see the individual decisions." className="rounded-full bg-brand-tint px-3 py-1 text-xs font-medium text-brand-ink hover:underline">
                       {reviewCountLabel({ sets: waiting.get(company.id) ?? 0 })}
@@ -362,7 +365,7 @@ async function SourcesTab({ showArchived, scope, scopeCompanies, view, params }:
                 <ApiActionButton className={buttonClass("outlined")} endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/register`} method="PATCH" body={{ monitoringState: "monitor", registerNote: IDENTITY_CONFIRMED_NOTE }} pendingLabel="Saving…" success="Source confirmed; Capture is available again.">This is the right organisation</ApiActionButton>
               </div>
             );
-            return <><ApiActionButton className={buttonClass("outlined")} endpoint={`/api/v1/competitive-intelligence/sources/${row.id}/scan`} pendingLabel="Capturing…" success="Source check completed.">Capture</ApiActionButton><BackfillButton sourceId={row.id} /></>;
+            return <><CaptureSourceButton sourceId={row.id} className={buttonClass("outlined")} /><BackfillButton sourceId={row.id} /></>;
           }}
         />
       </Card>

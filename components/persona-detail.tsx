@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Badge } from "./ui";
 import { JOURNEY_STAGES, TOPICS, type Persona, type EvidenceReference, type Topic } from "@/lib/personas/types";
-import { needsPersonaValidation, pendingDecisionLabel, personaWork, sharedKnowledge, validationClaimLabel } from "@/lib/personas/knowledge";
+import { findSavedProposal, needsPersonaValidation, pendingDecisionLabel, proposalOutcome, personaWork, sharedKnowledge, validationClaimLabel } from "@/lib/personas/knowledge";
 import { personaAvatar } from "@/lib/personas/avatar";
 import { isBaselinePersonaId } from "@/lib/personas/origin";
 import { PersonaDefinitionFields } from "./persona-definition-fields";
@@ -21,32 +21,63 @@ export function PersonaSourceReference({ source }: { source: EvidenceReference }
     {href && <a href={href} className="text-link" target={href.startsWith("http") ? "_blank" : undefined} rel="noreferrer">Open source ↗</a>}
   </details>;
 }
-export function PersonaDetail({ initialPersona, attached }: { initialPersona: Persona; attached?: AttachedPersonaEvidence }) {
+function decisionNotice(title: string, outcome: "pending" | "accepted" | "rejected" | "missing") {
+  if (outcome === "accepted") return `Accepted: “${title}” is now shared knowledge, available in Customer Journey and Market dossier.`;
+  if (outcome === "rejected") return `Rejected: “${title}” is not shared knowledge. The source and decision remain in history.`;
+  return `The decision on “${title}” could not be confirmed. Open history to check its current state.`;
+}
+/** The notice for a saved proposal, derived from the server copy so it survives the remount that follows a save. */
+function savedNotice(persona: Persona, proposalId: string) {
+  const proposal = persona.proposals.find((p) => p.id === proposalId);
+  if (!proposal) return "";
+  if (proposal.status === "pending") return `Saved for review: “${proposal.title}” is waiting in Human review · proposal decisions (${pendingDecisionLabel(personaWork(persona).decisions.length)}). It is not shared knowledge until accepted.`;
+  return decisionNotice(proposal.title, proposal.status);
+}
+export function PersonaDetail({ initialPersona, attached, savedProposalId }: { initialPersona: Persona; attached?: AttachedPersonaEvidence; savedProposalId?: string }) {
   const [persona, setPersona] = useState(initialPersona); const [tab, setTab] = useState("knowledge");
   const [editing, setEditing] = useState(false); const [archiving, setArchiving] = useState(false);
   const router = useRouter(); const params = useSearchParams(); const queue = params.get("queue") ?? "all";
   const [topic, setTopic] = useState("all"); const [adding, setAdding] = useState(Boolean(attached));
-  const [target, setTarget] = useState(""); const [busy, setBusy] = useState(false); const [error, setError] = useState(""); const [notice, setNotice] = useState("");
+  const [target, setTarget] = useState(""); const [busy, setBusy] = useState(false); const [error, setError] = useState(""); const [refreshed, setRefreshed] = useState(false); const [notice, setNotice] = useState(() => savedProposalId ? savedNotice(initialPersona, savedProposalId) : "");
   const [category, setCategory] = useState<Topic>("challenges");
   const [title, setTitle] = useState(""); const [after, setAfter] = useState("");
   const work = personaWork(persona); const pending = work.decisions;
   const shared = sharedKnowledge(persona);
   const readOnly = Boolean(persona.archivedAt);
   const baseline = isBaselinePersonaId(persona.id); const origin = baseline ? " · baseline" : "";
-  function showQueue(value: string, clearAttachment = false) {
+  function showQueue(value: string, clearAttachment = false, savedId?: string) {
     setTab("knowledge"); setTopic("all");
     const next = new URLSearchParams(params.toString());
     if (clearAttachment) { next.delete("source"); next.delete("evidence"); }
+    if (savedId) next.set("saved", savedId); else next.delete("saved");
     if (value === "all") next.delete("queue"); else next.set("queue", value);
     router.replace(`/personas/${persona.id}${next.size ? `?${next}` : ""}${value === "decisions" ? "#persona-decisions" : "#persona-knowledge"}`, { scroll: false });
   }
-  async function save(body: Record<string, unknown>) {
-    setBusy(true); setError(""); setNotice("");
+  /**
+   * Save, and when the response is lost or the revision is stale, read the server copy back.
+   * `landed` says whether the intended change is already there; then it counts as saved.
+   */
+  async function save(body: Record<string, unknown>, landed?: (fresh: Persona) => boolean): Promise<Persona | null> {
+    setBusy(true); setError(""); setRefreshed(false); setNotice("");
     try {
       const response = await fetch(`/api/v1/personas/${persona.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, revision: persona.revision }) });
       const data = await response.json(); if (!response.ok) throw new Error(data.error);
-      setPersona(data.persona); return true;
-    } catch (error) { setError(error instanceof Error ? error.message : "Unable to save the update."); return false; } finally { setBusy(false); }
+      setPersona(data.persona); return data.persona as Persona;
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : "Unable to save the update.";
+      let fresh: Persona | null = null;
+      try {
+        const latest = await fetch(`/api/v1/personas/${persona.id}`, { cache: "no-store" });
+        if (latest.ok) fresh = (await latest.json() as { persona: Persona }).persona;
+      } catch { /* the original message below says what failed */ }
+      if (fresh) {
+        setPersona(fresh);
+        if (landed?.(fresh)) return fresh;
+        setRefreshed(true);
+      }
+      setError(message);
+      return null;
+    } finally { setBusy(false); }
   }
   function chooseTarget(id: string) {
     const block = persona.blocks.find((b) => b.id === id); setTarget(id);
@@ -60,12 +91,16 @@ export function PersonaDetail({ initialPersona, attached }: { initialPersona: Pe
       <h2>Correct persona definition</h2><p>Correct this profile rather than creating a duplicate. Intentional variants can share a name; distinguish their segment or summary. No automatic merging occurs. Changing the definition does not validate its claims or journey mappings.</p><PersonaDefinitionFields persona={persona} /><button disabled={busy} className="button primary">{busy ? "Saving…" : "Save definition"}</button>
     </form>}
     <div className="persona-value-grid"><div><small>Primary challenge{origin}</small><p>{persona.primaryPainPoint || "Not captured yet"}</p></div><div><small>Value angle{origin}</small><p>{persona.primaryValueAngle || "Not captured yet"}</p></div><div><small>Knowledge coverage</small><strong>{shared.knowledge.length} / {persona.blocks.length}</strong><p>{readOnly ? "retained insights, not shared while archived" : "insights usable in connected modules"}</p></div></div>
-    {error && <div role="alert" className="persona-error">{error} Your draft remains here. Reloading discards unsaved form input. <button className="button secondary" onClick={() => window.location.reload()}>Reload latest version</button></div>}
+    {error && <div role="alert" className="persona-error">{error} {refreshed ? "Your draft is kept and this persona now shows its latest saved version. Check it, then save again." : "Your draft remains here. Reloading discards unsaved form input."} {!refreshed && <button className="button secondary" onClick={() => window.location.reload()}>Reload latest version</button>}</div>}
     {notice && <p role="status" className="persona-notice">{notice}</p>}
     {adding && !readOnly && <form className="panel persona-form" onSubmit={async (event) => {
       event.preventDefault(); const data = Object.fromEntries(new FormData(event.currentTarget));
-      const ok = await save({ ...data, blockId: target || null, category, title, after, ...(attached?.sourceId ? { sourceId: attached.sourceId } : {}), ...(attached?.evidenceId ? { evidenceId: attached.evidenceId } : {}) });
-      if (ok) { setAdding(false); setNotice("Evidence saved. Review the proposed update before it becomes shared knowledge."); showQueue("decisions", true); }
+      const draft = { blockId: target || null, category, after };
+      const saved = await save({ ...data, blockId: target || null, category, title, after, ...(attached?.sourceId ? { sourceId: attached.sourceId } : {}), ...(attached?.evidenceId ? { evidenceId: attached.evidenceId } : {}) }, (fresh) => Boolean(findSavedProposal(fresh, draft)));
+      if (saved) {
+        const savedId = findSavedProposal(saved, draft)?.id;
+        setAdding(false); setNotice(savedId ? savedNotice(saved, savedId) : "Saved for review."); showQueue("decisions", true, savedId);
+      }
     }}><div><p className="eyebrow">Evidence → Review → Shared knowledge</p><h2>What did you learn?</h2><p>Record a claim and its source. Accepting it makes it available in Customer Journey and Market dossier.</p></div>
       <label>Update an existing insight or add a new one<select value={target} onChange={(e) => chooseTarget(e.target.value)}><option value="">New insight</option>{persona.blocks.map((b) => <option value={b.id} key={b.id}>{b.title}</option>)}</select></label>
       <div className="persona-form-grid"><label>Topic<select value={category} disabled={Boolean(target)} onChange={(e) => setCategory(e.target.value as Topic)}>{Object.entries(TOPICS).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></label><label>Insight title<input required maxLength={160} value={title} onChange={(e) => setTitle(e.target.value)} /></label></div>
@@ -86,7 +121,7 @@ export function PersonaDetail({ initialPersona, attached }: { initialPersona: Pe
       {pending.map((p) => <article key={p.id} className="persona-proposal">
         <div className="badge-row"><Badge tone={p.kind === "conflict" ? "danger" : "warning"}>{p.kind === "conflict" ? "Conflicting evidence" : p.kind === "inference" ? "Interpretation" : "Observation"}</Badge><Badge>{p.confidence} confidence</Badge><span>{date(p.createdAt)}</span></div>
         <h3>{p.title}</h3><div className="persona-diff"><div><small>Current knowledge</small><p>{p.before ?? "New insight — no existing knowledge replaced."}</p></div><div><small>Proposed update</small><p>{p.after}</p></div></div><PersonaSourceReference source={p.source} />
-        <div className="persona-review-actions"><button disabled={busy || readOnly} className="button secondary" onClick={async () => { if (await save({ proposalId: p.id, decision: "rejected" })) setNotice("Update rejected. Source and decision remain in history."); }}>Reject</button><button disabled={busy || readOnly} className="button primary" onClick={async () => { if (await save({ proposalId: p.id, decision: "accepted" })) setNotice("Knowledge updated and available in Customer Journey and Market dossier."); }}>Accept update</button></div>
+        <div className="persona-review-actions"><button disabled={busy || readOnly} className="button secondary" onClick={async () => { const done = await save({ proposalId: p.id, decision: "rejected" }, (fresh) => proposalOutcome(fresh, p.id) !== "pending"); if (done) setNotice(decisionNotice(p.title, proposalOutcome(done, p.id))); }}>Reject</button><button disabled={busy || readOnly} className="button primary" onClick={async () => { const done = await save({ proposalId: p.id, decision: "accepted" }, (fresh) => proposalOutcome(fresh, p.id) !== "pending"); if (done) setNotice(decisionNotice(p.title, proposalOutcome(done, p.id))); }}>Accept update</button></div>
       </article>)}
       {!pending.length && <p>No pending decisions. Validation-needed claims remain in their separate queue.</p>}
     </section>}

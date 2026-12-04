@@ -120,3 +120,16 @@ export function matchesPersona(persona: Persona, query: string) {
   return JSON.stringify([persona.title, persona.roleGroup, persona.summary, persona.roleInBuyingProcess, persona.icp, persona.blocks, persona.stakeholders])
     .toLowerCase().includes(query.trim().toLowerCase());
 }
+
+/**
+ * After a lost response or a revision conflict, the server copy is the truth. These read it
+ * back so the screen can say what actually happened instead of asking the user to start over.
+ */
+export function findSavedProposal(persona: Persona, input: { blockId?: string | null; after: string; category: string }) {
+  const blockId = input.blockId ?? null;
+  return persona.proposals.find((p) => p.status === "pending" && p.after === input.after && p.blockId === blockId && p.category === input.category) ?? null;
+}
+export function proposalOutcome(persona: Persona, proposalId: string): "pending" | "accepted" | "rejected" | "missing" {
+  const proposal = persona.proposals.find((p) => p.id === proposalId);
+  return proposal ? proposal.status : "missing";
+}

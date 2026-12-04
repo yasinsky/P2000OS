@@ -2,7 +2,7 @@ import { claimStrength } from "./context-manual";
 import { SCOPE_PARAM } from "./scope";
 
 /** Context tabs. The overview is the default and is left out of the URL; other views add theirs here. */
-export const CONTEXT_TABS = ["overview", "dossiers"] as const;
+export const CONTEXT_TABS = ["overview", "changes", "dossiers"] as const;
 export type ContextTab = (typeof CONTEXT_TABS)[number];
 
 /** Legacy ?tab= values from before the tab strip: insights now live on the overview, briefs next to dossiers. */

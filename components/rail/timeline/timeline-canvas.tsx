@@ -20,13 +20,15 @@ const MARKET_COLOR = "#64748b";
  * span, proposed events dashed, and overlapping points collapsed into "+n" clusters.
  * The window preset sets the zoom; everything outside it is reached by scrolling.
  */
-export function TimelineCanvas({ layout, events, trends, trendCompanies, readOnlyCompanyIds, initialEventId }: {
+export function TimelineCanvas({ layout, events, trends, trendCompanies, readOnlyCompanyIds, initialEventId, returnTo }: {
   layout: TimelineLayout;
   events: CiEvent[];
   trends: CiTrend[];
   trendCompanies: TrendCompany[];
   readOnlyCompanyIds: string[];
   initialEventId?: string;
+  /** A validated local page the user came from, offered as Back from the open event. */
+  returnTo?: { href: string; label: string };
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -157,6 +159,7 @@ export function TimelineCanvas({ layout, events, trends, trendCompanies, readOnl
         onClose={() => { setTrail([]); setOpen(null); }}
         onPick={(id) => { void pick(id); }}
         unavailable={unavailable}
+        returnTo={returnTo}
         onBack={trail.length ? () => { const previous = trail[trail.length - 1]; setTrail(trail.slice(0, -1)); setOpen(previous); } : undefined}
       />
     </div>

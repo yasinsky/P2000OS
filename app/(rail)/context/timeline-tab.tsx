@@ -1,3 +1,4 @@
+import { localViewHref, returnLabel } from "../../../lib/working-context";
 import Link from "next/link";
 import { TimelineCanvas } from "../../../components/rail/timeline/timeline-canvas";
 import type { TrendCompany } from "../../../components/rail/timeline/trends-panel";
@@ -103,6 +104,8 @@ export async function TimelineTab({ params }: { params: Params }) {
     return <Unavailable what="The timeline (events need migration 0030)" />;
   }
   const requestedEventId = single(params.event);
+  const returnHref = localViewHref(single(params.returnTo) ?? null);
+  const returnTarget = returnHref ? { href: returnHref, label: returnLabel(returnHref) ?? "previous page" } : undefined;
   const focusedEvent = loaded.events.find((event) => event.id === requestedEventId && !event.supersededById && (event.state === "accepted" || event.state === "proposed"));
   const adjustedForFocus = Boolean(focusedEvent && ((filters.types.length && !filters.types.includes(focusedEvent.eventType)) || (focusedEvent.state === "proposed" && filters.state !== "all")));
   if (focusedEvent) {
@@ -165,7 +168,7 @@ export async function TimelineTab({ params }: { params: Params }) {
           {proposedCount ? <Link prefetch={false} href={href({ state: "all" })} className="text-sm font-medium text-brand-ink hover:underline">Include proposed</Link> : null}
         </EmptyState>
       ) : null}
-      <TimelineCanvas key={`${scope ?? "all"}:${filters.marketContext}:${requestedEventId ?? "timeline"}`} layout={layout} events={loaded.events} trends={loaded.trends} trendCompanies={trendCompanies} readOnlyCompanyIds={readOnly} initialEventId={focusedEvent?.id} />
+      <TimelineCanvas returnTo={focusedEvent ? returnTarget : undefined} key={`${scope ?? "all"}:${filters.marketContext}:${requestedEventId ?? "timeline"}`} layout={layout} events={loaded.events} trends={loaded.trends} trendCompanies={trendCompanies} readOnlyCompanyIds={readOnly} initialEventId={focusedEvent?.id} />
       <p className="text-xs text-ink-muted">
         Positions come from stored event dates; nothing on this view is scored by AI. Rejected and corrected events are kept in each company&apos;s event history.
         {filters.showArchived ? " Archived organisations are shown read-only." : ""}

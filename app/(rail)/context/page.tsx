@@ -9,6 +9,7 @@ import { OnboardingChecklistCard } from "../../../components/rail/onboarding/che
 import { PersonaSelect } from "../../../components/rail/persona-select";
 import { ButtonLink, Card, CompanyChip, PageHeader, Pill, TabLinks, Unavailable } from "../../../components/rail/primitives";
 import { TimelineTab } from "./timeline-tab";
+import { ChangesTab } from "./changes-tab";
 import { CI_BUYING_STAGES } from "../../../lib/competitive-intelligence/stage-prior";
 import type { FunnelCoverage } from "../../../lib/competitive-intelligence/signals-repository";
 import { loadContextData, type ContextData } from "../../../lib/competitive-intelligence/context-data";
@@ -35,9 +36,9 @@ export const dynamic = "force-dynamic";
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 const heatClasses = ["bg-subtle text-ink-muted", "bg-brand-tint text-brand-ink", "bg-brand/40 text-ink", "bg-brand text-on-brand"];
-const CONTEXT_TABS = ["overview", "timeline", "dossiers"] as const;
+const CONTEXT_TABS = ["overview", "changes", "timeline", "dossiers"] as const;
 type ContextTab = (typeof CONTEXT_TABS)[number];
-const TAB_LABELS: Record<ContextTab, string> = { overview: "Overview", timeline: "Timeline", dossiers: "Dossiers" };
+const TAB_LABELS: Record<ContextTab, string> = { overview: "Overview", changes: "Changes", timeline: "Timeline", dossiers: "Dossiers" };
 
 /** Old links: ?tab=insights lands on the overview, ?tab=briefs on Dossiers (plan 2.2). */
 function parseTab(value: string | undefined): ContextTab {
@@ -64,6 +65,14 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
   const params = await searchParams;
   const tab = parseTab(single(params.tab));
   const tabs = <TabLinks label="Context sections" tabs={CONTEXT_TABS.map((id) => ({ href: tabHref(id, params), label: TAB_LABELS[id], active: id === tab }))} />;
+  if (tab === "changes") {
+    return (
+      <>
+        <PageHeader title="Context" description="What changed for each organisation over a period you choose, with the evidence behind it and whether coverage is good enough to trust an empty answer." />
+        <div className="space-y-4">{tabs}<ChangesTab params={params} /></div>
+      </>
+    );
+  }
   if (tab === "timeline") {
     // Onboarding's last step embeds the timeline on its own page, without this page's header.
     if (single(params.embedded) === "1") return <TimelineTab params={params} />;
