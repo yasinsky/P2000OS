@@ -96,6 +96,16 @@ Use descriptive titles and links, relative freshness with an exact timestamp ava
 
 Dossiers lead with changes and a concise profile-aligned summary, then grouped supporting facts. Use section navigation, readable line length and headers that retain context without covering content or keyboard focus. Preserve all supporting citations through deduplication. Matrix cells distinguish unknown from absent and provide readable row/column context. Tag appearance must distinguish informational labels, correction controls and filters.
 
+### Lists and pagination (convention, 4 December 2026)
+
+Every list of items that can exceed one screen uses numbered pages, never endless scroll or a "Load more" button, so Back, refresh and a shared link land on the same rows.
+
+- The page lives in the URL (`?page=` or a named key such as `signalPage`), with a fixed page size per list (25 for Files); filters and selection say they apply to the current page.
+- Pagination sits inside the card that holds the rows (as a footer under the table or list) or, when the list is a stack of cards, as its own card directly under the stack. It is never loose text above the list. The card title or the pagination line carries the range ("1–25 of 37").
+- Controls look like controls (bordered, brand colour) and say how many they move to: "Next 25 files →", "← Previous 25 files"; the last page says the remainder.
+- A capped result ("partial results") always has a Next link; a hard cap with no way to see the rest must say so and offer a narrower filter.
+- Implemented by `ResultPagination` (`embedded` inside a card, `card` as its own card). `tests/list-convention.test.ts` fails on endless-scroll patterns and on any `ResultPagination` that is neither embedded nor its own card.
+
 ### Correction and recovery
 
 Suggest labels from detected themes; prefill persona proposals from the selected evidence and let the user edit before saving. Keep original evidence immutable while storing corrections to derived attributes with provenance. Geography must distinguish page language, company location and the market affected by the claim. Confirming a signal should not leave a contradictory uncertainty label when its geography was explicitly corrected.

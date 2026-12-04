@@ -66,6 +66,20 @@ Keep `graph.yaml`, generated `graph.md`, recordings, transcripts and timestamp a
 | UX-13–18 | Planned; T4/T7 are continuous constraints | Noise reduction, scannable dossiers, comparisons, regulation explanations, document capture and preservation checks. |
 | UX-19–20 | Planned | Slack Ask parity and observation of wider jobs; Slack intake is not Slack Ask. |
 
+## Verified remaining work, 4 December 2026 (after PR #289)
+
+Checked against each item's acceptance text in the [backlog](backlog.md), not against memory.
+
+| Item | Done | Left |
+| --- | --- | --- |
+| UX-02 | Request ID, saved outcome and exact destination for Timeline candidates, dossier recomposition, persona evidence save and source Capture | The same contract for the other ApiActionButton/useApiAction surfaces: company profile scan, scan frequency, Backfill and document capture (UX-17), held-material actions, regulation candidates, partner and knowledge actions, insight status, mark-usable; persona wizard saves. Browser verification of the Reject path, real provider failures, keyboard/status announcements and narrow layouts. Original extraction rejection detail is not persisted. |
+| UX-03 | One name and a Timeline hint per review state (`reviewStatus`) | Review queue and Issue Center queue names ("Awaiting review", "Needs review"), trends and thinking points (UX-07), AI-filed events in the shared queue, count/unit wording in every queue |
+| UX-04 | Held source verified in the populated fixture | Error/login/challenge pages as evidence, supported override recording, and the confirm action were not re-verified |
+| UX-05 | Per-company Changes for an explicit period, coverage-aware empty states, links from Companies and the dossier | Duplicate mentions grouped into one change; a concise implication with its uncertainty per change; dossier and Changes agreeing on included facts (the dossier still excludes uncited events and mixes in ranked insights, Changes lists events only); "since last viewed" (needs a read-state decision); keyboard/narrow-layout checks |
+| UX-06 | Select, own interpretation, cited copy with success/failure, draft survives an evidence round trip | AI-assisted drafting, direct editing of the text, cross-company summary, stored history |
+| UX-12 | Persona save recovery | The prefilled "Suggest persona update" action from a signal |
+| UX-13/15 | Files: no per-row Dismiss, bulk dismiss, pagination in-card | Bulk-dismiss rule on the other lists that mix checkboxes and row Dismiss; capped lists with no next page (company-page evidence 20 and insights 12 brief inputs, Issue Center and Dataset review operations 200, Dashboards history 50 and issues 50) must say so or page |
+
 ## Code map and contracts to preserve
 
 | Concern | Entry points |
