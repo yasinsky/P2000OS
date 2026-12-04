@@ -1,5 +1,6 @@
 import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
 import { Card, CompanyChip, EmptyState, Pill, Unavailable } from "../../../components/rail/primitives";
+import { ChangeSummaryPanel } from "../../../components/rail/change-summary-panel";
 import { CHANGE_PERIOD_PRESETS, resolveChangePeriod, summariseCompanyChanges, type ChangePeriod, type CompanyChanges } from "../../../lib/competitive-intelligence/changes";
 import { getEventRepository } from "../../../lib/competitive-intelligence/events-repository";
 import { getCiRepository } from "../../../lib/competitive-intelligence/repository";
@@ -68,6 +69,7 @@ function CompanyCard({ item, period, here }: { item: CompanyChanges; period: Cha
             <span className="text-ink-muted">{coverage.explanation}</span>
           </p>
         )}
+        {item.changes.length ? <ChangeSummaryPanel companyId={item.companyId} companyName={item.companyName} periodLabel={period.label} periodKey={`${period.from}_${period.to}`} changes={item.changes} coverage={{ state: coverage.state, explanation: coverage.explanation }} /> : null}
         <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-line pt-3 text-xs text-ink-muted">
           <span>{coverage.monitored} monitored {coverage.monitored === 1 ? "source" : "sources"}{coverage.lastCheckedAt ? ` · last checked ${dateTime(coverage.lastCheckedAt)}` : ""}</span>
           {item.proposedInPeriod ? <Link prefetch={false} className="text-brand-ink underline" href={`/competitive-intelligence/companies/${encodeURIComponent(item.companyId)}#profile-review`}>{item.proposedInPeriod} proposed in this period, waiting for a decision</Link> : null}
