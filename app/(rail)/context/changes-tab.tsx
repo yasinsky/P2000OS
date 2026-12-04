@@ -30,7 +30,7 @@ function CompanyCard({ item, period, here }: { item: CompanyChanges; period: Cha
         <Pill tone={item.state === "changes" ? "info" : item.state === "coverage_gap" ? "warning" : "neutral"}>
           {item.state === "changes" ? `${item.changes.length} ${item.changes.length === 1 ? "change" : "changes"}` : item.state === "coverage_gap" ? "Not enough coverage to say" : "No changes in this period"}
         </Pill></>}
-      actions={<Link prefetch={false} className="text-sm text-brand-ink underline" href={`/competitive-intelligence/companies/${encodeURIComponent(item.companyId)}?tab=dossier`}>Open dossier</Link>}
+      actions={<Link prefetch={false} className="inline-block py-1 text-sm text-brand-ink underline" href={`/competitive-intelligence/companies/${encodeURIComponent(item.companyId)}?tab=dossier`}>Open dossier</Link>}
     >
       <div className="space-y-3 px-4 py-3">
         {item.changes.length ? (
@@ -43,9 +43,20 @@ function CompanyCard({ item, period, here }: { item: CompanyChanges; period: Cha
                   {new Intl.DateTimeFormat("en-GB", { day: change.datePrecision === "day" ? "numeric" : undefined, month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${change.eventDate}T00:00:00Z`))}
                   {change.futureDated ? " (scheduled, not yet happened)" : ""} · Recorded {dateTime(change.discoveredAt)}
                 </p>
+                {change.mentions > 1 ? (
+                  <p className="text-xs text-ink-muted">
+                    Reported {change.mentions} times; merged into one change with all {change.evidence.length} {change.evidence.length === 1 ? "source" : "sources"} kept.
+                    {change.alsoDescribedAs.length ? ` Also worded: ${change.alsoDescribedAs.map((text) => `“${text}”`).join(", ")}.` : ""}
+                  </p>
+                ) : null}
                 <p className="flex flex-wrap items-center gap-2 text-xs">
                   <Pill tone={change.status.tone}>{change.status.label}</Pill>
                   {change.status.hint ? <span className="text-ink-muted">{change.status.hint}</span> : null}
+                </p>
+                <p className="text-xs">
+                  {change.implication
+                    ? <><span className="font-medium text-ink">Why it may matter</span> <span className="text-ink-muted">(recorded at extraction, not verified{change.implication.confidence ? `, ${change.implication.confidence.toLowerCase()} confidence` : ""})</span>: {change.implication.text}</>
+                    : <span className="text-ink-muted">No implication was recorded for this change. Write your own in the summary below.</span>}
                 </p>
                 {change.evidence.length ? (
                   <ul className="space-y-1 text-xs">
@@ -58,7 +69,7 @@ function CompanyCard({ item, period, here }: { item: CompanyChanges; period: Cha
                   </ul>
                 ) : <p className="text-xs text-ink-muted">No stored evidence is cited. This change is on the Timeline but a dossier cannot rely on it.</p>}
                 <p className="text-xs">
-                  <Link prefetch={false} className="text-brand-ink underline" href={`/context?tab=timeline&scope=${encodeURIComponent(item.companyId)}&event=${encodeURIComponent(change.id)}&returnTo=${encodeURIComponent(here)}`}>View event on Timeline</Link>
+                  <Link prefetch={false} className="inline-block py-1.5 text-brand-ink underline" href={`/context?tab=timeline&scope=${encodeURIComponent(item.companyId)}&event=${encodeURIComponent(change.id)}&returnTo=${encodeURIComponent(here)}`}>View event on Timeline</Link>
                 </p>
               </li>
             ))}
@@ -70,6 +81,20 @@ function CompanyCard({ item, period, here }: { item: CompanyChanges; period: Cha
           </p>
         )}
         {item.changes.length ? <ChangeSummaryPanel companyId={item.companyId} companyName={item.companyName} periodLabel={period.label} periodKey={`${period.from}_${period.to}`} changes={item.changes} coverage={{ state: coverage.state, explanation: coverage.explanation }} /> : null}
+        {item.insights.length ? (
+          <div className="space-y-1 border-t border-line pt-3 text-xs">
+            <p className="font-medium text-ink">Ranked insights in this period <span className="font-normal text-ink-muted">(the dossier&apos;s What is changing now also draws on these)</span></p>
+            <ul className="space-y-1">
+              {item.insights.map((insight) => (
+                <li key={insight.id}>
+                  <Link prefetch={false} className="text-brand-ink underline" href={`/competitive-intelligence/insights/${encodeURIComponent(insight.id)}`}>{insight.title}</Link>
+                  <span className="text-ink-muted"> · {insight.confidence} confidence{insight.assumptions ? ` · rests on ${insight.assumptions} ${insight.assumptions === 1 ? "assumption" : "assumptions"}` : ""}</span>
+                  {insight.implication ? <span>: {insight.implication}</span> : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-line pt-3 text-xs text-ink-muted">
           <span>{coverage.monitored} monitored {coverage.monitored === 1 ? "source" : "sources"}{coverage.lastCheckedAt ? ` · last checked ${dateTime(coverage.lastCheckedAt)}` : ""}</span>
           {item.proposedInPeriod ? <Link prefetch={false} className="text-brand-ink underline" href={`/competitive-intelligence/companies/${encodeURIComponent(item.companyId)}#profile-review`}>{item.proposedInPeriod} proposed in this period, waiting for a decision</Link> : null}
@@ -93,11 +118,13 @@ export async function ChangesTab({ params }: { params: Params }) {
     const inScope = new Set(knowledgeCompanyIds(scope, all.map(toScopeCompany), false));
     const companies = all.filter((company) => inScope.has(company.id) && company.category !== "industry_governance");
     const ids = companies.map((company) => company.id);
-    const [events, sources] = await Promise.all([
+    const [events, sources, insightLists] = await Promise.all([
       getEventRepository().listEvents({ companyIds: ids, states: ["accepted", "proposed"], includeArchived: false }),
       repository.listSources(undefined, { includeArchived: false }),
+      Promise.all(companies.map((company) => repository.listInsights({ companyId: company.id, status: "active", limit: 30 }).catch((error) => { logFailure("page", "context.changes.insights", error); return []; }))),
     ]);
-    items = companies.map((company) => summariseCompanyChanges({
+    items = companies.map((company, index) => summariseCompanyChanges({
+      insights: insightLists[index],
       company: { id: company.id, name: company.name, isSelf: company.isSelf }, period, now,
       events: events.filter((event) => event.companyId === company.id),
       sources: sources.filter((source) => source.companyId === company.id),

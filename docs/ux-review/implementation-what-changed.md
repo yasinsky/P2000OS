@@ -28,12 +28,21 @@ Rules enforced in `lib/competitive-intelligence/change-summary.ts` and tested in
 
 Verified in the browser: preview content, copy success and blocked-copy messages, and the evidence round trip. Not done: AI-assisted drafting of the interpretation, editing the generated text directly, cross-company summaries, a stored history of summaries, and keyboard/narrow-layout checks. UX-06 is not closed.
 
+## UX-05 gaps closed (4 December 2026, second pass)
+
+- **Repeated mentions fold into one change.** Accepted events of the same type, dates within a few days and mostly the same significant words (the comparison extraction already uses to drop repeats, `claim-key.ts`) become one change: "Reported 2 times; merged into one change with all 2 sources kept", with the other wording shown. Different occurrences, other types, or events a month apart are never merged. The lead is the reviewed member; a merge is only called unreviewed if every mention was AI-filed.
+- **Implication with uncertainty.** Each change shows "Why it may matter" only from what extraction recorded (rationale or context), labelled "recorded at extraction, not verified" with a High/Medium/Low confidence word, or says none was recorded. Ranked insights generated in the period appear per organisation with their first implication, confidence and how many assumptions they rest on.
+- **Dossier and Changes agree.** The dossier's What is changing now now says how many accepted events in its window it left out for citing no stored evidence, names them, and points to Context › Changes; Changes lists the same events with the same reason and the ranked insights the dossier draws on. The dossier still states only cited facts.
+- Checked at 375 px: no horizontal overflow; standalone links and checkboxes were enlarged toward the 24 px target. Keyboard and screen-reader passes are still not done.
+
+Tests: `tests/changes.test.ts` (8) for grouping, implication and insights; `tests/company-dossier.test.ts` (24) for the disclosure note. Browser: the merged row, the implication and the dossier note after recompose.
+
 ## Not done
 
-- Duplicate mentions of one report are not yet grouped into one change (events already supersede or dedupe on extraction; no further grouping was added).
+- "Since last viewed" still needs a read-state decision (per-user, cross-device, late arrivals) before any schema work.
+- Superseded: duplicate mentions of one report are not yet grouped into one change (events already supersede or dedupe on extraction; no further grouping was added).
 - "Since last viewed" is not built (needs a read-state decision).
-- Insights (ranked, generated) are not listed here, only events; the dossier still mixes both.
-- A dossier that includes uncited events or a toggle to include them was deliberately not added; the dossier still cites stored evidence only.
+- A dossier that includes uncited events was deliberately not added; the dossier still cites stored evidence only, and now discloses what it left out.
 - A cross-company summary line is present; there is no combined cross-company feed or sorting beyond "most changes first".
 - Keyboard and screen-reader checks, narrow layouts, and the original company's real data.
 - UX-06 (cited copy artifact) builds on this view and is not started.

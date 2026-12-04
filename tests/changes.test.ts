@@ -89,3 +89,49 @@ test("an empty period says which kind of empty: quiet with good coverage, or a c
   const future = summariseCompanyChanges({ company, now, period: resolveChangePeriod({ from: "2026-12-01", to: "2027-01-31" }, now), sources: [source()], events: [event("soon", { eventDate: "2026-12-20" })] });
   assert.equal(future.changes[0].futureDated, true, "a scheduled event is not described as past");
 });
+
+test("repeated mentions of one occurrence become one change that keeps every source and wording", () => {
+  const cite = (id: string) => ({ evidenceId: id, excerpt: `quote ${id}`, evidenceSpanId: null, evidenceTitle: `Page ${id}`, sourceUrl: `https://acme.example/${id}`, publishedAt: null, retrievedAt: "2026-11-21" }) as CiEvent["citations"][number];
+  const result = summariseCompanyChanges({
+    company, now, period: resolveChangePeriod({}, now), sources: [source()],
+    events: [
+      event("a", { description: "Northwind adds iXBRL tagging to Enterprise plans", eventDate: "2026-11-10", citations: [cite("e1")] }),
+      event("b", { description: "Northwind adds iXBRL tagging for Enterprise plan customers", eventDate: "2026-11-11", citations: [cite("e2"), cite("e1")], reviewedAt: null }),
+      event("c", { description: "Northwind adds iXBRL tagging to Enterprise plans", eventDate: "2026-09-20", citations: [cite("e3")] }),
+      event("d", { description: "Northwind opens a Lisbon office", eventDate: "2026-11-10", citations: [cite("e4")] }),
+      event("e", { description: "Northwind adds iXBRL tagging to Enterprise plans", eventType: "pricing_change", eventDate: "2026-11-10", citations: [cite("e5")] }),
+    ],
+  });
+  assert.equal(result.changes.length, 4, "same type and days apart is one change; a month apart, another type or another subject is not");
+  const merged = result.changes.find((change) => change.mentions === 2)!;
+  assert.deepEqual(merged.evidence.map((item) => item.evidenceId).sort(), ["e1", "e2"], "every source kept, none duplicated");
+  assert.equal(merged.alsoDescribedAs.length, 1);
+  assert.equal(merged.aiUnreviewed, false, "led by the reviewed member; not called unreviewed because one mention was");
+  assert.equal(merged.status.label, "Accepted and reviewed");
+  assert.equal(result.changes.filter((change) => change.mentions === 1).length, 3);
+  const withWords = summariseCompanyChanges({
+    company, now, period: resolveChangePeriod({}, now), sources: [source()],
+    events: [event("x", { description: "Northwind adds SSO support", rationale: null }), event("y", { description: "Northwind adds SSO support for admins", rationale: "Answers our security objection.", confidence: 80, reviewedAt: null })],
+  });
+  assert.deepEqual(withWords.changes[0].implication, { text: "Answers our security objection.", confidence: "High" }, "a merge keeps an implication recorded on another mention");
+});
+
+test("an implication is the extraction's own words, labelled with a confidence word; none is invented", () => {
+  const result = summariseCompanyChanges({
+    company, now, period: resolveChangePeriod({}, now), sources: [source()],
+    events: [event("with", { description: "Northwind ships SSO", rationale: "Competes with our enterprise security story.", confidence: 55 }), event("without", { description: "Northwind hires a CTO", eventDate: "2026-11-01" })],
+  });
+  const withText = result.changes.find((change) => change.description === "Northwind ships SSO")!;
+  assert.deepEqual(withText.implication, { text: "Competes with our enterprise security story.", confidence: "Medium" });
+  assert.equal(result.changes.find((change) => change.description === "Northwind hires a CTO")!.implication, null);
+});
+
+test("ranked insights in the period appear with their first implication and how many assumptions they rest on", () => {
+  const insight = (id: string, generatedAt: string, finalScore: number, assumptions: string[] = []) => ({ id, title: `Insight ${id}`, generatedAt, implications: [`Implication ${id}`], assumptions, confidence: 72, finalScore });
+  const result = summariseCompanyChanges({
+    company, now, period: resolveChangePeriod({}, now), sources: [source()], events: [],
+    insights: [insight("old", "2026-01-01T00:00:00.000Z", 99), insight("low", "2026-11-01T00:00:00.000Z", 10), insight("top", "2026-11-02T00:00:00.000Z", 80, ["a", "b"])],
+  });
+  assert.deepEqual(result.insights.map((item) => item.id), ["top", "low"], "in period only, best first");
+  assert.deepEqual([result.insights[0].implication, result.insights[0].assumptions, result.insights[0].confidence], ["Implication top", 2, "High"]);
+});
