@@ -43,7 +43,7 @@ export function useDecisionState() {
 const DECISION_HINTS: Record<CiReviewDecision, string> = {
   accept: "Save as written",
   edit: "Fix the wording, then save",
-  reject: "Do not use",
+  reject: "Not added; kept in history",
 };
 
 export function DecisionButtons({
@@ -88,7 +88,7 @@ export function OutcomeLine({ outcome }: { outcome: ReviewOutcome }) {
 
 export function DecisionBadge({ decision, waitingFor }: { decision: CiReviewDecision | undefined; waitingFor?: "answer" | "reason" }) {
   if (waitingFor) return <span className="ci-decision-badge" data-decision="waiting">{waitingFor === "answer" ? "Needs an answer" : "Needs a reason"}</span>;
-  const label = decision === "accept" ? "Accepted" : decision === "edit" ? "Edited" : decision === "reject" ? "Rejected" : "To review";
+  const label = decision === "accept" ? "Accepted" : decision === "edit" ? "Edited" : decision === "reject" ? "Rejected" : "Proposed";
   return <span className="ci-decision-badge" data-decision={decision ?? "none"}>{label}</span>;
 }
 

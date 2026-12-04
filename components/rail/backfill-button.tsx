@@ -20,6 +20,13 @@ export function BackfillButton({ sourceId }: { sourceId: string }) {
   const [note, setNote] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [pending, setPending] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const moved = useRef(false);
+  // The pressed button is replaced by the next step; keep keyboard focus on that step (or on the outcome).
+  useEffect(() => {
+    if (!moved.current) return;
+    box.current?.querySelector<HTMLElement>(preview ? "[data-backfill-run]" : "[data-backfill-note]")?.focus();
+  }, [preview, outcome, note]);
   const endpoint = `/api/v1/competitive-intelligence/sources/${sourceId}/backfill`;
 
   async function status(id: string): Promise<Outcome | null> {
@@ -35,6 +42,7 @@ export function BackfillButton({ sourceId }: { sourceId: string }) {
   });
 
   async function post(run: boolean) {
+    moved.current = true;
     setPending(true); setNote(null); setOutcome(null);
     try {
       if (!run) {
@@ -69,14 +77,14 @@ export function BackfillButton({ sourceId }: { sourceId: string }) {
 
   const failed = outcome && (outcome.status === "failed" || outcome.status === "stale");
   return (
-    <div className="mt-1 max-w-48 space-y-1 text-xs">
+    <div ref={box} className="mt-1 max-w-48 space-y-1 text-xs">
       {preview ? (
         <>
-          <p className="text-ink-muted">{preview.total} dated pages found. This run captures {preview.batch}, using up to {preview.batch} capture credits.</p>
-          <button type="button" disabled={pending} onClick={() => void post(true)} className="text-brand-ink underline disabled:opacity-50">Capture {preview.batch}</button>
+          <p role="status" className="text-ink-muted">{preview.total} dated pages found. This run captures {preview.batch}, using up to {preview.batch} capture credits.</p>
+          <button type="button" disabled={pending} onClick={() => void post(true)} data-backfill-run className="text-brand-ink underline disabled:opacity-50">Capture {preview.batch}</button>
         </>
       ) : <button type="button" disabled={pending || outcome?.status === "running"} onClick={() => void post(false)} className="text-brand-ink underline disabled:opacity-50">{pending ? "Working…" : outcome?.status === "running" ? "Capturing…" : "Fill history"}</button>}
-      <p role="status" aria-live="polite" className={failed ? "text-danger" : "text-ink-muted"}>
+      <p role="status" aria-live="polite" tabIndex={-1} data-backfill-note className={failed ? "text-danger" : "text-ink-muted"}>
         {outcome?.status === "running" ? "Backfill is running. This page checks every five seconds."
           : outcome && (outcome.status === "succeeded" || outcome.status === "partial") ? <>{outcome.captured} {outcome.captured === 1 ? "page" : "pages"} added{outcome.failed ? `, ${outcome.failed} could not be read` : ""}. They are filed at the next daily run. <WorkingContextLink prefetch={false} className="text-brand-ink underline" href="/dataset?tab=files">Open files →</WorkingContextLink></>
           : outcome ? outcome.message

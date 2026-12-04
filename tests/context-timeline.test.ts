@@ -698,7 +698,7 @@ test("Timeline deep links focus accepted/proposed events beyond Now, widen confl
     "next/link": ({ children }: { children: React.ReactNode }) => children,
     "../../../components/rail/timeline/timeline-canvas": { TimelineCanvas: (props: NonNullable<typeof canvas>) => { canvas = props; return createElement("div", {}, "Canvas"); } },
     "../../../lib/competitive-intelligence/repository": { getCiRepository: () => ({ listCompanies: async () => [{ id: "acme", name: "Acme", isSelf: false, category: "competitor", status: "active" }] }) },
-    "../../../lib/competitive-intelligence/events-repository": { getEventRepository: () => ({ listEvents: async ({ companyIds }: { companyIds: string[] }) => companyIds.includes("acme") ? [target] : [], listTrends: async () => [] }) },
+    "../../../lib/competitive-intelligence/events-repository": { getEventRepository: () => ({ listEvents: async ({ companyIds }: { companyIds: string[] }) => companyIds.includes("acme") ? [target] : [], listTrends: async () => [], getEvent: async (id: string) => id === "rejected-one" ? event({ id: "rejected-one", companyId: "acme", description: "Acme opens a Paris office", state: "rejected" }) : null }) },
   });
   const html = renderToStaticMarkup(await TimelineTab({ params: { scope: "acme", event: "focused", types: "funding", state: "accepted", window: "90d" } }));
   assert.match(html, /filters were widened to reveal it/);
@@ -708,6 +708,9 @@ test("Timeline deep links focus accepted/proposed events beyond Now, widen confl
   const unavailable = renderToStaticMarkup(await TimelineTab({ params: { scope: "none", event: "focused" } }));
   assert.match(unavailable, /not available in the current company scope/);
   assert.equal(canvas?.initialEventId, undefined);
+  // A rejected event says what happened to it, in the same words as every other Reject.
+  const rejected = renderToStaticMarkup(await TimelineTab({ params: { scope: "acme", event: "rejected-one" } }));
+  assert.match(rejected, /Rejected: “Acme opens a Paris office” is not on the Timeline\. The decision is kept in history\./);
 });
 
   test("A08 regulatory capture -> exact Statements -> cited reading -> reviewed dates/Signals retains one source and independent triage", async () => {

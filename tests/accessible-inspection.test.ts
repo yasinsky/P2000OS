@@ -11,7 +11,7 @@ import type { DatasetFileRow } from "../lib/dataset-files";
 const longName = `${"VeryLongUnbrokenFilename".repeat(12)}.pdf`;
 const rows: DatasetFileRow[] = [{
   id: "fixture-file", name: longName, type: "pdf", companyId: "fixture-company",
-  companyName: "Fixture company", status: "Needs review", needsAttention: true,
+  companyName: "Fixture company", status: "Has proposals", needsAttention: true,
   labels: ["Pricing", "Security", "LongLabel".repeat(5)], date: "2026-10-26",
 }];
 const primitives = loadServerModule<typeof import("../components/rail/primitives")>(

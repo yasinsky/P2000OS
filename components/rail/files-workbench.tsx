@@ -19,7 +19,7 @@ type Preview = { markdown: string; sourceHtml: string | null; originalUrl: strin
 type PreviewTab = "Markdown" | "Source" | "Metadata";
 
 const statusTone: Record<DatasetFileRow["status"], PillTone> = {
-  "Source stored": "neutral", "Text ready": "success", "Looks like an error page": "warning", "Needs review": "warning",
+  "Source stored": "neutral", "Text ready": "success", "Looks like an error page": "warning", "Has proposals": "warning",
   Unresolved: "warning", Processing: "info", Failed: "danger",
 };
 /** Offered on files whose AI analysis did not finish: retry in place, with the likely cause and where to fix it. */
@@ -504,6 +504,10 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [converting, setConverting] = useState(0);
   const [errors, setErrors] = useState<string[]>([]);
+  // Spoken outcome of a bulk action; the bar that held focus is gone afterwards.
+  const [bulkNote, setBulkNote] = useState("");
+  const [notedCount, setNotedCount] = useState(0);
+  if (notedCount !== selected.length) { setNotedCount(selected.length); if (selected.length > 0) setBulkNote(""); }
   const [skipped, setSkipped] = useState<string[]>([]);
   const [dragging, setDragging] = useState(false);
   const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
@@ -691,7 +695,10 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
     const results = await Promise.all(ids.map((id) => postArchive(id, "archive")));
     if (ids.includes(active ?? "")) setActive(null);
     setSelected((current) => current.filter((id) => !ids.includes(id)));
+    const done = results.filter(Boolean).length;
+    setBulkNote(done === ids.length ? `${done} file${done === 1 ? "" : "s"} dismissed. They are kept, not deleted.` : `${done} of ${ids.length} files dismissed; the others could not be dismissed. Nothing was deleted.`);
     if (results.some(Boolean)) router.refresh();
+    filesRegion.current?.focus();
   }
 
   async function restoreFile(id: string) {
@@ -791,6 +798,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
       });
       if (!response.ok) throw new Error("save failed");
       router.refresh();
+      return true;
     } catch {
       setLabelOverrides((all) => {
         const next = { ...all };
@@ -799,14 +807,18 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
         return next;
       });
       setErrors(["Labels could not be saved."]);
+      return false;
     }
   }
 
-  function bulkAdd(label: string) {
+  async function bulkAdd(label: string) {
+    const saves: Promise<boolean>[] = [];
     for (const row of rows) {
       const labels = labelsOf(row);
-      if (selected.includes(row.id) && !labels.includes(label)) void saveLabels(row.id, [...labels, label]);
+      if (selected.includes(row.id) && !labels.includes(label)) saves.push(saveLabels(row.id, [...labels, label]));
     }
+    const saved = (await Promise.all(saves)).filter(Boolean).length;
+    setBulkNote(saves.length === 0 ? `Label “${label}” was already on every selected file.` : saved === saves.length ? `Label “${label}” added to ${saved} file${saved === 1 ? "" : "s"}.` : `Label “${label}” was added to ${saved} of ${saves.length} files; the rest could not be saved.`);
   }
 
   function onDrop(event: DragEvent) {
@@ -824,7 +836,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const handledEmails = (inventory ?? []).filter(isHandled);
   const emailRow = (email: ImportableEmail) => (
     <li key={email.id} className="flex items-center justify-between gap-4 py-2 text-sm">
-      <div className="min-w-0 flex-1"><p className="[overflow-wrap:anywhere]">{email.subject}</p><p className="text-xs text-ink-muted">{email.receivedAt.slice(0, 10)} · {email.status === "review" ? "needs review" : email.status === "already_present" ? "imported" : email.status.replaceAll("_", " ")}</p></div>
+      <div className="min-w-0 flex-1"><p className="[overflow-wrap:anywhere]">{email.subject}</p><p className="text-xs text-ink-muted">{email.receivedAt.slice(0, 10)} · {email.status === "review" ? "proposed, not imported yet" : email.status === "already_present" ? "imported" : email.status.replaceAll("_", " ")}</p></div>
       {email.evidenceId ? <WorkingContextLink href={`/competitive-intelligence/evidence/${encodeURIComponent(email.evidenceId)}`} className="shrink-0 self-center text-brand-ink underline">Open imported evidence</WorkingContextLink>
         : email.status !== "dismissed" ? <Button variant="outlined" className="shrink-0 self-center" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured(email.id)}>{importing ? "Preparing…" : "Review email"}</Button> : null}
     </li>
@@ -870,6 +882,8 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
           }
         >
           <div ref={filesRegion} tabIndex={-1} role="region" aria-label="File list" className="min-w-0 rounded focus-visible:outline-2 focus-visible:outline-brand">
+          <p role="status" className="sr-only">{selected.length > 0 ? `${selected.length} file${selected.length === 1 ? "" : "s"} selected. Bulk actions are above the list.` : bulkNote}</p>
+          {bulkNote && selected.length > 0 ? <p role="status" className="mb-2 text-sm text-ink-muted">{bulkNote}</p> : null}
           {selected.length > 0 ? (
             <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg bg-brand-tint px-3 py-2 text-sm">
               <span className="font-medium text-brand-ink">{selected.length} selected</span>

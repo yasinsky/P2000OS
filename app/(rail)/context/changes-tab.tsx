@@ -1,3 +1,4 @@
+import { Announce } from "../../../components/rail/announce";
 import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
 import { Card, CompanyChip, EmptyState, Pill, Unavailable } from "../../../components/rail/primitives";
 import { ChangeSummaryPanel } from "../../../components/rail/change-summary-panel";
@@ -157,9 +158,10 @@ export async function ChangesTab({ params }: { params: Params }) {
     <div className="space-y-4">
       <Card title="What changed">
         <div className="space-y-3 px-4 py-3 text-sm">
-          <p role="status" className="text-ink">
+          <p className="text-ink">
             {total ? `${total} accepted ${total === 1 ? "change" : "changes"} across ${items.filter((item) => item.changes.length).length} of ${items.length} organisations` : `No accepted changes across ${items.length} ${items.length === 1 ? "organisation" : "organisations"}`} · {period.label}
           </p>
+          <Announce message={`${total ? `${total} accepted ${total === 1 ? "change" : "changes"}` : "No accepted changes"} for ${period.label}`} />
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs" aria-live="polite">
             {trackedItems.length
               ? <span className="text-ink">{newTotal} new {newTotal === 1 ? "change" : "changes"} in this period since you last marked {trackedItems.length === items.length ? "them" : `${trackedItems.length} of ${items.length} organisations`} as seen{lateTotal ? `; ${lateTotal} more recorded since are dated outside it` : ""}.</span>

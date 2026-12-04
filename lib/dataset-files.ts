@@ -259,7 +259,7 @@ export type DatasetFileRow = {
   type: FileType | "web";
   companyId: string;
   companyName: string;
-  status: "Source stored" | "Text ready" | "Looks like an error page" | "Needs review" | "Unresolved" | "Processing" | "Failed";
+  status: "Source stored" | "Text ready" | "Looks like an error page" | "Has proposals" | "Unresolved" | "Processing" | "Failed";
   originalName?: string;
   labels: string[];
   date: string | null;
@@ -272,7 +272,7 @@ export function filePreparationStatus(processing: string | null, hasText: boolea
   if (processing === "failed") return "Failed";
   if (processing === "unresolved") return "Unresolved";
   if (processing === "running" || processing === "pending") return "Processing";
-  if (processing === "pending_review") return "Needs review";
+  if (processing === "pending_review") return "Has proposals";
   if (errorPage && hasText) return "Looks like an error page";
   return hasText ? "Text ready" : "Source stored";
 }

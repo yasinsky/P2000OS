@@ -1,4 +1,5 @@
 import type { AiReasoningRouter } from "../ai-routing/router";
+import { explainProblem } from "../problem-hints";
 import {
   auditDossierCitations,
   ciDossierProseSchema,
@@ -351,9 +352,11 @@ export class DossierService {
       }
     }));
     let noModel = false;
+    let providerFailure: { code?: string; message?: string } | null = null;
     for (const { section, material, result, taskId } of results) {
       if (!result || (result.status !== "completed" && result.status !== "completed_with_warnings")) {
         if (result?.failureCode === "NO_ELIGIBLE_MODEL") noModel = true;
+        else providerFailure ??= { code: result?.failureCode, message: result?.unresolvedReason };
         section.proseMode = "unresolved";
         report.sections[section.key] = { status: "unresolved", kept: 0, dropped: [], taskId, failureCode: result?.failureCode ?? "DOSSIER_PROSE_FAILED" };
         continue;
@@ -376,7 +379,10 @@ export class DossierService {
       // Without a model nothing was attempted for real: label sections deterministic, not failed.
       for (const section of eligible) section.proseMode = "deterministic";
     } else if (!composed.sections.some((section) => section.prose.length) && eligible.length) {
-      report.reason = "AI prose did not pass citation validation; structured lists only";
+      // Name the real cause: a provider that failed is not a citation problem, and the next step differs.
+      report.reason = providerFailure
+        ? `${explainProblem(providerFailure)?.message ?? "The AI provider could not be used."} Structured lists only; no AI text was added.`
+        : "AI prose did not pass citation validation; structured lists only";
     }
     return report;
   }

@@ -73,5 +73,5 @@ test("profile outcomes say what the profile gains", () => {
   assert.equal(fieldOutcome({ decision: "accept", fieldLabel: "products", mergeMode: "add" }).headline, "Adds to products");
   assert.equal(fieldOutcome({ decision: "accept", fieldLabel: "products", mergeMode: "overwrite" }).headline, "Replaces products");
   assert.equal(fieldOutcome({ decision: "edit", fieldLabel: "description" }).headline, "Updates description");
-  assert.equal(fieldOutcome({ decision: "reject", fieldLabel: "description" }).headline, "Profile stays as it is");
+  assert.equal(fieldOutcome({ decision: "reject", fieldLabel: "description" }).headline, "Rejected: profile stays as it is");
 });

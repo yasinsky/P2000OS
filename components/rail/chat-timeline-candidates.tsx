@@ -5,8 +5,14 @@ import { WorkingContextLink as Link } from "./working-context-link";
 import { mergeCandidateResults, candidateResultSummary, candidateSessionKey, loadCandidateAttempts, saveCandidateAttempts, type CandidateAttempts, type ChatEventResult as CandidateSet } from "../../lib/chat-event-session";
 import type { Statement } from "../../lib/statements";
 import { CI_EVENT_TYPES, CI_EVENT_TYPE_LABELS, formatEventDate, normalizeEventDate, type CiEvent } from "../../lib/competitive-intelligence/events";
+import { explainProblem } from "../../lib/problem-hints";
 import { CI_REJECTION_REASONS, type CiRejectionReason } from "../../lib/competitive-intelligence/types";
 import { Button } from "./primitives";
+
+// The panel re-reads saved state after a decision and the card remounts under a new key, so the
+// "focus the outcome" intent has to outlive the component instance that made the decision.
+let focusOutcomeFor: { id: string; until: number } | null = null;
+const unresolvedHint = (reason: string | undefined) => explainProblem({ message: reason });
 
 export function ChatTimelineCandidates({ statements, question, scope, marketContext = true, autoStart = false, sessionKey }: {
   statements: Statement[]; question: string; scope?: string; marketContext?: boolean; autoStart?: boolean; sessionKey?: string;
@@ -126,10 +132,10 @@ export function ChatTimelineCandidates({ statements, question, scope, marketCont
     {unfinished.length ? <Button variant="outlined" disabled={busy || Boolean(error)} onClick={() => void find()}>{`Continue ${unfinished.length} unfinished ${unfinished.length === 1 ? "organisation" : "organisations"} · up to $${(unfinished.length * 0.08).toFixed(2)}`}</Button> : null}
     {sets?.map((set) => <div key={set.companyId} className="space-y-2">
       <p className="text-xs font-medium">{statements.find((statement) => statement.companyId === set.companyId)?.companyName}: {set.candidates.length} saved {set.candidates.length === 1 ? "candidate" : "candidates"} · review status below</p>
-      {set.operationId ? <Link prefetch={false} className="text-xs text-brand-ink underline" href={`/competitive-intelligence/companies/${encodeURIComponent(set.companyId)}?event=${encodeURIComponent(set.candidates.find((candidate) => candidate.state === "proposed")?.operationId ?? set.operationId)}#profile-review`}>{set.candidates.some((candidate) => candidate.state === "proposed") ? "Saved for review · open company queue" : "Open company review queue"}</Link> : null}
+      {set.operationId ? <Link prefetch={false} className="inline-flex min-h-6 items-center text-xs text-brand-ink underline" href={`/competitive-intelligence/companies/${encodeURIComponent(set.companyId)}?event=${encodeURIComponent(set.candidates.find((candidate) => candidate.state === "proposed")?.operationId ?? set.operationId)}#profile-review`}>{set.candidates.some((candidate) => candidate.state === "proposed") ? "Saved for review · open company queue" : "Open company review queue"}</Link> : null}
       {set.status === "running" ? <p className="text-xs">Extraction is still running. This panel checks its saved status automatically.</p> : null}
       {set.status === "not_started" ? <p className="text-xs">No saved run found for this organisation. Continue unfinished organisations to resume the approved selection.</p> : null}
-      {set.status === "unresolved" ? <p role="alert" className="text-xs text-danger">{set.reason} Saved review decisions are shown below. Continue unfinished organisations to try this extraction again.</p> : null}
+      {set.status === "unresolved" ? <p role="alert" className="text-xs text-danger">{unresolvedHint(set.reason)?.message ?? set.reason}{unresolvedHint(set.reason)?.fix ? <> <Link prefetch={false} className="underline" href={unresolvedHint(set.reason)!.fix!.href}>{unresolvedHint(set.reason)!.fix!.label} →</Link></> : null} Nothing was saved from this attempt. Saved review decisions are shown below. Continue unfinished organisations to try this extraction again.</p> : null}
       {set.status === "none" ? <p className="text-xs">No new supported dated events. Existing proposals/accepted events are not duplicated.</p> : null}
       {set.rejections.map((rejection, index) => <p className="text-xs text-warning" key={index}>{rejection.code === "INVALID_DATE" || rejection.code === "DATE_NOT_IN_EVIDENCE" ? "Needs date — " : "Not proposed — "}{rejection.message} Not eligible for acceptance.{rejection.existingEventId ? <> <Link prefetch={false} className="text-brand-ink underline" href={`/context?tab=timeline&scope=${encodeURIComponent(set.companyId)}&state=all&event=${encodeURIComponent(rejection.existingEventId)}`}>Inspect existing event</Link></> : null}</p>)}
       {[...set.candidates].sort((a, b) => Number(b.state === "proposed") - Number(a.state === "proposed")).map((candidate) => <CandidateReview key={`${candidate.id}:${candidate.state}`} candidate={candidate} checking={busy} scope={scope} onSaved={() => void check()} />)}
@@ -140,6 +146,8 @@ export function ChatTimelineCandidates({ statements, question, scope, marketCont
 
 export function CandidateReview({ candidate, scope, onSaved, checking = false }: { candidate: CiEvent; scope?: string; onSaved?: () => void; checking?: boolean }) {
   const [reviewing, setReviewing] = useState(false);
+  const box = useRef<HTMLElement>(null);
+  const acted = useRef(false);
   const [description, setDescription] = useState(candidate.description);
   const [date, setDate] = useState(candidate.datePrecision === "month" ? candidate.eventDate.slice(0, 7) : candidate.eventDate);
   const [precision, setPrecision] = useState(candidate.datePrecision);
@@ -148,6 +156,14 @@ export function CandidateReview({ candidate, scope, onSaved, checking = false }:
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ state: "accepted" | "rejected"; id: string } | null>(candidate.state === "proposed" ? null : { state: candidate.state, id: candidate.id });
   const [error, setError] = useState<string | null>(null);
+  // Keep keyboard focus where the person is working: into the form when it opens, back to its button when it
+  // closes without a decision, and onto the saved outcome after one (the control that held focus is gone).
+  useEffect(() => {
+    // Re-focus for a few seconds after a decision, since the re-read can remount the card more than once.
+    const remountedAfterDecision = focusOutcomeFor?.id === candidate.id && focusOutcomeFor.until > Date.now() && result !== null;
+    if (!acted.current && !remountedAfterDecision) return;
+    box.current?.querySelector<HTMLElement>(reviewing ? "[data-review-field]" : result ? "[data-review-status]" : "[data-review-open]")?.focus();
+  }, [reviewing, result, candidate.id]);
   const changed = description.trim() !== candidate.description || date !== (candidate.datePrecision === "month" ? candidate.eventDate.slice(0, 7) : candidate.eventDate) || precision !== candidate.datePrecision || type !== candidate.eventType;
   const displayed = result?.state === "accepted" ? { ...candidate, description, eventDate: normalizeEventDate(date, precision) ?? candidate.eventDate, datePrecision: precision, eventType: type } : candidate;
   const timelineScope = candidate.companyCategory === "industry_governance" ? scope : candidate.companyId;
@@ -167,13 +183,14 @@ export function CandidateReview({ candidate, scope, onSaved, checking = false }:
       if (!response.ok) throw new Error(body.error ?? "Review could not be saved.");
       const id = reject ? body.rejected?.[0] : body.edited?.[0] ?? body.accepted?.[0];
       if (!id) throw new Error("No saved review was returned. Open the queue to verify its current state.");
+      focusOutcomeFor = { id: candidate.id, until: Date.now() + 4000 };
       setResult({ state: reject ? "rejected" : "accepted", id });
       setReviewing(false);
       onSaved?.();
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Review failed; open the queue to check its state."); onSaved?.(); }
     finally { setBusy(false); }
   }
-  return <article className="space-y-2 rounded border border-line bg-surface p-3">
+  return <article ref={box} className="space-y-2 rounded border border-line bg-surface p-3">
     <p className="font-medium">{displayed.description}</p>
     <p className="text-xs">{displayed.companyName} · {CI_EVENT_TYPE_LABELS[displayed.eventType]} · {formatEventDate(displayed)} ({displayed.datePrecision} precision){displayed.eventDate > new Date().toISOString().slice(0, 10) ? " · Future / scheduled, not yet occurred" : ""}</p>
     {candidate.companyCategory === "industry_governance" ? <p className="text-xs text-ink-muted">Regulatory market context · no applicability to selected companies inferred.</p> : null}
@@ -181,15 +198,15 @@ export function CandidateReview({ candidate, scope, onSaved, checking = false }:
     <p className="text-xs text-ink-muted">Rationale: {candidate.rationale || "No rationale supplied."}{candidate.state === "proposed" && !result ? " Verify occurrence vs publication/effective date and any ambiguity before acceptance." : ""}</p>
     {candidate.citations.map((citation, index) => <blockquote key={index} className="border-l-2 border-line pl-2 text-xs">{citation.excerpt} <Link prefetch={false} className="text-brand-ink underline" href={`/competitive-intelligence/evidence/${citation.evidenceId}`}>Source · {citation.evidenceTitle ?? "captured evidence"}</Link></blockquote>)}
     {!result ? <p className="text-xs text-ink-muted">Proposed · not on Timeline yet</p> : null}
-    {result ? <p role="status" className="text-xs">{result.state === "accepted" ? <>Accepted · <Link prefetch={false} className="text-brand-ink underline" href={`/context?tab=timeline${timelineScope ? `&scope=${encodeURIComponent(timelineScope)}` : ""}&event=${encodeURIComponent(result.id)}${candidate.companyCategory === "industry_governance" ? "&market=1" : ""}&returnTo=${encodeURIComponent(`/exploration${scope ? `?scope=${encodeURIComponent(scope)}` : ""}`)}`}>View accepted event on Timeline</Link></> : "Rejected · not added to Timeline"}</p> : candidate.companyArchived ? <p className="text-xs">This organisation is archived. Restore it before reviewing candidates.</p> : reviewing ? <div className="space-y-2">
-      <label className="block text-xs">Description<input className="mt-1 w-full rounded border border-line bg-surface p-1" value={description} maxLength={140} disabled={busy || checking} onChange={(event) => setDescription(event.target.value)} /></label>
+    {result ? <p role="status" tabIndex={-1} data-review-status className="text-xs">{result.state === "accepted" ? <>Accepted · <Link prefetch={false} className="text-brand-ink underline" href={`/context?tab=timeline${timelineScope ? `&scope=${encodeURIComponent(timelineScope)}` : ""}&event=${encodeURIComponent(result.id)}${candidate.companyCategory === "industry_governance" ? "&market=1" : ""}&returnTo=${encodeURIComponent(`/exploration${scope ? `?scope=${encodeURIComponent(scope)}` : ""}`)}`}>View accepted event on Timeline</Link></> : "Rejected: not on the Timeline. The decision is kept in history."}</p> : candidate.companyArchived ? <p className="text-xs">This organisation is archived. Restore it before reviewing candidates.</p> : reviewing ? <div className="space-y-2">
+      <label className="block text-xs">Description<input data-review-field className="mt-1 w-full rounded border border-line bg-surface p-1" value={description} maxLength={140} disabled={busy || checking} onChange={(event) => setDescription(event.target.value)} /></label>
       <label className="block text-xs">Event type<select className="mt-1 w-full rounded border border-line bg-surface p-1" value={type} disabled={busy || checking} onChange={(event) => { const found = CI_EVENT_TYPES.find((item) => item === event.target.value); if (found) setType(found); }}>{CI_EVENT_TYPES.map((item) => <option key={item} value={item}>{CI_EVENT_TYPE_LABELS[item]}</option>)}</select></label>
       <label className="block text-xs">Date precision<select className="ml-2 rounded border border-line bg-surface p-1" value={precision} disabled={busy || checking} onChange={(event) => { const next = event.target.value === "month" ? "month" : "day"; setPrecision(next); if (next === "month") setDate((current) => current.slice(0, 7)); }}><option value="day">Day</option><option value="month">Month</option></select></label>
       <label className="block text-xs">Occurrence / effective date (not retrieved date)<input type={precision === "month" ? "month" : "date"} className="mt-1 w-full rounded border border-line bg-surface p-1" value={date} disabled={busy || checking} onChange={(event) => setDate(event.target.value)} /></label>
       <p className="text-xs">Date corrections must be supported by a cited excerpt. Month-only evidence cannot be promoted to a specific day.</p>
-      <div className="flex flex-wrap gap-1"><Button disabled={busy || checking || !description.trim() || !date} onClick={() => void decide()}>{busy ? "Saving…" : "Confirm add to Timeline"}</Button><Button variant="text" disabled={busy || checking} onClick={() => setReviewing(false)}>Cancel · keep for review</Button></div>
-    </div> : <Button variant="outlined" disabled={busy || checking} onClick={() => setReviewing(true)}>Add to Timeline · review</Button>}
-    {!result && !candidate.companyArchived ? <div className="flex flex-wrap items-center gap-2"><span className="text-xs">Reason if rejecting:</span><select aria-label="Rejection reason" className="min-w-0 max-w-full rounded border border-line bg-surface p-1 text-xs" disabled={busy || checking} value={reason} onChange={(event) => { const found = CI_REJECTION_REASONS.find(([code]) => code === event.target.value); if (found) setReason(found[0]); }}>{CI_REJECTION_REASONS.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select><Button variant="text" disabled={busy || checking} onClick={() => void decide(true)}>Reject candidate</Button></div> : null}
+      <div className="flex flex-wrap gap-1"><Button disabled={busy || checking || !description.trim() || !date} onClick={() => { acted.current = true; void decide(); }}>{busy ? "Saving…" : "Confirm add to Timeline"}</Button><Button variant="text" disabled={busy || checking} onClick={() => { acted.current = true; setReviewing(false); }}>Cancel · keep for review</Button></div>
+    </div> : <Button variant="outlined" data-review-open disabled={busy || checking} onClick={() => { acted.current = true; setReviewing(true); }}>Add to Timeline · review</Button>}
+    {!result && !candidate.companyArchived ? <div className="flex flex-wrap items-center gap-2"><span className="text-xs">Reason if rejecting:</span><select aria-label="Rejection reason" className="min-w-0 max-w-full rounded border border-line bg-surface p-1 text-xs" disabled={busy || checking} value={reason} onChange={(event) => { const found = CI_REJECTION_REASONS.find(([code]) => code === event.target.value); if (found) setReason(found[0]); }}>{CI_REJECTION_REASONS.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select><Button variant="text" disabled={busy || checking} onClick={() => { acted.current = true; void decide(true); }}>Reject candidate</Button></div> : null}
     {error ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
   </article>;
 }

@@ -1198,6 +1198,9 @@ export function CaptureSourceButton({ sourceId, label = "Capture", className = "
   }
 
   const failed = outcome && (outcome.status === "failed" || outcome.status === "blocked" || outcome.status === "stale");
+  // A recovered failure carries only the stored operation message; the code gives it the same plain words and next step as a live one.
+  const recovered = outcome && (outcome.status === "failed" || outcome.status === "blocked") ? explainProblem({ code: outcome.code, message: outcome.message }) : null;
+  const shownFix = fix ?? recovered?.fix;
   const evidence = outcome?.evidenceId ? <> <WorkingContextLink prefetch={false} className="text-link" href={`/competitive-intelligence/evidence/${encodeURIComponent(outcome.evidenceId)}`}>Open evidence →</WorkingContextLink></> : null;
   return (
     <div className="ci-inline-action">
@@ -1208,7 +1211,7 @@ export function CaptureSourceButton({ sourceId, label = "Capture", className = "
         {outcome?.status === "captured" ? <>New evidence collected.{evidence}</>
           : outcome?.status === "unchanged" ? <>Checked: the source is unchanged since its last capture, so no new evidence was added.{evidence}</>
           : outcome?.status === "running" ? "Capture is running. This page checks every five seconds."
-          : outcome ? <>{outcome.message ?? outcome.error ?? "The capture did not finish."}{fix ? <>{" "}<WorkingContextLink prefetch={false} href={fix.href} className="text-link">{fix.label} →</WorkingContextLink></> : null}</>
+          : outcome ? <>{recovered?.message ?? outcome.message ?? outcome.error ?? "The capture did not finish."}{shownFix ? <>{" "}<WorkingContextLink prefetch={false} href={shownFix.href} className="text-link">{shownFix.label} →</WorkingContextLink></> : null}</>
           : null}
       </p>
     </div>

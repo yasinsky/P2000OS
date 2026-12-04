@@ -18,7 +18,7 @@ Acceptance: dossier is Context on direct load, refresh and in-app navigation; co
 
 ### UX-02 Show action progress and durable results — P0 — T3
 
-**In progress:** the Timeline candidate slice adds request recovery, replay protection, persisted review outcomes and explicit destinations. See the [implementation and validation record](implementation-action-feedback.md). Dossier recomposition now follows the contract (request ID, status retrieval, persistent outcome with exact version link; see the delivery record). Persona evidence save also follows it (server read-back, persistent notice). Source Capture also follows it (request ID, saved outcome, honest result message with an evidence link). Document capture/Backfill and broader browser/a11y verification remain open.
+**In progress:** the Timeline candidate slice adds request recovery, replay protection, persisted review outcomes and explicit destinations. See the [implementation and validation record](implementation-action-feedback.md). Dossier recomposition now follows the contract (request ID, status retrieval, persistent outcome with exact version link; see the delivery record). Persona evidence save also follows it (server read-back, persistent notice). Source Capture also follows it (request ID, saved outcome, honest result message with an evidence link). Document capture/Backfill execution remains open (UX-17). Reject labelling, simulated provider failures (unavailable, quota, blocked, timeout) and keyboard/focus/announcement/24px/375px checks on the touched flows are recorded in [review wording and accessibility](implementation-review-wording-a11y.md); a screen-reader pass was not done.
 
 Evidence: [candidate start](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-0727), [result uncertainty](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-1206).
 
@@ -28,7 +28,7 @@ Acceptance: immediate visible start; refresh resumes or retrieves status; succes
 
 ### UX-03 Make review language unambiguous — P0 — T3, T6
 
-**Partial overlap with UX-02:** PR #288 labels Proposed and the rejection control in the candidate panel. `reviewStatus` now gives one name and a Timeline-presence hint per state (AI, unreviewed / Proposed / Accepted / Rejected); queues in the review queue and Issue Center, trends and thinking points remain to align.
+**Partial overlap with UX-02:** PR #288 labels Proposed and the rejection control in the candidate panel. `reviewStatus` now gives one name and a Timeline-presence hint per state (AI, unreviewed / Proposed / Accepted / Rejected); the company review queue, activity bar, Issue Center, candidate summary and Files status now use Proposed and name their unit (see [review wording](implementation-review-wording-a11y.md)). Trends and thinking points remain to align (UX-07).
 
 Evidence: [Irrelevant looks like a default verdict](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-0926).
 

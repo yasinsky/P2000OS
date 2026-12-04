@@ -45,6 +45,12 @@ const BY_CODE: Record<string, ProblemHint> = {
     fix: MODELS_FIX,
   },
   WORKER_SUBREQUEST_LIMIT: { message: "This text was too large to analyse in one go. Retry; if it repeats, split the document into smaller parts." },
+  SOURCE_FETCH_FAILED: { message: "The source could not be reached; the site may be down or offline. Nothing was saved and earlier evidence is unchanged. Capture again in a few minutes." },
+  SOURCE_TIMEOUT: { message: "The source took too long to answer. Nothing was saved and earlier evidence is unchanged. Capture again in a few minutes." },
+  SOURCE_HTTP_ERROR: {
+    message: "The site refused the request or is limiting automated access. Nothing was saved and earlier evidence is unchanged. Capture again later, or add the document by upload.",
+    fix: { label: "Add a document instead", href: "/competitive-intelligence/evidence#capture" },
+  },
   AUTHENTICATION_REQUIRED: {
     message: "The site blocks automated access or needs a login. Connect a page-fetching service (Firecrawl or Browserless) and retry, or add the document by upload instead.",
     fix: PAGE_KEYS_FIX,
