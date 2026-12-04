@@ -130,7 +130,7 @@ export function CandidateSetReview({ company, review, position }: { company: CiC
       reviewEndpoint(company.id, review),
       { decisions: buildDecisionList(ids, { decisions: state.decisions, edits: state.edits, reasons: state.reasons, defaults, matches }) },
       {
-        success: `${review.kind === "event" ? "Events" : "Signals"} reviewed: ${summary}.${tally.accept + tally.edit ? ` ${review.kind === "event" ? "They are on the timeline" : "They are in Exploration → Signals"}.` : ""}`,
+        success: `${review.kind === "event" ? "Events" : "Signals"} reviewed: ${summary}.${tally.accept + tally.edit ? ` ${review.kind === "event" ? "They are on the timeline" : "They are in Exploration → Signals"}.` : ""}${tally.reject ? ` Rejected: not ${review.kind === "event" ? "on the timeline" : "added"}; the decisions are kept in history.` : ""}`,
         onSuccess: () => scrollToNextReview(ids),
         toastAction: (): ToastAction => {
           const others = [...document.querySelectorAll<HTMLElement>("[data-review-item]")].filter((element) => !ids.includes(element.dataset.reviewItem ?? ""));

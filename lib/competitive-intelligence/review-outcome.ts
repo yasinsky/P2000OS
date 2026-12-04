@@ -12,7 +12,7 @@ export type ReviewOutcome = {
 export function signalOutcome(input: { decision: ReviewChoice; hasMatch: boolean; match: "same" | "new" | "update" | undefined }): ReviewOutcome {
   const { decision, hasMatch, match } = input;
   if (!decision) return { tone: "idle", headline: "Not reviewed yet", detail: "Choose Accept, Edit or Reject. Nothing changes until you press Apply review." };
-  if (decision === "reject") return { tone: "skip", headline: "Nothing is added", detail: "This suggestion is dropped and your reason is kept as feedback for ranking." };
+  if (decision === "reject") return { tone: "skip", headline: "Rejected: not added", detail: "This suggestion is not saved as a signal. The decision and your reason are kept in history." };
   const wording = decision === "edit" ? "your edited wording" : "this wording";
   if (!hasMatch) return { tone: "add", headline: "Creates a new signal", detail: `A new signal is saved with ${wording}, linked to the evidence below.` };
   if (match === "same") return { tone: "link", headline: "Joins the existing signal", detail: "The evidence below is added as another occurrence of the signal you already have. No new signal is created." };
@@ -24,7 +24,7 @@ export function signalOutcome(input: { decision: ReviewChoice; hasMatch: boolean
 export function eventOutcome(input: { decision: ReviewChoice; when: string }): ReviewOutcome {
   const { decision, when } = input;
   if (!decision) return { tone: "idle", headline: "Not reviewed yet", detail: "Choose Accept, Edit or Reject. Nothing changes until you press Apply review." };
-  if (decision === "reject") return { tone: "skip", headline: "Nothing is added", detail: "This event is dropped and your reason is kept as feedback for ranking." };
+  if (decision === "reject") return { tone: "skip", headline: "Rejected: not on the Timeline", detail: "The decision and your reason are kept in history." };
   return { tone: "add", headline: `Adds an event on ${when}`, detail: `It appears on the timeline with ${decision === "edit" ? "your edited wording" : "this wording"}, linked to the evidence below.` };
 }
 
@@ -100,7 +100,7 @@ export function nextOpenItem(ids: string[], blocking: string[], afterId: string)
 export function factOutcome(input: { decision: ReviewChoice }): ReviewOutcome {
   const { decision } = input;
   if (!decision) return { tone: "idle", headline: "Not reviewed yet", detail: "Choose Accept, Edit or Reject. Nothing changes until you apply." };
-  if (decision === "reject") return { tone: "skip", headline: "Nothing is added", detail: "This fact is dropped and your reason is kept as feedback for ranking." };
+  if (decision === "reject") return { tone: "skip", headline: "Rejected: not added", detail: "This fact is not saved to Company knowledge. The decision and your reason are kept in history." };
   return { tone: "add", headline: "Adds a company fact", detail: `It is saved to Company knowledge with ${decision === "edit" ? "your edited wording" : "this wording"}, linked to the evidence.` };
 }
 
@@ -108,7 +108,7 @@ export function factOutcome(input: { decision: ReviewChoice }): ReviewOutcome {
 export function fieldOutcome(input: { decision: ReviewChoice; fieldLabel: string; mergeMode?: "add" | "overwrite" }): ReviewOutcome {
   const { decision, fieldLabel, mergeMode } = input;
   if (!decision) return { tone: "idle", headline: "Not reviewed yet", detail: "Choose Accept, Edit or Reject. Nothing changes until you apply." };
-  if (decision === "reject") return { tone: "skip", headline: "Profile stays as it is", detail: "This suggestion is dropped and your reason is kept as feedback for ranking." };
+  if (decision === "reject") return { tone: "skip", headline: "Rejected: profile stays as it is", detail: "The suggestion is not applied. The decision and your reason are kept in history." };
   const headline = mergeMode === "add" ? `Adds to ${fieldLabel}` : mergeMode === "overwrite" ? `Replaces ${fieldLabel}` : `Updates ${fieldLabel}`;
   return { tone: "add", headline, detail: `The profile gets a new revision with ${decision === "edit" ? "your edited value" : "the proposed value"}; the previous one stays in history.` };
 }

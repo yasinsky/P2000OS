@@ -53,7 +53,7 @@ export function SignalPageReview({ company, reviews }: { company: CiCompany; rev
     void act(
       `/api/v1/competitive-intelligence/companies/${company.id}/signal-candidates/review`,
       { sets: lists },
-      { success: `Signals reviewed: ${describeTally(tally)}. Accepted ones are in Exploration → Signals.` },
+      { success: `Signals reviewed: ${describeTally(tally)}. Accepted ones are in Exploration → Signals.${tally.reject ? " Rejected: not added; the decisions are kept in history." : ""}` },
     );
   }
   const card = (candidate: CiSignalCandidate) => (

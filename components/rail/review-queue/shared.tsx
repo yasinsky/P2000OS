@@ -43,7 +43,7 @@ export function useDecisionState() {
 const DECISION_HINTS: Record<CiReviewDecision, string> = {
   accept: "Save as written",
   edit: "Fix the wording, then save",
-  reject: "Do not use",
+  reject: "Not added; kept in history",
 };
 
 export function DecisionButtons({

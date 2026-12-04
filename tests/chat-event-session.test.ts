@@ -62,7 +62,7 @@ test("recovered decisions render their actual outcomes and exact destinations in
   assert.match(accepted, /scope=acme&amp;event=corrected-2/);
   assert.doesNotMatch(accepted, /Reject candidate|Confirm add/);
   const rejected = render({ state: "rejected" });
-  assert.match(rejected, /Rejected · not added to Timeline/);
+  assert.match(rejected, /Rejected: not on the Timeline\. The decision is kept in history\./);
   assert.doesNotMatch(rejected, /View accepted event|Reject candidate|Add to Timeline/);
   const regulator = render({ state: "accepted", companyCategory: "industry_governance" });
   assert.match(regulator, /scope=customer&amp;event=event-1&amp;market=1/);

@@ -107,6 +107,10 @@ export async function TimelineTab({ params }: { params: Params }) {
   const returnHref = localViewHref(single(params.returnTo) ?? null);
   const returnTarget = returnHref ? { href: returnHref, label: returnLabel(returnHref) ?? "previous page" } : undefined;
   const focusedEvent = loaded.events.find((event) => event.id === requestedEventId && !event.supersededById && (event.state === "accepted" || event.state === "proposed"));
+  // Say what happened to an event that was rejected (for example just now from its own modal), not only that it is missing.
+  const requestedRejected = requestedEventId && !focusedEvent
+    ? await getEventRepository().getEvent(requestedEventId).then((event) => (event && event.state === "rejected" && loaded?.companies.some((company) => company.id === event.companyId) ? event : null)).catch(() => null)
+    : null;
   const adjustedForFocus = Boolean(focusedEvent && ((filters.types.length && !filters.types.includes(focusedEvent.eventType)) || (focusedEvent.state === "proposed" && filters.state !== "all")));
   if (focusedEvent) {
     if (filters.types.length && !filters.types.includes(focusedEvent.eventType)) filters.types = [];
@@ -135,7 +139,7 @@ export async function TimelineTab({ params }: { params: Params }) {
     <div className="space-y-4">
       <MarketContextControl path="/context" params={params} />
       {filters.source ? <p className="text-sm text-ink-muted">Events citing one captured source. <Link prefetch={false} href={`/competitive-intelligence/evidence/${encodeURIComponent(filters.source)}`} className="text-brand-ink underline">Open source</Link> · <Link prefetch={false} href={href({ source: undefined })} className="text-brand-ink underline">Clear source filter</Link></p> : null}
-      {requestedEventId ? <p role="status" className="text-sm text-ink-muted">{focusedEvent ? adjustedForFocus ? "Event selected. Type/review filters were widened to reveal it; the selected company scope is unchanged." : "Event selected and focused on the Timeline." : "This event is not available in the current company scope or source filter, regulatory context is hidden, or it is archived, rejected or superseded. Include regulatory context, choose its company or inspect its review history."}</p> : null}
+      {requestedEventId ? <p role="status" className="text-sm text-ink-muted">{focusedEvent ? adjustedForFocus ? "Event selected. Type/review filters were widened to reveal it; the selected company scope is unchanged." : "Event selected and focused on the Timeline." : requestedRejected ? `Rejected: “${requestedRejected.description}” is not on the Timeline. The decision is kept in history.` : "This event is not available in the current company scope or source filter, regulatory context is hidden, or it is archived, rejected or superseded. Include regulatory context, choose its company or inspect its review history."}</p> : null}
       <Card>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <div className="flex items-center gap-1.5" role="group" aria-label="Window">
