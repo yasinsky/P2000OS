@@ -1,15 +1,11 @@
 import { NextResponse } from "next/server";
-import { ciErrorResponse, readRequestObject } from "@/lib/competitive-intelligence/http";
+import { ciErrorResponse, readRequestObject, validRequestId as sharedRequestId } from "@/lib/competitive-intelligence/http";
 import { captureLinkedDocument, documentCaptureResult, listPageDocuments } from "@/lib/competitive-intelligence/page-documents-server";
 import { CiValidationError } from "@/lib/competitive-intelligence/types";
 
 export const dynamic = "force-dynamic";
 
-const REQUEST_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
-function validRequestId(value: unknown): string {
-  if (typeof value !== "string" || !REQUEST_ID.test(value)) throw new CiValidationError("Use a valid capture request ID.", "DOCUMENT_REQUEST_ID_INVALID", 400);
-  return value;
-}
+const validRequestId = (value: unknown) => sharedRequestId(value, "DOCUMENT_REQUEST_ID_INVALID", "Use a valid capture request ID.");
 
 /**
  * Without parameters: the documents this page links to (stored data only, nothing is fetched).

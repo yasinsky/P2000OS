@@ -126,3 +126,20 @@ test("a blocked or non-PDF link fails with a next step and no evidence; a text-i
     await f.mf.dispose();
   }
 });
+
+test("stored addresses are looked up for the detected links only, with or without a trailing slash", async () => {
+  const f = await open();
+  try {
+    const repository = loadServerModule<typeof import("../lib/competitive-intelligence/repository")>("lib/competitive-intelligence/repository.ts", { "cloudflare:workers": { env: {} } });
+    const repo = new repository.D1CompetitiveIntelligenceRepository(f.db);
+    await f.db.prepare(`INSERT INTO ci_evidence (id, company_id, version_number, title, original_url, canonical_url, media_type, retrieved_at, original_content, normalized_content, original_hash, normalized_hash)
+      VALUES ('ev-a', 'acme', 1, 'A', 'https://acme.example/files/a.pdf/', 'https://acme.example/files/a.pdf/', 'text/plain', '2026-12-01T00:00:00.000Z', 'x', 'x', 'ha', 'na'),
+             ('ev-b', 'acme', 1, 'B', 'https://acme.example/files/b.pdf', 'https://acme.example/files/b.pdf', 'text/plain', '2026-12-01T00:00:00.000Z', 'y', 'y', 'hb', 'nb')`).run();
+    const some = await repo.storedEvidenceIdsByUrl("acme", ["https://acme.example/files/a.pdf"]);
+    assert.deepEqual([...some.values()].sort(), ["ev-a"], "only the asked-about address is read, and the slash variant matches");
+    assert.equal((await repo.storedEvidenceIdsByUrl("acme", [])).size, 0);
+    assert.ok((await repo.storedEvidenceIdsByUrl("acme")).size >= 2, "without addresses it still returns every stored one");
+  } finally {
+    await f.mf.dispose();
+  }
+});

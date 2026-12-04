@@ -1,6 +1,6 @@
 "use client";
 
-import { ensureOk, failureMessage, needsRefresh, requestJson } from "../../lib/action-recovery";
+import { LOAD_FAILED_MESSAGE, LostResponseError, ensureOk, failureMessage, needsRefresh, requestJson } from "../../lib/action-recovery";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Button, Pill } from "./primitives";
@@ -22,7 +22,12 @@ const OUTCOME: Record<string, { label: string; tone: "success" | "warning" | "ne
 };
 
 async function call(workstreamId: string, method: "GET" | "POST", body?: unknown) {
-  return ensureOk(await requestJson<Record<string, unknown>>(`${BASE}/${encodeURIComponent(workstreamId)}/kit`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }), "The request could not be completed.");
+  try {
+    return ensureOk(await requestJson<Record<string, unknown>>(`${BASE}/${encodeURIComponent(workstreamId)}/kit`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }), "The request could not be completed.");
+  } catch (error) {
+    if (method === "GET" && error instanceof LostResponseError) throw new Error(LOAD_FAILED_MESSAGE);
+    throw error;
+  }
 }
 
 /** The sign-up kit for one workstream: a tagged capture address, the pages to sign up on, and what has arrived. */

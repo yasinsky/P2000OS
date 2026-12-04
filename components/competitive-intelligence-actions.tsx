@@ -21,6 +21,10 @@ import { useToast, type ToastAction } from "./rail/toast";
 import { staleLinksNotice } from "../lib/competitive-intelligence/stale-links";
 import { explainProblem, type ProblemFix } from "../lib/problem-hints";
 import { WorkingContextLink } from "./rail/working-context-link";
+import { useRequestWatch } from "./rail/use-request-watch";
+import { chooseRequestId, savedRequestStore } from "../lib/saved-request";
+import { LostResponseError, isStateConflict, requestJson } from "../lib/action-recovery";
+import { browserSessionStore } from "../lib/ask-session";
 
 type ActionResult = {
   error?: string;
@@ -88,29 +92,19 @@ export function useApiAction() {
     window.dispatchEvent(new Event("ci-operations-refresh"));
     startTransition(async () => {
       let failedFix: ProblemFix | undefined;
-      // A lost response is not a failure: the server may have saved the change. A 409 means the
-      // state already moved on (a replay, or another decision). Both refresh to show what is saved.
-      let lost = false;
+      // A lost response is not a failure: the server may have saved the change. A state conflict
+      // (a replay, or another decision) means the state already moved on. Both refresh to show what is saved.
       let conflict = false;
       try {
         controller.current = new AbortController();
-        let response: Response;
-        let result: ActionResult;
-        try {
-          response = await fetch(endpoint, {
-            method: options.method ?? "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(body),
-            signal: controller.current.signal,
-          });
-          result = await response.json() as ActionResult;
-        } catch (networkError) {
-          if (networkError instanceof DOMException && networkError.name === "AbortError") throw networkError;
-          lost = true;
-          throw networkError;
-        }
-        conflict = response.status === 409;
-        if (!response.ok) {
+        const { ok, status, data: result } = await requestJson<ActionResult>(endpoint, {
+          method: options.method ?? "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+          signal: controller.current.signal,
+        });
+        conflict = isStateConflict(status, result.code);
+        if (!ok) {
           failedFix = failureFix(result);
           if (options.onFailure?.(result)) {
             setTone("error");
@@ -162,8 +156,8 @@ export function useApiAction() {
           return;
         }
         let failure = error instanceof Error ? error.message : "The action could not be completed.";
-        if (lost) {
-          failure = "The response was lost, so the outcome is not known. The page was refreshed to show what was saved; check it before trying again.";
+        if (error instanceof LostResponseError) {
+          failure = error.message;
           router.refresh();
         } else if (conflict) {
           failure = `${failure} The page was refreshed to show the current state.`;
@@ -1136,11 +1130,7 @@ export function CopyBriefButton({ markdown }: { markdown: string }) {
 }
 
 type CaptureOutcome = { status: "not_started" | "running" | "stale" | "failed" | "blocked" | "unchanged" | "captured"; message?: string; evidenceId?: string | null; error?: string; code?: string };
-const captureKey = (sourceId: string) => `capture-source:v1:${sourceId}`;
-function captureStore() { try { return typeof window === "undefined" ? null : window.sessionStorage; } catch { return null; } }
-const readCaptureId = (sourceId: string) => { try { return captureStore()?.getItem(captureKey(sourceId)) ?? null; } catch { return null; } };
-const saveCaptureId = (sourceId: string, id: string) => { try { captureStore()?.setItem(captureKey(sourceId), id); } catch { /* the server outcome is still authoritative */ } };
-const clearCaptureId = (sourceId: string) => { try { captureStore()?.removeItem(captureKey(sourceId)); } catch { /* nothing to clear */ } };
+const capturedRequests = savedRequestStore("capture-source:v1:", browserSessionStore);
 
 /**
  * Capture a source now. The request reference is saved before the POST, so a lost response, a
@@ -1155,8 +1145,6 @@ export function CaptureSourceButton({ sourceId, label = "Capture", className = "
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<CaptureOutcome | null>(null);
   const [fix, setFix] = useState<ProblemFix | undefined>(undefined);
-  const [watch, setWatch] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   async function status(id: string): Promise<CaptureOutcome | null> {
     try {
@@ -1165,33 +1153,20 @@ export function CaptureSourceButton({ sourceId, label = "Capture", className = "
     } catch { return null; }
   }
 
-  useEffect(() => {
-    const id = watch ?? readCaptureId(sourceId);
-    if (!id) return;
-    let live = true;
-    const tick = async () => {
-      const result = await status(id);
-      if (!live) return;
-      if (!result) { setOutcome({ status: "failed", message: "The saved capture status could not be read. Earlier evidence is unchanged." }); return; }
-      if (result.status === "not_started") { setOutcome(null); return; }
-      setOutcome(result);
-      if (result.status === "running") timer.current = setTimeout(() => void tick(), 5000);
-      else router.refresh();
-    };
-    void tick();
-    return () => { live = false; if (timer.current) clearTimeout(timer.current); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- status only closes over the stable endpoint
-  }, [watch, sourceId, router]);
+  const watch = useRequestWatch<CaptureOutcome>({
+    key: sourceId, readStored: () => capturedRequests.read(sourceId), fetchStatus: status,
+    onStatus: (result) => setOutcome(!result ? { status: "failed", message: "The saved capture status could not be read. Earlier evidence is unchanged." } : result.status === "not_started" ? null : result),
+    onSettled: () => router.refresh(),
+  });
 
   async function capture() {
     setPending(true); setOutcome(null); setFix(undefined);
     try {
-      let id = readCaptureId(sourceId);
-      const prior = id ? await status(id) : null;
-      if (id && prior?.status === "running") { setOutcome(prior); setWatch(id); return; }
-      // Reuse the reference only when the server never saw it (a lost request); otherwise this is a new capture.
-      if (!id || prior?.status !== "not_started") id = crypto.randomUUID();
-      saveCaptureId(sourceId, id);
+      const previous = capturedRequests.read(sourceId);
+      const prior = previous ? await status(previous) : null;
+      if (previous && prior?.status === "running") { setOutcome(prior); watch(previous); return; }
+      const id = chooseRequestId(previous, prior?.status, () => crypto.randomUUID());
+      capturedRequests.save(sourceId, id);
       window.dispatchEvent(new Event("ci-operations-refresh"));
       let result: CaptureOutcome;
       try {
@@ -1209,10 +1184,10 @@ export function CaptureSourceButton({ sourceId, label = "Capture", className = "
         if (!recovered || recovered.status === "not_started") { setOutcome({ status: "failed", message: "The request did not complete and nothing was saved. Try again." }); return; }
         result = recovered;
       }
-      if (result.status === "running") { setOutcome(result); setWatch(id); return; }
+      if (result.status === "running") { setOutcome(result); watch(id); return; }
       setOutcome(result);
       if (result.status === "captured" || result.status === "unchanged") {
-        clearCaptureId(sourceId); // the evidence itself is now the durable result
+        capturedRequests.clear(sourceId); // the evidence itself is now the durable result
         toast?.show({ message: result.status === "captured" ? "New evidence collected." : "Source checked; nothing changed.", tone: "success" });
       }
       router.refresh();

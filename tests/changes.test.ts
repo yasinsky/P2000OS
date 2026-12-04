@@ -99,16 +99,20 @@ test("repeated mentions of one occurrence become one change that keeps every sou
       event("b", { description: "Northwind adds iXBRL tagging for Enterprise plan customers", eventDate: "2026-11-11", citations: [cite("e2"), cite("e1")], reviewedAt: null }),
       event("c", { description: "Northwind adds iXBRL tagging to Enterprise plans", eventDate: "2026-09-20", citations: [cite("e3")] }),
       event("d", { description: "Northwind opens a Lisbon office", eventDate: "2026-11-10", citations: [cite("e4")] }),
+      event("lis", { description: "Northwind opens a Lisbon office", eventDate: "2026-11-02", citations: [cite("e6")] }),
+      event("ber", { description: "Northwind opens a Berlin office", eventDate: "2026-11-03", citations: [cite("e7")] }),
+      event("mon1", { description: "Northwind opens a Paris office", eventDate: "2026-10-01", datePrecision: "month", citations: [cite("e8")] }),
+      event("mon2", { description: "Northwind opens a Rome office", eventDate: "2026-10-01", datePrecision: "month", citations: [cite("e9")] }),
       event("e", { description: "Northwind adds iXBRL tagging to Enterprise plans", eventType: "pricing_change", eventDate: "2026-11-10", citations: [cite("e5")] }),
     ],
   });
-  assert.equal(result.changes.length, 4, "same type and days apart is one change; a month apart, another type or another subject is not");
+  assert.equal(result.changes.length, 8, "a shared quote is one change; a month apart, another type, another subject, similar wording alone or month-only dates are not");
   const merged = result.changes.find((change) => change.mentions === 2)!;
   assert.deepEqual(merged.evidence.map((item) => item.evidenceId).sort(), ["e1", "e2"], "every source kept, none duplicated");
   assert.equal(merged.alsoDescribedAs.length, 1);
   assert.equal(merged.aiUnreviewed, false, "led by the reviewed member; not called unreviewed because one mention was");
   assert.equal(merged.status.label, "Accepted and reviewed");
-  assert.equal(result.changes.filter((change) => change.mentions === 1).length, 3);
+  assert.equal(result.changes.filter((change) => change.mentions === 1).length, 7);
   const withWords = summariseCompanyChanges({
     company, now, period: resolveChangePeriod({}, now), sources: [source()],
     events: [event("x", { description: "Northwind adds SSO support", rationale: null }), event("y", { description: "Northwind adds SSO support for admins", rationale: "Answers our security objection.", confidence: 80, reviewedAt: null })],

@@ -40,7 +40,7 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
   if (!evidence) notFound();
   const annotations = await repository.listAnnotations("evidence", evidenceId);
   // Where persona proposals made from this evidence stand; a missing persona store only hides the list.
-  const personaProposals = proposalsFromEvidence(await getPersonaRepository().list().catch(() => []), evidenceId);
+  const personaProposals = proposalsFromEvidence(await getPersonaRepository().listMentioning(JSON.stringify(`market:${evidenceId}`)).catch(() => []), evidenceId);
   const unresolvedReason = evidence.processingStatus === "unresolved"
     ? await repository.getLatestUnresolvedReason(evidenceId).catch(() => null)
     : null;

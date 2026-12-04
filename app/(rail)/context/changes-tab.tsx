@@ -171,7 +171,7 @@ export async function ChangesTab({ params }: { params: Params }) {
           <p className="text-xs text-ink-muted">Period is by when each event happened, not when it was recorded. Only accepted events count; proposed ones are listed separately. Nothing on this view is scored or written by AI.</p>
           <nav aria-label="Period" className="flex flex-wrap items-center gap-2">
             {CHANGE_PERIOD_PRESETS.map((days) => (
-              <Link prefetch={false} key={days} href={changesHref(params, { days })} aria-current={period.days === days ? "true" : undefined}
+              <Link prefetch={false} key={days} href={changesHref(params, { days, onlyNew })} aria-current={period.days === days ? "true" : undefined}
                 className={`rounded-full px-3 py-1 text-xs ring-1 ring-line ${period.days === days ? "bg-brand-tint text-brand-ink" : "text-ink-muted hover:text-ink"}`}>
                 Last {days} days
               </Link>
@@ -179,6 +179,7 @@ export async function ChangesTab({ params }: { params: Params }) {
             <form method="get" action="/context" className="flex flex-wrap items-center gap-2 text-xs">
               <input type="hidden" name="tab" value="changes" />
               {scope ? <input type="hidden" name="scope" value={scope} /> : null}
+              {onlyNew ? <input type="hidden" name="new" value="1" /> : null}
               <label>From <input type="date" name="from" required defaultValue={period.from} className="rounded border border-line bg-surface p-1" /></label>
               <label>To <input type="date" name="to" required defaultValue={period.to} className="rounded border border-line bg-surface p-1" /></label>
               <button type="submit" className="rounded border border-line px-2 py-1 hover:bg-subtle">Apply range</button>

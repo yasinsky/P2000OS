@@ -25,7 +25,7 @@ async function pageOf(evidenceId: string) {
 /** Documents a captured page links to, each marked available or already captured. Reads stored data only: it never fetches. */
 export async function listPageDocuments(evidenceId: string) {
   const { repository, evidence, documents } = await pageOf(evidenceId);
-  const stored = documents.length ? await repository.storedEvidenceIdsByUrl(evidence.companyId) : new Map<string, string>();
+  const stored = documents.length ? await repository.storedEvidenceIdsByUrl(evidence.companyId, documents.map((document) => document.url)) : new Map<string, string>();
   return { documents: withStoredState(documents, stored, evidenceId), archived: evidence.companyStatus === "archived" };
 }
 
@@ -59,7 +59,7 @@ export async function captureLinkedDocument(input: { parentEvidenceId: string; u
   if (document.kind !== "file") {
     throw new CiValidationError("This link leads to a page, which may ask for a sign-up form. Open it, and if it offers the file, download it and add it in Files.", "DOCUMENT_IS_LANDING_PAGE", 409);
   }
-  const stored = (await repository.storedEvidenceIdsByUrl(evidence.companyId));
+  const stored = await repository.storedEvidenceIdsByUrl(evidence.companyId, [document.url]);
   const existing = withStoredState([document], stored, input.parentEvidenceId)[0];
   if (existing.state === "captured") {
     return { status: "already_captured", operationId: null, evidenceId: existing.evidenceId, message: "This document is already captured." };

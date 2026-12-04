@@ -1,5 +1,5 @@
 import { isAutoFiled, reviewStatus } from "./auto-filing";
-import { SAME_DATE_SIMILARITY, SAME_OCCURRENCE_DAYS, claimSimilarity, claimTokens, dateGapDays } from "./claim-key";
+import { SAME_OCCURRENCE_DAYS, claimKey, dateGapDays } from "./claim-key";
 import { confidenceWord } from "../context-manual";
 import { CI_EVENT_TYPE_LABELS, type CiEvent } from "./events";
 
@@ -162,18 +162,19 @@ export function summariseCompanyChanges(input: {
 }
 
 /**
- * Events that describe the same occurrence (same type, dates within a few days, mostly the same
- * significant words) become one change. The claim comparison is the one extraction already uses to drop repeats;
- * different occurrences, even of the same type, are never merged.
+ * Events that restate one occurrence become one change: same type, exact days a few days apart, and either the same
+ * claim (identical significant words) or the same quote from the same evidence. A resemblance in wording alone is not
+ * enough, because two distinct occurrences (two offices opened the same week) read alike; month-only dates never merge.
  */
 function groupRepeatedMentions(events: CiEvent[]): CiEvent[][] {
   const groups: CiEvent[][] = [];
   for (const event of events) {
-    const tokens = claimTokens(event.description);
     const home = groups.find((group) => group.some((member) =>
       member.eventType === event.eventType
+      && member.datePrecision === "day" && event.datePrecision === "day"
       && dateGapDays(member, event) <= SAME_OCCURRENCE_DAYS
-      && claimSimilarity(claimTokens(member.description), tokens) >= SAME_DATE_SIMILARITY));
+      && (claimKey(member.eventType, member.description) === claimKey(event.eventType, event.description)
+        || member.citations.some((cited) => event.citations.some((other) => other.evidenceId === cited.evidenceId && other.excerpt === cited.excerpt)))));
     if (home) home.push(event); else groups.push([event]);
   }
   return groups;

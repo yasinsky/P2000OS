@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card, Pill, type PillTone } from "./primitives";
-import { ensureOk, failureMessage, requestJson } from "../../lib/action-recovery";
+import { LOAD_FAILED_MESSAGE, LostResponseError, ensureOk, failureMessage, requestJson } from "../../lib/action-recovery";
 
 const BASE = "/api/v1/competitive-intelligence/doc-discovery";
 const field = "rounded border border-line bg-surface p-2 text-sm text-ink";
@@ -22,8 +22,13 @@ const STATE_TONE: Record<string, PillTone> = { proposed: "info", approved: "info
 const ORIGIN_LABEL = { ai: "AI inference", manual: "Added manually", deterministic: "Deterministic (no AI model)" } as const;
 
 async function call(path: string, method: string, body?: unknown) {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the panel reads loosely shaped server data
-  return ensureOk(await requestJson<any>(`${BASE}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }), "The request could not be completed.");
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the panel reads loosely shaped server data
+    return ensureOk(await requestJson<any>(`${BASE}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }), "The request could not be completed.");
+  } catch (error) {
+    if (method === "GET" && error instanceof LostResponseError) throw new Error(LOAD_FAILED_MESSAGE);
+    throw error;
+  }
 }
 
 export function DocDiscoveryPanel({ companyId, defaultRoot, active }: { companyId: string; defaultRoot: string; active: boolean }) {

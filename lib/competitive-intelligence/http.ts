@@ -1,6 +1,14 @@
 import { NextResponse } from "next/server";
 import { CiValidationError } from "./types";
 
+const REQUEST_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+
+/** A browser-chosen request reference (a UUID), checked once for every route that replays by it. */
+export function validRequestId(value: unknown, code: string, message: string): string {
+  if (typeof value !== "string" || !REQUEST_ID.test(value)) throw new CiValidationError(message, code, 400);
+  return value;
+}
+
 export async function readRequestObject(request: Request) {
   const contentType = request.headers.get("content-type") ?? "";
   if (contentType.includes("application/json")) {

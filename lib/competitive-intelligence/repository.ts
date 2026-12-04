@@ -4263,8 +4263,13 @@ export class D1CompetitiveIntelligenceRepository {
   }
 
   /** Stored evidence by address (final and original), so a detected link can point at what is already captured. */
-  async storedEvidenceIdsByUrl(companyId: string) {
-    const result = await this.db.prepare("SELECT id, canonical_url AS canonicalUrl, original_url AS originalUrl FROM ci_evidence WHERE company_id = ? ORDER BY retrieved_at DESC").bind(companyId).all<Row>();
+  async storedEvidenceIdsByUrl(companyId: string, urls?: string[]) {
+    // Asked about particular addresses (with and without a trailing slash), only those rows are read.
+    const wanted = urls ? [...new Set(urls.flatMap((url) => [url, url.endsWith("/") ? url.slice(0, -1) : `${url}/`]))].slice(0, 60) : null;
+    if (wanted && !wanted.length) return new Map<string, string>();
+    const marks = wanted ? wanted.map(() => "?").join(",") : "";
+    const result = await this.db.prepare(`SELECT id, canonical_url AS canonicalUrl, original_url AS originalUrl FROM ci_evidence WHERE company_id = ?${wanted ? ` AND (canonical_url IN (${marks}) OR original_url IN (${marks}))` : ""} ORDER BY retrieved_at DESC`)
+      .bind(companyId, ...(wanted ?? []), ...(wanted ?? [])).all<Row>();
     const map = new Map<string, string>();
     for (const row of result.results) for (const url of [text(row.canonicalUrl), text(row.originalUrl)]) if (url && !map.has(url)) map.set(url, String(row.id));
     return map;

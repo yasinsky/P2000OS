@@ -16,7 +16,9 @@ export default async function PersonaPage({ params, searchParams }: { params: Pr
   let prefill: PersonaPrefill | undefined;
   if (query.signal && attached?.evidenceId) {
     const signal = (await getCiRepository().signals.listSignals({ id: query.signal, limit: 1 }).catch(() => []))[0];
-    prefill = (signal && buildPersonaPrefill(signal, attached.evidenceId)) || undefined;
+    const built = signal ? buildPersonaPrefill(signal, attached.evidenceId) : null;
+    // Only a quote from the evidence the form is attached to can be saved; another citation would be rejected.
+    prefill = built && built.evidenceId === attached.evidenceId ? built : undefined;
   }
   return <PersonaDetail key={`${persona.id}:${persona.revision}:${query.source ?? query.evidence ?? ""}:${query.signal ?? ""}:${query.queue ?? ""}`} initialPersona={persona} attached={attached} prefill={prefill} savedProposalId={query.saved && query.saved.length <= 100 ? query.saved : undefined} />;
 }

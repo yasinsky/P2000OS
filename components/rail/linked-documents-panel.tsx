@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { browserSessionStore } from "../../lib/ask-session";
+import { chooseRequestId, savedRequestStore } from "../../lib/saved-request";
+import { useRequestWatch } from "./use-request-watch";
 import { WorkingContextLink } from "./working-context-link";
 
 type Doc = {
@@ -10,9 +12,8 @@ type Doc = {
 };
 type Outcome = { status: "not_started" | "running" | "stale" | "failed" | "blocked" | "captured" | "already_captured"; evidenceId: string | null; message: string; duplicate?: boolean };
 
-const keyOf = (evidenceId: string, url: string) => `doc-capture:v1:${evidenceId}:${url}`;
-const readId = (evidenceId: string, url: string) => { try { return browserSessionStore()?.getItem(keyOf(evidenceId, url)) ?? null; } catch { return null; } };
-const saveId = (evidenceId: string, url: string, id: string) => { try { browserSessionStore()?.setItem(keyOf(evidenceId, url), id); } catch { /* the saved outcome on the server still answers */ } };
+const savedCaptures = savedRequestStore("doc-capture:v1:", browserSessionStore);
+const keyOf = (evidenceId: string, url: string) => `${evidenceId}:${url}`;
 
 /**
  * Documents a captured page links to ("Download case study"). Nothing is fetched until the person
@@ -56,8 +57,6 @@ export function LinkedDocumentsPanel({ evidenceId, returnHref }: { evidenceId: s
 function DocumentRow({ evidenceId, document, archived, returnHref, onChanged }: { evidenceId: string; document: Doc; archived: boolean; returnHref?: string; onChanged: () => void }) {
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const [watch, setWatch] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const base = `/api/v1/competitive-intelligence/evidence/${encodeURIComponent(evidenceId)}/documents`;
 
   async function status(id: string): Promise<Outcome | null> {
@@ -67,45 +66,33 @@ function DocumentRow({ evidenceId, document, archived, returnHref, onChanged }: 
     } catch { return null; }
   }
 
-  useEffect(() => {
-    const id = watch ?? (document.kind === "file" && document.state === "available" ? readId(evidenceId, document.url) : null);
-    if (!id) return;
-    let live = true;
-    const tick = async () => {
-      const result = await status(id);
-      if (!live) return;
-      if (!result) { setOutcome({ status: "failed", evidenceId: null, message: "The saved capture status could not be read." }); return; }
-      if (result.status === "not_started") { setOutcome(null); return; }
-      setOutcome(result);
-      if (result.status === "running") timer.current = setTimeout(() => void tick(), 5000);
-      else onChanged();
-    };
-    void tick();
-    return () => { live = false; if (timer.current) clearTimeout(timer.current); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- status only closes over stable props
-  }, [watch, evidenceId, document.url, document.kind, document.state]);
+  const watch = useRequestWatch<Outcome>({
+    key: `${evidenceId}:${document.url}`, enabled: document.kind === "file" && document.state === "available",
+    readStored: () => savedCaptures.read(keyOf(evidenceId, document.url)), fetchStatus: status,
+    onStatus: (result) => setOutcome(!result ? { status: "failed", evidenceId: null, message: "The saved capture status could not be read." } : result.status === "not_started" ? null : result),
+    onSettled: onChanged,
+  });
 
   async function capture() {
     setPending(true); setOutcome(null);
     try {
-      const prior = readId(evidenceId, document.url);
+      const prior = savedCaptures.read(keyOf(evidenceId, document.url));
       const known = prior ? await status(prior) : null;
-      if (prior && known?.status === "running") { setOutcome(known); setWatch(prior); return; }
-      // Reuse the reference only when the server never saw it (a lost request); otherwise this is a new attempt.
-      const id = prior && known?.status === "not_started" ? prior : crypto.randomUUID();
-      saveId(evidenceId, document.url, id);
+      if (prior && known?.status === "running") { setOutcome(known); watch(prior); return; }
+      const id = chooseRequestId(prior, known?.status, () => crypto.randomUUID());
+      savedCaptures.save(keyOf(evidenceId, document.url), id);
       try {
         const response = await fetch(base, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: document.url, requestId: id }) });
         const body = await response.json() as Partial<Outcome> & { error?: string };
         if (!response.ok) { setOutcome({ status: "failed", evidenceId: null, message: body.error ?? "The document could not be captured." }); return; }
         const result = body as Outcome;
         setOutcome(result);
-        if (result.status === "running") setWatch(id); else onChanged();
+        if (result.status === "running") watch(id); else onChanged();
       } catch {
         // The response was lost: ask the server what happened instead of guessing.
         const recovered = await status(id);
         if (!recovered || recovered.status === "not_started") setOutcome({ status: "failed", evidenceId: null, message: "The request did not complete and nothing was saved. Try again." });
-        else { setOutcome(recovered); if (recovered.status === "running") setWatch(id); else onChanged(); }
+        else { setOutcome(recovered); if (recovered.status === "running") watch(id); else onChanged(); }
       }
     } finally { setPending(false); }
   }
