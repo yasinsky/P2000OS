@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Badge } from "./ui";
 import { JOURNEY_STAGES, TOPICS, type Persona, type EvidenceReference, type Topic } from "@/lib/personas/types";
+import type { PersonaPrefill } from "@/lib/personas/signal-prefill";
 import { findSavedProposal, needsPersonaValidation, pendingDecisionLabel, proposalOutcome, personaWork, sharedKnowledge, validationClaimLabel } from "@/lib/personas/knowledge";
 import { personaAvatar } from "@/lib/personas/avatar";
 import { isBaselinePersonaId } from "@/lib/personas/origin";
@@ -33,7 +34,7 @@ function savedNotice(persona: Persona, proposalId: string) {
   if (proposal.status === "pending") return `Saved for review: “${proposal.title}” is waiting in Human review · proposal decisions (${pendingDecisionLabel(personaWork(persona).decisions.length)}). It is not shared knowledge until accepted.`;
   return decisionNotice(proposal.title, proposal.status);
 }
-export function PersonaDetail({ initialPersona, attached, savedProposalId }: { initialPersona: Persona; attached?: AttachedPersonaEvidence; savedProposalId?: string }) {
+export function PersonaDetail({ initialPersona, attached, savedProposalId, prefill }: { initialPersona: Persona; attached?: AttachedPersonaEvidence; savedProposalId?: string; prefill?: PersonaPrefill }) {
   const [persona, setPersona] = useState(initialPersona); const [tab, setTab] = useState("knowledge");
   const [editing, setEditing] = useState(false); const [archiving, setArchiving] = useState(false);
   const router = useRouter(); const params = useSearchParams(); const queue = params.get("queue") ?? "all";
@@ -42,8 +43,8 @@ export function PersonaDetail({ initialPersona, attached, savedProposalId }: { i
   // The notice is rendered with the remount that follows a save, which screen readers do not announce; move focus to it.
   const noticeRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (notice) noticeRef.current?.focus(); }, [notice]);
-  const [category, setCategory] = useState<Topic>("challenges");
-  const [title, setTitle] = useState(""); const [after, setAfter] = useState("");
+  const [category, setCategory] = useState<Topic>(prefill?.category ?? "challenges");
+  const [title, setTitle] = useState(prefill?.title ?? ""); const [after, setAfter] = useState(prefill?.after ?? "");
   const work = personaWork(persona); const pending = work.decisions;
   const shared = sharedKnowledge(persona);
   const readOnly = Boolean(persona.archivedAt);
@@ -104,14 +105,14 @@ export function PersonaDetail({ initialPersona, attached, savedProposalId }: { i
         const savedId = findSavedProposal(saved, draft)?.id;
         setAdding(false); setNotice(savedId ? savedNotice(saved, savedId) : "Saved for review."); showQueue("decisions", true, savedId);
       }
-    }}><div><p className="eyebrow">Evidence → Review → Shared knowledge</p><h2>What did you learn?</h2><p>Record a claim and its source. Accepting it makes it available in Customer Journey and Market dossier.</p></div>
+    }}><div>{prefill ? <div role="note" className="persona-notice"><strong>Prefilled from a signal.</strong><ul>{prefill.notes.map((note) => <li key={note}>{note}</li>)}</ul></div> : null}<p className="eyebrow">Evidence → Review → Shared knowledge</p><h2>What did you learn?</h2><p>Record a claim and its source. Accepting it makes it available in Customer Journey and Market dossier.</p></div>
       <label>Update an existing insight or add a new one<select value={target} onChange={(e) => chooseTarget(e.target.value)}><option value="">New insight</option>{persona.blocks.map((b) => <option value={b.id} key={b.id}>{b.title}</option>)}</select></label>
       <div className="persona-form-grid"><label>Topic<select value={category} disabled={Boolean(target)} onChange={(e) => setCategory(e.target.value as Topic)}>{Object.entries(TOPICS).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></label><label>Insight title<input required maxLength={160} value={title} onChange={(e) => setTitle(e.target.value)} /></label></div>
       <label>Proposed knowledge<textarea required maxLength={6000} rows={3} value={after} onChange={(e) => setAfter(e.target.value)} placeholder="Describe the fact or interpretation and why it matters for this buyer." /></label>
-      <div className="persona-form-grid"><label>Evidence relationship<select name="kind" defaultValue="observation"><option value="observation">Observed in the source</option><option value="inference">My interpretation</option><option value="conflict">Conflicts with current knowledge</option></select></label><label>Confidence<select name="confidence" defaultValue="medium"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div>
+      <div className="persona-form-grid"><label>Evidence relationship<select name="kind" defaultValue={prefill?.kind ?? "observation"}><option value="observation">Observed in the source</option><option value="inference">My interpretation</option><option value="conflict">Conflicts with current knowledge</option></select></label><label>Confidence<select name="confidence" defaultValue={prefill?.confidence ?? "medium"}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div>
       <div className="persona-form-grid"><label>Source title<input name="sourceTitle" required maxLength={300} defaultValue={attached?.title ?? ""} readOnly={Boolean(attached)} placeholder="Customer interview · 24 September" /></label><label>Source URL (optional)<input name="sourceUrl" type="url" maxLength={2000} placeholder="https://…" disabled={Boolean(attached)} /></label></div>
       {attached && <details className="persona-citation"><summary>Read the attached source: {attached.title}</summary><pre className="persona-source-text">{attached.content}</pre></details>}
-      <label>Supporting excerpt / research note<textarea name="excerpt" required maxLength={6000} rows={4} placeholder={attached ? "Paste an exact excerpt from the source above." : "Preserve the source wording or your interview notes."} /></label>
+      <label>Supporting excerpt / research note<textarea name="excerpt" required maxLength={6000} rows={4} defaultValue={prefill?.excerpt ?? ""} placeholder={attached ? "Paste an exact excerpt from the source above." : "Preserve the source wording or your interview notes."} /></label>
       <button className="button primary" disabled={busy}>{busy ? "Saving…" : "Save for review"}</button>
     </form>}
     <nav className="badge-row" aria-label="Persona work queues">

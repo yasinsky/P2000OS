@@ -2,7 +2,7 @@ import { PersonaError } from "./knowledge";
 import { redactCv } from "./redact";
 import type { PersonaRepository } from "./repository";
 import type { PersonaSource } from "./types";
-import { EVIDENCE_TYPE_KEYS, addSourceToDraft, frameSchema, newDraft, publishPersona, reduceDraft, wizardActionSchema, type EvidenceType, type WizardDraft } from "./wizard";
+import { EVIDENCE_TYPE_KEYS, addSourceToDraft, frameSchema, newDraft, publishPersona, publishedPersonaId, reduceDraft, wizardActionSchema, type EvidenceType, type WizardDraft } from "./wizard";
 import { buildSource, guessEvidenceType, type Converted } from "./wizard-sources";
 
 // Server only: draft changes that touch storage. Shared by the API routes and the tests.
@@ -23,7 +23,12 @@ async function loadDraft(repository: PersonaRepository, draftId: string) {
 
 export async function createWizardDraft(repository: PersonaRepository, raw: unknown, dependencies: WizardDependencies = {}) {
   const { now, id } = { ...clock, ...dependencies };
-  return repository.createDraft(newDraft(frameSchema.parse(raw), id(), now()));
+  const frame = frameSchema.parse(raw);
+  const draftId = frame.draftId ?? id();
+  // A repeated request (a lost response, a double click) returns the draft already started.
+  const existing = frame.draftId ? await repository.draft(draftId) : null;
+  if (existing) return existing;
+  return repository.createDraft(newDraft(frame, draftId, now()));
 }
 
 export async function addWizardSource(
@@ -55,9 +60,16 @@ export async function addWizardSource(
 }
 
 export async function applyWizardAction(repository: PersonaRepository, draftId: string, raw: unknown, dependencies: WizardDependencies = {}) {
-  const { now, id } = { ...clock, ...dependencies };
+  const { now } = { ...clock, ...dependencies };
   const action = wizardActionSchema.parse(raw);
-  const draft = await loadDraft(repository, draftId);
+  const draft = action.action === "publish" ? await repository.draft(draftId) : await loadDraft(repository, draftId);
+  if (action.action === "publish") {
+    // A publish whose response was lost: the persona exists and the draft is gone. Say so instead of failing.
+    const published = await repository.get(publishedPersonaId(draftId));
+    if (published && (!draft || draft.personaId)) return { persona: published };
+    if (!draft) throw new PersonaError("This persona draft no longer exists.", 404);
+  }
+  if (!draft) throw new PersonaError("This persona draft no longer exists.", 404);
   if (draft.personaId) throw new PersonaError("This draft was already published.", 409);
   if (draft.revision !== action.revision) throw new PersonaError("This draft changed in another tab. Reload to continue.", 409);
 
@@ -69,12 +81,14 @@ export async function applyWizardAction(repository: PersonaRepository, draftId: 
 
   if (action.action === "publish") {
     const sources = await repository.sourcesById(draft.sources.map((source) => source.id));
-    const persona = publishPersona(draft, sources, id(), now());
-    await repository.create(persona);
+    const persona = publishPersona(draft, sources, publishedPersonaId(draft.id), now());
+    // An earlier attempt may have created the persona and been cut off before finishing; reuse it.
+    const existing = await repository.get(persona.id);
+    if (!existing) await repository.create(persona);
     for (const source of sources) await repository.saveSource({ ...source, relatedPersonas: [...new Set([...source.relatedPersonas, persona.id])] });
     // The draft's job is done; the persona carries the claims, decisions and citations from here.
     await repository.deleteDraft(draft.id);
-    return { persona };
+    return { persona: existing ?? persona };
   }
 
   const next = reduceDraft(draft, action, now());

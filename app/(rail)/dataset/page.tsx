@@ -142,13 +142,9 @@ async function FilesTab({ params, attention, scope, scopeCompanies }: { params: 
   const duplicates = keys ? markDuplicates(keys) : new Map();
   const rows = all.items.map((row) => ({ ...row, duplicateOf: duplicates.get(row.id) ?? null }));
   return <>
-    {all.total > all.items.length ? <>
-      <ResultPagination page={all} href={paramsHref("/dataset", params)} label="Files" />
-      <p className="text-xs text-ink-muted">The type filter, labels and bulk selection apply to this page. Use the page links to inspect more matching files.</p>
-    </> : null}
-    <FilesWorkbench key={`${scope ?? "all"}:${params.page ?? "1"}:${attention}`} initialType={typeof params.fileType === "string" ? params.fileType : "All"} initialPreview={params.preview === "Source" || params.preview === "Markdown" || params.preview === "Metadata" ? params.preview : null} rows={rows} archivedRows={archived?.items ?? []} companies={scopeCompanies} attentionOnly={attention} emailCapture={isAdmin()} initialFile={typeof params.file === "string" ? params.file : null} />
-    {all.total > all.items.length ? <ResultPagination page={all} href={paramsHref("/dataset", params)} label="Files" /> : null}
-    {archived ? <ResultPagination page={archived} href={paramsHref("/dataset", params)} pageKey="archivePage" label="Archived files" /> : <Unavailable what="Archived files" />}
+    {all.total > all.items.length ? <p className="text-xs text-ink-muted">The type filter, labels and bulk selection apply to this page. Tick files to dismiss several at once; use Previous and Next under the list to inspect more matching files.</p> : null}
+    <FilesWorkbench key={`${scope ?? "all"}:${params.page ?? "1"}:${attention}`} initialType={typeof params.fileType === "string" ? params.fileType : "All"} initialPreview={params.preview === "Source" || params.preview === "Markdown" || params.preview === "Metadata" ? params.preview : null} rows={rows} archivedRows={archived?.items ?? []} companies={scopeCompanies} attentionOnly={attention} emailCapture={isAdmin()} initialFile={typeof params.file === "string" ? params.file : null} rangeLabel={all.total > all.items.length ? `${all.items.length ? all.offset + 1 : 0}–${all.items.length ? all.offset + all.items.length : 0} of ${all.total}` : null} pagination={all.total > all.items.length ? <ResultPagination embedded page={all} href={paramsHref("/dataset", params)} label="Files" /> : null} archivePagination={archived && archived.total > archived.items.length ? <ResultPagination embedded page={archived} href={paramsHref("/dataset", params)} pageKey="archivePage" label="Archived files" /> : null} />
+    {!archived ? <Unavailable what="Archived files" /> : null}
   </>;
 }
 

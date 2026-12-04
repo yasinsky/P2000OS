@@ -21,20 +21,57 @@ export function PersonaWizard({ initialDraft, takenAvatars, aiReady }: { initial
   const [kind, setKind] = useState(initialDraft?.frame.kind ?? "buyer");
   // Uploads run one after another, each against the revision the previous one returned.
   const latest = useRef(initialDraft);
+  // Chosen before the first request, so a repeated start finds the draft instead of creating a second one.
+  const newDraftId = useRef<string>(typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : "");
   const buyer = (draft?.frame.kind ?? kind) === "buyer";
   const steps = WIZARD_STEPS.filter(([id]) => buyer || id !== "committee");
   const cover = coverage(draft?.sources ?? []);
 
   function accept(next: WizardDraft) { latest.current = next; setDraft(next); }
+  /** The saved draft, so a change whose response was lost is read back instead of guessed at. */
+  async function readBack(id: string): Promise<WizardDraft | null> {
+    try {
+      const response = await fetch(`/api/v1/personas/wizard/${id}`, { cache: "no-store" });
+      return response.ok ? (await response.json() as { draft: WizardDraft }).draft : null;
+    } catch { return null; }
+  }
   async function call(body: Record<string, unknown>, label: string): Promise<WizardDraft | null> {
     const current = latest.current; if (!current) return null;
     setBusy(label); setError(""); setNotice("");
-    try {
+    let lost = false; let conflict = false;
+    const send = async () => {
       const response = await fetch(`/api/v1/personas/wizard/${current.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, revision: current.revision }) });
-      const data = await response.json(); if (!response.ok) throw new Error(data.error);
+      return { response, data: await response.json() };
+    };
+    try {
+      let result: Awaited<ReturnType<typeof send>>;
+      try { result = await send(); } catch (networkError) { lost = true; throw networkError; }
+      const { response, data } = result;
+      conflict = response.status === 409;
+      if (!response.ok) throw new Error(data.error);
       if (data.persona) { router.push(`/personas/${data.persona.id}`); return current; }
       accept(data.draft); return data.draft as WizardDraft;
-    } catch (failure) { setError(failure instanceof Error ? failure.message : "The change could not be saved."); return null; } finally { setBusy(""); }
+    } catch (failure) {
+      if (lost && body.action === "publish") {
+        // Publishing is safe to repeat: the server answers with the persona it already created.
+        try {
+          const { response, data } = await send();
+          if (response.ok && data.persona) { router.push(`/personas/${data.persona.id}`); return current; }
+        } catch { /* fall through to the read-back below */ }
+      }
+      if (lost || conflict) {
+        const fresh = await readBack(current.id);
+        if (fresh && fresh.revision > current.revision) {
+          accept(fresh);
+          setNotice(lost
+            ? "The response was lost, so this screen was refreshed from the saved draft. Check it before you continue."
+            : "This draft changed, so this screen now shows the saved version. If your change is missing, make it again.");
+          return lost ? fresh : null;
+        }
+        if (lost) { setError("The request did not complete and nothing was saved. Try again."); return null; }
+      }
+      setError(failure instanceof Error ? failure.message : "The change could not be saved."); return null;
+    } finally { setBusy(""); }
   }
   async function go(next: WizardStep) {
     if (!draft) return;
@@ -50,9 +87,18 @@ export function PersonaWizard({ initialDraft, takenAvatars, aiReady }: { initial
     if (draft) { if (await call({ ...fields, action: "frame" }, "Saving…")) setStep("plan"); return; }
     setBusy("Saving…"); setError("");
     try {
-      const response = await fetch("/api/v1/personas/wizard", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(fields) });
-      const data = await response.json(); if (!response.ok) throw new Error(data.error);
-      accept(data.draft); setStep("plan"); window.history.replaceState(null, "", `/personas/new?draft=${data.draft.id}`);
+      let started: WizardDraft | null = null;
+      try {
+        const response = await fetch("/api/v1/personas/wizard", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...fields, ...(newDraftId.current ? { draftId: newDraftId.current } : {}) }) });
+        const data = await response.json(); if (!response.ok) throw new Error(data.error);
+        started = data.draft;
+      } catch (failure) {
+        // A lost response may still have started the draft: look for it before asking the person to try again.
+        started = newDraftId.current ? await readBack(newDraftId.current) : null;
+        if (!started) throw failure;
+        setNotice("The response was lost, but the draft had been started. Carrying on with it.");
+      }
+      if (started) { accept(started); setStep("plan"); window.history.replaceState(null, "", `/personas/new?draft=${started.id}`); }
     } catch (failure) { setError(failure instanceof Error ? failure.message : "The draft could not be started."); } finally { setBusy(""); }
   }
 
@@ -64,11 +110,19 @@ export function PersonaWizard({ initialDraft, takenAvatars, aiReady }: { initial
       const form = new FormData();
       for (const [key, value] of Object.entries(part)) form.set(key, value);
       form.set("revision", String(current.revision)); form.set("evidenceType", evidenceType); form.set("cvConsent", cvConsent ? "yes" : "no");
+      let lost = false; let conflict = false;
       try {
-        const response = await fetch(`/api/v1/personas/wizard/${current.id}/sources`, { method: "POST", body: form });
-        const data = await response.json(); if (!response.ok) throw new Error(data.error);
+        let response: Response; let data: { draft: WizardDraft; error?: string };
+        try { response = await fetch(`/api/v1/personas/wizard/${current.id}/sources`, { method: "POST", body: form }); data = await response.json(); } catch (networkError) { lost = true; throw networkError; }
+        conflict = response.status === 409;
+        if (!response.ok) throw new Error(data.error);
         accept(data.draft); added += 1;
-      } catch (failure) { failures.push(failure instanceof Error ? failure.message : "A document could not be read."); }
+      } catch (failure) {
+        // The document may have been saved even though the answer never arrived: read the draft back and carry on with its revision.
+        const fresh = lost || conflict ? await readBack(current.id) : null;
+        if (fresh && fresh.sources.length > current.sources.length) { accept(fresh); added += 1; continue; }
+        failures.push(lost ? "A document did not finish uploading and nothing was saved. Try it again." : failure instanceof Error ? failure.message : "A document could not be read.");
+      }
     }
     setBusy("");
     if (added) setNotice(`${added} document${added === 1 ? "" : "s"} added. Check the type of each below.`);

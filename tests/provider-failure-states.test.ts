@@ -8,7 +8,7 @@ import { Miniflare } from "miniflare";
 import { loadCiService, loadServerModule } from "./helpers/server-module";
 import { resolveChatSelection } from "../lib/competitive-intelligence/chat-selection";
 import { CiValidationError } from "../lib/competitive-intelligence/types";
-import { ciErrorResponse, readRequestObject } from "../lib/competitive-intelligence/http";
+import { ciErrorResponse, readRequestObject, validRequestId } from "../lib/competitive-intelligence/http";
 import { explainProblem } from "../lib/problem-hints";
 import { createModelProfile, StaticModelRegistry } from "../lib/ai-routing/model-registry";
 import { ModulePolicyRegistry } from "../lib/ai-routing/module-policy-registry";
@@ -81,7 +81,7 @@ for (const [name, state] of Object.entries(PROVIDER_STATES)) {
       let counter = 0;
       const service = new CiEventService({ repository, events, router: router as never, now: () => now, id: () => `id-${++counter}` });
       const endpoint = loadServerModule<typeof import("../app/api/v1/competitive-intelligence/chat/events/route")>("app/api/v1/competitive-intelligence/chat/events/route.ts", {
-        "@/lib/competitive-intelligence/http": { ciErrorResponse, readRequestObject },
+        "@/lib/competitive-intelligence/http": { ciErrorResponse, readRequestObject, validRequestId },
         "@/lib/competitive-intelligence/chat-selection": { resolveChatSelection },
         "@/lib/competitive-intelligence/repository": { getCiRepository: () => repository },
         "@/lib/competitive-intelligence/event-service-server": { getEventService: () => service },

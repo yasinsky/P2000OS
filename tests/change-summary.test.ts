@@ -7,7 +7,7 @@ const row = (id: string, overrides: Partial<ChangeRow> = {}): ChangeRow => ({
   id, description: `Change ${id}`, typeLabel: "Partnership", eventDate: "2026-10-01", datePrecision: "day", discoveredAt: "2026-11-08T00:00:00.000Z",
   status: { label: "Accepted and reviewed", tone: "success" },
   evidence: [{ evidenceId: `ev-${id}`, title: "Release notes", excerpt: "quote", sourceUrl: "https://acme.example/notes" }],
-  aiUnreviewed: false, inDossier: true, futureDated: false, ...overrides,
+  aiUnreviewed: false, inDossier: true, futureDated: false, mentions: 1, alsoDescribedAs: [], implication: null, isNew: null, ...overrides,
 });
 const base = { companyName: "Northwind Cloud", periodLabel: "Last 90 days (5 Sept 2026 to 4 Dec 2026)", coverage: { state: "ok" as const, explanation: "Monitored sources are current." }, origin: "https://app.example", why: "" };
 

@@ -6,7 +6,7 @@ import { loadCiService, loadServerModule } from "./helpers/server-module";
 import { deriveStatements } from "../lib/statements";
 import { resolveChatSelection } from "../lib/competitive-intelligence/chat-selection";
 import { CiValidationError } from "../lib/competitive-intelligence/types";
-import { ciErrorResponse, readRequestObject } from "../lib/competitive-intelligence/http";
+import { ciErrorResponse, readRequestObject, validRequestId } from "../lib/competitive-intelligence/http";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import { knowledgeCompanyIds, toScopeCompany } from "../lib/scope";
@@ -608,7 +608,7 @@ test("chat event API revalidates scope, statement dismissal, approval and provid
     let calls = 0;
     const service = make({ execute: async () => { calls++; return { status: "unresolved", unresolvedReason: "Provider unavailable; retry later.", failureCode: "PROVIDER_UNAVAILABLE", attempts: [] }; } });
     const endpoint = loadServerModule<typeof import("../app/api/v1/competitive-intelligence/chat/events/route")>("app/api/v1/competitive-intelligence/chat/events/route.ts", {
-      "@/lib/competitive-intelligence/http": { ciErrorResponse, readRequestObject },
+      "@/lib/competitive-intelligence/http": { ciErrorResponse, readRequestObject, validRequestId },
       "@/lib/competitive-intelligence/chat-selection": { resolveChatSelection },
       "@/lib/competitive-intelligence/repository": { getCiRepository: () => repository },
       "@/lib/competitive-intelligence/event-service-server": { getEventService: () => service },

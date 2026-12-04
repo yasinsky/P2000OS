@@ -70,6 +70,7 @@ async function open(listingSource: string | (() => string), blockedPaths: string
     if (url.endsWith("/robots.txt")) return new Response("User-agent: *\nAllow: /");
     const path = new URL(url).pathname;
     if (blockedPaths.includes(path)) return new Response("blocked", { status: 403 });
+    if (path === "/sitemap.xml") return new Response(`<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${[1, 2].map((n) => `<url><loc>https://acme.com/blog/p${n}</loc><lastmod>2026-10-0${n}</lastmod></url>`).join("")}</urlset>`, { headers: { "content-type": "application/xml" } });
     const post = /^\/blog\/p(\d)$/.exec(path);
     return new Response(path === "/blog" ? (typeof listingSource === "function" ? listingSource() : listingSource) : post ? body(Number(post[1])) : "not found", { status: path === "/blog" || post ? 200 : 404, headers: { "content-type": "text/html" } });
   };
@@ -190,6 +191,28 @@ test("a replayed Capture request shares one run and reports the saved outcome wi
     assert.equal(again.status, "unchanged");
     assert.equal((await f.service.sourceScanResult(f.source.id, "66666666-6666-4666-8666-666666666666")).status, "unchanged");
     assert.equal((await f.service.sourceScanResult("other-source", SCAN_REQUEST)).status, "not_started", "a request belongs to one source");
+  } finally {
+    await f.mf.dispose();
+  }
+});
+
+const BACKFILL_REQUEST = "77777777-7777-4777-8777-777777777777";
+
+test("a replayed Backfill request shares one run and reports the saved counts without fetching again", async () => {
+  const f = await open(html(`<h1>Blog</h1>${[1, 2].map(card).join("")}`));
+  try {
+    assert.equal((await f.service.backfillResult(f.source.id, BACKFILL_REQUEST)).status, "not_started");
+    const first = await f.service.runBackfill(f.source.id, { requestId: BACKFILL_REQUEST });
+    assert.deepEqual([first.captured, first.failed], [2, 0]);
+    const fetched = f.requested.length;
+    const replay = await f.service.runBackfill(f.source.id, { requestId: BACKFILL_REQUEST });
+    assert.equal("status" in replay ? replay.status : "", "succeeded");
+    assert.equal(replay.captured, 2);
+    assert.equal(f.requested.length, fetched, "a replay never fetches or spends a capture credit");
+    const read = await f.service.backfillResult(f.source.id, BACKFILL_REQUEST);
+    assert.deepEqual([read.status, read.captured, read.failed, read.message], ["succeeded", 2, 0, "2 pages added."]);
+    assert.equal((await f.db.prepare("SELECT COUNT(*) AS n FROM ci_evidence WHERE company_id = 'acme' AND source_id IS NULL").first<{ n: number }>())?.n, 2);
+    assert.equal((await f.service.backfillResult("other-source", BACKFILL_REQUEST)).status, "not_started", "a request belongs to one source");
   } finally {
     await f.mf.dispose();
   }
