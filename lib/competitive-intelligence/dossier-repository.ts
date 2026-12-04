@@ -296,6 +296,7 @@ export class D1DossierRepository {
       return {
         available: true,
         reason: null,
+        uncited: rows.results.filter((row) => !(evidence.get(String(row.id)) ?? []).length).map((row) => ({ id: String(row.id), eventDate: String(row.eventDate), description: String(row.description) })),
         rows: rows.results.flatMap((row): DossierEventRow[] => {
           const refs = evidence.get(String(row.id)) ?? [];
           // Manual events without a citation stay on the timeline; the dossier cites stored evidence only.

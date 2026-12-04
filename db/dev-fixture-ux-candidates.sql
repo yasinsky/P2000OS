@@ -14,3 +14,9 @@ INSERT OR IGNORE INTO ci_event_evidence (event_id, evidence_id, excerpt, created
   ('fx-evt-cand-proposed', 'fx-ev-pricing', 'Enterprise plans include iXBRL tagging', '2026-11-08'),
   ('fx-evt-cand-accepted', 'fx-ev-pricing', 'Northwind partners with Contoso for integrations', '2026-11-08'),
   ('fx-evt-cand-rejected', 'fx-ev-pricing', 'Northwind pricing.', '2026-11-08');
+
+-- A second mention of the Contoso partnership, from another source and worded differently: Changes folds it into one change.
+INSERT OR IGNORE INTO ci_events (id, company_id, event_date, event_type, description, state, origin, confidence, rationale, created_at, reviewed_at) VALUES
+  ('fx-evt-cand-dup', 'fx-north', '2026-10-02', 'partnership', 'Northwind partners with Contoso on integration work', 'accepted', 'extracted', 60, 'Strengthens their integration story against ours.', '2026-11-10', NULL);
+INSERT OR IGNORE INTO ci_event_evidence (event_id, evidence_id, excerpt, created_at) VALUES
+  ('fx-evt-cand-dup', 'fx-ev-deck', 'Contoso integration', '2026-11-10');

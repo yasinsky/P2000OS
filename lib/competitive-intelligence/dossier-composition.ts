@@ -130,6 +130,8 @@ export interface DossierCompany {
 
 /** A table another work package owns (ci_signals, ci_events) may not exist yet. */
 export interface OptionalRows<T> {
+  /** Accepted events left out because they cite no stored evidence; the section says so instead of staying silent. */
+  uncited?: { id: string; eventDate: string; description: string }[];
   available: boolean;
   reason: string | null;
   rows: T[];
@@ -519,10 +521,13 @@ function select(key: DossierSectionKey, inputs: DossierInputs, now: Date): Selec
     case "what_is_changing": {
       const events = inputs.events.rows.filter((event) => withinDays(event.eventDate, now, DOSSIER_CHANGE_WINDOW_DAYS));
       const insights = recentInsights(inputs, now);
+      const omitted = (inputs.events.uncited ?? []).filter((event) => withinDays(event.eventDate, now, DOSSIER_CHANGE_WINDOW_DAYS));
       return {
         items: [...events.map(eventItem), ...insights.map(insightItem)],
         readiness: { ...base, acceptedEvents: [...events, ...insights].map((item) => ({ id: item.id })), insights },
-        note: inputs.events.available ? null : "Events are not available yet; this section uses ranked insights only.",
+        note: inputs.events.available
+          ? omitted.length ? `${omitted.length} accepted ${omitted.length === 1 ? "event" : "events"} in this window ${omitted.length === 1 ? "is" : "are"} on the Timeline but left out here because ${omitted.length === 1 ? "it cites" : "they cite"} no stored evidence: ${omitted.slice(0, 3).map((event) => event.description).join("; ")}${omitted.length > 3 ? "; …" : ""}. Context › Changes lists them.` : null
+          : "Events are not available yet; this section uses ranked insights only.",
         extraGaps: [],
       };
     }

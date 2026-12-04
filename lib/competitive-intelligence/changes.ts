@@ -1,4 +1,6 @@
 import { isAutoFiled, reviewStatus } from "./auto-filing";
+import { SAME_DATE_SIMILARITY, SAME_OCCURRENCE_DAYS, claimSimilarity, claimTokens, dateGapDays } from "./claim-key";
+import { confidenceWord } from "../context-manual";
 import { CI_EVENT_TYPE_LABELS, type CiEvent } from "./events";
 
 /**
@@ -87,10 +89,18 @@ export type ChangeRow = {
   evidence: { evidenceId: string; title: string | null; excerpt: string; sourceUrl: string | null }[];
   /** Included by AI and not yet reviewed by a person: on the Timeline, but say so when quoting it. */
   aiUnreviewed: boolean;
+  /** How many stored events say this same thing (repeated mentions of one occurrence fold into one change). */
+  mentions: number;
+  /** Other wordings of the same occurrence, kept so nothing is silently dropped. */
+  alsoDescribedAs: string[];
+  /** What the extraction recorded about why it may matter. Not verified, so it is labelled and given a confidence word. */
+  implication: { text: string; confidence: "High" | "Medium" | "Low" | null } | null;
   /** A dossier cites stored evidence only; an accepted event without any is on the Timeline but left out of the dossier. */
   inDossier: boolean;
   futureDated: boolean;
 };
+
+export type InsightRow = { id: string; title: string; generatedAt: string; implication: string | null; assumptions: number; confidence: "High" | "Medium" | "Low" };
 
 export type CompanyChanges = {
   companyId: string; companyName: string; isSelf: boolean;
@@ -99,6 +109,8 @@ export type CompanyChanges = {
   proposedInPeriod: number;
   /** Accepted events before the period, so an empty period can point at earlier history. */
   olderAccepted: number;
+  /** Ranked insights generated in the period: what the dossier's "What is changing now" also draws on. */
+  insights: InsightRow[];
   coverage: Coverage;
   /** Why the list is what it is, in one distinguishable state. */
   state: "changes" | "none_in_period" | "coverage_gap";
@@ -107,22 +119,15 @@ export type CompanyChanges = {
 export function summariseCompanyChanges(input: {
   company: { id: string; name: string; isSelf: boolean };
   events: CiEvent[]; sources: CoverageSource[]; period: ChangePeriod; now: Date;
+  insights?: Array<{ id: string; title: string; generatedAt: string; implications: string[]; assumptions: string[]; confidence: number; finalScore: number }>;
 }): CompanyChanges {
   const live = input.events.filter((event) => !event.supersededById && event.state !== "rejected");
   const inPeriod = (event: CiEvent) => event.eventDate >= input.period.from && event.eventDate <= input.period.to;
   const today = day(input.now);
   const accepted = live.filter((event) => event.state === "accepted");
-  const changes: ChangeRow[] = accepted.filter(inPeriod)
-    .sort((left, right) => right.eventDate.localeCompare(left.eventDate) || right.createdAt.localeCompare(left.createdAt))
-    .map((event) => ({
-      id: event.id, description: event.description, typeLabel: CI_EVENT_TYPE_LABELS[event.eventType],
-      eventDate: event.eventDate, datePrecision: event.datePrecision, discoveredAt: event.createdAt,
-      status: reviewStatus(event),
-      evidence: event.citations.map((citation) => ({ evidenceId: citation.evidenceId, title: citation.evidenceTitle ?? null, excerpt: citation.excerpt, sourceUrl: citation.sourceUrl ?? null })),
-      aiUnreviewed: isAutoFiled(event),
-      inDossier: event.citations.length > 0,
-      futureDated: event.eventDate > today,
-    }));
+  const rows = accepted.filter(inPeriod)
+    .sort((left, right) => right.eventDate.localeCompare(left.eventDate) || right.createdAt.localeCompare(left.createdAt));
+  const changes = groupRepeatedMentions(rows).map((group) => toChange(group, today));
   const coverage = summariseCoverage(input.sources, input.now);
   const state: CompanyChanges["state"] = changes.length ? "changes" : coverage.state === "ok" ? "none_in_period" : "coverage_gap";
   return {
@@ -130,6 +135,56 @@ export function summariseCompanyChanges(input: {
     changes,
     proposedInPeriod: live.filter((event) => event.state === "proposed" && inPeriod(event)).length,
     olderAccepted: accepted.filter((event) => event.eventDate < input.period.from).length,
+    insights: (input.insights ?? [])
+      .filter((insight) => insight.generatedAt.slice(0, 10) >= input.period.from && insight.generatedAt.slice(0, 10) <= input.period.to)
+      .sort((left, right) => right.finalScore - left.finalScore || right.generatedAt.localeCompare(left.generatedAt))
+      .slice(0, 5)
+      .map((insight) => ({ id: insight.id, title: insight.title, generatedAt: insight.generatedAt, implication: insight.implications[0] ?? null, assumptions: insight.assumptions.length, confidence: confidenceWord(insight.confidence) })),
     coverage, state,
+  };
+}
+
+/**
+ * Events that describe the same occurrence (same type, dates within a few days, mostly the same
+ * significant words) become one change. The claim comparison is the one extraction already uses to drop repeats;
+ * different occurrences, even of the same type, are never merged.
+ */
+function groupRepeatedMentions(events: CiEvent[]): CiEvent[][] {
+  const groups: CiEvent[][] = [];
+  for (const event of events) {
+    const tokens = claimTokens(event.description);
+    const home = groups.find((group) => group.some((member) =>
+      member.eventType === event.eventType
+      && dateGapDays(member, event) <= SAME_OCCURRENCE_DAYS
+      && claimSimilarity(claimTokens(member.description), tokens) >= SAME_DATE_SIMILARITY));
+    if (home) home.push(event); else groups.push([event]);
+  }
+  return groups;
+}
+
+function toChange(group: CiEvent[], today: string): ChangeRow {
+  // Lead with the member a person has reviewed, then one that cites evidence, then the earliest recorded.
+  const lead = [...group].sort((left, right) =>
+    Number(isAutoFiled(left)) - Number(isAutoFiled(right))
+    || Number(right.citations.length > 0) - Number(left.citations.length > 0)
+    || left.createdAt.localeCompare(right.createdAt))[0];
+  const evidence = new Map<string, ChangeRow["evidence"][number]>();
+  for (const member of group) for (const citation of member.citations) {
+    if (!evidence.has(citation.evidenceId)) evidence.set(citation.evidenceId, { evidenceId: citation.evidenceId, title: citation.evidenceTitle ?? null, excerpt: citation.excerpt, sourceUrl: citation.sourceUrl ?? null });
+  }
+  // The lead's own words first; otherwise another mention's, so a merge never loses a recorded implication.
+  const source = [lead, ...group.filter((member) => member !== lead)].find((member) => (member.rationale ?? member.context ?? "").trim());
+  const text = (source?.rationale ?? source?.context ?? "").trim();
+  return {
+    id: lead.id, description: lead.description, typeLabel: CI_EVENT_TYPE_LABELS[lead.eventType],
+    eventDate: lead.eventDate, datePrecision: lead.datePrecision, discoveredAt: group.map((member) => member.createdAt).sort()[0],
+    status: reviewStatus(lead),
+    evidence: [...evidence.values()],
+    aiUnreviewed: group.every((member) => isAutoFiled(member)),
+    inDossier: evidence.size > 0,
+    futureDated: lead.eventDate > today,
+    mentions: group.length,
+    alsoDescribedAs: group.filter((member) => member.id !== lead.id && member.description !== lead.description).map((member) => member.description),
+    implication: text && source ? { text, confidence: source.confidence == null ? null : confidenceWord(source.confidence) } : null,
   };
 }

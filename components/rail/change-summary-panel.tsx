@@ -77,8 +77,8 @@ function Panel({ companyId, companyName, periodLabel, periodKey, changes, covera
       <fieldset className="space-y-1">
         <legend className="text-xs font-medium text-ink">Include (a short list reads best)</legend>
         {changes.map((change) => (
-          <label key={change.id} className="flex items-start gap-2 text-xs">
-            <input type="checkbox" className="mt-0.5" checked={selected.includes(change.id)} disabled={!change.inDossier} onChange={() => toggle(change.id)} />
+          <label key={change.id} className="flex min-h-6 items-start gap-2 py-0.5 text-xs">
+            <input type="checkbox" className="mt-0.5 size-4" checked={selected.includes(change.id)} disabled={!change.inDossier} onChange={() => toggle(change.id)} />
             <span>
               {change.description} <span className="text-ink-muted">· {change.typeLabel} · {change.eventDate}{change.inDossier ? "" : " · no stored evidence, cannot be stated as fact"}</span>
             </span>
