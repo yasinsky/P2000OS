@@ -147,9 +147,9 @@ export default async function ContextPage({ searchParams }: { searchParams: Sear
         </div>
       ) : (
         <div className="mt-4 space-y-4">
-          <ResultPagination page={data.insightPage} href={paramsHref("/context", params)} pageKey="insightPage" label="Insights" />
           <p className="text-xs text-ink-muted">Thinking points and campaign hooks use the loaded insight page; persona ranking applies within that page. The comparison matrix and reviewed Timeline have their own data.</p>
           <ThinkingPoints data={data} lens={lens} evidenceTotal={funnels.reduce((sum, funnel) => sum + funnel.coverage.total, 0)} />
+          <ResultPagination card page={data.insightPage} href={paramsHref("/context", params)} pageKey="insightPage" label="Insights" />
           <MatrixCard data={data} />
           <StageCoverageCard funnels={funnels} />
           <TimelineTeaser params={params} />

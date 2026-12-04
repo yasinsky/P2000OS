@@ -132,7 +132,6 @@ async function StatementsTab({ params, scope, lens }: { params: Record<string, s
   const regulators = active.filter((company) => company.category === "industry_governance");
   const chat = (
     <>
-      <ResultPagination page={sourcePage} href={paramsHref("/exploration", params)} label="Statement sources" />
       <p className="text-xs text-ink-muted">Filters and chat use this page plus any reviewed gap-search sources loaded in this session. The source picker lists only documents with eligible, non-dismissed statements. Statements are derived from up to the first 30,000 characters and 60 eligible sentences per source; they are not an exhaustive reading of each document.</p>
       <StatementsWorkbench
         key={JSON.stringify([initialFilters, scope, includesMarketContext(params.market), single(params.evidence)])}
@@ -146,6 +145,7 @@ async function StatementsTab({ params, scope, lens }: { params: Record<string, s
         companies={scopeCompanies}
         lens={lens}
       />
+      <ResultPagination card page={sourcePage} href={paramsHref("/exploration", params)} label="Statement sources" />
       <ArchiveSection entity="statement" items={archivedStatements ?? []} title="Archived statements" />
     </>
   );
@@ -185,7 +185,6 @@ async function EvidenceTab({ params, scope }: { params: Record<string, string | 
   const base = { tab: "evidence" as const, q, showArchived, scope, marketContext: includesMarketContext(params.market), evidence: single(params.evidence) };
   return (
     <>
-      <ResultPagination page={evidencePage} href={paramsHref("/exploration", params)} label="Evidence" />
       <Card title="Search and filter">
         <form method="get" className="flex flex-wrap items-center gap-3">
           <input type="hidden" name="tab" value="evidence" />
@@ -232,6 +231,7 @@ async function EvidenceTab({ params, scope }: { params: Record<string, string | 
       )) : (
         <Card><p className="py-6 text-center text-sm text-ink-muted">No evidence matches. Adjust the filters, or submit the first item below.</p></Card>
       )}
+      <ResultPagination card page={evidencePage} href={paramsHref("/exploration", params)} label="Evidence" />
       <ArchiveSection entity="evidence" items={archivedEvidence ?? []} title="Archived evidence" />
       <div id="capture">
         <Card title="Submit plain-text evidence">
@@ -372,7 +372,6 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
       </Card>
       {signalsPage ? (
         <>
-          <ResultPagination page={signalsPage} href={paramsHref("/exploration", params)} pageKey="signalPage" label="Signals" />
           {refined?.capped ? <p className="text-xs text-warning">More than {SIGNALS_REFINE_CAP} signals matched before the market filter; only the first {SIGNALS_REFINE_CAP} were checked. Narrow the other filters to be sure nothing is left out.</p> : null}
           {geoScopes.length && !refined ? <p className="text-xs text-warning">The market could not be refined, so these results use the stored market tags only and may include signals that conflict with it.</p> : null}
         </>
@@ -465,6 +464,7 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
           ) : null}
         </Card>
       )}
+      {signalsPage ? <ResultPagination card page={signalsPage} href={paramsHref("/exploration", params)} pageKey="signalPage" label="Signals" /> : null}
     </>
   );
 }
