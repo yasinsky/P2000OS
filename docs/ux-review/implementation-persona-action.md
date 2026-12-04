@@ -23,3 +23,13 @@
 - Prefill for the evidence page's "Update a persona" (no signal) and from Timeline events.
 - A reason field separate from the proposed knowledge text.
 - Keyboard and narrow-layout checks. Annotation-to-persona suggestions are not built; notes stay notes.
+
+## Persona wizard saves (UX-02, third persona surface)
+
+Traced to `components/persona-wizard.tsx` and `lib/personas/wizard-service.ts`. The draft carries a revision, so a change whose response was lost advanced the server's revision but not the browser's: the next change, or the next file of a multi-file upload, failed with "changed in another tab", and starting a draft or publishing could not be repeated safely (a retried start created a second draft; a retried publish found the draft already deleted).
+
+- **Starting a draft is idempotent.** The browser chooses the draft ID before asking (`draftId` on the frame); a repeated request returns the draft already started, and the ID is not stored in the frame.
+- **Publishing is safe to repeat.** A draft always publishes as the same persona (`p-<draft id>`). A retry after the draft was deleted returns that persona, and a retry after an attempt that was cut off between creating the persona and removing the draft finishes the job; there is never a second persona.
+- **Every other change reads back.** After a lost response or a revision conflict the browser reads the saved draft: if its revision moved on, it adopts it and says "The response was lost, so this screen was refreshed from the saved draft. Check it before you continue" (or, for a real conflict, that the draft changed and the change may need repeating); if nothing moved, it says nothing was saved. The AI draft, which spends money, therefore shows its saved result instead of inviting a second run. A multi-file upload continues with the recovered revision, counting a document whose answer was lost as added when the draft now lists it.
+
+Tests: `tests/persona-wizard.test.ts` (10): repeated start returns one draft, publish repeat returns the same persona and creates no second one, a half-finished publish is completed by the retry, an unknown draft is still not found. Browser, local D1: with the draft-start response dropped the wizard moved on with the one draft created; with the first publish response dropped the retry landed on the persona page and exactly one persona existed. Not done: browser checks of a dropped AI-draft or upload response (the read-back path is shared with the checked ones), keyboard and narrow-layout checks, and the discard (DELETE) response.
