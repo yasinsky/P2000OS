@@ -75,6 +75,8 @@ export function useApiAction() {
       success?: string;
       redirect?: (result: ActionResult) => string | null;
       onFailure?: (result: ActionResult) => boolean;
+      /** Says what the server actually did, from its result; falls back to `success`. */
+      describe?: (result: ActionResult) => string | undefined;
       /** One follow-up button on the status message, e.g. "Go to next review item". */
       toastAction?: (result: ActionResult) => ToastAction | undefined;
       /** Runs after the page refresh is requested, e.g. to bring the next review set into view. */
@@ -86,15 +88,28 @@ export function useApiAction() {
     window.dispatchEvent(new Event("ci-operations-refresh"));
     startTransition(async () => {
       let failedFix: ProblemFix | undefined;
+      // A lost response is not a failure: the server may have saved the change. A 409 means the
+      // state already moved on (a replay, or another decision). Both refresh to show what is saved.
+      let lost = false;
+      let conflict = false;
       try {
         controller.current = new AbortController();
-        const response = await fetch(endpoint, {
-          method: options.method ?? "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-          signal: controller.current.signal,
-        });
-        const result = await response.json() as ActionResult;
+        let response: Response;
+        let result: ActionResult;
+        try {
+          response = await fetch(endpoint, {
+            method: options.method ?? "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+            signal: controller.current.signal,
+          });
+          result = await response.json() as ActionResult;
+        } catch (networkError) {
+          if (networkError instanceof DOMException && networkError.name === "AbortError") throw networkError;
+          lost = true;
+          throw networkError;
+        }
+        conflict = response.status === 409;
         if (!response.ok) {
           failedFix = failureFix(result);
           if (options.onFailure?.(result)) {
@@ -127,11 +142,12 @@ export function useApiAction() {
           ));
         }
         const stale = staleLinksNotice(endpoint, result);
+        const said = options.describe?.(result) ?? options.success ?? "Saved.";
         setTone("success");
-        setMessage(stale ? `${options.success ?? "Saved."} ${stale.message}` : options.success ?? "Saved.");
+        setMessage(stale ? `${said} ${stale.message}` : said);
         toast?.show(stale
-          ? { message: `${options.success ?? "Saved."} ${stale.message}`, tone: "info", action: stale.action ?? options.toastAction?.(result) }
-          : { message: options.success ?? "Saved.", tone: "success", action: options.toastAction?.(result) });
+          ? { message: `${said} ${stale.message}`, tone: "info", action: stale.action ?? options.toastAction?.(result) }
+          : { message: said, tone: "success", action: options.toastAction?.(result) });
         const redirect = options.redirect?.(result);
         if (redirect) router.push(redirect);
         router.refresh();
@@ -145,7 +161,14 @@ export function useApiAction() {
           router.refresh();
           return;
         }
-        const failure = error instanceof Error ? error.message : "The action could not be completed.";
+        let failure = error instanceof Error ? error.message : "The action could not be completed.";
+        if (lost) {
+          failure = "The response was lost, so the outcome is not known. The page was refreshed to show what was saved; check it before trying again.";
+          router.refresh();
+        } else if (conflict) {
+          failure = `${failure} The page was refreshed to show the current state.`;
+          router.refresh();
+        }
         setTone("error");
         setMessage(failure);
         setFix(failedFix);
@@ -536,6 +559,9 @@ export function CompanyProfileScanAction({
             success: hasScans
               ? "Company scan refreshed."
               : "Initial company scan completed.",
+            describe: (result) => result.idempotent === true
+              ? "This scan was already recorded, so nothing new was run. The page shows its saved result."
+              : undefined,
           },
         )}
       >
