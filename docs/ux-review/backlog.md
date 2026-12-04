@@ -56,6 +56,8 @@ Acceptance: Context shows per-company changes for an explicit period; Companies 
 
 ### UX-06 Finish with a cited summary — P0 — T1, T7
 
+**In progress:** first slice shipped in PR #289 (Context › Changes: select changes, write the interpretation, copy with source links and visible success/failure; draft survives an evidence round trip). See the [delivery record](implementation-what-changed.md). AI drafting, direct editing and cross-company summaries remain.
+
 Evidence: S1's unmet outcome and [useful insight structure](sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-0246).
 
 Acceptance: the PMM can read change, “why it matters to us,” facts/interpretations, risks and sources; edit or select a concise summary; copy it with usable source links and success/failure feedback. Evidence opens and returns without losing the summary. Every factual claim in the fixture summary is supported; unsupported implications are qualified. Copy is sufficient for the first Slack handoff. No external message is sent automatically. Depends on UX-05.
@@ -108,7 +110,7 @@ Acceptance: “Suggest persona update” opens a prefilled, editable proposal wi
 
 Evidence: [company actions](sessions/2026-12-03-S1-competitor-move/session.md#say-t-0652), [archive](sessions/2026-12-03-S1-competitor-move/session.md#say-t-0740), [processing logs](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-1310).
 
-Acceptance: company identity/archive actions are grouped behind a labeled edit/overflow control; archived items are collapsed or separate. Main lists prioritize active relevant content and expose sort order; ignored sources do not unexpectedly lead the default list. Logs and provider selection are in details/settings, while actionable errors stay visible. Controls size to purpose and remain keyboard/touch accessible. Promote company events, keep useful regulator updates and detected themes. Do not hide frequently used review actions just to reduce button count.
+Acceptance: company identity/archive actions are grouped behind a labeled edit/overflow control; archived items are collapsed or separate. Main lists prioritize active relevant content and expose sort order; ignored sources do not unexpectedly lead the default list. Logs and provider selection are in details/settings, while actionable errors stay visible. Controls size to purpose and remain keyboard/touch accessible. Promote company events, keep useful regulator updates and detected themes. Do not hide frequently used review actions just to reduce button count. **Added 4 December (product owner):** on Dataset › Files, a Dismiss link on every row duplicates the row checkboxes; make Dismiss/Archive a bulk action that appears when one or more rows are selected, and apply the same rule to other lists that have both checkboxes and per-row dismissal.
 
 ### UX-14 Make dossiers scannable — P1 — T1, T4
 
@@ -120,7 +122,7 @@ Acceptance: summary and changes first, profile-aligned groups, repeated report c
 
 Evidence: [matrix](sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-0541), [timeline filters](sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-0947), [tags and noise](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-2153).
 
-Acceptance: visible active filters, result counts, clear/reset and precise no-match state; filtered-out and missing data differ. Informational tags do not unexpectedly filter. Group technical tags into PMM-relevant areas while retaining detail; demotion of stock-price noise is reversible and scope-aware. Matrix has readable headings, usable narrow-screen scrolling and Unknown cells rather than misleading blanks. “Summarise for” names company, period and output. Persona highlighting stays intact.
+**Added 4 December (product owner):** pagination belongs inside the card that holds the paginated rows (not above it as loose text), and its links must look like links and say what they do, e.g. "Next 25" rather than "Next files". Acceptance: visible active filters, result counts, clear/reset and precise no-match state; filtered-out and missing data differ. Informational tags do not unexpectedly filter. Group technical tags into PMM-relevant areas while retaining detail; demotion of stock-price noise is reversible and scope-aware. Matrix has readable headings, usable narrow-screen scrolling and Unknown cells rather than misleading blanks. “Summarise for” names company, period and output. Persona highlighting stays intact.
 
 ### UX-16 Explain linked regulation — P2 — T1, T7
 

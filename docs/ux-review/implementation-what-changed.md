@@ -20,6 +20,14 @@ Traced `dossier-composition.ts` (`what_is_changing`, 90-day window by event date
 - `tests/changes.test.ts` (5): period resolution, five coverage states plus held, event filtering/order/dates, uncited and AI-filed rows, quiet versus coverage gap, scheduled events. `tests/working-context.test.ts`: the Changes return label. `tests/d1-reads.test.ts` caught and fixed a link without `prefetch={false}`.
 - Browser, local D1 fixture: Northwind (2 accepted changes, one uncited and flagged; 1 proposed in period), Acme (no source), Tangelo (held source) and Northwind under a 30-day period (failing coverage, 3 earlier events) each showed the right explanation; View event on Timeline opened the event and Back returned to Changes with its period; both new links render.
 
+## UX-06 first slice: cited summary to paste into Slack
+
+On each Changes card that has changes, "Draft a cited summary to paste into Slack" opens a panel. The PMM selects which accepted changes to include (up to five cited ones are preselected, so it stays short), writes **why it matters to us** in their own words, and copies a plain-text summary: company and period, one bullet per change with its date (month-only and scheduled dates are said as such), the original source URL and the PMM OS evidence link, then the interpretation labelled "author's interpretation, not evidence", then notes.
+
+Rules enforced in `lib/competitive-intelligence/change-summary.ts` and tested in `tests/change-summary.test.ts`: only changes that cite stored evidence are stated as fact (uncited ones are disabled and disclosed in a note); a missing interpretation is a warning, never generated text; AI-filed, unreviewed changes are marked; "Showing N of M" and coverage problems (failing, stale, never captured, no source) are noted in the paste. No AI runs and nothing is posted. Copy reports success ("Copied N changes with source links. Nothing was posted.") or failure ("Copy was blocked by the browser. Select the text in the box…"). The selection and interpretation are kept in the tab, so following a source link and returning ("← Back to Context · Changes") reopens the same draft.
+
+Verified in the browser: preview content, copy success and blocked-copy messages, and the evidence round trip. Not done: AI-assisted drafting of the interpretation, editing the generated text directly, cross-company summaries, a stored history of summaries, and keyboard/narrow-layout checks. UX-06 is not closed.
+
 ## Not done
 
 - Duplicate mentions of one report are not yet grouped into one change (events already supersede or dedupe on extraction; no further grouping was added).

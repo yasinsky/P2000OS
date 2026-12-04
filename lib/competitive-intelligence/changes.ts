@@ -1,4 +1,4 @@
-import { reviewStatus } from "./auto-filing";
+import { isAutoFiled, reviewStatus } from "./auto-filing";
 import { CI_EVENT_TYPE_LABELS, type CiEvent } from "./events";
 
 /**
@@ -84,7 +84,9 @@ export type ChangeRow = {
   /** When PMM OS recorded it; not when it happened. */
   discoveredAt: string;
   status: { label: string; tone: "success" | "warning" | "neutral"; hint?: string };
-  evidence: { evidenceId: string; title: string | null; excerpt: string }[];
+  evidence: { evidenceId: string; title: string | null; excerpt: string; sourceUrl: string | null }[];
+  /** Included by AI and not yet reviewed by a person: on the Timeline, but say so when quoting it. */
+  aiUnreviewed: boolean;
   /** A dossier cites stored evidence only; an accepted event without any is on the Timeline but left out of the dossier. */
   inDossier: boolean;
   futureDated: boolean;
@@ -116,7 +118,8 @@ export function summariseCompanyChanges(input: {
       id: event.id, description: event.description, typeLabel: CI_EVENT_TYPE_LABELS[event.eventType],
       eventDate: event.eventDate, datePrecision: event.datePrecision, discoveredAt: event.createdAt,
       status: reviewStatus(event),
-      evidence: event.citations.map((citation) => ({ evidenceId: citation.evidenceId, title: citation.evidenceTitle ?? null, excerpt: citation.excerpt })),
+      evidence: event.citations.map((citation) => ({ evidenceId: citation.evidenceId, title: citation.evidenceTitle ?? null, excerpt: citation.excerpt, sourceUrl: citation.sourceUrl ?? null })),
+      aiUnreviewed: isAutoFiled(event),
       inDossier: event.citations.length > 0,
       futureDated: event.eventDate > today,
     }));
