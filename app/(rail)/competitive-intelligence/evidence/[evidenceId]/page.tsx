@@ -23,6 +23,7 @@ import { looksLikeErrorPage } from "../../../../../lib/competitive-intelligence/
 import { readArrival } from "../../../../../lib/competitive-intelligence/evidence-link";
 import { workspaceDb } from "../../../../../lib/workspace/server";
 import { PageCardPanel } from "../../../../../components/rail/page-card-panel";
+import { LinkedDocumentsPanel } from "../../../../../components/rail/linked-documents-panel";
 import { D1PageCardRepository } from "../../../../../lib/competitive-intelligence/page-card-repository";
 
 export const metadata: Metadata = { title: "Evidence detail · Market dossier" };
@@ -176,6 +177,7 @@ export default async function EvidenceDetailPage({ params, searchParams }: { par
         <div><span>Language</span><strong>{evidence.language ?? "Unknown"}</strong></div>
       </div>
       {pageCard?.card ? <PageCardPanel saved={pageCard} /> : null}
+      <div className="mb-4"><LinkedDocumentsPanel evidenceId={evidence.id} /></div>
       {isGovernance ? <RegulatoryKnowledgeLinks evidenceId={evidence.id} companyId={evidence.companyId} connections={connections} scope={scope} /> : null}
       <div className="ci-two-column ci-two-column--wide">
         <div id="read" className="scroll-mt-20">

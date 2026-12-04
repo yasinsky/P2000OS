@@ -55,7 +55,7 @@ const fileNameOf = (url: string, title: string) => {
  * Fetches one file and stores it as evidence: the extracted text, the original in the file store, the address
  * it came from. Used for a file the person chose that needs no sign-up, and for the link in a download email.
  */
-export async function saveFileFromUrl(input: { companyId: string; url: string; title: string; assetType: AssetType }) {
+export async function saveFileFromUrl(input: { companyId: string; url: string; title: string; assetType: AssetType; provenance?: { parentEvidenceId: string; foundOn: string; linkText: string } }) {
   const captured = await fetchClassifiedContent(input.url);
   if (!/^application\/pdf/i.test(captured.contentType)) throw new Error("The link did not lead to a PDF file.");
   if (captured.bytes.byteLength > MAX_FILE_BYTES) throw new Error("The file is larger than 8 MB.");
@@ -69,8 +69,8 @@ export async function saveFileFromUrl(input: { companyId: string; url: string; t
     originalUrl: captured.finalUrl,
     labels: [ASSET_TYPE_LABELS[input.assetType]],
     file: { name, type: "pdf", pages: 1, sender: null, ...(stored ? { asset: stored } : {}) },
-  }, { fields: { documentType: ASSET_TYPE_LABELS[input.assetType], product: "", sourceUrl: captured.finalUrl } });
-  return { evidenceId: result.evidenceId };
+  }, { fields: { documentType: ASSET_TYPE_LABELS[input.assetType], product: "", sourceUrl: captured.finalUrl, ...(input.provenance ? { foundOnEvidenceId: input.provenance.parentEvidenceId, foundOnUrl: input.provenance.foundOn, linkText: input.provenance.linkText.slice(0, 200) } : {}) } });
+  return { evidenceId: result.evidenceId, duplicateOfId: result.duplicateOfId ?? null };
 }
 
 const saveAsset = ({ companyId, asset }: Parameters<ChooseDeps["saveAsset"]>[0]) => saveFileFromUrl({ companyId, url: asset.url, title: asset.title, assetType: asset.assetType });

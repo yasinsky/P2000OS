@@ -132,6 +132,8 @@ Acceptance: referenced regulation opens a concise source-linked summary with jur
 
 ### UX-17 Capture a discovered document — P2 — T3, T6
 
+**In progress:** first slice built (PDF links on a stored page: Capture document with saved status, duplicate pointer, restricted-access next steps, provenance). See the [delivery record](implementation-document-capture.md). Non-PDF files, landing-page following and multi-select remain.
+
 Evidence: [download case study](sessions/2026-12-03-S1-competitor-move/session.md#say-t-0259).
 
 Acceptance: a detected document URL offers “Capture document” with the destination and pending/completed/failed status. Duplicates link to existing evidence; access restrictions and unsupported content explain next steps. Reuse existing discovery and capture policies. Preserve the parent source and link provenance. Do not auto-download every discovered link. Inspect `doc-discovery-panel.tsx` and source discovery flow. Depends on UX-02/04.

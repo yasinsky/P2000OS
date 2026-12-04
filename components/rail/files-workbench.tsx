@@ -10,6 +10,7 @@ import { Button, Card, CompanyChip, Pill, type PillTone } from "./primitives";
 import { StatusMessage, useApiAction } from "../competitive-intelligence-actions";
 import { stalledWorkHint } from "../../lib/problem-hints";
 import { WorkingContextLink } from "./working-context-link";
+import { LinkedDocumentsPanel } from "./linked-documents-panel";
 import { setUrlParam } from "../../lib/url-state";
 
 type Company = { id: string; name: string; self?: boolean };
@@ -965,6 +966,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
               <h3 className="font-medium [overflow-wrap:anywhere]">{current.name}</h3>
               {current.status === "Unresolved" || current.status === "Failed" ? <div className="space-y-2 rounded border border-warning p-2"><StalledHint kind="analysis" /><RetryAnalysis id={current.id} primary /></div> : null}
               <WorkingContextLink href={`/competitive-intelligence/evidence/${encodeURIComponent(current.id)}`} currentHref={fileReturnHref} className="text-sm text-brand-ink underline">Open evidence and processing details</WorkingContextLink>
+              {current.type === "web" ? <LinkedDocumentsPanel key={current.id} evidenceId={current.id} returnHref={fileReturnHref} /> : null}
               <FileTile id={current.id} name={current.originalName ?? current.name} type={String(preview && typeof preview === "object" ? preview.metadata.type ?? current.type : current.type)} pages={Number(preview && typeof preview === "object" ? preview.metadata.pages ?? 1 : 1)} asset={preview && typeof preview === "object" ? preview.asset : null} />
               <Tabs label="Preview" tabs={(["Source", "Markdown", "Metadata"] as const).map((id) => ({ id, label: id }))} value={tab} onChange={(value) => { setTab(value); setUrlParam("preview", value); }} />
               {preview === "loading" || !preview ? <p role="status" className="text-sm text-ink-muted">Loading preview…</p> : null}

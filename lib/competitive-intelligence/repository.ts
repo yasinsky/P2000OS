@@ -4262,6 +4262,14 @@ export class D1CompetitiveIntelligenceRepository {
     return new Set(result.results.flatMap((row) => [text(row.canonicalUrl), text(row.originalUrl)]).filter((url): url is string => Boolean(url)));
   }
 
+  /** Stored evidence by address (final and original), so a detected link can point at what is already captured. */
+  async storedEvidenceIdsByUrl(companyId: string) {
+    const result = await this.db.prepare("SELECT id, canonical_url AS canonicalUrl, original_url AS originalUrl FROM ci_evidence WHERE company_id = ? ORDER BY retrieved_at DESC").bind(companyId).all<Row>();
+    const map = new Map<string, string>();
+    for (const row of result.results) for (const url of [text(row.canonicalUrl), text(row.originalUrl)]) if (url && !map.has(url)) map.set(url, String(row.id));
+    return map;
+  }
+
   /** Records a person's triage of a regulatory update. Only the fields passed are changed. */
   async setEvidenceReviewState(input: {
     evidenceId: string;
