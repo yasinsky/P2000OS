@@ -100,6 +100,8 @@ Acceptance: deterministic title fallback uses known source/company/date where av
 
 ### UX-12 Turn hints and annotations into explicit actions — P1 — T6
 
+**In progress:** first slice built: Suggest persona update from a signal opens a prefilled, editable proposal for a suggested persona; save names its review destination; the evidence page shows proposal status and effect; notes are labelled as notes. See the [delivery record](implementation-persona-action.md). Topic mapping, signal back-link and a separate reason field remain.
+
 Evidence: [annotation expectation](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-1702), [persona guesswork](sessions/2026-12-03-S1-competitor-move-2/session.md#say-t-2025).
 
 Acceptance: “Suggest persona update” opens a prefilled, editable proposal with evidence reference, quote, proposed relation and reason; save leads to a named review destination. Distinguish note-only annotation from proposed knowledge correction. Display saved/pending/applied status and downstream effects. No silent overwrite of accepted persona knowledge. Depends on UX-02/10; test the wider persona job in UX-20.

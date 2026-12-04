@@ -388,6 +388,12 @@ async function SignalsTab({ params, scope }: { params: Record<string, string | s
                   {isAutoFiled(signal) ? <AutoFiledControls entity="signal" id={signal.id} /> : null}
                 </div>
                 <p className="mt-3 text-base text-ink">{signal.statement}</p>
+                {signal.evidence.length ? (
+                  <p className="mt-2 text-xs">
+                    <Link prefetch={false} className="inline-block py-1 text-brand-ink underline" href={`/competitive-intelligence/personas?evidence=${encodeURIComponent(signal.evidence[0].evidenceId)}&signal=${encodeURIComponent(signal.id)}`}>Suggest persona update</Link>
+                    <span className="text-ink-muted"> · Opens a proposal for a buyer persona, prefilled from this signal and its quote. Nothing changes until you review it.</span>
+                  </p>
+                ) : null}
                 <details className="mt-3" open={Boolean(single(params.signal) || single(params.evidence))}>
                   <summary className="cursor-pointer text-sm text-brand-ink">Details, relations and evidence ({signal.evidence.length})</summary>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
