@@ -86,6 +86,14 @@ Verified: `tests/retrieval-coverage.test.ts` (updated labels), related Files tes
 
 Verified: `tests/listing-crawl.test.ts` (9 passing; a replayed Backfill shares one run, fetches nothing and adds no pages; a request belongs to one source). Browser, local D1: with the Accept response on a proposed partner dropped, the lost-response message was announced and the refreshed page showed the partner accepted. Backfill was verified by tests only: the local fixture has no feed or sitemap. Not done: document capture and discovery runs (UX-17), the persona wizard saves, per-surface `describe` messages beyond the profile scan, keyboard/announcement checks and narrow layouts.
 
+## Discovery runs (UX-02, last open surfaces)
+
+Discovery already persists its work as workstreams with a state machine (a repeated search reuses the open workstream; a repeated decision is refused with a 409), so the page itself is the read-back. The gap was the client: six components called `fetch` directly and showed "Failed to fetch" for a lost response, or a bare error for a 409, without refreshing to show what the server saved.
+
+`lib/action-recovery.ts` (`requestJson`, `ensureOk`, `needsRefresh`) gives them one behaviour: a request that never completes says "The response was lost, so the outcome is not known. The page was refreshed to show what was saved; check it before trying again." and refreshes; a 409 appends "The page was refreshed to show the current state." and refreshes; other errors keep their message and code. Applied to the discovery start form (release notes, customer stories, downloadable content), the workstream card (confirm, choose, look-alike, snooze/dismiss, mark shared), the release-notes batch button, the sign-up kit panel, the kit drop zone, and the documentation-discovery panel (which already reloads its overview after every action).
+
+Tests: `tests/action-recovery.test.ts` (3): a dropped request, an unreadable success body, a 409 and other errors. Browser, local D1: with the response to "Find release notes" dropped, the lost-response message showed and the refreshed page listed the workstream the server had created. The 409 path is covered by tests; a stale card could not be reproduced in the browser because the lost-response refresh had already updated it. Not done: a durable status for searches that are still running (they remain request-owned), keyboard and narrow-layout checks.
+
 ## Remaining UX-02 work
 
 Candidates, dossier recomposition, persona evidence save and source Capture now follow the contract. Remaining: document capture and Backfill (UX-17), and the original-failure detail that is not persisted. Broaden browser coverage to populated candidate recovery and review round-trips, mobile layouts and assistive technology. UX-03 still covers review language across the other surfaces. This slice does not close either backlog item in full.

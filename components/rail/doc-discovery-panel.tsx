@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card, Pill, type PillTone } from "./primitives";
+import { ensureOk, failureMessage, requestJson } from "../../lib/action-recovery";
 
 const BASE = "/api/v1/competitive-intelligence/doc-discovery";
 const field = "rounded border border-line bg-surface p-2 text-sm text-ink";
@@ -21,10 +22,8 @@ const STATE_TONE: Record<string, PillTone> = { proposed: "info", approved: "info
 const ORIGIN_LABEL = { ai: "AI inference", manual: "Added manually", deterministic: "Deterministic (no AI model)" } as const;
 
 async function call(path: string, method: string, body?: unknown) {
-  const response = await fetch(`${BASE}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "The request could not be completed.");
-  return data;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the panel reads loosely shaped server data
+  return ensureOk(await requestJson<any>(`${BASE}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }), "The request could not be completed.");
 }
 
 export function DocDiscoveryPanel({ companyId, defaultRoot, active }: { companyId: string; defaultRoot: string; active: boolean }) {
@@ -51,7 +50,8 @@ export function DocDiscoveryPanel({ companyId, defaultRoot, active }: { companyI
 
   async function act(label: string, work: () => Promise<void>) {
     setBusy(label); setError(null); setNotice(null);
-    try { await work(); } catch (e) { setError(e instanceof Error ? e.message : "The request could not be completed."); } finally { setBusy(null); await load(); }
+    // The overview is reloaded afterwards in every case, so a lost answer or a conflict shows what was saved.
+    try { await work(); } catch (e) { setError(failureMessage(e, "The request could not be completed.")); } finally { setBusy(null); await load(); }
   }
 
   const run = (refresh: boolean) => act(refresh ? "refresh" : "run", async () => {
