@@ -37,9 +37,19 @@ Verified in the browser: preview content, copy success and blocked-copy messages
 
 Tests: `tests/changes.test.ts` (8) for grouping, implication and insights; `tests/company-dossier.test.ts` (24) for the disclosure note. Browser: the merged row, the implication and the dossier note after recompose.
 
+## Since last viewed (per person, decided 4 December 2026)
+
+Product-owner decision: per person. Migration `0073_change_seen.sql` adds `ci_change_seen (user_key, company_id, seen_through, updated_at)`; `user_key` is the signed-in email in lower case (workspace email, `local` in development), so two admins who share the original database keep separate states, and state is server-side so it follows the person across devices. **Apply 0073 to the admin database and every member database before deploying.**
+
+- **Meaning of new:** an accepted change was *recorded* (not dated) after the person's marker for that organisation. A merged change is new only if its earliest mention is. A late arrival dated before the period is counted and linked ("N more recorded since are dated outside it", Widen to 365 days), never hidden by the date range.
+- **Viewing never marks.** The marker moves only with Mark as seen (per organisation) or Mark all as seen, and only up to the moment the page was rendered (`through` = render time, clamped to now), so a change recorded while the page was open stays new. A marker only moves forward, so a stale tab cannot undo a newer one.
+- **Not tracking yet** is a distinct state: nothing is labelled new until the person starts tracking. "Show only new" with nothing new says "Nothing new since …" and how many changes are already seen, which is different from "No changes".
+- `POST /api/v1/competitive-intelligence/changes/seen` (`{ companyIds, through }`); logic in `lib/competitive-intelligence/change-seen.ts` and `changes.ts`.
+
+Tests: `tests/change-seen.test.ts` (per-person isolation, per-organisation, forward-only, clamped to now, migration wiring) and the since-last-viewed case in `tests/changes.test.ts`. Browser, local D1: untracked page shows no New labels; with a marker and two later records, one in-period change is labelled New and the out-of-period late arrival is counted with a widen link; Mark as seen clears it; Show only new then says nothing is new. Not done: per-person state for the other lists that might want it, and a way to stop tracking.
+
 ## Not done
 
-- "Since last viewed" still needs a read-state decision (per-user, cross-device, late arrivals) before any schema work.
 - Superseded: duplicate mentions of one report are not yet grouped into one change (events already supersede or dedupe on extraction; no further grouping was added).
 - "Since last viewed" is not built (needs a read-state decision).
 - A dossier that includes uncited events was deliberately not added; the dossier still cites stored evidence only, and now discloses what it left out.

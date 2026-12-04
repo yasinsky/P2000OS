@@ -135,3 +135,24 @@ test("ranked insights in the period appear with their first implication and how 
   assert.deepEqual(result.insights.map((item) => item.id), ["top", "low"], "in period only, best first");
   assert.deepEqual([result.insights[0].implication, result.insights[0].assumptions, result.insights[0].confidence], ["Implication top", 2, "High"]);
 });
+
+test("since last viewed: new means recorded after this person's marker; no marker means not tracking, and a late arrival is never hidden", () => {
+  const period = resolveChangePeriod({ days: "90" }, now);
+  const events = [
+    event("seen", { description: "Northwind ships SSO", createdAt: "2026-11-20T08:00:00.000Z" }),
+    event("fresh", { description: "Northwind opens a Lisbon office", eventDate: "2026-11-25", createdAt: "2026-12-02T08:00:00.000Z" }),
+    event("late", { description: "Northwind cuts prices in the DACH region", eventDate: "2026-01-10", createdAt: "2026-12-03T08:00:00.000Z" }),
+  ];
+  const untracked = summariseCompanyChanges({ company, now, period, sources: [source()], events });
+  assert.deepEqual([untracked.seenThrough, untracked.newCount, untracked.changes.map((change) => change.isNew)], [null, 0, [null, null]], "nothing is called new before tracking starts");
+  assert.equal(untracked.newOutsidePeriod, 0);
+  const tracked = summariseCompanyChanges({ company, now, period, sources: [source()], events, seenThrough: "2026-12-01T00:00:00.000Z" });
+  assert.deepEqual(tracked.changes.map((change) => [change.id, change.isNew]), [["fresh", true], ["seen", false]]);
+  assert.equal(tracked.newCount, 1);
+  assert.equal(tracked.newOutsidePeriod, 1, "the late arrival dated outside the period is counted, not hidden");
+  const merged = summariseCompanyChanges({
+    company, now, period, sources: [source()], seenThrough: "2026-12-01T00:00:00.000Z",
+    events: [event("a", { description: "Northwind adds iXBRL tagging to Enterprise plans", createdAt: "2026-11-15T00:00:00.000Z" }), event("b", { description: "Northwind adds iXBRL tagging for Enterprise plan customers", createdAt: "2026-12-02T00:00:00.000Z" })],
+  });
+  assert.equal(merged.changes[0].isNew, false, "a new mention of an already-seen change does not make it new");
+});

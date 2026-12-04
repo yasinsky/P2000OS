@@ -46,7 +46,7 @@ Acceptance: held source explains why and offers the appropriate resolution; 400/
 
 ### UX-05 Expose what changed — P0 — T1
 
-**In progress:** first slice shipped in PR #289 as Context › Changes: per-company accepted changes for an explicit period, coverage-aware empty states, and links from Dataset and the dossier. Diagnosis found uncited accepted events silently excluded from the dossier. Second pass: repeated mentions fold into one change with all sources, implications are shown only as recorded and labelled, ranked insights are listed, and the dossier discloses uncited events it leaves out. See the [delivery record](implementation-what-changed.md). Since-last-viewed (needs a read-state decision) and keyboard/screen-reader checks remain.
+**In progress:** first slice shipped in PR #289 as Context › Changes: per-company accepted changes for an explicit period, coverage-aware empty states, and links from Dataset and the dossier. Diagnosis found uncited accepted events silently excluded from the dossier. Second pass: repeated mentions fold into one change with all sources, implications are shown only as recorded and labelled, ranked insights are listed, and the dossier discloses uncited events it leaves out. See the [delivery record](implementation-what-changed.md). Since-last-viewed is built per person (migration 0073, explicit Mark as seen; see the delivery record). Keyboard/screen-reader checks remain.
 
 Evidence: [missing competitor overview](sessions/2026-12-03-S1-competitor-move/session.md#say-t-1138), [empty dossier](sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-1421).
 

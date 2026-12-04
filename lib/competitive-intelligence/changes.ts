@@ -93,6 +93,8 @@ export type ChangeRow = {
   mentions: number;
   /** Other wordings of the same occurrence, kept so nothing is silently dropped. */
   alsoDescribedAs: string[];
+  /** Recorded after this person's last "mark as seen"; null when they are not tracking this organisation yet. */
+  isNew: boolean | null;
   /** What the extraction recorded about why it may matter. Not verified, so it is labelled and given a confidence word. */
   implication: { text: string; confidence: "High" | "Medium" | "Low" | null } | null;
   /** A dossier cites stored evidence only; an accepted event without any is on the Timeline but left out of the dossier. */
@@ -109,6 +111,11 @@ export type CompanyChanges = {
   proposedInPeriod: number;
   /** Accepted events before the period, so an empty period can point at earlier history. */
   olderAccepted: number;
+  /** The person's marker for this organisation (changes recorded up to here are seen); null when not tracking. */
+  seenThrough: string | null;
+  newCount: number;
+  /** Accepted events recorded since the marker whose date falls outside the period, so a late arrival is never hidden by the date range. */
+  newOutsidePeriod: number;
   /** Ranked insights generated in the period: what the dossier's "What is changing now" also draws on. */
   insights: InsightRow[];
   coverage: Coverage;
@@ -119,6 +126,8 @@ export type CompanyChanges = {
 export function summariseCompanyChanges(input: {
   company: { id: string; name: string; isSelf: boolean };
   events: CiEvent[]; sources: CoverageSource[]; period: ChangePeriod; now: Date;
+  /** This person's marker for the organisation, if they have started tracking. */
+  seenThrough?: string | null;
   insights?: Array<{ id: string; title: string; generatedAt: string; implications: string[]; assumptions: string[]; confidence: number; finalScore: number }>;
 }): CompanyChanges {
   const live = input.events.filter((event) => !event.supersededById && event.state !== "rejected");
@@ -127,7 +136,12 @@ export function summariseCompanyChanges(input: {
   const accepted = live.filter((event) => event.state === "accepted");
   const rows = accepted.filter(inPeriod)
     .sort((left, right) => right.eventDate.localeCompare(left.eventDate) || right.createdAt.localeCompare(left.createdAt));
-  const changes = groupRepeatedMentions(rows).map((group) => toChange(group, today));
+  const seenAt = input.seenThrough ? Date.parse(input.seenThrough) : Number.NaN;
+  const recordedAfterSeen = (recorded: string) => Number.isFinite(seenAt) && Date.parse(recorded) > seenAt;
+  const changes = groupRepeatedMentions(rows).map((group) => {
+    const change = toChange(group, today);
+    return { ...change, isNew: Number.isFinite(seenAt) ? recordedAfterSeen(change.discoveredAt) : null };
+  });
   const coverage = summariseCoverage(input.sources, input.now);
   const state: CompanyChanges["state"] = changes.length ? "changes" : coverage.state === "ok" ? "none_in_period" : "coverage_gap";
   return {
@@ -135,6 +149,9 @@ export function summariseCompanyChanges(input: {
     changes,
     proposedInPeriod: live.filter((event) => event.state === "proposed" && inPeriod(event)).length,
     olderAccepted: accepted.filter((event) => event.eventDate < input.period.from).length,
+    seenThrough: Number.isFinite(seenAt) ? input.seenThrough ?? null : null,
+    newCount: changes.filter((change) => change.isNew).length,
+    newOutsidePeriod: accepted.filter((event) => !inPeriod(event) && recordedAfterSeen(event.createdAt)).length,
     insights: (input.insights ?? [])
       .filter((insight) => insight.generatedAt.slice(0, 10) >= input.period.from && insight.generatedAt.slice(0, 10) <= input.period.to)
       .sort((left, right) => right.finalScore - left.finalScore || right.generatedAt.localeCompare(left.generatedAt))
@@ -185,6 +202,7 @@ function toChange(group: CiEvent[], today: string): ChangeRow {
     futureDated: lead.eventDate > today,
     mentions: group.length,
     alsoDescribedAs: group.filter((member) => member.id !== lead.id && member.description !== lead.description).map((member) => member.description),
+    isNew: null,
     implication: text && source ? { text, confidence: source.confidence == null ? null : confidenceWord(source.confidence) } : null,
   };
 }
