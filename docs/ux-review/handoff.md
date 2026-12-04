@@ -17,7 +17,7 @@ Snapshot: 3 December 2026 (Europe/Stockholm). This is the entry point for the ne
    gh pr checks 288
    ```
 
-4. Update, 4 December: UX-05's first slice (Context › Changes) is in PR #289; see [what changed](implementation-what-changed.md). Earlier update, 3 December: #288 has merged (main `779d25c`) and its deploy is green. Start from current main; do not replay pre-squash commits. A populated candidate-recovery walkthrough is recorded in [action feedback](implementation-action-feedback.md#populated-browser-walkthrough-3-december-2026); the fixture is `db/dev-fixture-ux-candidates.sql`.
+4. Update, 4 December (later): review wording (UX-03 queues), Reject labelling, simulated provider failures and accessibility checks are recorded in [review wording and accessibility](implementation-review-wording-a11y.md). Earlier on 4 December: UX-05's first slice (Context › Changes) is in PR #289; see [what changed](implementation-what-changed.md). Earlier update, 3 December: #288 has merged (main `779d25c`) and its deploy is green. Start from current main; do not replay pre-squash commits. A populated candidate-recovery walkthrough is recorded in [action feedback](implementation-action-feedback.md#populated-browser-walkthrough-3-december-2026); the fixture is `db/dev-fixture-ux-candidates.sql`.
 
 ## Ownership and exact state
 
@@ -59,7 +59,7 @@ Keep `graph.yaml`, generated `graph.md`, recordings, transcripts and timestamp a
 | --- | --- | --- |
 | UX-01 navigation slice, merged #287 | Query-aware Context ownership for dossiers; version/citation return paths; Files type, preview, selected-file and attention-filter restoration; named regulator destinations | Wider route/history audit, narrow layouts, keyboard/screen-reader checks, arbitrary paragraph scroll in dossiers. Files bulk checkbox selection is transient. UX-01 is not closed. |
 | UX-02 candidate feedback slice, #288 | Persisted request references; status retrieval; replay protection; running/stale/partial/no-result states; recover accepted/rejected/edited outcomes and exact Timeline destinations; standalone panel restoration | Populated browser review/recovery walkthrough; broader accessibility coverage; apply the contract to Capture, dossier recomposition and persona-proposal save. UX-02 is not closed. |
-| UX-03 review language | Candidate panel says Proposed and labels the rejection reason; its queue link says Saved for review | Consistency across AI-filed events, shared review queue, Timeline and trends. Do not mark the whole item done. |
+| UX-03 review language | Candidate panel, company review queue, activity bar, Issue Center, candidate summary and Files status use Proposed with a named unit; every Reject says where the item went | Trends and thinking points (UX-07). Do not mark the whole item done. |
 | UX-04 trust verification | Existing main fix `54868f4` offers identity confirmation for a held source | Verify it in populated flows and distinguish failure, unavailable, stale and no-data states before UX-05/08. |
 | UX-05–07 | Approved acceptance criteria and dependencies | Change overview, cited completion artifact and thinking-point/trend disposition remain unimplemented by this initiative. |
 | UX-08–12 | Existing Ask/session machinery inspected, not redesigned | One Ask, scope/history contract, derived-attribute corrections, evidence reading and prefilled persona actions. |
