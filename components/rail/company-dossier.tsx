@@ -99,6 +99,7 @@ export function CompanyDossier({ companyId, companyStatus, dossier, versions, re
         <DossierSectionCard
           key={section.key}
           section={section}
+          companyId={companyId}
           register={section.key === "source_register" ? register : null}
           editable={!archived}
           recordedRegister={section.key === "source_register" ? section.items.length : 0}
@@ -114,8 +115,9 @@ function freshness(section: StoredDossierSection) {
   return `Newest evidence ${formatCiDate(section.newestEvidenceAt)}`;
 }
 
-function DossierSectionCard({ section, register, editable, recordedRegister }: {
+function DossierSectionCard({ section, companyId, register, editable, recordedRegister }: {
   section: StoredDossierSection;
+  companyId: string;
   register: SourceRegisterRow[] | null;
   editable: boolean;
   recordedRegister: number;
@@ -127,6 +129,7 @@ function DossierSectionCard({ section, register, editable, recordedRegister }: {
         <div className="min-w-0">
           <h3 id={`dossier-${section.key}`} className="text-sm font-medium text-ink">{section.position}. {section.title}</h3>
           {section.question ? <p className="text-xs text-ink-muted">{section.question}</p> : null}
+          {section.key === "what_is_changing" ? <p className="text-xs"><WorkingContextLink prefetch={false} className="text-brand-ink underline" href={`/context?tab=changes&scope=${encodeURIComponent(companyId)}`}>See every accepted change for a period you choose in Context › Changes</WorkingContextLink></p> : null}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {section.audience.map((tag) => <Pill key={tag}>{DOSSIER_AUDIENCE_LABELS[tag]}</Pill>)}

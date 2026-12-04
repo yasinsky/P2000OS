@@ -152,3 +152,9 @@ test("Timeline return destination from Ask is a validated local view with a name
   assert.equal(localViewHref("https://evil.example/exploration"), null);
   assert.equal(localViewHref("//evil.example"), null);
 });
+
+test("a Changes return destination is named and keeps its period", () => {
+  const href = "/context?tab=changes&days=30&scope=a";
+  assert.equal(returnLabel(href), "Context · Changes");
+  assert.equal(localViewHref(href), href);
+});

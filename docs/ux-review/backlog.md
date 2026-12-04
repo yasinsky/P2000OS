@@ -46,6 +46,8 @@ Acceptance: held source explains why and offers the appropriate resolution; 400/
 
 ### UX-05 Expose what changed — P0 — T1
 
+**In progress:** first slice shipped in PR #289 as Context › Changes: per-company accepted changes for an explicit period, coverage-aware empty states, and links from Dataset and the dossier. Diagnosis found uncited accepted events silently excluded from the dossier. See the [delivery record](implementation-what-changed.md); duplicate grouping, insights and since-last-viewed remain.
+
 Evidence: [missing competitor overview](sessions/2026-12-03-S1-competitor-move/session.md#say-t-1138), [empty dossier](sessions/2026-12-03-S1-competitor-move-3/session.md#say-t-1421).
 
 Code: `lib/competitive-intelligence/dossier-composition.ts` already builds `what_is_changing` from events in a time window and recent insights. Trace retrieval, acceptance, date handling and readiness gates with a fixture; the section is not merely an unimplemented UI placeholder.

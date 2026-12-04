@@ -17,7 +17,7 @@ Snapshot: 3 December 2026 (Europe/Stockholm). This is the entry point for the ne
    gh pr checks 288
    ```
 
-4. Update, 3 December: #288 has merged (main `779d25c`) and its deploy is green. Start from current main; do not replay pre-squash commits. A populated candidate-recovery walkthrough is recorded in [action feedback](implementation-action-feedback.md#populated-browser-walkthrough-3-december-2026); the fixture is `db/dev-fixture-ux-candidates.sql`.
+4. Update, 4 December: UX-05's first slice (Context › Changes) is in PR #289; see [what changed](implementation-what-changed.md). Earlier update, 3 December: #288 has merged (main `779d25c`) and its deploy is green. Start from current main; do not replay pre-squash commits. A populated candidate-recovery walkthrough is recorded in [action feedback](implementation-action-feedback.md#populated-browser-walkthrough-3-december-2026); the fixture is `db/dev-fixture-ux-candidates.sql`.
 
 ## Ownership and exact state
 

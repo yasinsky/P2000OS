@@ -229,6 +229,9 @@ async function CompaniesTab({ category, showArchived, scope, scopeCompanies }: {
                     </div>
                     <Pill tone={status.tone}>{status.label}</Pill>
                   </Link>
+                  {company.status === "active" && category === "competitor" ? (
+                    <Link prefetch={false} href={`/context?tab=changes&scope=${encodeURIComponent(company.id)}`} title="What changed for this organisation, over a period you choose, in Context" className="whitespace-nowrap text-xs font-medium text-brand-ink hover:underline">View changes in Context</Link>
+                  ) : null}
                   {company.status === "active" && waiting.get(company.id) ? (
                     <Link prefetch={false} href={`/competitive-intelligence/companies/${company.id}#profile-review`} title="Candidate sets waiting for your accept, edit or reject. Open the company to see the individual decisions." className="rounded-full bg-brand-tint px-3 py-1 text-xs font-medium text-brand-ink hover:underline">
                       {reviewCountLabel({ sets: waiting.get(company.id) ?? 0 })}
