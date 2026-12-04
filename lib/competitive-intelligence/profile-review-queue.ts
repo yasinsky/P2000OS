@@ -19,11 +19,11 @@ export type CiProfileReviewGroup =
   | { kind: "event"; source: CiEventCandidateSet; pendingCount: number }
   | { kind: "signal"; source: CiSignalCandidateSet; pendingCount: number };
 
-/** Sets and decisions are different units; always say which one a number counts. */
+/** Sets and proposed items are different units; always say which one a number counts. */
 export function reviewCountLabel({ sets, decisions }: { sets: number; decisions?: number }): string {
   const setText = `${sets} set${sets === 1 ? "" : "s"}`;
-  if (decisions === undefined) return `${setText} to review`;
-  return `${decisions} decision${decisions === 1 ? "" : "s"} in ${setText}`;
+  if (decisions === undefined) return `${sets} proposed set${sets === 1 ? "" : "s"}`;
+  return `${decisions} proposed item${decisions === 1 ? "" : "s"} in ${setText}`;
 }
 
 function normaliseProposal(value: string | string[]) {

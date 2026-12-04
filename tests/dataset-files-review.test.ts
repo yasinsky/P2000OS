@@ -96,7 +96,7 @@ test("preparation statuses distinguish readable text from incomplete or unresolv
   assert.equal(filePreparationStatus(null, true), "Text ready");
   assert.equal(filePreparationStatus("completed", true), "Text ready");
   assert.equal(filePreparationStatus("deterministic_completed", true), "Text ready");
-  assert.equal(filePreparationStatus("pending_review", true), "Needs review");
+  assert.equal(filePreparationStatus("pending_review", true), "Has proposals");
   assert.equal(filePreparationStatus("unresolved", true), "Unresolved");
   assert.equal(filePreparationStatus("failed", true), "Failed");
   assert.equal(filePreparationStatus("pending", true), "Processing");

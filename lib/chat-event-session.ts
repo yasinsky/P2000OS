@@ -37,7 +37,7 @@ export function candidateResultSummary(sets: ChatEventResult[]): string {
   const events = sets.flatMap((set) => set.candidates);
   const count = (state: CiEvent["state"]) => events.filter((event) => event.state === state).length;
   const labels: [number, string, string][] = [
-    [count("proposed"), "candidate awaiting review", "candidates awaiting review"],
+    [count("proposed"), "proposed candidate", "proposed candidates"],
     [count("accepted"), "accepted event", "accepted events"],
     [count("rejected"), "rejected candidate", "rejected candidates"],
     [sets.filter((set) => set.status === "none").length, "organisation with no new candidates", "organisations with no new candidates"],

@@ -74,7 +74,7 @@ test("recovered decisions render their actual outcomes and exact destinations in
 test("partial completion counts candidates, review decisions and unfinished organisations separately", () => {
   const base: ChatEventResult = { companyId: "acme", operationId: "op-1", status: "proposed", candidates: [candidate, { ...candidate, id: "a", state: "accepted" }, { ...candidate, id: "r", state: "rejected" }], rejections: [] };
   const summary = candidateResultSummary([base, { ...base, status: "unresolved", candidates: [] }, { ...base, status: "none", candidates: [] }, { ...base, status: "running", candidates: [] }]);
-  assert.equal(summary, "1 candidate awaiting review · 1 accepted event · 1 rejected candidate · 1 organisation with no new candidates · 1 organisation running · 1 unfinished organisation");
+  assert.equal(summary, "1 proposed candidate · 1 accepted event · 1 rejected candidate · 1 organisation with no new candidates · 1 organisation running · 1 unfinished organisation");
 });
 
 

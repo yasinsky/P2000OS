@@ -26,7 +26,7 @@ const categories = [
   ["scan", "Scan & persistence"],
   ["analysis", "Unresolved AI"],
   ["slack", "Slack intake"],
-  ["review", "Awaiting review"],
+  ["review", "Proposed sets"],
 ] as const;
 
 function date(value: string) {
@@ -133,7 +133,7 @@ export default async function CompetitiveIntelligenceIssuesPage({
       ) : null}
       {category === "review" ? (
         <div id="review-sets" className="scroll-mt-4">
-        <Section title="Awaiting your decision" description={`${reviews.length} review set${reviews.length === 1 ? "" : "s"} across ${reviewGroups.length} compan${reviewGroups.length === 1 ? "y" : "ies"}. A set is one extraction run with suggestions to accept, edit or reject; open a company to work through its sets.`}>
+        <Section title="Proposed sets, waiting for your decision" description={`${reviews.length} proposed set${reviews.length === 1 ? "" : "s"} across ${reviewGroups.length} compan${reviewGroups.length === 1 ? "y" : "ies"}. A set is one extraction run with suggestions to accept, edit or reject; open a company to work through its sets.`}>
           <div className="ci-issue-list">
             {reviewGroups.length ? reviewGroups.map((group) => {
               const first = group[0]!;

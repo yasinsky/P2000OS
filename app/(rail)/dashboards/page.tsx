@@ -287,7 +287,7 @@ async function OperationsView() {
     <>
       <div id="active-operations" className="scroll-mt-24">
         <Card title="Current work" actions={<ButtonLink href="/competitive-intelligence/issues?category=review" variant="text">Review queue</ButtonLink>}>
-          <p className="mb-3 text-xs text-ink-muted">Up to 200 active-company or workspace operations, ordered running, queued, then awaiting review; newest first within each state. Counts are operations, not individual proposals. Empty extraction results are valid outcomes.</p>
+          <p className="mb-3 text-xs text-ink-muted">Up to 200 active-company or workspace operations, ordered running, queued, then proposed (waiting for a decision); newest first within each state. Counts are operations, not individual proposals. Empty extraction results are valid outcomes.</p>
           {active === null ? <Unavailable what="Current operations" /> : <OperationTable operations={active} issues={issues ?? []} />}
         </Card>
       </div>

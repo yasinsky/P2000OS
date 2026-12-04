@@ -18,7 +18,7 @@ type Preview = { markdown: string; sourceHtml: string | null; originalUrl: strin
 type PreviewTab = "Markdown" | "Source" | "Metadata";
 
 const statusTone: Record<DatasetFileRow["status"], PillTone> = {
-  "Source stored": "neutral", "Text ready": "success", "Looks like an error page": "warning", "Needs review": "warning",
+  "Source stored": "neutral", "Text ready": "success", "Looks like an error page": "warning", "Has proposals": "warning",
   Unresolved: "warning", Processing: "info", Failed: "danger",
 };
 /** Offered on files whose AI analysis did not finish: retry in place, with the likely cause and where to fix it. */
@@ -823,7 +823,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
   const handledEmails = (inventory ?? []).filter(isHandled);
   const emailRow = (email: ImportableEmail) => (
     <li key={email.id} className="flex items-center justify-between gap-4 py-2 text-sm">
-      <div className="min-w-0 flex-1"><p className="[overflow-wrap:anywhere]">{email.subject}</p><p className="text-xs text-ink-muted">{email.receivedAt.slice(0, 10)} · {email.status === "review" ? "needs review" : email.status === "already_present" ? "imported" : email.status.replaceAll("_", " ")}</p></div>
+      <div className="min-w-0 flex-1"><p className="[overflow-wrap:anywhere]">{email.subject}</p><p className="text-xs text-ink-muted">{email.receivedAt.slice(0, 10)} · {email.status === "review" ? "proposed, not imported yet" : email.status === "already_present" ? "imported" : email.status.replaceAll("_", " ")}</p></div>
       {email.evidenceId ? <WorkingContextLink href={`/competitive-intelligence/evidence/${encodeURIComponent(email.evidenceId)}`} className="shrink-0 self-center text-brand-ink underline">Open imported evidence</WorkingContextLink>
         : email.status !== "dismissed" ? <Button variant="outlined" className="shrink-0 self-center" disabled={importing !== null || drafts.length > 0 || triage !== null} onClick={() => void importCaptured(email.id)}>{importing ? "Preparing…" : "Review email"}</Button> : null}
     </li>
