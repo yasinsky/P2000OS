@@ -5,8 +5,11 @@ import { WorkingContextLink as Link } from "./working-context-link";
 import { mergeCandidateResults, candidateResultSummary, candidateSessionKey, loadCandidateAttempts, saveCandidateAttempts, type CandidateAttempts, type ChatEventResult as CandidateSet } from "../../lib/chat-event-session";
 import type { Statement } from "../../lib/statements";
 import { CI_EVENT_TYPES, CI_EVENT_TYPE_LABELS, formatEventDate, normalizeEventDate, type CiEvent } from "../../lib/competitive-intelligence/events";
+import { explainProblem } from "../../lib/problem-hints";
 import { CI_REJECTION_REASONS, type CiRejectionReason } from "../../lib/competitive-intelligence/types";
 import { Button } from "./primitives";
+
+const unresolvedHint = (reason: string | undefined) => explainProblem({ message: reason });
 
 export function ChatTimelineCandidates({ statements, question, scope, marketContext = true, autoStart = false, sessionKey }: {
   statements: Statement[]; question: string; scope?: string; marketContext?: boolean; autoStart?: boolean; sessionKey?: string;
@@ -129,7 +132,7 @@ export function ChatTimelineCandidates({ statements, question, scope, marketCont
       {set.operationId ? <Link prefetch={false} className="text-xs text-brand-ink underline" href={`/competitive-intelligence/companies/${encodeURIComponent(set.companyId)}?event=${encodeURIComponent(set.candidates.find((candidate) => candidate.state === "proposed")?.operationId ?? set.operationId)}#profile-review`}>{set.candidates.some((candidate) => candidate.state === "proposed") ? "Saved for review · open company queue" : "Open company review queue"}</Link> : null}
       {set.status === "running" ? <p className="text-xs">Extraction is still running. This panel checks its saved status automatically.</p> : null}
       {set.status === "not_started" ? <p className="text-xs">No saved run found for this organisation. Continue unfinished organisations to resume the approved selection.</p> : null}
-      {set.status === "unresolved" ? <p role="alert" className="text-xs text-danger">{set.reason} Saved review decisions are shown below. Continue unfinished organisations to try this extraction again.</p> : null}
+      {set.status === "unresolved" ? <p role="alert" className="text-xs text-danger">{unresolvedHint(set.reason)?.message ?? set.reason}{unresolvedHint(set.reason)?.fix ? <> <Link prefetch={false} className="underline" href={unresolvedHint(set.reason)!.fix!.href}>{unresolvedHint(set.reason)!.fix!.label} →</Link></> : null} Nothing was saved from this attempt. Saved review decisions are shown below. Continue unfinished organisations to try this extraction again.</p> : null}
       {set.status === "none" ? <p className="text-xs">No new supported dated events. Existing proposals/accepted events are not duplicated.</p> : null}
       {set.rejections.map((rejection, index) => <p className="text-xs text-warning" key={index}>{rejection.code === "INVALID_DATE" || rejection.code === "DATE_NOT_IN_EVIDENCE" ? "Needs date — " : "Not proposed — "}{rejection.message} Not eligible for acceptance.{rejection.existingEventId ? <> <Link prefetch={false} className="text-brand-ink underline" href={`/context?tab=timeline&scope=${encodeURIComponent(set.companyId)}&state=all&event=${encodeURIComponent(rejection.existingEventId)}`}>Inspect existing event</Link></> : null}</p>)}
       {[...set.candidates].sort((a, b) => Number(b.state === "proposed") - Number(a.state === "proposed")).map((candidate) => <CandidateReview key={`${candidate.id}:${candidate.state}`} candidate={candidate} checking={busy} scope={scope} onSaved={() => void check()} />)}

@@ -127,6 +127,10 @@ function failureCode(failureType?: string) {
   }
 }
 
+const PROVIDER_SIDE_FAILURES = new Set<string>([
+  "timeout", "rate_limit", "authentication_failure", "request_rejected", "temporary_provider_failure", "subrequest_limit",
+]);
+
 function publicFailureReason(failureType?: string) {
   switch (failureType) {
     case "timeout":
@@ -627,10 +631,15 @@ export class ExecutionController {
       break;
     }
 
+    // When the attempts ran out on a provider-side fault, name that fault: "maximum attempts" alone hides
+    // whether the provider was down, over its quota or too slow, and sends people to the wrong fix.
+    const providerSideFault = latestFailureType !== undefined && PROVIDER_SIDE_FAILURES.has(latestFailureType);
     const unresolvedReason =
       limitReason ??
       (attempts.length >= maxTotalAttempts
-        ? "The maximum total attempt count was reached."
+        ? providerSideFault
+          ? `${publicFailureReason(latestFailureType)} The maximum total attempt count was reached.`
+          : "The maximum total attempt count was reached."
         : publicFailureReason(latestFailureType));
     const result = buildResult({
       task,
@@ -643,7 +652,7 @@ export class ExecutionController {
       unresolvedReason,
       failureCode:
         limitFailureCode ??
-        (attempts.length >= maxTotalAttempts
+        (attempts.length >= maxTotalAttempts && !providerSideFault
           ? "RETRY_LIMIT_REACHED"
           : (failureCode(latestFailureType) as FailureCode)),
       selectedProviderId: attempts.at(-1)?.providerId,
