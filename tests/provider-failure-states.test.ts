@@ -145,8 +145,6 @@ for (const [name, state] of Object.entries(PROVIDER_STATES)) {
 
 // --- Capture: fetch faults --------------------------------------------------------------
 
-const html = (main: string) => `<!doctype html><html lang="en"><head><title>Acme</title></head><body><main>${main}</main></body></html>`;
-
 const FETCH_STATES = {
   unavailable: { respond: async () => { throw new TypeError("fetch failed"); }, status: "failed", code: "SOURCE_FETCH_FAILED", expect: /could not be reached/ },
   quota: { respond: async () => new Response("slow down", { status: 429 }), status: "blocked", code: "SOURCE_HTTP_ERROR", expect: /limiting automated access/ },

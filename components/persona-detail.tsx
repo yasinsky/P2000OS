@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Badge } from "./ui";
 import { JOURNEY_STAGES, TOPICS, type Persona, type EvidenceReference, type Topic } from "@/lib/personas/types";
@@ -39,6 +39,9 @@ export function PersonaDetail({ initialPersona, attached, savedProposalId }: { i
   const router = useRouter(); const params = useSearchParams(); const queue = params.get("queue") ?? "all";
   const [topic, setTopic] = useState("all"); const [adding, setAdding] = useState(Boolean(attached));
   const [target, setTarget] = useState(""); const [busy, setBusy] = useState(false); const [error, setError] = useState(""); const [refreshed, setRefreshed] = useState(false); const [notice, setNotice] = useState(() => savedProposalId ? savedNotice(initialPersona, savedProposalId) : "");
+  // The notice is rendered with the remount that follows a save, which screen readers do not announce; move focus to it.
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (notice) noticeRef.current?.focus(); }, [notice]);
   const [category, setCategory] = useState<Topic>("challenges");
   const [title, setTitle] = useState(""); const [after, setAfter] = useState("");
   const work = personaWork(persona); const pending = work.decisions;
@@ -92,7 +95,7 @@ export function PersonaDetail({ initialPersona, attached, savedProposalId }: { i
     </form>}
     <div className="persona-value-grid"><div><small>Primary challenge{origin}</small><p>{persona.primaryPainPoint || "Not captured yet"}</p></div><div><small>Value angle{origin}</small><p>{persona.primaryValueAngle || "Not captured yet"}</p></div><div><small>Knowledge coverage</small><strong>{shared.knowledge.length} / {persona.blocks.length}</strong><p>{readOnly ? "retained insights, not shared while archived" : "insights usable in connected modules"}</p></div></div>
     {error && <div role="alert" className="persona-error">{error} {refreshed ? "Your draft is kept and this persona now shows its latest saved version. Check it, then save again." : "Your draft remains here. Reloading discards unsaved form input."} {!refreshed && <button className="button secondary" onClick={() => window.location.reload()}>Reload latest version</button>}</div>}
-    {notice && <p role="status" className="persona-notice">{notice}</p>}
+    {notice && <p ref={noticeRef} role="status" tabIndex={-1} className="persona-notice">{notice}</p>}
     {adding && !readOnly && <form className="panel persona-form" onSubmit={async (event) => {
       event.preventDefault(); const data = Object.fromEntries(new FormData(event.currentTarget));
       const draft = { blockId: target || null, category, after };

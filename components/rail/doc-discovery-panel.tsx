@@ -83,8 +83,8 @@ export function DocDiscoveryPanel({ companyId, defaultRoot, active }: { companyI
           <Button disabled={!root || busy !== null} onClick={() => run(false)}>{busy === "run" ? "Mapping…" : "Map and read"}</Button>
           <Button variant="outlined" disabled={!root || busy !== null || !latest} onClick={() => run(true)}>{busy === "refresh" ? "Refreshing…" : "Refresh (diff)"}</Button>
         </div>
-        {notice ? <p role="status" className="mt-3 text-sm text-ink">{notice}</p> : null}
-        {error ? <p role="alert" className="mt-3 text-sm text-danger">{error}</p> : null}
+        <p role="status" className={notice ? "mt-3 text-sm text-ink" : "sr-only"}>{notice}</p>
+        <p role="alert" className={error ? "mt-3 text-sm text-danger" : "sr-only"}>{error}</p>
         {latest ? (
           <p className="mt-3 text-sm text-ink-muted">Latest snapshot: <Pill tone={latest.completeness === "complete" ? "success" : latest.completeness === "truncated" ? "warning" : "danger"}>{latest.completeness}</Pill> {latest.nodeCount} pages via {latest.transport} ({latest.structureSource}), {new Date(latest.createdAt).toISOString().slice(0, 16).replace("T", " ")} UTC. {latest.completenessReason}</p>
         ) : null}

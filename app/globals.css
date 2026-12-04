@@ -530,6 +530,9 @@ code, pre { font-family: "SFMono-Regular", Consolas, monospace; }
 .rail-app .button.quiet { background: transparent; border-color: transparent; color: var(--rl-brand-ink); }
 .rail-app .button.quiet:hover { background: var(--rl-brand-tint); }
 .rail-app .text-link { color: var(--rl-brand-ink); font-size: 14px; font-weight: 500; }
+/* Target size (WCAG 2.5.8): standalone buttons, disclosures and links are at least 24px tall. Links inside a sentence stay inline and are exempt. */
+.rail-app :is(button, summary, a[href]) { min-height: 24px; }
+.rail-app button { min-width: 24px; }
 
 .rail-app .ci-form { gap: 16px; }
 .rail-app .ci-form label > span, .rail-app .ci-form legend, .rail-app .ci-manual-website label > span { margin-bottom: 4px; color: var(--rl-ink-muted); font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; }

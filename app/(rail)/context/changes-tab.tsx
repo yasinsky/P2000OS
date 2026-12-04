@@ -1,3 +1,4 @@
+import { Announce } from "../../../components/rail/announce";
 import { WorkingContextLink as Link } from "../../../components/rail/working-context-link";
 import { Card, CompanyChip, EmptyState, Pill, Unavailable } from "../../../components/rail/primitives";
 import { CHANGE_PERIOD_PRESETS, resolveChangePeriod, summariseCompanyChanges, type ChangePeriod, type CompanyChanges } from "../../../lib/competitive-intelligence/changes";
@@ -110,9 +111,10 @@ export async function ChangesTab({ params }: { params: Params }) {
     <div className="space-y-4">
       <Card title="What changed">
         <div className="space-y-3 px-4 py-3 text-sm">
-          <p role="status" className="text-ink">
+          <p className="text-ink">
             {total ? `${total} accepted ${total === 1 ? "change" : "changes"} across ${items.filter((item) => item.changes.length).length} of ${items.length} organisations` : `No accepted changes across ${items.length} ${items.length === 1 ? "organisation" : "organisations"}`} · {period.label}
           </p>
+          <Announce message={`${total ? `${total} accepted ${total === 1 ? "change" : "changes"}` : "No accepted changes"} for ${period.label}`} />
           <p className="text-xs text-ink-muted">Period is by when each event happened, not when it was recorded. Only accepted events count; proposed ones are listed separately. Nothing on this view is scored or written by AI.</p>
           <nav aria-label="Period" className="flex flex-wrap items-center gap-2">
             {CHANGE_PERIOD_PRESETS.map((days) => (

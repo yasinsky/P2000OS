@@ -42,7 +42,7 @@ export function PersonaLibrary({ personas }: { personas: Persona[] }) {
       const shared = sharedKnowledge(p); const work = personaWork(p);
       return <article className="persona-card" key={p.id}>
         <div className="persona-card-top"><span className="persona-avatar persona-avatar-face" aria-hidden="true">{personaAvatar(p)}</span><div className="badge-row">{p.kind === "user" && <Badge>End user</Badge>}<Badge tone={p.hypothesis ? "warning" : "info"}>{p.hypothesis ? "Hypothesis" : isBaselinePersonaId(p.id) ? "Imported baseline" : "Evidence-backed"}</Badge></div></div>
-        <p className="eyebrow">{p.roleGroup}</p><h2><Link prefetch={false} href={`/personas/${p.id}`}>{p.title}</Link></h2><p className="persona-summary">{p.summary}</p>
+        <p className="eyebrow">{p.roleGroup}</p><h2><Link prefetch={false} className="inline-flex min-h-6 items-center" href={`/personas/${p.id}`}>{p.title}</Link></h2><p className="persona-summary">{p.summary}</p>
         <div className="badge-row">{p.roleInBuyingProcess.map((r) => <Badge key={r}>{r}</Badge>)}</div>
         <div className="persona-card-focus"><small>Primary challenge</small><p>{p.primaryPainPoint || "Add evidence to understand this buyer’s challenges."}</p></div>
         {p.archivedAt ? <p>Archived · retained for reference, excluded from active lenses and work totals.</p> : <div className="persona-card-meta"><span>{shared.knowledge.length} usable insights</span><Link prefetch={false} href={`/personas/${p.id}?queue=decisions#persona-decisions`}>{pendingDecisionLabel(work.decisions.length)}</Link><Link prefetch={false} href={`/personas/${p.id}?queue=validation#persona-knowledge`}>{validationClaimLabel(work.validation.length)}</Link></div>}

@@ -34,8 +34,8 @@ export function CaptureToolControl() {
   return (
     <div className="mb-4 rounded border border-line bg-surface p-3 text-sm">
       <div className="flex flex-wrap items-center gap-3">
-        <label className="flex items-center gap-2" htmlFor="capture-tool">Capture tool
-          <select id="capture-tool" className="rounded border border-line bg-surface p-2" value={settings.selected} disabled={pending}
+        <label className="flex min-w-0 max-w-full flex-wrap items-center gap-2" htmlFor="capture-tool">Capture tool
+          <select id="capture-tool" className="min-w-0 max-w-full rounded border border-line bg-surface p-2" value={settings.selected} disabled={pending}
             onChange={(event) => update({ tool: event.target.value })}>
             {settings.options.map((option) => (
               <option key={option.provider} value={option.provider} disabled={!option.available}>
