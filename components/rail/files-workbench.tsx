@@ -482,7 +482,7 @@ function FormatChip({ emoji, tone = "brand", children }: { emoji: string; tone?:
   );
 }
 
-export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOnly, emailCapture = true, initialFile = null, initialType = "All", initialPreview = null }: { rows: DatasetFileRow[]; archivedRows?: DatasetFileRow[]; companies: Company[]; attentionOnly: boolean; emailCapture?: boolean; initialFile?: string | null; initialType?: string; initialPreview?: PreviewTab | null }) {
+export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOnly, emailCapture = true, initialFile = null, initialType = "All", initialPreview = null, pagination = null, rangeLabel = null, archivePagination = null }: { pagination?: ReactNode; rangeLabel?: string | null; archivePagination?: ReactNode; rows: DatasetFileRow[]; archivedRows?: DatasetFileRow[]; companies: Company[]; attentionOnly: boolean; emailCapture?: boolean; initialFile?: string | null; initialType?: string; initialPreview?: PreviewTab | null }) {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -846,7 +846,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-5">
         <Card
           className="min-w-0 lg:col-span-3"
-          title={`Files (${shown.length})`}
+          title={`Files (${rangeLabel ?? shown.length})`}
           actions={
             <div className="flex flex-wrap items-end gap-3">
               <button
@@ -882,7 +882,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
               <table className="w-full min-w-[40rem] text-sm">
                 <caption className="sr-only">Dataset files. Activate a filename to inspect its preview.</caption>
                 <thead className="text-left text-xs text-ink-muted">
-                  <tr><th scope="col" className="w-6"><span className="sr-only">Select</span></th><th scope="col" className="py-2">Name</th><th scope="col">Company</th><th scope="col">Status</th><th scope="col">Labels</th><th scope="col" className="w-20"><span className="sr-only">Actions</span></th></tr>
+                  <tr><th scope="col" className="w-6"><input type="checkbox" aria-label="Select all files on this page" checked={shown.length > 0 && shown.every((row) => selected.includes(row.id))} onChange={(event) => setSelected(event.target.checked ? shown.map((row) => row.id) : [])} /></th><th scope="col" className="py-2">Name</th><th scope="col">Company</th><th scope="col">Status</th><th scope="col">Labels</th><th scope="col" className="w-20"><span className="sr-only">Actions</span></th></tr>
                 </thead>
                 <tbody>
                   {shown.map((row) => {
@@ -911,7 +911,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
                           {row.status === "Unresolved" || row.status === "Failed" ? <StalledHint kind="analysis" /> : null}
                           {row.duplicateOf ? (
                             <p className="mt-0.5 text-xs text-warning" title={`Matches “${row.duplicateOf.title}”`}>
-                              Possible duplicate of “{row.duplicateOf.title}”. Dismiss suggested.
+                              Possible duplicate of “{row.duplicateOf.title}”. Tick it to dismiss.
                             </p>
                           ) : null}
                         </td>
@@ -926,7 +926,6 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
                         <td onClick={(event) => event.stopPropagation()} className="text-right">
                           <div className="flex flex-col items-end gap-1">
                             {row.status === "Unresolved" || row.status === "Failed" ? <RetryAnalysis id={row.id} primary /> : null}
-                            <Button variant={row.duplicateOf ? "outlined" : "text"} onClick={() => void archiveFiles([row.id])}>Dismiss</Button>
                           </div>
                         </td>
                       </tr>
@@ -952,6 +951,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
             </p>
           )}
           </div>
+          {pagination ? <div className="mt-3">{pagination}</div> : null}
         </Card>
 
         <Card className="min-w-0 lg:col-span-2" title="Preview">
@@ -1118,6 +1118,7 @@ export function FilesWorkbench({ rows, archivedRows = [], companies, attentionOn
             </ul>
           ) : <p className="mt-3 text-sm text-ink-muted">Nothing is archived.</p>
         ) : null}
+        {showArchive && archivePagination ? <div className="mt-3">{archivePagination}</div> : null}
       </Card>
 
       {confirmDelete ? (

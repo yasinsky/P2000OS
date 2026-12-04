@@ -70,6 +70,14 @@ Verified: `tests/listing-crawl.test.ts` (8 passing; a replay shares one run, fet
 
 Still open under UX-03: the shared review queue and Issue Center use "Awaiting review" and "Needs review" for their own queues; Trends and thinking points have their own states (UX-07); the candidate panel keeps its local wording ("Proposed · not on Timeline yet"), which matches in meaning. UX-03 is not closed.
 
+## Dataset › Files: pagination and bulk dismissal (product-owner feedback, 4 December 2026)
+
+- **Pagination is inside the card it paginates.** The Files card title carries the range ("Files (1–25 of 37)") and Previous/Next sit at the bottom of the card; Archived files pagination sits inside the Archive card. The loose text above the list is replaced by one sentence explaining that filters and selection apply to this page.
+- **Links look and read like links.** `ResultPagination` now renders bordered, brand-coloured links that say how many they move to: "Next 25 files →", "← Previous 25 files" (the last page says the remainder, e.g. "Next 12 files →"). This applies to every `ResultPagination` caller (Insights, Statement sources, Evidence, Signals); those pages still render it above their lists, not yet inside their cards.
+- **No per-row Dismiss.** Rows keep their checkbox; a header checkbox selects every file on the page; the bar that appears on selection offers Dismiss selected (with Label and Clear). A suspected duplicate now says "Tick it to dismiss."
+
+Verified: `tests/retrieval-coverage.test.ts` (updated labels), related Files tests, and the browser with 37 local files (title, in-card pagination, link style, no row Dismiss, select-all, selecting two files then Dismiss selected took the count from 37 to 35). Not done: bulk dismissal on other lists that mix checkboxes and per-row Dismiss (UX-13 continues), moving the other `ResultPagination` callers into their cards, keyboard and narrow-layout checks.
+
 ## Remaining UX-02 work
 
 Candidates, dossier recomposition, persona evidence save and source Capture now follow the contract. Remaining: document capture and Backfill (UX-17), and the original-failure detail that is not persisted. Broaden browser coverage to populated candidate recovery and review round-trips, mobile layouts and assistive technology. UX-03 still covers review language across the other surfaces. This slice does not close either backlog item in full.

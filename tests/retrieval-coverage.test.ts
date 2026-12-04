@@ -239,6 +239,6 @@ test("preflight UI exposes 121+ coverage and paged results never advertise compl
   }));
   assert.match(pages, /61–120 of 130/);
   assert.match(pages, /partial results/);
-  assert.match(pages, /Next sources/);
-  assert.match(pages, /Previous sources/);
+  assert.match(pages, /Next 10 sources/, "says how many it moves to");
+  assert.match(pages, /Previous 60 sources/);
 });
