@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BACKFILL_MONTHS } from "../../lib/competitive-intelligence/backfill";
 import { browserSessionStore } from "../../lib/ask-session";
 import { chooseRequestId, savedRequestStore } from "../../lib/saved-request";
