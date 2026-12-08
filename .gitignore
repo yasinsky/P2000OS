@@ -46,7 +46,6 @@ next-env.d.ts
 /outputs/
 /work/
 /sources/
-/AGENTS.md
 
 # Local-only files and reference prototypes (ignore the entire folder).
 /gitignore/
