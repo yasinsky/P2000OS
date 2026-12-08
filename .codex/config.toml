@@ -1,0 +1,10 @@
+# PMM OS project defaults — prepared for review on 2026-12-08.
+# Shared rules: docs/ai/README.md. Codex entry point: AGENTS.md.
+# Intentionally no active defaults until the review with Claude.
+# These commented examples do not change the selected parent model or permissions.
+# model = "gpt-6.2-sol"
+# model_reasoning_effort = "medium"
+#
+# Custom agents under .codex/agents/ are definitions for deliberate invocation.
+# No automatic delegation, permission changes, hooks or MCP configuration here.
+# Confirm client support and project trust before a fresh-session loading trial.

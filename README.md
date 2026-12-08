@@ -1,5 +1,7 @@
 # PMM OS
 
+AI contributors: start with the [shared working agreement](docs/ai/README.md); provider entry points are [CLAUDE.md](CLAUDE.md) and [AGENTS.md](AGENTS.md).
+
 PMM OS is a product marketing workspace: **Dataset** collects and prepares sources, **Exploration** supports cited reading and explicit gap filling, and **Context** turns reviewed knowledge into comparisons, Timeline events and briefs. The root opens Dataset. Companies, Personas and Regulators share this flow; Email Intake is an optional capture channel rather than a separate inbox/review application.
 
 **Dashboards** contains AI cost, routing and operational visibility; AI Cost Lab is not a separate module or navigation destination. D1 stores workspace intelligence, while preserved email and capture settings remain owner-scoped in Supabase. AI workflows use the server-side AI Reasoning Router.
