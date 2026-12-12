@@ -33,3 +33,37 @@ export async function findSupportSite(company: { websiteUrl: string | null; owne
   }
   return null;
 }
+
+export interface SupportReaderDeps {
+  acquire: (url: string, options: { robotsOverride: boolean }) => Promise<{ originalContent: string; finalUrl: string }>;
+  /** True while a person's logged capture override for this host is running (Dataset -> Sources). */
+  overrideActive: (host: string) => Promise<boolean>;
+}
+
+/**
+ * The page reader for help centers. It follows a capture override like source capture does, and remembers which hosts
+ * refused through robots.txt, so "the site blocks automated reading" is not reported as "no site was found".
+ */
+export function supportPageReader(deps: SupportReaderDeps) {
+  const blocked = new Set<string>();
+  const read = async (url: string): Promise<{ html: string; finalUrl: string } | null> => {
+    const host = new URL(url).hostname;
+    try {
+      const robotsOverride = await deps.overrideActive(host);
+      const document = await deps.acquire(url, { robotsOverride });
+      // An override covers one host only: a redirect to another host is not covered by it.
+      const finalHost = new URL(document.finalUrl).hostname;
+      if (robotsOverride && finalHost !== host && !(await deps.overrideActive(finalHost))) return null;
+      return { html: document.originalContent, finalUrl: document.finalUrl };
+    } catch (error) {
+      if ((error as { code?: unknown }).code === "ROBOTS_BLOCKED") blocked.add(host);
+      return null;
+    }
+  };
+  return { read, blocked };
+}
+
+export function supportSiteBlockedMessage(hosts: ReadonlySet<string>) {
+  const names = [...hosts].join(", ");
+  return `${names} blocks automated reading in its robots.txt, so it was not read. Add products by hand, or, if you decide to read it anyway, turn on Capture override for this host under Dataset → Sources.`;
+}

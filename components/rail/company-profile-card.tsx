@@ -153,13 +153,16 @@ function AddProduct({ companyId }: { companyId: string }) {
   const [siblings, setSiblings] = useState<Array<{ url: string; name: string }>>([]);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [looking, setLooking] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const endpoint = `/api/v1/competitive-intelligence/companies/${companyId}/products`;
   // One added link is enough: the pages beside it, named like products, are offered next.
   async function lookForSiblings(url: string) {
     setLooking(true);
+    setNote(null);
     try {
       const response = await fetch(`${endpoint}/siblings`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) });
-      const data = (await response.json().catch(() => ({}))) as { siblings?: Array<{ url: string; name: string }> };
+      const data = (await response.json().catch(() => ({}))) as { siblings?: Array<{ url: string; name: string }>; error?: string };
+      if (!response.ok) setNote(data.error ?? "The pages beside it could not be read.");
       const found = response.ok ? data.siblings ?? [] : [];
       setSiblings(found);
       setChosen(new Set(found.map((item) => item.url)));
@@ -194,7 +197,14 @@ function AddProduct({ companyId }: { companyId: string }) {
       </div>
     );
   }
-  if (!open) return <button type="button" className="mt-2 text-xs text-brand-ink hover:underline" onClick={() => setOpen(true)}>+ Add a product</button>;
+  if (!open) {
+    return (
+      <div className="mt-2 space-y-1 text-xs">
+        {note ? <p className="text-ink-muted" role="status">Product added. Sibling pages: {note}</p> : null}
+        <button type="button" className="text-brand-ink hover:underline" onClick={() => { setNote(null); setOpen(true); }}>+ Add a product</button>
+      </div>
+    );
+  }
   return (
     <form
       className="mt-2 grid gap-2 sm:grid-cols-2"
