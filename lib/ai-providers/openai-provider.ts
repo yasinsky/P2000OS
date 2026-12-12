@@ -311,7 +311,7 @@ export class OpenAiProviderAdapter implements ModelProviderAdapter {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5_000);
     try {
-      const model = encodeURIComponent(this.options.healthCheckModel ?? "gpt-5-mini");
+      const model = encodeURIComponent(this.options.healthCheckModel ?? "gpt-6.1-terra");
       const response = await this.fetcher(`${this.baseUrl}/models/${model}`, {
         headers: this.headers(),
         signal: controller.signal,

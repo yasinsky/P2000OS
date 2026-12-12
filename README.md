@@ -280,7 +280,7 @@ Migration `0007_cost_lab_internal_telemetry.sql` is also forward-only. It adds d
 | `COST_LAB_INGESTION_KEY` | External producers only | Optional server-only key used by a separate producer process with `client/cost-lab.ts`; not used by PMM OS internal telemetry |
 | `OPENAI_API_KEY` | OpenAI execution | Server-only credential; registers OpenAI and its default reasoning profile |
 | `ANTHROPIC_API_KEY` | Anthropic execution | Server-only credential; registers Anthropic and its default reasoning profile |
-| `OPENAI_MODEL`, `ANTHROPIC_MODEL` | Optional | Override the default `gpt-5-mini` and `claude-sonnet-4-5` model IDs |
+| `OPENAI_MODEL`, `ANTHROPIC_MODEL` | Optional | Override the default `gpt-6.1-terra` and `claude-sonnet-5-5` model IDs |
 | `OPENAI_SEARCH_MODEL` | Optional | Search-capable Responses API model used when a company homepage cannot be collected and for targeted fact discovery; falls back to `OPENAI_MODEL` |
 | `OPENAI_SEARCH_TIMEOUT_MS` | Optional | Deadline for CI search-grounded discovery; defaults to 120 seconds and accepts 10–300 seconds |
 | `AI_ROUTER_*` model variables | Router execution only | Environment-driven model IDs, cost inputs, and operational expectations |

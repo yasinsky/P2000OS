@@ -34,3 +34,9 @@ test("a section label and a quoted sentence opener are not new names", () => {
   assert.deepEqual(addedDetail(accepted, reworded), []);
   assert.deepEqual(addedDetail(accepted, reworded.replace("Lucanet Knowledge", "Lucanet Premium Knowledge")), ["premium"], "a real name is still detail");
 });
+
+test("saying where it was seen on LinkedIn adds nothing; a claim about LinkedIn still does", () => {
+  const known = "Joris van Leeuwen serves as Chief Revenue Officer (CRO) and Executive Board member at Lucanet.";
+  assert.deepEqual(addedDetail(known, "Joris van Leeuwen is listed on Lucanet’s LinkedIn as Chief Revenue Officer (CRO) and Executive Board member."), []);
+  assert.deepEqual(addedDetail("Lucanet offers a CRM integration.", "Lucanet offers a LinkedIn CRM integration."), ["linkedin"]);
+});

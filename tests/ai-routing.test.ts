@@ -755,6 +755,7 @@ test("deterministic provider rejection is not mislabeled as provider unavailable
   assert.equal(result.status, "unresolved");
   assert.equal(result.failureCode, "PROVIDER_REQUEST_REJECTED");
   assert.match(result.unresolvedReason ?? "", /deterministically rejected/i);
+  assert.match(result.unresolvedReason ?? "", /said: "The output schema is unsupported"/);
 });
 
 test("repair uses a targeted call instead of repeating the original task", async () => {
