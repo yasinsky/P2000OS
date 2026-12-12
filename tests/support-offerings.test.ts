@@ -83,3 +83,10 @@ test("the home page that located the support site is not fetched again", async (
   assert.deepEqual(read, [`${SUPPORT}/other`]);
   assert.equal(result.offerings.length, 4);
 });
+
+test("sibling pages beside an added product page are named from the page's own menu", async () => {
+  const { readSiblingPages } = await import("../lib/competitive-intelligence/support-offerings");
+  const page = `<nav><a href="/support/word-export">Word Export</a><a href="/support/digital-filing/">Digital Filing</a><a href="/support/faq">FAQ</a><a href="/support/preflight/intro">Intro</a><a href="https://other.example/support/x">Elsewhere</a><a href="/support/login">Login</a><a href="/support/digital-filing">Digital Filing again</a></nav>`;
+  assert.deepEqual(readSiblingPages(page, `${SUPPORT}/support/word-export`), [{ url: `${SUPPORT}/support/digital-filing`, name: "Digital Filing" }]);
+  assert.deepEqual(readSiblingPages(page, `${SUPPORT}/`), []);
+});
