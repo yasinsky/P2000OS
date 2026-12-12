@@ -129,9 +129,9 @@ function ProductTile({ product, companyId, editable }: { product: CompanyProduct
   );
 }
 
-function HiddenProducts({ items, companyId }: { items: ExcludedProduct[]; companyId: string }) {
+function HiddenProducts({ items, companyId, editing }: { items: ExcludedProduct[]; companyId: string; editing: boolean }) {
   const { act, pending } = useApiAction();
-  if (!items.length) return null;
+  if (!items.length || !editing) return null;
   return (
     <details className="mt-2 text-sm">
       <summary className="cursor-pointer text-xs text-ink-muted">Hidden products ({items.length}) · kept out of discovery and analysis</summary>
@@ -150,6 +150,50 @@ function HiddenProducts({ items, companyId }: { items: ExcludedProduct[]; compan
 function AddProduct({ companyId }: { companyId: string }) {
   const { act, pending, message } = useApiAction();
   const [open, setOpen] = useState(false);
+  const [siblings, setSiblings] = useState<Array<{ url: string; name: string }>>([]);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [looking, setLooking] = useState(false);
+  const endpoint = `/api/v1/competitive-intelligence/companies/${companyId}/products`;
+  // One added link is enough: the pages beside it, named like products, are offered next.
+  async function lookForSiblings(url: string) {
+    setLooking(true);
+    try {
+      const response = await fetch(`${endpoint}/siblings`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) });
+      const data = (await response.json().catch(() => ({}))) as { siblings?: Array<{ url: string; name: string }> };
+      const found = response.ok ? data.siblings ?? [] : [];
+      setSiblings(found);
+      setChosen(new Set(found.map((item) => item.url)));
+    } finally {
+      setLooking(false);
+    }
+  }
+  if (siblings.length) {
+    return (
+      <div className="mt-2 space-y-2 rounded-2xl bg-subtle px-3 py-2 text-xs">
+        <p className="font-medium text-ink">Found {siblings.length} more {siblings.length === 1 ? "page" : "pages"} beside it. Add the ones that are products:</p>
+        <ul className="grid gap-1 sm:grid-cols-2">
+          {siblings.map((item) => (
+            <li key={item.url}>
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={chosen.has(item.url)} onChange={(event) => setChosen((current) => { const next = new Set(current); if (event.target.checked) next.add(item.url); else next.delete(item.url); return next; })} />
+                <a href={item.url} target="_blank" rel="noreferrer" className="min-w-0 truncate text-brand-ink hover:underline" title={item.url}>{item.name}</a>
+              </label>
+            </li>
+          ))}
+        </ul>
+        <div className="flex gap-3">
+          <button
+            type="button"
+            disabled={pending || !chosen.size}
+            className="font-medium text-brand-ink hover:underline"
+            onClick={() => void act(endpoint, { action: "add_many", products: siblings.filter((item) => chosen.has(item.url)) }, { success: "Products added.", onSuccess: () => { setSiblings([]); setOpen(false); } })}
+          >{pending ? "Adding…" : `Add ${chosen.size} selected`}</button>
+          <button type="button" className="text-ink-muted hover:underline" onClick={() => setSiblings([])}>Skip</button>
+        </div>
+        {message ? <p className="text-danger" role="status">{message}</p> : null}
+      </div>
+    );
+  }
   if (!open) return <button type="button" className="mt-2 text-xs text-brand-ink hover:underline" onClick={() => setOpen(true)}>+ Add a product</button>;
   return (
     <form
@@ -157,14 +201,15 @@ function AddProduct({ companyId }: { companyId: string }) {
       onSubmit={(event) => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
-        void act(`/api/v1/competitive-intelligence/companies/${companyId}/products`, { action: "add", url: form.get("url"), name: form.get("name"), tagline: form.get("tagline") }, { success: "Product added.", onSuccess: () => setOpen(false) });
+        const url = String(form.get("url") ?? "");
+        void act(endpoint, { action: "add", url, name: form.get("name"), tagline: form.get("tagline") }, { success: "Product added.", onSuccess: () => { setOpen(false); void lookForSiblings(url); } });
       }}
     >
       <input name="name" required maxLength={80} placeholder="Product name" aria-label="Product name" className="text-sm" />
       <input name="url" type="url" required placeholder="https://… product page" aria-label="Product page URL" className="text-sm" />
       <input name="tagline" maxLength={200} placeholder="One-line description (optional)" aria-label="Product description" className="text-sm sm:col-span-2" />
       <div className="flex gap-3 text-xs sm:col-span-2">
-        <button type="submit" disabled={pending} className="font-medium text-brand-ink hover:underline">{pending ? "Adding…" : "Add product"}</button>
+        <button type="submit" disabled={pending || looking} className="font-medium text-brand-ink hover:underline">{pending ? "Adding…" : looking ? "Looking for sibling pages…" : "Add product"}</button>
         <button type="button" className="text-ink-muted hover:underline" onClick={() => setOpen(false)}>Cancel</button>
         {message ? <span className="text-danger" role="status">{message}</span> : null}
       </div>
@@ -178,6 +223,34 @@ function AddProduct({ companyId }: { companyId: string }) {
  * page's tagline. Nothing here is a text field until the pencil is pressed, so the page
  * reads as a profile, not as a form. Fields without a value are left out.
  */
+function ProductsField({ products, excludedProducts, companyId, editing }: { products: CompanyProduct[]; excludedProducts: ExcludedProduct[]; companyId: string; editing: boolean }) {
+  return (
+    <div className="min-w-0">
+      <dt className="mb-1.5 text-xs font-medium text-ink-muted">Products and features · found in more places first{editing ? "; hide any that do not belong" : ""}</dt>
+      <dd>
+        {products.length ? (
+          <>
+            <div className="grid items-start gap-2 sm:grid-cols-2">
+              {products.filter((product) => !isSupportOnly(product)).map((product) => <ProductTile key={product.url} product={product} companyId={companyId} editable={editing} />)}
+            </div>
+            {products.some(isSupportOnly) ? (
+              <>
+                <p className="mb-1.5 mt-4 text-xs font-medium text-ink-muted">Only on the support site · {products.filter(isSupportOnly).length} · not on the website, so possibly retired or no longer marketed</p>
+                <div className="grid items-start gap-2 sm:grid-cols-2">
+                  {products.filter(isSupportOnly).map((product) => <ProductTile key={product.url} product={product} companyId={companyId} editable={editing} />)}
+                </div>
+              </>
+            ) : null}
+          </>
+        ) : <p className="text-xs text-ink-muted">No products listed.</p>}
+        {editing ? <ReadSupportSite companyId={companyId} hasSupport={products.some((product) => product.sources?.includes("support"))} /> : null}
+        {editing ? <AddProduct companyId={companyId} /> : null}
+        <HiddenProducts items={excludedProducts} companyId={companyId} editing={editing} />
+      </dd>
+    </div>
+  );
+}
+
 export function CompanyProfileCard({ company, products, excludedProducts = [], companyId, editable, lockedMessage, editor }: {
   company: { name: string; websiteUrl: string | null; legalEntities: string[]; socialUrls: string[]; notes: string | null };
   products: CompanyProduct[];
@@ -198,6 +271,7 @@ export function CompanyProfileCard({ company, products, excludedProducts = [], c
           <button type="button" className="text-sm font-medium text-brand-ink hover:underline" onClick={() => setEditing(false)}>Done</button>
         </div>
         {editor}
+        <dl className="mt-6 border-t border-line pt-4"><ProductsField products={products} excludedProducts={excludedProducts} companyId={companyId} editing /></dl>
       </div>
     );
   }
@@ -224,31 +298,7 @@ export function CompanyProfileCard({ company, products, excludedProducts = [], c
             {company.legalEntities.map((entity) => <span key={entity} className={chip}>{entity}</span>)}
           </Field>
         ) : null}
-        {products.length || excludedProducts.length || editable ? (
-          <div className="min-w-0">
-            <dt className="mb-1.5 text-xs font-medium text-ink-muted">Products and features · found in more places first; hide any that do not belong</dt>
-            <dd>
-              {products.length ? (
-                <>
-                  <div className="grid items-start gap-2 sm:grid-cols-2">
-                    {products.filter((product) => !isSupportOnly(product)).map((product) => <ProductTile key={product.url} product={product} companyId={companyId} editable={editable} />)}
-                  </div>
-                  {products.some(isSupportOnly) ? (
-                    <>
-                      <p className="mb-1.5 mt-4 text-xs font-medium text-ink-muted">Only on the support site · {products.filter(isSupportOnly).length} · not on the website, so possibly retired or no longer marketed</p>
-                      <div className="grid items-start gap-2 sm:grid-cols-2">
-                        {products.filter(isSupportOnly).map((product) => <ProductTile key={product.url} product={product} companyId={companyId} editable={editable} />)}
-                      </div>
-                    </>
-                  ) : null}
-                </>
-              ) : <p className="text-xs text-ink-muted">No products listed.</p>}
-              {editable ? <ReadSupportSite companyId={companyId} hasSupport={products.some((product) => product.sources?.includes("support"))} /> : null}
-              {editable ? <AddProduct companyId={companyId} /> : null}
-              <HiddenProducts items={excludedProducts} companyId={companyId} />
-            </dd>
-          </div>
-        ) : null}
+        {products.length || excludedProducts.length ? <ProductsField products={products} excludedProducts={excludedProducts} companyId={companyId} editing={false} /> : null}
         {company.socialUrls.length ? (
           <Field label="Social accounts">
             {company.socialUrls.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer" className={`${chip} text-brand-ink hover:underline`}>{socialName(url)} ↗</a>)}

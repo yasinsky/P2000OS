@@ -67,6 +67,33 @@ export function readSupportPage(html: string, pageUrl: string): SupportPageReadi
   return { sections, categories: [...new Map(categories.map((category) => [category.url, category])).values()] };
 }
 
+export interface SiblingPage { url: string; name: string }
+
+/**
+ * Pages beside a product page a person added: links on that page to the same site, one level under the same parent path and
+ * named like a product ("/support/word-export" → "/support/digital-filing"). A site's own menu lists them, so one added link
+ * is enough to find the rest. Help topics (Admin, FAQ) and the page itself are left out. Nothing here fetches.
+ */
+export function readSiblingPages(html: string, pageUrl: string): SiblingPage[] {
+  const page = new URL(pageUrl);
+  const own = page.pathname.split("/").filter(Boolean);
+  if (!own.length) return [];
+  const parent = own.slice(0, -1).join("/").toLowerCase();
+  const found = new Map<string, SiblingPage>();
+  for (const link of extractLinks(html, pageUrl)) {
+    if (hostOf(link.href) !== hostOf(pageUrl)) continue;
+    const target = new URL(link.href);
+    const segments = target.pathname.split("/").filter(Boolean);
+    const name = link.text.replace(/\s+/g, " ").trim();
+    if (segments.length !== own.length || segments.slice(0, -1).join("/").toLowerCase() !== parent) continue;
+    if (target.pathname.replace(/\/+$/, "") === page.pathname.replace(/\/+$/, "") || ARTICLE_NOISE.test(target.pathname)) continue;
+    if (name.length < 2 || name.length > 60 || isGenericSupportHeading(name)) continue;
+    const url = `${target.origin}${target.pathname.replace(/\/+$/, "")}`;
+    if (!found.has(url.toLowerCase())) found.set(url.toLowerCase(), { url, name });
+  }
+  return [...found.values()].slice(0, 30);
+}
+
 export interface SupportSiteDeps {
   /** The page's HTML and final address, or null when it could not be read. */
   readHtml: (url: string) => Promise<{ html: string; finalUrl: string } | null>;
