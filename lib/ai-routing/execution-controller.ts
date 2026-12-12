@@ -634,13 +634,18 @@ export class ExecutionController {
     // When the attempts ran out on a provider-side fault, name that fault: "maximum attempts" alone hides
     // whether the provider was down, over its quota or too slow, and sends people to the wrong fix.
     const providerSideFault = latestFailureType !== undefined && PROVIDER_SIDE_FAILURES.has(latestFailureType);
+    // A rejected request is only fixable if the person can see what the provider objected to.
+    const rejectedBecause = latestFailureType === "request_rejected" ? attempts.at(-1)?.safeErrorMessage : undefined;
+    const failureReason = rejectedBecause
+      ? `${publicFailureReason(latestFailureType)} ${attempts.at(-1)!.providerId} (${attempts.at(-1)!.modelId}) said: "${rejectedBecause}"`
+      : publicFailureReason(latestFailureType);
     const unresolvedReason =
       limitReason ??
       (attempts.length >= maxTotalAttempts
         ? providerSideFault
-          ? `${publicFailureReason(latestFailureType)} The maximum total attempt count was reached.`
+          ? `${failureReason} The maximum total attempt count was reached.`
           : "The maximum total attempt count was reached."
-        : publicFailureReason(latestFailureType));
+        : failureReason);
     const result = buildResult({
       task,
       plan,

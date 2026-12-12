@@ -133,14 +133,15 @@ export class AnthropicProviderAdapter implements ModelProviderAdapter {
       messages: [{ role: "user", content: buildTaskPrompt(request) }],
     };
     if (request.temperature != null) body.temperature = request.temperature;
+    // Claude 5 models think before answering and the thinking counts against max_tokens; their default
+    // effort is high, which can use up the budget of a bounded extraction before the JSON is written.
+    const outputConfig: Record<string, unknown> = /^claude-(?:sonnet|opus)-5/.test(request.model.modelId)
+      ? { effort: request.reasoningEffort === "high" ? "high" : request.reasoningEffort === "medium" ? "medium" : "low" }
+      : {};
     if (request.outputSchema && typeof request.outputSchema === "object") {
-      body.output_config = {
-        format: {
-          type: "json_schema",
-          schema: prepareAnthropicOutputSchema(request.outputSchema),
-        },
-      };
+      outputConfig.format = { type: "json_schema", schema: prepareAnthropicOutputSchema(request.outputSchema) };
     }
+    if (Object.keys(outputConfig).length) body.output_config = outputConfig;
     try {
       const response = await this.fetcher(`${this.baseUrl}/messages`, {
         method: "POST",
@@ -250,7 +251,7 @@ export class AnthropicProviderAdapter implements ModelProviderAdapter {
     const timeout = setTimeout(() => controller.abort(), 5_000);
     try {
       const model = encodeURIComponent(
-        this.options.healthCheckModel ?? "claude-sonnet-4-5",
+        this.options.healthCheckModel ?? "claude-sonnet-5-5",
       );
       const response = await this.fetcher(`${this.baseUrl}/models/${model}`, {
         headers: this.headers(),

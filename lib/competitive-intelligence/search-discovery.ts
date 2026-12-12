@@ -88,7 +88,7 @@ function nonNegativeInteger(value: unknown) {
 }
 
 function supportsLowReasoningEffort(modelId: string) {
-  return /^gpt-5(?:[.-]|$)/i.test(modelId) || /^o(?:1|3|4)(?:-|$)/i.test(modelId);
+  return /^gpt-[56](?:[.-]|$)/i.test(modelId) || /^o(?:1|3|4)(?:-|$)/i.test(modelId);
 }
 
 function responseDiagnostics(payload: unknown) {
@@ -246,7 +246,7 @@ export function createCompanyProfileWebSearchDiscoverer(options: {
     const modelId =
       process.env.OPENAI_SEARCH_MODEL?.trim() ||
       process.env.OPENAI_MODEL?.trim() ||
-      "gpt-5-mini";
+      "gpt-6.1-terra";
     const hostname = new URL(normalizePublicUrl(input.websiteUrl)).hostname;
     const requestedTopics = (input.topics ?? [])
       .map((topic) => topic.trim())

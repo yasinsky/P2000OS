@@ -60,11 +60,17 @@ function valueCovered(acceptedText: string, value: string) {
   return parts.length > 0 && parts.every((part) => acceptedText.includes(part.slice(0, 4)));
 }
 
+/**
+ * "…is listed on Lucanet's LinkedIn as CRO" says where it was seen, not something new. Only attribution wording is
+ * removed, so a claim about LinkedIn itself (an integration, a campaign) keeps the name.
+ */
+const SEEN_ON_LINKEDIN = /\b(?:(?:listed|shown|named|described|identified|stated|says|states|posted)\s+on\s+(?:[\p{L}\p{N}.-]+['’]s?\s+)?|on\s+[\p{L}\p{N}.-]+['’]s?\s+)LinkedIn(?:\s+(?:company\s+)?(?:page|profile))?/giu;
+
 /** The specifics a proposal adds to the accepted statement; empty when it only rewords or narrows. */
 export function addedDetail(accepted: string, proposed: string, relations: SignalRelationValue[] = []): string[] {
   const known = new Set(tokens(accepted).map((token) => singular(token.key)));
   const added = new Set<string>();
-  for (const token of tokens(proposed)) {
+  for (const token of tokens(proposed.replace(SEEN_ON_LINKEDIN, ""))) {
     if (!token.numeric && (LEGAL_SUFFIXES.has(token.key) || GENERIC_NAMES.has(token.key))) continue;
     if ((token.entity || token.numeric) && !known.has(singular(token.key))) added.add(token.key);
   }

@@ -121,6 +121,13 @@ function ModelsTab({ health, economyOrder }: { health: Awaited<ReturnType<typeof
             rows={providers.map(([id, check]) => [id, check.status ?? "unknown"])}
           />
         </div>
+        {providers.some(([, check]) => check.status === "unavailable") ? (
+          <p role="status" className="mt-3 rounded-lg bg-warning-tint px-3 py-2 text-sm text-warning">
+            {providers.filter(([, check]) => check.status === "unavailable").map(([id]) => id).join(", ")} did not answer the status check, usually because its key is missing, expired or has no access.{" "}
+            <a href="/settings?tab=keys" className="font-medium underline">Check provider keys</a>. Tasks can still run on the other providers.
+          </p>
+        ) : null}
+        {providers.some(([, check]) => (check.status ?? "unknown") === "unknown") ? <p className="mt-2 text-xs text-ink-muted">“Unknown” means the provider has no status check, not that it is failing.</p> : null}
         <p className="mt-3 text-xs text-ink-muted">Routing is deterministic: hard rules first, then weighted scoring. No model chooses a model. Changing the policy is a code change, so the values below are read-only; only the order of use for economy tasks can be changed here.</p>
       </Card>
       <Card title="Order of use for economy tasks">
